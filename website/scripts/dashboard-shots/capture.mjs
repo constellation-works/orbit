@@ -115,30 +115,22 @@ if (selection === "--fixture-core") {
         };
         break;
       }
-      case "/api/tasks": {
-        const items = [
-          { id: "DEMO-004", title: "Add hello.txt containing hello", status: "proposed", priority: "medium", crew: "demo" },
-          {
-            id: "DEMO-003", title: "Build the website", status: "in-progress", priority: "medium", crew: "demo",
-            job_run_id: "jrun-20261008-0712-c1", job_run_machine: { machine_id: "hm_demo_local", machine_name: "local-demo" },
-          },
-          { id: "DEMO-001", title: "Refresh the dashboard guide", status: "backlog", priority: "medium", crew: "demo" },
-          { id: "DEMO-002", title: "Document delivery capacity", status: "backlog", priority: "low", crew: "demo" },
-          { id: "DEMO-005", title: "Add a workspace health guide", status: "backlog", priority: "low", crew: "demo" },
-        ];
-        // The Tasks board reads `group=status`: one section per status, with its
-        // true total and the rows it read. Empty statuses still get a section.
-        if (new URL(route.request().url()).searchParams.get("group") === "status") {
-          const sections = ["in-progress", "review", "blocked", "proposed", "backlog"].map((status) => {
-            const rows = items.filter((task) => task.status === status);
-            return { status, total: rows.length, items: rows, next_cursor: null };
-          });
-          payload = { total: items.length, sections };
-        } else {
-          payload = { items, total: items.length, limit: 50, truncated: false };
-        }
+      case "/api/tasks":
+        payload = {
+          items: [
+            { id: "DEMO-004", title: "Add hello.txt containing hello", status: "proposed", priority: "medium", crew: "demo" },
+            {
+              id: "DEMO-003", title: "Build the website", status: "in-progress", priority: "medium", crew: "demo",
+              job_run_id: "jrun-20261008-0712-c1", job_run_machine: { machine_name: "local-demo" },
+            },
+            { id: "DEMO-001", title: "Refresh the dashboard guide", status: "backlog", priority: "medium", crew: "demo" },
+            { id: "DEMO-002", title: "Document delivery capacity", status: "backlog", priority: "low", crew: "demo" },
+          ],
+          total: 4,
+          limit: 50,
+          truncated: false,
+        };
         break;
-      }
       case "/api/crews":
         payload = { default_crew: "demo", crews: [{ name: "demo", model: "fixture" }] };
         break;
@@ -339,7 +331,7 @@ await tall(1600, async () => {
     const b = rows.at(-1).getBoundingClientRect();
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   });
-  await shot("dashboard-approve-ship", [page.locator("main.tasks-layout > .controls"), end]);
+  await shot("dashboard-approve-ship", [page.locator("#tasks-panel > .controls"), end]);
 });
 
 // The Tasks dock: auto-drain status, its throttle note and Start a window.

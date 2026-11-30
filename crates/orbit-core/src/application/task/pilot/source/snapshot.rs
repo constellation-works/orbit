@@ -13,13 +13,6 @@ use super::git::{
     is_git_work_tree, publish_remote_tracking_ref, rev_parse_commit, tree_of,
 };
 
-/// The prepared-checkpoint key that marks a run admitted under the
-/// observed-revision proof contract. Its results must carry the proof.
-/// A checkpoint without it was prepared before the proof existed: its
-/// results are checked only when they report one, so the upgrade keeps the
-/// verdicts of runs already in flight rather than dropping them.
-pub(crate) const INSPECTION_PROOF_KEY: &str = "inspection_proof_required";
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceSnapshot {
     pub base_branch: String,
@@ -28,6 +21,14 @@ pub(crate) struct SourceSnapshot {
     // Retained in prepared checkpoints for compatibility with earlier runs.
     // New preparations never move the primary and always emit false.
     pub fast_forwarded: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GitPathKind {
+    Blob,
+    Tree,
+    Missing,
+    Other,
 }
 
 impl SourceSnapshot {
@@ -157,23 +158,19 @@ impl SourceSnapshot {
     /// the local fallback when that fetch is unavailable.
     pub(in crate::application::task::pilot) fn age(&self, workspace: &Path) -> Value {
         // `committer <name> <email> <epoch> <zone>` in the raw commit header.
-        let committed = run_git(
-            &orbit_common::Env::capture(),
-            workspace,
-            &["cat-file", "commit", &self.source_revision],
-        )
-        .ok()
-        .filter(|output| output.success)
-        .and_then(|output| {
-            let committer = output
-                .stdout
-                .lines()
-                .take_while(|line| !line.is_empty())
-                .find_map(|line| line.strip_prefix("committer "))?
-                .to_owned();
-            let epoch = committer.rsplit(' ').nth(1)?.parse::<i64>().ok()?;
-            chrono::DateTime::from_timestamp(epoch, 0)
-        });
+        let committed = run_git(workspace, &["cat-file", "commit", &self.source_revision])
+            .ok()
+            .filter(|output| output.success)
+            .and_then(|output| {
+                let committer = output
+                    .stdout
+                    .lines()
+                    .take_while(|line| !line.is_empty())
+                    .find_map(|line| line.strip_prefix("committer "))?
+                    .to_owned();
+                let epoch = committer.rsplit(' ').nth(1)?.parse::<i64>().ok()?;
+                chrono::DateTime::from_timestamp(epoch, 0)
+            });
         match committed {
             Some(at) => json!({
                 "committed_at": at,
@@ -281,12 +278,16 @@ impl SourceSnapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GitPathKind {
-    Blob,
-    Tree,
-    Missing,
-    Other,
+/// The prepared-checkpoint key that marks a run admitted under the
+/// observed-revision proof contract. Its results must carry the proof.
+/// A checkpoint without it was prepared before the proof existed: its
+/// results are checked only when they report one, so the upgrade keeps the
+/// verdicts of runs already in flight rather than dropping them.
+pub(crate) const INSPECTION_PROOF_KEY: &str = "inspection_proof_required";
+
+/// Whether `prepared` was admitted under the proof contract.
+pub(crate) fn inspection_proof_required(prepared: &Value) -> bool {
+    prepared.get(INSPECTION_PROOF_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 /// Why an inspection result's observed-revision proof does not establish
@@ -307,11 +308,6 @@ impl std::fmt::Display for InspectionProofError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
-}
-
-/// Whether `prepared` was admitted under the proof contract.
-pub(crate) fn inspection_proof_required(prepared: &Value) -> bool {
-    prepared.get(INSPECTION_PROOF_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 /// Check an inspection result's observed-revision proof, or `None` when it
@@ -420,11 +416,9 @@ pub(crate) fn resolve_source_snapshot(
         let source_ref = format!("refs/heads/{base_branch}");
         // Preserve the workspace-local lock-path probe without waiting on a
         // fetch that does not affect this local branch read.
-        let revision = match try_with_git_fetch_lock(
-            runtime.execution_env_policy().process_env(),
-            workspace_root,
-            || Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref)),
-        ) {
+        let revision = match try_with_git_fetch_lock(workspace_root, || {
+            Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref))
+        }) {
             Ok(Some(revision)) => revision?,
             Ok(None) => rev_parse_commit(action, workspace_root, &source_ref)?,
             Err(error) => {

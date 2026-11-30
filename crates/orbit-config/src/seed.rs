@@ -13,12 +13,13 @@
 //! built-in crews; init never invents a `custom` crew table whose only
 //! purpose is to be pointed at.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::write_text_with_parent;
 use orbit_types::identity::{Crew, crew_reference_base, resolve_crew};
 use orbit_types::workflow::ShipMode;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use crate::crew_defaults::builtin_default_crews;
 use crate::layering::WORKSPACE_REPLACE_ONLY_KEYS;
@@ -75,41 +76,6 @@ const POOL_KEYS: [&str; 4] = [
     "medium_complexity_crews",
     "hard_complexity_crews",
     "xhard_complexity_crews",
-];
-
-/// Machine-scope settings a newly created machine identity starts with, as
-/// `(key, TOML value, comment)`. They are written beside the identity, in the
-/// global `config.toml` that alone may hold `[machine]`, never into the
-/// config template: a template seeded under an explicit `--root` can later
-/// load as a workspace config, which refuses `[machine]`.
-const NEW_MACHINE_DEFAULTS: &[(&str, &str, &str)] = &[(
-    "machine.auto_concurrency.mode",
-    "\"enforce\"",
-    "Admit delivery work only while its forecast fits this host.",
-)];
-
-/// Seeded `workflow.purpose_crews` pools, in order. Each is filtered to the
-/// crews this host seeds enabled (a `crew@effort` member by its base crew),
-/// and a pool left empty is omitted, so it takes its built-in route. The one
-/// exception is `final_recovery`, whose built-in default names crews this host
-/// may not enable: an empty one is written as `[]`, which turns it off.
-const PURPOSE_POOLS: &[(&str, &[&str])] = &[
-    (
-        "review",
-        &["sol", "sonnet", "muse-wonder", "grok", "opus@medium"],
-    ),
-    (
-        "task_pilot",
-        &["luna@high", "haiku@high", "muse-spark@high"],
-    ),
-    ("failure_recovery", &["luna", "haiku", "muse-spark", "grok"]),
-    ("auto_fix", &["luna", "haiku", "muse-spark"]),
-    ("final_recovery", &["sol", "muse-wonder", "opus@medium"]),
-    (
-        "baseline_red_repair",
-        &["terra", "sonnet", "muse-wonder", "grok"],
-    ),
-    ("pre_landing_review", &["luna", "haiku", "muse-spark"]),
 ];
 
 /// Explicit, host-independent inputs for rendering a fresh `config.toml`.
@@ -259,6 +225,17 @@ pub fn seed_default_config(
     Ok(true)
 }
 
+/// Machine-scope settings a newly created machine identity starts with, as
+/// `(key, TOML value, comment)`. They are written beside the identity, in the
+/// global `config.toml` that alone may hold `[machine]`, never into the
+/// config template: a template seeded under an explicit `--root` can later
+/// load as a workspace config, which refuses `[machine]`.
+const NEW_MACHINE_DEFAULTS: &[(&str, &str, &str)] = &[(
+    "machine.auto_concurrency.mode",
+    "\"enforce\"",
+    "Admit delivery work only while its forecast fits this host.",
+)];
+
 /// Seed the machine-scope defaults a new machine starts with
 /// (`machine.auto_concurrency.mode = "enforce"`) that `store`, the global
 /// config of a machine whose identity is being created, does not already set.
@@ -282,18 +259,14 @@ pub fn seed_new_machine_defaults(store: &mut ConfigStore) -> Result<bool, OrbitE
 /// provider detection alone. Existing keys and comments survive, including
 /// deprecated review switches; repeated initialization writes nothing. The
 /// global config is never changed, even when both roots name the same file.
-pub fn seed_workspace_review(
-    env: &orbit_common::Env,
-    roots: &ConfigRoots,
-    ship_mode: ShipMode,
-) -> Result<bool, OrbitError> {
+pub fn seed_workspace_review(roots: &ConfigRoots, ship_mode: ShipMode) -> Result<bool, OrbitError> {
     if roots.global() == roots.workspace() {
         return Ok(false);
     }
     let path = roots.workspace().join("config.toml");
     ConfigStore::with_write_lock(&path, || {
-        let mut store = ConfigStore::open(env, ConfigScope::Workspace, &path)?;
-        let resolved = ResolvedConfig::load(env, roots)?;
+        let mut store = ConfigStore::open(ConfigScope::Workspace, &path)?;
+        let resolved = ResolvedConfig::load(roots)?;
         let cheap: Vec<&str> = ["luna", "haiku", "muse-spark"]
             .into_iter()
             .filter(|name| resolved.crews.get(*name).is_some_and(|crew| crew.enabled))
@@ -389,6 +362,30 @@ fn render_seeded_config(template: &str, seed: Option<&ConfigSeed>) -> Result<Str
     body.push_str(&render_crews(&crews));
     Ok(body)
 }
+
+/// Seeded `workflow.purpose_crews` pools, in order. Each is filtered to the
+/// crews this host seeds enabled (a `crew@effort` member by its base crew),
+/// and a pool left empty is omitted, so it takes its built-in route. The one
+/// exception is `final_recovery`, whose built-in default names crews this host
+/// may not enable: an empty one is written as `[]`, which turns it off.
+const PURPOSE_POOLS: &[(&str, &[&str])] = &[
+    (
+        "review",
+        &["sol", "sonnet", "muse-wonder", "grok", "opus@medium"],
+    ),
+    (
+        "task_pilot",
+        &["luna@high", "haiku@high", "muse-spark@high"],
+    ),
+    ("failure_recovery", &["luna", "haiku", "muse-spark", "grok"]),
+    ("auto_fix", &["luna", "haiku", "muse-spark"]),
+    ("final_recovery", &["sol", "muse-wonder", "opus@medium"]),
+    (
+        "baseline_red_repair",
+        &["terra", "sonnet", "muse-wonder", "grok"],
+    ),
+    ("pre_landing_review", &["luna", "haiku", "muse-spark"]),
+];
 
 /// The `[workflow]` keys a seed owns, written explicitly so no crew route is
 /// an invisible default: the default crew, the four complexity pools seeded

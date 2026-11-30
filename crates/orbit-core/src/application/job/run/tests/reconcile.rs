@@ -22,23 +22,10 @@ use super::super::owner::signal_run_owner_process;
 use super::super::root_cause::{RunFailureContextProfile, RunFailureRead};
 use super::super::types::JobRunCancelOutcome;
 use super::drain_cancel::in_progress_task;
-use super::run::{insert_pending_run, test_runtime};
+use super::{insert_pending_run, test_runtime};
 use crate::OrbitRuntime;
 use crate::application::job::run::worker_exit::WORKER_EXIT_AUDIT;
-use crate::application::tests::application::run_isolated_test;
-
-/// What preservation must not change: the branch, both distinct file versions,
-/// and the status that names them.
-struct CandidateFingerprint {
-    head: String,
-    branch: String,
-    status: Vec<u8>,
-    staged_diff: Vec<u8>,
-    working_diff: Vec<u8>,
-    index_file: Vec<u8>,
-    worktree_file: Vec<u8>,
-    commits: String,
-}
+use crate::application::tests::run_isolated_test;
 
 /// A process alone in its own group, as a pipeline worker runs.
 fn spawn_process() -> Child {
@@ -270,7 +257,7 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
     git(&repo, &["commit", "-q", "-m", "base"]);
 
     let run = insert_pending_run(&runtime, "task_pr_pipeline");
-    let worktree = orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &run)
+    let worktree = orbit_engine::run_worktree_paths(&repo, &run)
         .expect("worktree paths")
         .into_iter()
         .next()
@@ -536,6 +523,19 @@ fn reconciliation_holds_a_worker_the_host_manager_stopped() {
             assert!(counted, "{} must count as a failure", case.label);
         }
     }
+}
+
+/// What preservation must not change: the branch, both distinct file versions,
+/// and the status that names them.
+struct CandidateFingerprint {
+    head: String,
+    branch: String,
+    status: Vec<u8>,
+    staged_diff: Vec<u8>,
+    working_diff: Vec<u8>,
+    index_file: Vec<u8>,
+    worktree_file: Vec<u8>,
+    commits: String,
 }
 
 fn candidate_fingerprint(repo: &std::path::Path) -> CandidateFingerprint {

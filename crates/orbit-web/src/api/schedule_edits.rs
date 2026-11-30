@@ -3,32 +3,37 @@
 //! Each edit is the same core write the MCP surface runs (routine
 //! `set_trigger`, the schedule half of `auto_task.update`), behind its own
 //! dashboard operation, compare-and-set on the value the browser observed,
-//! and audited like the toggles. The routine and auto-task apps authorize,
-//! edit and audit; these handlers parse the request and render the outcome.
-//! No other definition field is editable here.
+//! and audited like the toggles. No other definition field is editable here.
+
+use std::sync::Arc;
+use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_cmd::registry_routines::routine_statuses;
 use orbit_common::governance::authorization::{
-    DASHBOARD_AUTO_TASK_SCHEDULE, DASHBOARD_ROUTINE_TRIGGER, GovernedOperation,
+    AuthorizationDenial, DASHBOARD_AUTO_TASK_SCHEDULE, DASHBOARD_ROUTINE_TRIGGER, GovernedOperation,
 };
-use orbit_core::app::auto_task::{self, AutoTaskScheduleError, AutoTaskScheduleOutcome};
-use orbit_core::app::routine;
+use orbit_core::OrbitRuntime;
+use orbit_core::application::auto_tasks::{
+    AutoTaskScheduleError, AutoTaskScheduleOutcome, AutoTaskScheduleProfile,
+};
+use orbit_core::application::routines::{RoutineEditRefusal, edit_listed_routine_trigger};
 use orbit_types::workflow::{AutoTaskSchedule, RoutineTrigger};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::auto_tasks::{auto_task_control_error, auto_task_write, resolve_workspace_blocking};
-use super::map_runtime_error;
+use super::auto_tasks::{auto_task_control_error, resolve_workspace_blocking};
 use super::routines::{
-    OperationsQuery, authorization_denied, authorized_caller, dashboard_caller, explicit_workspace,
-    named_entity_not_found, routine_edit_refused, routine_write, statuses_read, unexpected_outcome,
+    OperationAudit, OperationsQuery, authorization_denied, authorized_caller, explicit_workspace,
+    named_entity_not_found, routine_edit_refusal_reason, routine_edit_refused,
 };
-use crate::state::{DashboardState, WsCore};
+use super::{blocking, map_runtime_error};
+use crate::state::{DashboardState, Ws};
 
 #[derive(Debug, Deserialize)]
 pub(super) struct RoutineTriggerRequest {
@@ -107,6 +112,11 @@ struct PreparedDenial {
     arguments: Value,
 }
 
+enum ScheduleDenialRoute<'a> {
+    Routine { runtime: &'a Arc<OrbitRuntime> },
+    AutoTask,
+}
+
 /// A rejection that never reached a decoded body: authorize first, and map a
 /// typed data error to `invalid_schedule`. The editor shows the parser's own
 /// explanation; any other rejection (bad syntax, wrong content type, oversized
@@ -122,20 +132,24 @@ fn refused_body(
     schedule_rejection(rejection)
 }
 
-/// The operation identity of a body whose typed decoding failed on its data,
-/// when the request also names a workspace: what a denial can be audited
-/// under. Anything else is answered by [`refused_body`], with no audit.
-fn undecoded_identity<'a>(
-    rejection: &JsonRejection,
+/// Typed decoding failed. A non-operator with a readable operation identity
+/// and a workspace this route can audit gets one denied row, then the same
+/// 403. An operator gets `invalid_schedule` and no audit.
+async fn refused_decoded_schedule(
+    rejection: JsonRejection,
     bytes: &[u8],
-    query: &'a OperationsQuery,
-    routine: bool,
-) -> Option<(&'a str, PreparedDenial)> {
-    if !matches!(rejection, JsonRejection::JsonDataError(_)) {
-        return None;
+    operation: &'static GovernedOperation,
+    state: &DashboardState,
+    query: &OperationsQuery,
+    route: ScheduleDenialRoute<'_>,
+) -> Response {
+    if let Err(denial) = authorized_caller(operation, state.operator_session()) {
+        if matches!(rejection, JsonRejection::JsonDataError(_)) {
+            audit_denied_schedule_identity(state, query, operation, &denial, bytes, route).await;
+        }
+        return authorization_denied(denial);
     }
-    let workspace = explicit_workspace(query).ok()?;
-    Some((workspace, denial_audit_parts(bytes, routine)?))
+    schedule_rejection(rejection)
 }
 
 fn schedule_rejection(rejection: JsonRejection) -> Response {
@@ -174,20 +188,52 @@ fn denial_audit_parts(bytes: &[u8], routine: bool) -> Option<PreparedDenial> {
     }
 }
 
+async fn audit_denied_schedule_identity(
+    state: &DashboardState,
+    query: &OperationsQuery,
+    operation: &'static GovernedOperation,
+    denial: &AuthorizationDenial,
+    bytes: &[u8],
+    route: ScheduleDenialRoute<'_>,
+) {
+    let Ok(workspace) = explicit_workspace(query) else {
+        return;
+    };
+    let routine = matches!(route, ScheduleDenialRoute::Routine { .. });
+    let Some(prepared) = denial_audit_parts(bytes, routine) else {
+        return;
+    };
+    let resolved;
+    let runtime = match route {
+        ScheduleDenialRoute::Routine { runtime } => runtime,
+        ScheduleDenialRoute::AutoTask => match resolve_workspace_blocking(state, workspace).await {
+            Ok(runtime) => {
+                resolved = runtime;
+                &resolved
+            }
+            Err(_) => return,
+        },
+    };
+    let audit = OperationAudit::new(
+        runtime,
+        workspace,
+        operation.id,
+        prepared.name.as_str(),
+        prepared.arguments,
+    )
+    .with_machine_name(&prepared.machine_name);
+    audit.denied(denial, Instant::now()).await;
+}
+
 fn conflict(refusal: Value) -> Response {
     (StatusCode::CONFLICT, Json(refusal)).into_response()
 }
 
 /// `POST /api/routines/trigger` — replace one routine's trigger.
-///
-/// The routine app authorizes, edits and audits, with the same refusal
-/// rules as the toggle. A body that names its routine but does not decode
-/// reaches the app too: a session that may not edit triggers gets one denied
-/// row and a 403, and an operator gets `invalid_schedule` and no audit.
 pub(super) async fn set_routine_trigger(
     State(state): State<DashboardState>,
     Query(query): Query<OperationsQuery>,
-    WsCore(core): WsCore,
+    Ws(runtime): Ws,
     body: Result<BufferedJson<RoutineTriggerRequest>, JsonRejection>,
 ) -> Response {
     let buffered = match body {
@@ -197,56 +243,76 @@ pub(super) async fn set_routine_trigger(
     let body = match buffered.parsed {
         Ok(body) => body,
         Err(rejection) => {
-            let Some((workspace, prepared)) =
-                undecoded_identity(&rejection, &buffered.bytes, &query, true)
-            else {
-                return refused_body(rejection, &DASHBOARD_ROUTINE_TRIGGER, &state);
-            };
-            return match routine_write(
-                "routine trigger edit",
-                core,
-                dashboard_caller(&state, Some(workspace), &prepared.machine_name),
-                routine::DashboardWrite::UndecodedTrigger {
-                    name: prepared.name,
-                    arguments: prepared.arguments,
-                },
+            return refused_decoded_schedule(
+                rejection,
+                &buffered.bytes,
+                &DASHBOARD_ROUTINE_TRIGGER,
+                &state,
+                &query,
+                ScheduleDenialRoute::Routine { runtime: &runtime },
             )
-            .await
-            {
-                Ok(_) => schedule_rejection(rejection),
-                Err(response) => *response,
-            };
+            .await;
         }
     };
     let workspace = match explicit_workspace(&query) {
-        Ok(workspace) => workspace,
+        Ok(workspace) => workspace.to_string(),
         Err(rejection) => return rejection.into_response(),
     };
-    let written = routine_write(
-        "routine trigger edit",
-        core,
-        dashboard_caller(&state, Some(workspace), &body.machine_name),
-        routine::DashboardWrite::Trigger {
-            routine: routine::ListedRoutine {
-                name: body.name.clone(),
-                source: body.source.clone(),
-                target: body.target.clone(),
-            },
-            expected: Box::new(body.expected_trigger.clone()),
-            trigger: Box::new(body.trigger.clone()),
-            statuses: statuses_read(&state),
-        },
+    let audit = OperationAudit::new(
+        &runtime,
+        &workspace,
+        DASHBOARD_ROUTINE_TRIGGER.id,
+        body.name.as_str(),
+        json!({"source": body.source, "target": body.target, "trigger": body.trigger}),
     )
-    .await;
-    let changed = match written {
-        Ok(routine::DashboardWritten::Edited(Ok(Ok(outcome)))) => outcome.changed,
-        Ok(routine::DashboardWritten::Edited(Ok(Err(refusal)))) => {
-            return routine_edit_refused(&refusal);
+    .with_machine_name(&body.machine_name);
+    let caller = match authorized_caller(&DASHBOARD_ROUTINE_TRIGGER, state.operator_session()) {
+        Ok(caller) => caller,
+        Err(denial) => {
+            audit.denied(&denial, Instant::now()).await;
+            return authorization_denied(denial);
         }
-        Ok(routine::DashboardWritten::Edited(Err(error))) => return map_runtime_error(error),
-        Ok(_) => return unexpected_outcome("routine trigger edit"),
+    };
+    let started = Instant::now();
+    let selected = match blocking("routine trigger edit", {
+        let global_root = state.global_root().to_path_buf();
+        let shared_root = runtime.shared_root();
+        let (name, source, target) = (body.name.clone(), body.source.clone(), body.target.clone());
+        let (expected, trigger) = (body.expected_trigger.clone(), body.trigger.clone());
+        move || {
+            let report = routine_statuses(&global_root)?;
+            Ok(edit_listed_routine_trigger(
+                &report,
+                &name,
+                Some((&source, &shared_root)),
+                &target,
+                &expected,
+                trigger,
+            ))
+        }
+    })
+    .await
+    {
+        Ok(selected) => selected,
         Err(response) => return *response,
     };
+    let changed = match selected {
+        Ok(Ok(outcome)) => outcome.changed,
+        // An unlisted routine is a 404 with nothing to audit.
+        Ok(Err(refusal @ RoutineEditRefusal::NotFound { .. })) => {
+            return routine_edit_refused(&refusal);
+        }
+        Ok(Err(refusal)) => {
+            let reason = routine_edit_refusal_reason(&refusal);
+            audit.failed(&caller, &reason, started).await;
+            return routine_edit_refused(&refusal);
+        }
+        Err(error) => {
+            audit.failed(&caller, &error.to_string(), started).await;
+            return map_runtime_error(error);
+        }
+    };
+    audit.succeeded(&caller, started).await;
     Json(json!({
         "name": body.name,
         "target": body.target,
@@ -258,10 +324,6 @@ pub(super) async fn set_routine_trigger(
 }
 
 /// `POST /api/auto-tasks/schedule` — replace one auto-task's schedule.
-///
-/// The auto-task app authorizes, edits and audits an attempted write. An
-/// undecoded body is handled as [`set_routine_trigger`] handles one, when its
-/// workspace resolves.
 pub(super) async fn set_auto_task_schedule(
     State(state): State<DashboardState>,
     Query(query): Query<OperationsQuery>,
@@ -274,52 +336,52 @@ pub(super) async fn set_auto_task_schedule(
     let body = match buffered.parsed {
         Ok(body) => body,
         Err(rejection) => {
-            let Some((workspace, prepared)) =
-                undecoded_identity(&rejection, &buffered.bytes, &query, false)
-            else {
-                return refused_body(rejection, &DASHBOARD_AUTO_TASK_SCHEDULE, &state);
-            };
-            let Ok(core) = resolve_workspace_blocking(&state, workspace).await else {
-                return refused_body(rejection, &DASHBOARD_AUTO_TASK_SCHEDULE, &state);
-            };
-            return match auto_task_write(
-                "auto-task schedule",
-                core,
-                dashboard_caller(&state, Some(workspace), ""),
-                auto_task::DashboardWrite::UndecodedSchedule {
-                    name: prepared.name,
-                    arguments: prepared.arguments,
-                },
+            return refused_decoded_schedule(
+                rejection,
+                &buffered.bytes,
+                &DASHBOARD_AUTO_TASK_SCHEDULE,
+                &state,
+                &query,
+                ScheduleDenialRoute::AutoTask,
             )
-            .await
-            {
-                Ok(_) => schedule_rejection(rejection),
-                Err(response) => *response,
-            };
+            .await;
         }
     };
     let workspace = match explicit_workspace(&query) {
         Ok(workspace) => workspace.to_string(),
         Err(rejection) => return rejection.into_response(),
     };
-    let core = match resolve_workspace_blocking(&state, &workspace).await {
-        Ok(core) => core,
+    let runtime = match resolve_workspace_blocking(&state, &workspace).await {
+        Ok(runtime) => runtime,
         Err(response) => return *response,
     };
-    let written = auto_task_write(
-        "auto-task schedule",
-        core,
-        dashboard_caller(&state, Some(&workspace), ""),
-        auto_task::DashboardWrite::Schedule {
-            name: body.name.clone(),
+    let audit = OperationAudit::new(
+        &runtime,
+        &workspace,
+        DASHBOARD_AUTO_TASK_SCHEDULE.id,
+        body.name.as_str(),
+        json!({"schedule": body.schedule}),
+    );
+    let caller = match authorized_caller(&DASHBOARD_AUTO_TASK_SCHEDULE, state.operator_session()) {
+        Ok(caller) => caller,
+        Err(denial) => {
+            audit.denied(&denial, Instant::now()).await;
+            return authorization_denied(denial);
+        }
+    };
+    let started = Instant::now();
+    let outcome = match blocking("auto-task schedule", {
+        let runtime = runtime.clone();
+        let name = body.name.clone();
+        let schedule = body.schedule.clone();
+        let profile = AutoTaskScheduleProfile::Observed {
             expected_schedule: Box::new(body.expected_schedule.clone()),
-            schedule: Box::new(body.schedule.clone()),
-        },
-    )
-    .await;
-    let outcome = match written {
-        Ok(auto_task::DashboardWritten::Scheduled(outcome)) => outcome,
-        Ok(_) => return unexpected_outcome("auto-task schedule"),
+        };
+        move || Ok(runtime.auto_task_schedule_command(&name, schedule, profile))
+    })
+    .await
+    {
+        Ok(outcome) => outcome,
         Err(response) => return *response,
     };
     let updated = match outcome {
@@ -347,8 +409,12 @@ pub(super) async fn set_auto_task_schedule(
             );
         }
         Err(AutoTaskScheduleError::Read(error)) => return map_runtime_error(error),
-        Err(AutoTaskScheduleError::Write(error)) => return auto_task_control_error(error),
+        Err(AutoTaskScheduleError::Write(error)) => {
+            audit.failed(&caller, &error.to_string(), started).await;
+            return auto_task_control_error(error);
+        }
     };
+    audit.succeeded(&caller, started).await;
     Json(json!({
         "name": updated.name,
         "schedule": updated.schedule,

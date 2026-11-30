@@ -6,8 +6,7 @@ import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedCon
 import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, pullRequestLink } from './task-shared.js';
 import { humanCrewFor, scheduleFeedbackExpiry } from './task-crew.js';
 import * as taskShared from './task-shared.js';
-import { approvalDecision } from './task-decision.js';
-import { selectTask, stopRowInteraction } from './task-nav.js';
+import { stopRowInteraction } from './task-nav.js';
 import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES } from './task-actions.js';
 
 // Row shortcuts (Approve on proposed or review tasks, Ship on backlog): the
@@ -40,7 +39,7 @@ export function quickActionSignature(task) {
   // `human_crew` alone decides the human-crew badge and whether Ship is
   // offered, so it belongs in the row-reuse signature too.
   const humanCrew = task.human_crew && task.human_crew.name ? String(task.human_crew.name) : "";
-  return `${approvalDecision(task)?.id || ""}-${task.job_run_id || ""}-${navigable}-${host}-${pullRequest ? pullRequest.url : ""}-${taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(task))}-${humanCrew}-${state ? `${state.kind}:${state.text}:${state.at || ""}` : ""}`;
+  return `${task.job_run_id || ""}-${navigable}-${host}-${pullRequest ? pullRequest.url : ""}-${taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(task))}-${humanCrew}-${state ? `${state.kind}:${state.text}:${state.at || ""}` : ""}`;
 }
 
 function summaryExecutionLocation(machine) {
@@ -112,17 +111,6 @@ export function buildQuickAction(task, context) {
       cell.appendChild(buildRemoteRunAction(task, location));
       return cell;
     }
-  }
-  const decision = approvalDecision(task);
-  if (decision) {
-    const btn = el("button", { class: "task-quick", text: "Decision", "aria-label": `Open decision ${decision.id}` });
-    btn.type = "button";
-    btn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      selectTask(task.id, context, { workspace: task.workspace_id });
-    });
-    cell.appendChild(btn);
-    return cell;
   }
   const pullRequest = PULL_REQUEST_LINK_STATUSES.has(task.status) ? pullRequestLink(task) : null;
   if (pullRequest) {

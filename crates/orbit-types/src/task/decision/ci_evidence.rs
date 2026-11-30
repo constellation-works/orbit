@@ -18,23 +18,10 @@ pub struct CiFailureIdentity {
     /// Normalized signature as rendered for people; absent for a step fallback.
     /// Compiler failures retain this for display and match on their cause digest.
     pub signature: Option<String>,
-    /// Signature evidence from the excerpt retained in the task description.
-    /// Absent on decisions written before excerpt evidence was recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub excerpt_signature: Option<CiFailureExcerptSignature>,
     /// Commit actually checked out by the supplying job.
     pub tested_commit: String,
     /// Every supplying run/job/checkout, including sources omitted from display.
     pub sources: Vec<CiFailureSource>,
-}
-
-/// The signature of the retained failed-step excerpt and its completeness.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct CiFailureExcerptSignature {
-    /// Concrete normalized signature, when the retained log contains one.
-    pub signature: Option<String>,
-    /// Whether the excerpt can establish an archive signature on its own.
-    pub complete: bool,
 }
 
 /// One job that supplied a CI failure, bound to its observed checkout.

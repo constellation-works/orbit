@@ -33,6 +33,10 @@
 //! expecting a second handshake. Replay keeps the client's metadata and
 //! restores the protocol version that handshake agreed.
 
+use std::path::PathBuf;
+
+use rmcp::model::InitializeRequestParams;
+
 mod input;
 mod lifecycle;
 mod tracking;
@@ -40,17 +44,16 @@ mod tracking;
 mod unix;
 mod writer;
 
-use rmcp::model::InitializeRequestParams;
-use std::path::PathBuf;
-
 pub use lifecycle::stdin_supports_handover;
-pub(crate) use lifecycle::{lifecycle_interval, resumed_session, serve};
+pub(crate) use lifecycle::{resumed_session, serve};
+
 /// Carries a resumed session's state into the replacement image.
-pub use orbit_common::env_vars::ORBIT_MCP_RESUME as RESUME_ENV;
+pub const RESUME_ENV: &str = "ORBIT_MCP_RESUME";
+
 /// Debug-build fixture only. Milliseconds between stdio lifecycle checks.
 /// Release builds keep the two-second budget whatever this says. Values
 /// outside 20ms..=2s are ignored so a fixture can only shorten the tick.
-pub use orbit_common::env_vars::ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS as LIFECYCLE_INTERVAL_ENV;
+pub const LIFECYCLE_INTERVAL_ENV: &str = "ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS";
 
 /// A partial line longer than this is not handed over; the session keeps
 /// serving and retries at a later idle point.

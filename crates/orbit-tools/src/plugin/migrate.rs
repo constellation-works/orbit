@@ -1,6 +1,8 @@
 //! `orbit plugin migrate`: fold a set of v1 `*.orbit-tool.yaml` sidecars for
 //! one executable into a v2 `plugin.yaml` (§4.8).
 
+use std::path::Path;
+
 use orbit_common::OrbitError;
 use orbit_types::plugin::{
     MANIFEST_KIND, MANIFEST_SCHEMA_VERSION, ORBIT_NAMESPACE_PREFIX, PluginBackend,
@@ -10,7 +12,6 @@ use orbit_types::plugin::{
 };
 use orbit_types::tool::ToolParam;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 
 use super::schema::input_schema_from_params;
 

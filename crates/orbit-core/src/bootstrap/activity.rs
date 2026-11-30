@@ -1,11 +1,12 @@
-use orbit_common::OrbitError;
 use std::borrow::Cow;
 use std::path::Path;
 
-use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
-use crate::unit::managed_asset::{
+use orbit_common::OrbitError;
+
+use crate::application::managed_assets::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
+use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 
 /// Seed every entry in [`DEFAULT_ACTIVITY_FILES`] as a YAML file under
 /// `activities_dir`. Mirrors the skill / executor / policy seeding pattern:

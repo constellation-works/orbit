@@ -1,8 +1,5 @@
 //! Public completion regressions for rerun scope, DAG work and absolute budgets.
 use super::*;
-use orbit_engine::test_support::impl_test_host;
-
-const PR_READ: &str = "workflow prerequisite read repos/{owner}/{repo}/pulls/42";
 
 fn complete_infrastructure(
     host: &DeliveryHost,
@@ -563,6 +560,8 @@ fn deadline_arriving_during_job_log_read_holds_instead_of_failing_the_read() {
     );
 }
 
+const PR_READ: &str = "workflow prerequisite read repos/{owner}/{repo}/pulls/42";
+
 #[test]
 fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
     isolated(
@@ -595,7 +594,7 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                         },
                     );
                     if case == "observation" {
-                        let response = orbit_engine::run_private_vcs_operation(&orbit_common::Env::capture(), "ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000})).unwrap();
+                        let response = orbit_engine::run_private_vcs_operation("ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64+60000})).unwrap();
                         let evidence =
                             serde_json::from_value(response["evidence"].clone()).unwrap();
                         auto_fix::seed_auto_fix_history(
@@ -773,96 +772,70 @@ fn infrastructure_deadline_refusal_keeps_type_and_unreadable_forge_holds() {
         fail_read: bool,
     }
 
-    impl_test_host! { impl Dispatch for CompletionDeadlineHost {} }
+    impl orbit_engine::test_support::NullRuntimeHost for CompletionDeadlineHost {
+        fn get_task(
+            &self,
+            _task_id: &str,
+        ) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
+            Ok(super::super::task(super::super::TaskStatus::Review))
+        }
 
-    impl_test_host! {
-        impl HostEnvironment for CompletionDeadlineHost {
-            fn run_private_vcs_operation(
-                &self,
-                operation: &str,
-                input: Value,
-            ) -> Result<Value, orbit_common::OrbitError> {
-                match operation {
-                    "pr.status" => Ok(json!({"pull_request": {
-                        "number": 42,
-                        "state": "OPEN",
-                        "headRefOid": "candidate",
-                        "mergeStateStatus": "BLOCKED",
-                        "reviewDecision": "APPROVED",
-                        "statusCheckRollup": [{
-                            "name": "optional-check",
-                            "status": "COMPLETED",
-                            "conclusion": "FAILURE"
-                        }]
-                    }})),
-                    "pr.required_checks" => {
-                        let read = self
-                            .checks
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                            + 1;
-                        if read == 1 {
-                            return Ok(json!({"pull_request": {
-                                "headRefOid": "candidate",
-                                "commits": {"nodes": [{"commit": {
-                                    "oid": "candidate",
-                                    "statusCheckRollup": null
-                                }}]}
-                            }}));
-                        }
-                        self.clock
-                            .store(2_000_000, std::sync::atomic::Ordering::SeqCst);
-                        if self.fail_read {
-                            use orbit_common::PrivateVcsFailureClass;
+        fn get_job_run(
+            &self,
+            _run_id: &str,
+        ) -> Result<Option<orbit_types::workflow::JobRun>, orbit_common::OrbitError> {
+            Ok(None)
+        }
 
-                            return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
-                                orbit_common::PrivateVcsFailure {
-                                    operation: "PR required checks".into(),
-                                    class: PrivateVcsFailureClass::TransientObservation,
-                                    message: "private automation VCS PR required checks failed: \
-                                              error connecting to api.github.com"
-                                        .into(),
-                                    read_throttle: None,
-                                },
-                            )));
-                        }
-                        orbit_engine::run_private_vcs_operation(
-                            &orbit_common::Env::capture(),
-                            operation,
-                            &input,
-                        )
+        fn run_private_vcs_operation(
+            &self,
+            operation: &str,
+            input: Value,
+        ) -> Result<Value, orbit_common::OrbitError> {
+            match operation {
+                "pr.status" => Ok(json!({"pull_request": {
+                    "number": 42,
+                    "state": "OPEN",
+                    "headRefOid": "candidate",
+                    "mergeStateStatus": "BLOCKED",
+                    "reviewDecision": "APPROVED",
+                    "statusCheckRollup": [{
+                        "name": "optional-check",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE"
+                    }]
+                }})),
+                "pr.required_checks" => {
+                    let read = self
+                        .checks
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        + 1;
+                    if read == 1 {
+                        return Ok(json!({"pull_request": {
+                            "headRefOid": "candidate",
+                            "commits": {"nodes": [{"commit": {
+                                "oid": "candidate",
+                                "statusCheckRollup": null
+                            }}]}
+                        }}));
                     }
-                    _ => panic!("unexpected private VCS operation: {operation}"),
+                    self.clock
+                        .store(2_000_000, std::sync::atomic::Ordering::SeqCst);
+                    if self.fail_read {
+                        return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
+                            orbit_common::PrivateVcsFailure {
+                                operation: "PR required checks".into(),
+                                class: orbit_common::PrivateVcsFailureClass::TransientObservation,
+                                message: "private automation VCS PR required checks failed: error connecting to api.github.com".into(),
+                                read_throttle: None,
+                            },
+                        )));
+                    }
+                    orbit_engine::run_private_vcs_operation(operation, &input)
                 }
+                _ => panic!("unexpected private VCS operation: {operation}"),
             }
         }
-    }
-
-    impl_test_host! { impl RuntimeHostRunSettings for CompletionDeadlineHost {} }
-
-    impl_test_host! {
-        impl RunLifecycle for CompletionDeadlineHost {
-            fn get_task(
-                &self,
-                _task_id: &str,
-            ) -> Result<orbit_types::task::Task, orbit_common::OrbitError> {
-                Ok(super::super::task(super::super::TaskStatus::Review))
-            }
-
-            fn get_job_run(
-                &self,
-                _run_id: &str,
-            ) -> Result<Option<orbit_types::workflow::JobRun>, orbit_common::OrbitError> {
-                Ok(None)
-            }
-        }
-    }
-
-    impl_test_host! { impl Recovery for CompletionDeadlineHost {} }
-
-    impl_test_host! { impl ReviewGate for CompletionDeadlineHost {} }
-
-    impl_test_host! {
-        impl RuntimeHostProcessEnvironment for CompletionDeadlineHost {}
     }
 
     for (fail_read, expected_failure) in [(false, false), (true, true)] {
@@ -1148,7 +1121,6 @@ fn slow_quota_probe_exhausting_budget_prevents_spawn_and_preserves_deadline() {
                             || {
                                 github_quota::with_scoped_guard(store_log, policy, || {
                                     orbit_engine::run_private_vcs_operation(
-                                        &orbit_common::Env::capture(),
                                         "ci.job_log",
                                         &json!({
                                             "workspace_path": fx.repo,

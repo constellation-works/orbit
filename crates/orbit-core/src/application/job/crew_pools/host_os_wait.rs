@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use orbit_common::OrbitError;
 use orbit_types::task::{ExecutorOsLimit, Task, TaskOsRequirement};
 
-use super::{CapturedCrewPools, PoolHost};
+use super::CapturedCrewPools;
 use crate::OrbitRuntime;
 
 impl OrbitRuntime {
@@ -54,7 +54,7 @@ impl OrbitRuntime {
         // Candidate resolution's only policy refusal is the default executor
         // OS check. Disabled/missing crews use InvalidInput instead, and are
         // still diagnosed by the dispatch/allowlist gates that own them.
-        match self.unheld_task_crew_candidates(task, pools, PoolHost::Executing) {
+        match self.unheld_task_crew_candidates(task, pools) {
             Err(OrbitError::PolicyDenied(wait)) => Some(wait),
             _ => None,
         }

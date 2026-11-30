@@ -1,14 +1,14 @@
-use fs2::FileExt;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(doc)]
-use super::probe_file_lock;
+use fs2::FileExt;
+
 use crate::fs::io::{create_new_private_file, create_private_dir_all};
 
-static LEASE_STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(doc)]
+use super::probe_file_lock;
 
 /// A file whose name says some work is in progress and whose exclusive lock
 /// says the process doing it is still alive.
@@ -28,6 +28,8 @@ pub struct LeaseFile {
     path: PathBuf,
     file: File,
 }
+
+static LEASE_STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl LeaseFile {
     /// Name a lease at `path`, locked by this process, creating the parent

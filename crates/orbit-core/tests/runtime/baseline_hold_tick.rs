@@ -9,13 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
-use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
+use orbit_core::application::routines::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use orbit_core::application::routines::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
 use orbit_core::application::task::BASELINE_HOLD_REFRESH_JOB;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::JobRunQuery;
-use orbit_types::workflow::JobRunState;
+use orbit_core::{JobRunState, OrbitError, OrbitRuntime};
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::Value;
 
@@ -373,7 +371,7 @@ fn tick(fixture: &Fixture, now: DateTime<Utc>) -> SweepOutcome {
 
 /// Every refresh run, read from the store without reconciling any.
 fn refresh_runs(fixture: &Fixture) -> Vec<String> {
-    orbit_core::runtime::JobRuns::shared(
+    orbit_store::compose::workspace_job_run_store(
         fixture.runtime.sqlite_store().unwrap(),
         fixture.runtime.workspace_id().unwrap(),
     )

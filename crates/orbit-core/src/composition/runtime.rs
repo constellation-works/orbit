@@ -1,19 +1,20 @@
 //! Runtime composition: root resolution, runtime construction and configuration
 //! initialization for [`OrbitRuntime`].
 
-use orbit_common::fs::generation::{
-    Access, GenerationGuard, ParticipantRequest, ParticipantRole, process_handover,
-    process_participation,
-};
-use orbit_common::{Env, OrbitError};
-use orbit_config::{ConfigRoots, ResolvedConfig};
-use orbit_store::compose::compiled_compatibility;
-use orbit_store::compose::global_policy_def_store;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::app::workspace::ProductProfile;
+use orbit_common::OrbitError;
+use orbit_common::fs::generation::{
+    Access, GenerationGuard, ParticipantRole, process_handover, process_participation,
+};
+use orbit_config::{ConfigRoots, ResolvedConfig};
+use orbit_store::Store;
+use orbit_store::compose::compiled_compatibility;
+use orbit_store::compose::global_policy_def_store;
+
+use super::application_port::APPLICATION_PORT;
+use crate::application::workspace_product_profile::ProductProfile;
 use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
 use crate::bootstrap::policy::seed_default_policies;
@@ -26,9 +27,9 @@ use crate::runtime::run_input::managed_dispatch_context_from_env;
 use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::{
     HostLifetime, OrbitRuntime, OrbitRuntimeRoots, ResolvedOrbitRoots, RuntimeConfigLoader,
-    RuntimeKernel, RuntimeOpenOptions, WorkspaceRootHint, WorkspaceRuntimeBinding,
-    resolve_bootstrap_roots, resolve_bootstrap_roots_with_hint, resolve_global_root,
-    resolve_initialize_roots, resolve_initialize_roots_with_hint,
+    RuntimeKernel, WorkspaceRootHint, WorkspaceRuntimeBinding, resolve_bootstrap_roots,
+    resolve_bootstrap_roots_with_hint, resolve_global_root, resolve_initialize_roots,
+    resolve_initialize_roots_with_hint,
 };
 
 impl OrbitRuntime {
@@ -92,11 +93,9 @@ impl OrbitRuntime {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = super::process_env();
         roots_from_resolved(
-            &env,
-            resolve_initialize_roots(&env, cwd, root_override)?,
-            has_explicit_root_override(root_override, &env),
+            resolve_initialize_roots(cwd, root_override)?,
+            has_explicit_root_override(root_override),
         )
     }
 
@@ -105,11 +104,9 @@ impl OrbitRuntime {
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = super::process_env();
         roots_from_resolved(
-            &env,
-            resolve_initialize_roots_with_hint(&env, cwd, root_override, hint)?,
-            has_explicit_root_override(root_override, &env),
+            resolve_initialize_roots_with_hint(cwd, root_override, hint)?,
+            has_explicit_root_override(root_override),
         )
     }
 
@@ -117,11 +114,9 @@ impl OrbitRuntime {
         cwd: &Path,
         root_override: Option<&Path>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = super::process_env();
         roots_from_resolved(
-            &env,
-            resolve_bootstrap_roots(&env, cwd, root_override)?,
-            has_explicit_root_override(root_override, &env),
+            resolve_bootstrap_roots(cwd, root_override)?,
+            has_explicit_root_override(root_override),
         )
     }
 
@@ -130,11 +125,9 @@ impl OrbitRuntime {
         root_override: Option<&Path>,
         hint: Option<&WorkspaceRootHint>,
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
-        let env = super::process_env();
         roots_from_resolved(
-            &env,
-            resolve_bootstrap_roots_with_hint(&env, cwd, root_override, hint)?,
-            has_explicit_root_override(root_override, &env),
+            resolve_bootstrap_roots_with_hint(cwd, root_override, hint)?,
+            has_explicit_root_override(root_override),
         )
     }
 
@@ -247,13 +240,9 @@ impl OrbitRuntime {
         ])?;
         let _generation = pin_executable_generation(&roots.global_root, true)?;
         let layout_report = observe_or_upgrade_layout(&roots.shared_root, true)?;
-        let env = super::process_env();
-        let config = ResolvedConfig::load(
-            &env,
-            &ConfigRoots::new(&roots.global_root, &roots.shared_root),
-        )?;
-        let config_loader = runtime_config_loader(env, &roots.global_root, &roots.shared_root);
-        let store = super::open_store_read_only(&config.persistence.audit_db)?;
+        let config =
+            ResolvedConfig::load(&ConfigRoots::new(&roots.global_root, &roots.shared_root))?;
+        let config_loader = runtime_config_loader(&roots.global_root, &roots.shared_root);
         RuntimeKernel::build_from_resolved_config_write_free(
             &roots,
             binding,
@@ -261,7 +250,7 @@ impl OrbitRuntime {
             layout_report,
             HostLifetime::ShortLived,
             config_loader,
-            store,
+            &APPLICATION_PORT,
         )
         .map(Self::from_kernel)
     }
@@ -273,16 +262,14 @@ impl OrbitRuntime {
             .map_err(|error| OrbitError::Io(error.to_string()))?;
         let data_root = temp_dir.path().to_path_buf();
         let workspace_root = data_root.join(".orbit");
-        let env = super::process_env();
-        let runtime_config = prepare_resolved_config(&env, &data_root, &workspace_root)?;
-        let store = super::open_store(&runtime_config.persistence.audit_db)?;
+        let runtime_config = prepare_resolved_config(&data_root, &workspace_root)?;
         RuntimeKernel::build_in_memory_from_resolved_config(
             &data_root,
             &workspace_root,
             &runtime_config,
             temp_dir,
-            runtime_config_loader(env, &data_root, &workspace_root),
-            store,
+            runtime_config_loader(&data_root, &workspace_root),
+            &APPLICATION_PORT,
         )
         .map(Self::from_kernel)
     }
@@ -320,18 +307,14 @@ pub fn pin_executable_generation_as(
     } else {
         Access::Write
     };
-    let env = super::process_env();
     GenerationGuard::for_process(
-        &env,
         root,
-        ParticipantRequest {
-            identity: &compiled_compatibility(),
-            role,
-            handover,
-            access,
-            in_activity: crate::runtime::run_input::managed_run_context_from_env(&env),
-        },
-        || super::open_store_read_only(&root.join("orbit.db"))?.schema_version(),
+        &compiled_compatibility(),
+        role,
+        handover,
+        access,
+        crate::runtime::run_input::managed_run_context_from_env(),
+        || Store::open_read_only(&root.join("orbit.db"))?.schema_version(),
     )
 }
 
@@ -357,13 +340,12 @@ fn build_runtime(
     // The admission recorded the authority before the layout changed and
     // fenced other first adoptions until now.
     drop(authority);
-    let env = super::process_env();
     let runtime_config = if write_free {
-        ResolvedConfig::load(&env, &ConfigRoots::new(global_root, shared_root))?
+        ResolvedConfig::load(&ConfigRoots::new(global_root, shared_root))?
     } else {
-        prepare_resolved_config(&env, global_root, shared_root)?
+        prepare_resolved_config(global_root, shared_root)?
     };
-    let config_loader = runtime_config_loader(env.clone(), global_root, shared_root);
+    let config_loader = runtime_config_loader(global_root, shared_root);
     if !write_free && !read_only {
         init::refresh_workspace_catalog_copies_on_open(global_root, shared_root);
     }
@@ -375,29 +357,27 @@ fn build_runtime(
             layout_report,
             host_lifetime,
             config_loader,
-            super::open_store_read_only(&runtime_config.persistence.audit_db)?,
+            &APPLICATION_PORT,
         )?
     } else {
         RuntimeKernel::build_from_resolved_config(
             roots,
+            binding,
             &runtime_config,
-            super::open_store(&runtime_config.persistence.audit_db)?,
-            RuntimeOpenOptions {
-                binding,
-                layout_report,
-                host_lifetime,
-                read_only,
-                config_loader,
-                task_prefix: if read_only { None } else { task_prefix },
-            },
+            layout_report,
+            host_lifetime,
+            read_only,
+            config_loader,
+            &APPLICATION_PORT,
+            if read_only { None } else { task_prefix },
         )?
     };
     let runtime = OrbitRuntime::from_kernel(kernel);
     let _generation = generation;
-    if !read_only && !write_free && !managed_run_context_from_env(&env) {
+    if !read_only && !write_free && !managed_run_context_from_env() {
         runtime.reconcile_stale_job_runs_on_open();
     }
-    if !write_free && !read_only && !managed_run_context_from_env(&env) {
+    if !write_free && !read_only && !managed_run_context_from_env() {
         // Records an earlier release wrote with pre-family tool names
         // converge once per root, with no manual step [ORB-23552].
         runtime.migrate_pre_family_tool_names_on_open();
@@ -405,20 +385,20 @@ fn build_runtime(
     Ok(runtime)
 }
 
-fn runtime_config_loader(env: Env, global_root: &Path, shared_root: &Path) -> RuntimeConfigLoader {
+fn runtime_config_loader(global_root: &Path, shared_root: &Path) -> RuntimeConfigLoader {
     let global_root = global_root.to_path_buf();
     let shared_root = shared_root.to_path_buf();
-    Arc::new(move || ResolvedConfig::load(&env, &ConfigRoots::new(&global_root, &shared_root)))
+    Arc::new(move || ResolvedConfig::load(&ConfigRoots::new(&global_root, &shared_root)))
 }
 
 fn observe_or_upgrade_layout(
     shared_root: &Path,
     write_free: bool,
-) -> Result<orbit_store::migrate::layout::LayoutUpgradeReport, OrbitError> {
+) -> Result<orbit_store::workflow::layout::LayoutUpgradeReport, OrbitError> {
     if write_free {
-        let current = orbit_store::migrate::layout::current_layout_version(shared_root)?;
-        if current < orbit_store::migrate::layout::SUPPORTED_LAYOUT_VERSION {
-            return Ok(orbit_store::migrate::layout::LayoutUpgradeReport {
+        let current = orbit_store::workflow::layout::current_layout_version(shared_root)?;
+        if current < orbit_store::workflow::layout::SUPPORTED_LAYOUT_VERSION {
+            return Ok(orbit_store::workflow::layout::LayoutUpgradeReport {
                 from_version: current,
                 to_version: current,
                 applied: Vec::new(),
@@ -426,7 +406,7 @@ fn observe_or_upgrade_layout(
             });
         }
     }
-    match orbit_store::migrate::layout::upgrade_workspace_layout(shared_root) {
+    match orbit_store::workflow::layout::upgrade_workspace_layout(shared_root) {
         Ok(report) => Ok(report),
         Err(error) if error.is_readonly_or_access_failure() => {
             tracing::warn!(
@@ -435,18 +415,17 @@ fn observe_or_upgrade_layout(
                 error = %error,
                 "skipped incidental workspace layout persistence"
             );
-            Ok(orbit_store::migrate::layout::LayoutUpgradeReport::default())
+            Ok(orbit_store::workflow::layout::LayoutUpgradeReport::default())
         }
         Err(error) => Err(error),
     }
 }
 
 fn prepare_resolved_config(
-    env: &Env,
     global_root: &Path,
     workspace_root: &Path,
 ) -> Result<ResolvedConfig, OrbitError> {
-    let resolved = ResolvedConfig::load(env, &ConfigRoots::new(global_root, workspace_root))?;
+    let resolved = ResolvedConfig::load(&ConfigRoots::new(global_root, workspace_root))?;
     if let Some(start) = resolved.tasks_id_start
         && let Err(error) = apply_configured_id_start(global_root, start)
     {
@@ -469,7 +448,7 @@ fn prepare_resolved_config(
     // reconciled by this binary carries the policy.
     if !global_defaults_are_current(global_root) {
         let global_policy_store = global_policy_def_store(resolved.persistence.policy_dir.clone());
-        if let Err(error) = seed_default_policies(&global_policy_store, false) {
+        if let Err(error) = seed_default_policies(global_policy_store.as_ref(), false) {
             if error.is_readonly_or_access_failure() {
                 tracing::warn!(
                     target: "orbit.core.bootstrap",
@@ -486,14 +465,13 @@ fn prepare_resolved_config(
 }
 
 fn roots_from_resolved(
-    env: &Env,
     resolved: ResolvedOrbitRoots,
     pin_global_to_shared: bool,
 ) -> Result<OrbitRuntimeRoots, OrbitError> {
     let global_root = if pin_global_to_shared {
         resolved.shared_root.clone()
     } else {
-        resolve_global_root(env)?
+        resolve_global_root()?
     };
     Ok(OrbitRuntimeRoots {
         global_root,
@@ -502,21 +480,15 @@ fn roots_from_resolved(
     })
 }
 
-fn has_explicit_root_override(root_override: Option<&Path>, env: &Env) -> bool {
+fn has_explicit_root_override(root_override: Option<&Path>) -> bool {
     if root_override.is_some() {
         return true;
     }
-    let env_override = env
-        .orbit_root()
-        .and_then(OsStr::to_str)
-        .is_some_and(|value| !value.trim().is_empty());
+    let env_override = std::env::var("ORBIT_ROOT").is_ok_and(|value| !value.trim().is_empty());
     #[cfg(target_os = "macos")]
     if env_override
-        && managed_dispatch_context_from_env(env)
-        && env
-            .orbit_registry_root()
-            .and_then(OsStr::to_str)
-            .is_some_and(|value| !value.trim().is_empty())
+        && managed_dispatch_context_from_env()
+        && std::env::var("ORBIT_REGISTRY_ROOT").is_ok_and(|value| !value.trim().is_empty())
     {
         // The sandbox may not create a generation record under the selected
         // workspace `.orbit`. Keep global stores and their generation pin on

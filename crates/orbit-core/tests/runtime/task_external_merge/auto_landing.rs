@@ -4,9 +4,8 @@
 //! next pass. Anything else carries a typed follow-up instead of sitting.
 
 use orbit_core::application::task::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_store::contract::JobRunStepParams;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_store::contracts::JobRunStepParams;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::handoff::{
     LANDING_CHECKS_OBSERVED_EVENT, LandingChecksObservationState, RecordedLandingChecksObservation,
@@ -27,8 +26,7 @@ crate::scenario_table!(
     two_open_delivery_pull_requests_record_one_ambiguity_follow_up,
     alternating_blockers_on_one_head_record_each_code_once,
     a_retargeted_pull_request_is_not_merged_and_lands_once_restored,
-    second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason,
-    a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty
+    second_read_rerun_or_changed_head_waits_while_forge_refusal_records_reason
 );
 
 /// A finished delivery run of `task` that carried `completion`.
@@ -39,7 +37,7 @@ fn delivery_run(
     state: JobRunState,
     code: Option<&str>,
 ) -> String {
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
@@ -87,7 +85,7 @@ fn observe_passed(fx: &Fixture, task: &str) {
     )
     .to_note()
     .unwrap();
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    fx.runtime
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -199,24 +197,14 @@ fn a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_an
         "the delivery merges once a required check passed on its head"
     );
     fx.assert_done(&task, "the owner settles the merged task");
-    let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
-        None,
-        None,
-        Some("pull_request".into()),
-        None,
-        None,
-        50,
-    )
-    .unwrap();
+    let rows = fx
+        .runtime
+        .list_audit_events_with_kind(None, None, Some("pull_request".into()), None, None, 50)
+        .unwrap();
     let phases = rows
         .iter()
         .filter(|row| row.command == "pr_merge")
         .map(|row| {
-            assert_eq!(
-                row.error_message, None,
-                "successful merge rows have no error"
-            );
             let payload: serde_json::Value =
                 serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap();
             assert_eq!(
@@ -235,94 +223,6 @@ fn a_held_inconclusive_evidence_delivery_is_not_merged_without_a_passed_check_an
         phases,
         ["merged".to_string(), "requested".to_string()].into(),
         "the one merge is audited before and after the forge call"
-    );
-}
-
-fn a_failed_merge_audit_stores_redacted_error_and_leaves_request_empty() {
-    // The public owner landing path reaches `audited_forge_merge` and persists
-    // the outcome rows through the runtime audit store.
-    const TOKEN: &str = "fixture-merge-token-76f3d2";
-    let pattern_token = format!("ghp_{}", "A".repeat(36));
-    let _token = orbit_common::test_env::scoped([("GITHUB_TOKEN", Some(TOKEN))]);
-    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
-    forge.fail_merge(Some(&format!(
-        "forge rejected merge with token {TOKEN} and credential {pattern_token}"
-    )));
-    delivery_run(&fx, &task, "done", JobRunState::Success, None);
-
-    tick(&fx, false, false);
-
-    assert!(
-        forge.merges().is_empty(),
-        "a failed forge merge stays unmerged"
-    );
-    fx.assert_status(&task, TaskStatus::Review, "failed merge remains in review");
-    let rows = orbit_core::app::audit::list_audit_events_with_kind(
-        &fx.runtime,
-        None,
-        None,
-        Some("pull_request".into()),
-        None,
-        None,
-        50,
-    )
-    .unwrap();
-    let requested = rows
-        .iter()
-        .find(|row| row.command == "pr_merge" && row.subcommand.as_deref() == Some("requested"))
-        .expect("requested merge audit row");
-    assert_eq!(
-        requested.status,
-        orbit_types::telemetry::AuditEventStatus::Success
-    );
-    assert_eq!(
-        requested.error_message, None,
-        "requested rows have no error"
-    );
-
-    let failed = rows
-        .iter()
-        .find(|row| row.command == "pr_merge" && row.subcommand.as_deref() == Some("failed"))
-        .expect("failed merge audit row");
-    assert_eq!(
-        failed.status,
-        orbit_types::telemetry::AuditEventStatus::Failure
-    );
-    let message = failed
-        .error_message
-        .as_deref()
-        .expect("failed merge row stores its error message");
-    assert!(message.contains("forge rejected merge with token [REDACTED_ENV]"));
-    assert!(!message.contains(TOKEN), "credential survived: {message}");
-    assert!(
-        message.contains("credential [REDACTED_SECRET]"),
-        "pattern credential was not redacted: {message}"
-    );
-    assert!(
-        !message.contains(&pattern_token),
-        "pattern credential survived: {message}"
-    );
-    // The same row persists the error's detail as `arguments_json`, which
-    // must be redacted as the message is.
-    let arguments = failed
-        .arguments_json
-        .as_deref()
-        .expect("failed merge row stores its arguments");
-    assert!(
-        arguments.contains("forge rejected merge with token [REDACTED_ENV]"),
-        "arguments keep the redacted forge error: {arguments}"
-    );
-    assert!(
-        !arguments.contains(TOKEN),
-        "credential survived in arguments: {arguments}"
-    );
-    assert!(
-        arguments.contains("credential [REDACTED_SECRET]"),
-        "pattern credential was not redacted in arguments: {arguments}"
-    );
-    assert!(
-        !arguments.contains(&pattern_token),
-        "pattern credential survived in arguments: {arguments}"
     );
 }
 

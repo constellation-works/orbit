@@ -1,4 +1,5 @@
-use orbit_common::fs::selector::canonical_selector_in_workspace;
+use std::path::Path;
+
 use orbit_common::text::floor_char_boundary;
 use orbit_engine::{DispatchError, WORKFLOW_RUN_FAILED_EVENT};
 use orbit_types::record::{Notice, NoticeKind};
@@ -8,10 +9,13 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::FleetNoticeBrief;
 use serde_json::Value;
-use std::path::Path;
+
+use orbit_common::fs::selector::canonical_selector_in_workspace;
 
 use crate::OrbitRuntime;
-use crate::app::notice::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
+use crate::application::notice::limits::{
+    BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS,
+};
 use crate::application::task::{context_workspace_root, finding_fingerprint, is_review_finding};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -39,20 +43,6 @@ const MAX_TASK_COMMENTS_BYTES: usize = 16 * 1024;
 /// carries no variable-length detail so the cut point is computable in one
 /// pass.
 const COMMENT_TRUNCATION_MARKER: &str = "\n\n[comment truncated to fit the envelope byte budget]";
-
-/// The comment projection for one envelope: the retained comments plus what
-/// had to be cut to hold them to [`MAX_TASK_COMMENTS_BYTES`].
-struct BoundedTaskComments {
-    /// Retained comments, in chronological order. The newest non-pilot body may
-    /// have been cut down; a retained pilot comment is its summary line once
-    /// the budget forced a choice; every other body is verbatim.
-    comments: Vec<TaskComment>,
-    /// How many comments were dropped entirely, superseded pilot passes
-    /// included.
-    omitted_count: usize,
-    /// Whether a retained body was cut down to fit the budget.
-    body_truncated: bool,
-}
 
 pub(crate) fn associated_task_ids(input: &Value) -> Vec<String> {
     let mut task_ids = Vec::new();
@@ -232,8 +222,8 @@ pub(crate) fn notices_for_agent_input(
 fn read_open_notices_for_brief(
     runtime: &OrbitRuntime,
 ) -> Result<Vec<Notice>, orbit_common::OrbitError> {
-    if let Some(owner) = runtime.run().claim_owner() {
-        let value = owner.host_call(
+    if runtime.worker_invocation().is_some() {
+        let value = runtime.route_worker_host_tool(
             "orbit.notice.list",
             serde_json::json!({ "status": "open", "limit": 200 }),
         )?;
@@ -245,14 +235,12 @@ fn read_open_notices_for_brief(
             orbit_common::OrbitError::Store(format!("owner notice read response: {error}"))
         });
     }
-    Ok(crate::app::notice::list_notices(
-        runtime,
-        &crate::app::notice::NoticeListFilter {
+    Ok(runtime
+        .list_notices(&crate::application::notice::NoticeListFilter {
             limit: Some(200),
             ..Default::default()
-        },
-    )?
-    .notices)
+        })?
+        .notices)
 }
 
 /// Order, bound and quote `notices` as the `untrusted_data` block: kind,
@@ -466,6 +454,20 @@ fn envelope_context_files(task: &Task, input: &Value, fallback_repo_root: &Path)
         .collect()
 }
 
+/// The comment projection for one envelope: the retained comments plus what
+/// had to be cut to hold them to [`MAX_TASK_COMMENTS_BYTES`].
+struct BoundedTaskComments {
+    /// Retained comments, in chronological order. The newest non-pilot body may
+    /// have been cut down; a retained pilot comment is its summary line once
+    /// the budget forced a choice; every other body is verbatim.
+    comments: Vec<TaskComment>,
+    /// How many comments were dropped entirely, superseded pilot passes
+    /// included.
+    omitted_count: usize,
+    /// Whether a retained body was cut down to fit the budget.
+    body_truncated: bool,
+}
+
 /// Hold the comments to [`MAX_TASK_COMMENTS`] and [`MAX_TASK_COMMENTS_BYTES`].
 ///
 /// Comments that already fit are returned untouched. Otherwise the budget is
@@ -537,11 +539,10 @@ fn bounded_task_comments(comments: &[TaskComment]) -> BoundedTaskComments {
         pilot_body_replaced = admit(index, pilot, &mut kept) && summary_replaced;
     }
     kept.sort_by_key(|(index, _)| *index);
-    let omitted_count = comments.len() - kept.len();
 
     BoundedTaskComments {
+        omitted_count: comments.len() - kept.len(),
         comments: kept.into_iter().map(|(_, comment)| comment).collect(),
-        omitted_count,
         body_truncated: body_truncated || pilot_body_replaced,
     }
 }

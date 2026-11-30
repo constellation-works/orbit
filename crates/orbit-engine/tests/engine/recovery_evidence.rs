@@ -1,9 +1,8 @@
 //! Built-in step recovery receives bounded evidence through the public job
 //! executor, without asking the recovering agent to observe operator runs.
 
-use orbit_engine::test_support::impl_test_host;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
@@ -26,98 +25,77 @@ struct Host {
     worker_run: Option<&'static str>,
 }
 
-impl_test_host! {
-    impl Dispatch for Host {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _: &Value,
-            input: &Value,
-            _: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            if action == self.activity {
-                // The deterministic backend adds its own step_id after activity
-                // dispatch; it is not part of the agent leaf's input schema.
-                let mut leaf_input = input.clone();
-                leaf_input.as_object_mut().unwrap().remove("step_id");
-                self.inputs.lock().unwrap().push(leaf_input);
-                return Ok(json!({}));
-            }
-            if self.activity == "pr_conflict_recovery" {
-                return Err(DispatchError::RecoverableVcsConflict(Box::new(
-                    orbit_common::RecoverableVcsConflict {
-                        operation: "git_rebase".to_string(),
-                        original_base_sha: "original".to_string(),
-                        target_base_sha: "target".to_string(),
-                        conflicting_paths: vec!["src/lib.rs".to_string()],
-                        conflicting_files: Vec::new(),
-                        diagnostic: "rebase stopped on an unmerged path".to_string(),
-                    },
-                )));
-            }
-            Err(DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: "candidate validation failed".to_string(),
-            })
-        }
-    }
-}
-
-impl_test_host! { impl HostEnvironment for Host {} }
-
-impl_test_host! { impl RuntimeHostRunSettings for Host {} }
-
-impl_test_host! {
-    impl RunLifecycle for Host {
-        fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-            self.worker_run
-                .map(|run_id| orbit_types::tool::WorkerInvocation {
-                    owner_machine_id: "owner".into(),
-                    owner_workspace_id: "workspace".into(),
-                    owner_destination: "owner".into(),
-                    task_id: "fixture-task".into(),
-                    claim_id: "fixture-claim".into(),
-                    execution: orbit_types::task::ExecutionLocation {
-                        machine_id: "follower".into(),
-                        machine_name: None,
-                    },
-                    bound_run_id: run_id.into(),
-                })
-        }
-
-        fn get_task(&self, _: &str) -> Result<orbit_types::task::Task, OrbitError> {
-            // Fault injection at the real git_rebase backend's task-read boundary
-            // preserves resolved backend identity without starting a Git fixture.
-            Err(OrbitError::RecoverableVcsConflict(Box::new(
-                orbit_common::RecoverableVcsConflict {
-                    operation: "git_rebase".into(),
-                    original_base_sha: "original".into(),
-                    target_base_sha: "target".into(),
-                    conflicting_paths: vec!["src/lib.rs".into()],
-                    conflicting_files: Vec::new(),
-                    diagnostic: "injected rebase conflict".into(),
+impl orbit_engine::test_support::NullRuntimeHost for Host {
+    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
+        self.worker_run
+            .map(|run_id| orbit_types::tool::WorkerInvocation {
+                owner_machine_id: "owner".into(),
+                owner_workspace_id: "workspace".into(),
+                owner_destination: "owner".into(),
+                task_id: "fixture-task".into(),
+                claim_id: "fixture-claim".into(),
+                execution: orbit_types::task::ExecutionLocation {
+                    machine_id: "follower".into(),
+                    machine_name: None,
                 },
-            )))
-        }
+                bound_run_id: run_id.into(),
+            })
     }
-}
-
-impl_test_host! {
-    impl Recovery for Host {
-        fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
-            assert_eq!(
-                run_id, RUN,
-                "never read a rendered stale or foreign run log"
-            );
-            self.log.clone().map_err(OrbitError::Execution)
+    fn run_deterministic(
+        &self,
+        action: &str,
+        _: &Value,
+        input: &Value,
+        _: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        if action == self.activity {
+            // The deterministic backend adds its own step_id after activity
+            // dispatch; it is not part of the agent leaf's input schema.
+            let mut leaf_input = input.clone();
+            leaf_input.as_object_mut().unwrap().remove("step_id");
+            self.inputs.lock().unwrap().push(leaf_input);
+            return Ok(json!({}));
         }
+        if self.activity == "pr_conflict_recovery" {
+            return Err(DispatchError::RecoverableVcsConflict(Box::new(
+                orbit_common::RecoverableVcsConflict {
+                    operation: "git_rebase".to_string(),
+                    original_base_sha: "original".to_string(),
+                    target_base_sha: "target".to_string(),
+                    conflicting_paths: vec!["src/lib.rs".to_string()],
+                    conflicting_files: Vec::new(),
+                    diagnostic: "rebase stopped on an unmerged path".to_string(),
+                },
+            )));
+        }
+        Err(DispatchError::DeterministicActionFailed {
+            action: action.to_string(),
+            message: "candidate validation failed".to_string(),
+        })
     }
-}
 
-impl_test_host! { impl ReviewGate for Host {} }
+    fn get_task(&self, _: &str) -> Result<orbit_types::task::Task, OrbitError> {
+        // Fault injection at the real git_rebase backend's task-read boundary
+        // preserves resolved backend identity without starting a Git fixture.
+        Err(OrbitError::RecoverableVcsConflict(Box::new(
+            orbit_common::RecoverableVcsConflict {
+                operation: "git_rebase".into(),
+                original_base_sha: "original".into(),
+                target_base_sha: "target".into(),
+                conflicting_paths: vec!["src/lib.rs".into()],
+                conflicting_files: Vec::new(),
+                diagnostic: "injected rebase conflict".into(),
+            },
+        )))
+    }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Host {}
+    fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
+        assert_eq!(
+            run_id, RUN,
+            "never read a rendered stale or foreign run log"
+        );
+        self.log.clone().map_err(OrbitError::Execution)
+    }
 }
 
 fn job(activity: &str) -> (JobV2, Value) {
@@ -173,7 +151,7 @@ fn prior_attempt(index: usize, diagnostic: String) -> V2AuditEventKind {
 
 fn run(host: &Host, events: Vec<V2AuditEventKind>) -> (Value, Value) {
     let dir = tempfile::tempdir().unwrap();
-    let store = orbit_store::Store::open_in_memory().unwrap();
+    let store = Arc::new(orbit_store::Store::open_in_memory().unwrap());
     let writer = V2AuditWriter::with_disk_sinks(
         dir.path(),
         store.clone(),
@@ -584,7 +562,7 @@ fn conflict_recovery_hands_over_only_managed_sync_validation() {
         let dir = tempfile::tempdir().unwrap();
         let writer = V2AuditWriter::with_disk_sinks(
             dir.path(),
-            orbit_store::Store::open_in_memory().unwrap(),
+            Arc::new(orbit_store::Store::open_in_memory().unwrap()),
             "fixture",
             RUN,
             "test-agent",
@@ -641,7 +619,7 @@ fn events_snapshot_returns_every_event_oldest_first_beyond_the_default_page() {
     let dir = tempfile::tempdir().unwrap();
     let writer = V2AuditWriter::with_disk_sinks(
         dir.path(),
-        orbit_store::Store::open_in_memory().unwrap(),
+        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
         "fixture",
         RUN,
         "test-agent",

@@ -129,7 +129,6 @@ pub(in super::super) fn superseded_with_current(
         &current.id,
         &current.context_files,
         current.updated_at,
-        current.context_creation_sealed_at,
         history
             .iter()
             .map(|entry| (entry.event.as_str(), entry.note.as_deref())),
@@ -138,7 +137,7 @@ pub(in super::super) fn superseded_with_current(
         != snapshot.context_creation_identity;
     if edited {
         let material_drift = if let Some((_, revision)) = &snapshot.material {
-            let fresh = crate::app::port::TaskAutomation(runtime)
+            let fresh = runtime
                 .task_pilot_fingerprints(current, revision, policy)
                 .map_err(orbit_automation::automation_error_to_orbit)?;
             snapshot

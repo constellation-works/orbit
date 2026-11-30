@@ -17,20 +17,6 @@ use super::super::final_recovery::RunWorktree;
 use super::*;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, is_ancestor};
 
-/// The final-recovery file repair the host may commit: the failed step, the
-/// recovery activity, the plan's `commit` step and the checkout recovery
-/// observed (root, head, branch) before it ran.
-pub(in crate::activity_job::job_executor) struct FinalRecoveryRepair<'a> {
-    pub(in crate::activity_job::job_executor) step: &'a JobV2Step,
-    pub(in crate::activity_job::job_executor) activity: &'a ResolvedRecoveryActivity,
-    pub(in crate::activity_job::job_executor) commit_step: &'a JobV2Step,
-    pub(in crate::activity_job::job_executor) task_id: &'a str,
-    pub(in crate::activity_job::job_executor) worktree: &'a RunWorktree,
-    pub(in crate::activity_job::job_executor) source_before:
-        Option<(&'a std::path::Path, &'a str, &'a str)>,
-    pub(in crate::activity_job::job_executor) recovery_model: Option<&'a str>,
-}
-
 /// Commit what `recovery` left in the worktree when the failed step runs on
 /// a committed candidate. Nothing happens before the candidate's commit or
 /// for the `commit` step itself, which commit the repair themselves, nor for
@@ -110,20 +96,20 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
         run_id: &ctx.run_id,
         failed_step_id: &step.id,
         recovery_activity: &recovery.name,
+        task_ids: &task_ids,
+        commit_type,
+        recovery_model: recovery_model.map(str::to_string),
         repair_paths: bound
             .get("ci_repair_paths")
             .and_then(Value::as_array)
             .map(|_| &repair_paths[..]),
-        task_ids: &task_ids,
-        commit_type,
-        recovery_model: recovery_model.map(str::to_string),
         no_diff_route: checkpoint
             .get("skipped_no_diff_expected")
             .and_then(Value::as_bool)
             == Some(true),
         reviewed_heads: &reviewed_heads,
     };
-    match commit_recovery_repair(&ctx.host.process_env(), &request) {
+    match commit_recovery_repair(&request) {
         Ok(RecoveryCommit::Clean) => Ok(()),
         Ok(RecoveryCommit::Committed { commit_sha, paths }) => {
             tracing::info!(
@@ -156,25 +142,19 @@ pub(in crate::activity_job::job_executor) fn commit_recovery_repair_after_commit
 
 /// Whether `root` is inside a rebase stopped on unmerged entries, with HEAD
 /// detached as Git leaves it.
-fn stopped_rebase(
-    process_env: &orbit_common::Env,
-    root: &std::path::Path,
-) -> Result<bool, orbit_common::OrbitError> {
-    if git_command_success(process_env, root, &["symbolic-ref", "--quiet", "HEAD"])? {
+fn stopped_rebase(root: &std::path::Path) -> Result<bool, orbit_common::OrbitError> {
+    if git_command_success(root, &["symbolic-ref", "--quiet", "HEAD"])? {
         return Ok(false);
     }
     let mut in_progress = false;
     for backend in ["rebase-merge", "rebase-apply"] {
-        let path = std::path::PathBuf::from(git_output(
-            process_env,
-            root,
-            &["rev-parse", "--git-path", backend],
-        )?);
+        let path =
+            std::path::PathBuf::from(git_output(root, &["rev-parse", "--git-path", backend])?);
         if root.join(path).is_dir() {
             in_progress = true;
         }
     }
-    Ok(in_progress && !git_output(process_env, root, &["ls-files", "--unmerged"])?.is_empty())
+    Ok(in_progress && !git_output(root, &["ls-files", "--unmerged"])?.is_empty())
 }
 
 fn deterministic_action(step: &JobV2Step) -> Option<&str> {
@@ -191,19 +171,17 @@ fn deterministic_action(step: &JobV2Step) -> Option<&str> {
 /// engine handed to final recovery. The ordinary commit boundary still owns
 /// repairs before commit; committed candidates use the existing host repair
 /// guards before any index mutation, then the recorded head rewinds delivery.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
     ctx: &ExecCtx<'_>,
-    repair: FinalRecoveryRepair<'_>,
+    step: &JobV2Step,
+    activity: &ResolvedRecoveryActivity,
+    commit_step: &JobV2Step,
+    task_id: &str,
+    worktree: &RunWorktree,
+    source_before: Option<(&std::path::Path, &str, &str)>,
+    recovery_model: Option<&str>,
 ) -> Result<(), RecoveryCommitRefusal> {
-    let FinalRecoveryRepair {
-        step,
-        activity,
-        commit_step,
-        task_id,
-        worktree,
-        source_before,
-        recovery_model,
-    } = repair;
     let pipeline = ctx.pipeline_snapshot();
     let Some(checkpoint) = pipeline
         .get(&commit_step.id)
@@ -215,7 +193,7 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
     let refused = |detail: &str| RecoveryCommitRefusal::Uncommittable(detail.into());
     let root = std::path::Path::new(&worktree.workspace_path);
     let output = |args: &[&str]| {
-        git_output(&ctx.host.process_env(), root, args)
+        git_output(root, args)
             .map_err(|error| RecoveryCommitRefusal::Uncommittable(error.to_string()))
     };
     if output(&["status", "--porcelain"])?.is_empty() {
@@ -226,7 +204,7 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
     // stop, and conflict recovery's authenticated host continuation adopts
     // the repaired files and continues it [F2026-11-277]. Every other
     // detached or moved checkout still needs its symbolic branch below.
-    if stopped_rebase(&ctx.host.process_env(), root).map_err(|error| refused(&error.to_string()))? {
+    if stopped_rebase(root).map_err(|error| refused(&error.to_string()))? {
         return Ok(());
     }
     let (root_before, head_before, branch_before) = source_before
@@ -249,9 +227,7 @@ pub(in crate::activity_job::job_executor) fn commit_final_recovery_repair(
         .base_sha
         .as_deref()
         .ok_or_else(|| refused("final recovery has no pinned base for its file repair"))?;
-    if !is_ancestor(&ctx.host.process_env(), root, base, head_before)
-        .map_err(|error| refused(&error.to_string()))?
-    {
+    if !is_ancestor(root, base, head_before).map_err(|error| refused(&error.to_string()))? {
         return Err(refused(
             "final recovery candidate does not descend from its pinned base",
         ));

@@ -17,6 +17,9 @@
 //! There is deliberately no trust-on-first-use fallback — the first fetch is
 //! exactly the one whoever controls the URL would tamper with.
 
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
 use orbit_common::fs::archive::{BoundedReader, member_path_refusal};
 use orbit_common::observability::logging::format_error_chain;
 use orbit_common::security::child_env::allowlisted_child_env;
@@ -29,8 +32,6 @@ use orbit_types::plugin::{
     MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, is_full_commit_id, parse_archive_digest, plugin_root_in,
     remote_archive_source,
 };
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
 
 use super::loader::{plugin_symlink_refusal, refuse_plugin_tree_symlinks};
 use crate::TIMEOUT_LONG_MS;
@@ -47,9 +48,6 @@ pub(super) const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
 /// Most members one archive may carry, so an archive of millions of empty
 /// files cannot exhaust inodes before the size bound ever trips.
 const MAX_ARCHIVE_ENTRIES: usize = 20_000;
-
-/// Most redirects the fetch follows, every hop of which must stay on HTTPS.
-const MAX_REDIRECTS: u32 = 5;
 
 /// The bounds one unpack runs under.
 ///
@@ -73,6 +71,9 @@ impl ArchiveLimits {
     };
 }
 
+/// Most redirects the fetch follows, every hop of which must stay on HTTPS.
+const MAX_REDIRECTS: u32 = 5;
+
 /// Where a resolved source's tree lives, and what the source was.
 #[derive(Debug)]
 pub struct ResolvedSource {
@@ -88,7 +89,7 @@ pub struct ResolvedSource {
     pub archive_digest: Option<String>,
     /// The verified commit, when the source was `git+<url>#<full commit id>`:
     /// the only form that may build (design
-    /// `docs/design/plugins/specs/install-time-build.md` §3.1).
+    /// `docs/design/plugins/3_install_time_build.md` §3.1).
     pub commit: Option<ResolvedCommit>,
 }
 
@@ -119,27 +120,17 @@ pub struct PluginSourceRequest<'a> {
     pub digest_origin: &'a str,
 }
 
-/// Archive containers a plugin source may use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ArchiveKind {
-    TarGz,
-    Tar,
-    Zip,
-}
-
 /// Fetch or locate `request.source`. Network and filesystem work only; the
 /// manifest is read by the caller.
 pub fn resolve_plugin_source(
-    env: &orbit_common::Env,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
-    let resolved = resolve_plugin_source_unverified(env, request)?;
+    let resolved = resolve_plugin_source_unverified(request)?;
     refuse_plugin_tree_symlinks(&resolved.root)?;
     Ok(resolved)
 }
 
 fn resolve_plugin_source_unverified(
-    env: &orbit_common::Env,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
     let source = request.source;
@@ -153,10 +144,10 @@ fn resolve_plugin_source_unverified(
         )));
     }
     if let Some(spec) = source.strip_prefix("git+") {
-        return clone_git_source(env, spec);
+        return clone_git_source(spec);
     }
     if let Some(url) = remote_archive_source(source) {
-        return fetch_remote_archive(env, url, request);
+        return fetch_remote_archive(url, request);
     }
     if source.starts_with("https://") {
         return Err(OrbitError::InvalidInput(format!(
@@ -182,7 +173,7 @@ fn resolve_plugin_source_unverified(
     )))
 }
 
-fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSource, OrbitError> {
+fn clone_git_source(spec: &str) -> Result<ResolvedSource, OrbitError> {
     let (url, reference) = match spec.split_once('#') {
         Some((url, reference)) => (url, Some(reference)),
         None => (spec, None),
@@ -208,7 +199,7 @@ fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSourc
     let checkout_arg = checkout.to_string_lossy().into_owned();
 
     if let Some(commit) = reference.filter(|value| is_full_commit_id(value)) {
-        return fetch_git_commit(env, url, &commit.to_ascii_lowercase(), scratch, checkout);
+        return fetch_git_commit(url, &commit.to_ascii_lowercase(), scratch, checkout);
     }
 
     let mut args = vec!["clone".to_string(), "--depth".to_string(), "1".to_string()];
@@ -219,7 +210,7 @@ fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSourc
     args.push("--".to_string());
     args.push(url.to_string());
     args.push(checkout_arg);
-    run_git(env, args, None)?;
+    run_git(args, None)?;
     drop_clone_metadata(&checkout)?;
 
     Ok(ResolvedSource {
@@ -235,7 +226,6 @@ fn clone_git_source(env: &orbit_common::Env, spec: &str) -> Result<ResolvedSourc
 /// cannot name a commit, and a ref resolved by the server could be moved
 /// between the operator reading the plan and the fetch.
 fn fetch_git_commit(
-    env: &orbit_common::Env,
     url: &str,
     commit: &str,
     scratch: tempfile::TempDir,
@@ -243,7 +233,6 @@ fn fetch_git_commit(
 ) -> Result<ResolvedSource, OrbitError> {
     let checkout_arg = checkout.to_string_lossy().into_owned();
     run_git(
-        env,
         vec![
             "init".to_string(),
             "--quiet".to_string(),
@@ -254,7 +243,6 @@ fn fetch_git_commit(
     )?;
     let inside = Some(checkout_arg);
     run_git(
-        env,
         vec![
             "fetch".to_string(),
             "--quiet".to_string(),
@@ -268,7 +256,6 @@ fn fetch_git_commit(
         inside.clone(),
     )?;
     run_git(
-        env,
         vec![
             "-c".to_string(),
             "advice.detachedHead=false".to_string(),
@@ -280,7 +267,6 @@ fn fetch_git_commit(
         inside.clone(),
     )?;
     let head = run_git(
-        env,
         vec!["rev-parse".to_string(), "HEAD".to_string()],
         inside.clone(),
     )?;
@@ -292,7 +278,6 @@ fn fetch_git_commit(
         )));
     }
     let committed_at = run_git(
-        env,
         vec![
             "show".to_string(),
             "--no-patch".to_string(),
@@ -352,11 +337,7 @@ fn allowed_git_url(url: &str) -> bool {
         && !host.chars().any(char::is_whitespace)
 }
 
-fn run_git(
-    env: &orbit_common::Env,
-    args: Vec<String>,
-    current_dir: Option<String>,
-) -> Result<String, OrbitError> {
+fn run_git(args: Vec<String>, current_dir: Option<String>) -> Result<String, OrbitError> {
     let mut args_with_protocol_policy = vec![
         // No hook from the operator's configuration runs on a checkout of
         // code nobody has reviewed yet.
@@ -370,13 +351,12 @@ fn run_git(
         "protocol.ssh.allow=always".to_string(),
     ];
     args_with_protocol_policy.extend(args);
-    let mut environment = allowlisted_child_env(env, &[], &[]);
+    let mut environment = allowlisted_child_env(&[], &[]);
     environment.extend([
         ("GIT_PROTOCOL_FROM_USER".to_string(), "0".to_string()),
         ("GIT_TERMINAL_PROMPT".to_string(), "0".to_string()),
     ]);
     let result = run_process(
-        env,
         &ExecRequest {
             program: "git".to_string(),
             args: args_with_protocol_policy,
@@ -403,7 +383,6 @@ fn run_git(
 /// and hashes to what the pin says, so a tampered archive never reaches the
 /// extraction code at all.
 fn fetch_remote_archive(
-    env: &orbit_common::Env,
     url: &str,
     request: &PluginSourceRequest<'_>,
 ) -> Result<ResolvedSource, OrbitError> {
@@ -426,7 +405,7 @@ fn fetch_remote_archive(
 
     let scratch = new_scratch()?;
     let download = scratch.path().join("download");
-    run_curl(env, url, &download)?;
+    run_curl(url, &download)?;
     refuse_oversize_archive(&download, url)?;
     let bytes = std::fs::read(&download)
         .map_err(|error| OrbitError::Io(format!("read the fetched archive: {error}")))?;
@@ -483,7 +462,7 @@ fn validate_archive_url(url: &str) -> Result<(), OrbitError> {
 /// only the first: `--proto =https` admits no other scheme, `--proto-redir
 /// =https` refuses a redirect that changes scheme, and `--disable` stops a
 /// host `.curlrc` from re-enabling either.
-fn run_curl(env: &orbit_common::Env, url: &str, destination: &Path) -> Result<(), OrbitError> {
+fn run_curl(url: &str, destination: &Path) -> Result<(), OrbitError> {
     // `-` sends the body to stdout, where the bounded copy below reads it.
     let args = vec![
         "--disable".to_string(),
@@ -506,11 +485,10 @@ fn run_curl(env: &orbit_common::Env, url: &str, destination: &Path) -> Result<()
     ];
     // A custom trust store belongs to the operator, and is the only thing
     // beyond the baseline environment this fetch is allowed to read.
-    let environment = allowlisted_child_env(env, &[], &["SSL_CERT_FILE", "SSL_CERT_DIR"]);
+    let environment = allowlisted_child_env(&[], &["SSL_CERT_FILE", "SSL_CERT_DIR"]);
     let target = destination.to_path_buf();
     let source_name = url.to_string();
     let (result, _written) = run_process_streaming_stdout(
-        env,
         &ExecRequest {
             program: "curl".to_string(),
             args,
@@ -584,6 +562,14 @@ fn refuse_oversize_archive(path: &Path, source_name: &str) -> Result<(), OrbitEr
         )));
     }
     Ok(())
+}
+
+/// Archive containers a plugin source may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveKind {
+    TarGz,
+    Tar,
+    Zip,
 }
 
 /// The part of a URL before any query string or fragment, which is the only

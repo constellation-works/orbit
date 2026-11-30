@@ -5,6 +5,10 @@
 //! drain budget and the stopped-descendant watch. Supervision diagnostics are
 //! appended to the captured stderr.
 
+use std::io::PipeWriter;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
 use orbit_common::OrbitError;
 use orbit_common::process::output_capture::capture_limit_from_env;
 use orbit_common::process::stopped_descendants::stopped_descendant_threshold;
@@ -12,16 +16,13 @@ use orbit_common::process::supervisor::{
     CaptureSink, Outcome, OutputSink, RelaySink, Stdin, Stream, SupervisedChild, Supervision,
     Termination,
 };
-use std::io::PipeWriter;
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
+pub(crate) const TERMINATION_GRACE_PERIOD: Duration = Duration::from_secs(5);
 pub use orbit_common::process::supervisor::{
     INTERRUPTED_SIGNAL_NOTE, OUTPUT_CAPTURE_LIMIT_NOTE, ProcessStopCause, TERMINATION_STATUS_NOTE,
 };
 
-pub(crate) const TERMINATION_GRACE_PERIOD: Duration = Duration::from_secs(5);
-
+const ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_ENV: &str = "ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES";
 const DEFAULT_OUTPUT_CAPTURE_LIMIT_BYTES: usize = 1024 * 1024;
 
 /// How long pipe workers may keep running after the supervised child is gone,
@@ -45,12 +46,11 @@ pub(crate) struct ExecSupervision<'a> {
 /// Supervise `child` under exec's policy. The outcome's stderr carries the
 /// supervision diagnostics after the child's own output.
 pub(crate) fn supervise(
-    env: &orbit_common::Env,
     child: SupervisedChild,
     run: ExecSupervision<'_>,
 ) -> Result<Outcome, OrbitError> {
     let limit = capture_limit_from_env(
-        env.orbit_exec_output_capture_limit_bytes(),
+        ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_ENV,
         DEFAULT_OUTPUT_CAPTURE_LIMIT_BYTES,
     );
     let stdout: Box<dyn OutputSink> = match run.stdout_relay {
@@ -76,7 +76,7 @@ pub(crate) fn supervise(
         drain_budget: DRAIN_BUDGET,
         cap_drain_at_deadline: false,
         require_eof: false,
-        stopped_descendants: Some(stopped_descendant_threshold(env)),
+        stopped_descendants: Some(stopped_descendant_threshold()),
         on_stopped_descendant: None,
         on_spawn: None,
         every: None,

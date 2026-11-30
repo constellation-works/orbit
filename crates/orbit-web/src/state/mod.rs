@@ -1,6 +1,6 @@
 //! Multi-workspace dashboard state (ORB-00030).
 //!
-//! The dashboard was originally coupled to a single `Arc<Core>` used
+//! The dashboard was originally coupled to a single `Arc<OrbitRuntime>` used
 //! directly as axum state. To let one server serve every registered workspace
 //! on the machine, state is generalized to a workspace-keyed, lazily-built
 //! runtime map ([`DashboardState`]) and handlers receive their runtime through
@@ -11,7 +11,7 @@
 //! one pre-built runtime, always selected, no lazy construction. `orbit web
 //! serve` no longer reaches it (it always serves in global mode as of
 //! ORB-10029); it is retained for [`crate::serve`] (callers embedding an
-//! already-built `Core`) and for every existing handler test, which
+//! already-built `OrbitRuntime`) and for every existing handler test, which
 //! builds an in-memory runtime and wants a trivial single-workspace harness.
 //!
 //! ## Concurrency model (ORB-10294)
@@ -41,46 +41,43 @@
 //! for the server's lifetime, including after config and plugin changes. The
 //! synthetic `default` selector is never used to reconstruct their storage.
 
-mod dashboard;
-mod hosts;
-mod registry;
-mod remote_access;
-mod request;
-mod trusted_hosts;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_cmd::registry_runtime::workspace_runtime_binding;
-use orbit_common::OrbitError;
-use orbit_core::app::workspace::WorkspaceRuntimeBinding;
+use orbit_cmd::registry_runtime::{
+    ConfigLayerStamp, RegisteredRuntimeFactory, workspace_runtime_binding,
+};
+use orbit_core::application::routines::ClockStatus;
+use orbit_core::runtime::{HostLifetime, WorkspaceRuntimeBinding};
+use orbit_core::{OrbitError, OrbitRuntime, ShipMode};
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspaceStatus};
 use serde_json::json;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
 
+use crate::doctor_report::DoctorReports;
 use crate::host_tunnels::{HostTunnels, TunnelConfig};
-use dashboard::StateInner;
-use hosts::HostFileState;
-use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
+use crate::runtime_memo::RuntimeMemo;
+
+mod dashboard;
+mod hosts;
+mod registry;
+mod request;
 
 pub(crate) use dashboard::DashboardState;
+use dashboard::StateInner;
+use hosts::HostFileState;
 pub(crate) use hosts::{PinnedHosts, host_error_code};
+
 pub(crate) use registry::RegistrySource;
-pub(crate) use remote_access::{
-    ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
-    TailscaleReading,
-};
-pub(crate) use request::{
-    AgentsWs, AuditSummaryWs, CodebaseWs, ConfigFileWs, Pinned, PluginPanelWs, RefreshFailure, Ws,
-    WsCore, WsRejection, run_read,
-};
-pub(crate) use trusted_hosts::TrustedHosts;
+use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
+pub(crate) use request::{ConfigFileWs, Pinned, RefreshFailure, Ws, WsRejection};
 
 /// Synthetic workspace id used by [`DashboardState::single`].
 pub(crate) const SINGLE_WORKSPACE_ID: &str = "default";
@@ -143,6 +140,3 @@ struct SnapshotData {
     entries: Vec<WsEntry>,
     default_workspace: Option<String>,
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,8 +1,9 @@
 //! Live identity reads: this host in-process, a remote over the federated
 //! probe session.
 
+use std::path::Path;
+
 use orbit_common::OrbitError;
-use orbit_core::app::host::{local_binary_version, local_protocol_fingerprint};
 use orbit_mcp::federated::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT, Destination, DestinationProbe,
     SshDestinationProbe,
@@ -10,11 +11,6 @@ use orbit_mcp::federated::{
 use orbit_mcp::{HostFacts, McpSessionAuthority};
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::workspace::Workspace;
-use std::path::Path;
-use std::time::Duration;
-
-// Doctor reports a snapshot, so it does not need the longer routing budget.
-const DOCTOR_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a remote host said about itself on one probe.
 pub(super) struct LiveHost {
@@ -41,6 +37,14 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
     }
 }
 
+pub(super) fn local_binary_version() -> &'static str {
+    orbit_core::application::distributed::owner_binary_version()
+}
+
+pub(super) fn local_protocol_fingerprint() -> &'static str {
+    orbit_store::contracts::distributed_drain_protocol_fingerprint()
+}
+
 /// Open the session federated serve uses (`ssh -T -- <target> orbit mcp
 /// serve --remote-caller-machine-id <local id>`) within the federated probe
 /// budget and read the host's discovery envelope. Read-only, with ordinary
@@ -49,21 +53,9 @@ pub fn local_host_facts(global_root: &Path, machine_id: &str) -> HostFacts {
 /// Transport errors name the host by its SSH target, which an operator can
 /// check with `ssh` itself, and carry the tail of ssh's stderr.
 pub(super) fn probe_ssh(ssh: &str, caller_machine_id: &str) -> Result<LiveHost, OrbitError> {
-    probe_ssh_with_timeout(ssh, caller_machine_id, DEFAULT_PROBE_TIMEOUT)
-}
-
-pub(super) fn doctor_probe_ssh(ssh: &str, caller_machine_id: &str) -> Result<LiveHost, OrbitError> {
-    probe_ssh_with_timeout(ssh, caller_machine_id, DOCTOR_PROBE_TIMEOUT)
-}
-
-fn probe_ssh_with_timeout(
-    ssh: &str,
-    caller_machine_id: &str,
-    timeout: Duration,
-) -> Result<LiveHost, OrbitError> {
     let probe = SshDestinationProbe::new(
         caller_machine_id.to_string(),
-        timeout,
+        DEFAULT_PROBE_TIMEOUT,
         DEFAULT_ROUTED_DELIVERY_TIMEOUT,
         None,
         McpSessionAuthority::Agent,
@@ -72,6 +64,31 @@ fn probe_ssh_with_timeout(
     Ok(LiveHost {
         facts: snapshot.host,
         workspaces: snapshot.workspaces,
+    })
+}
+
+/// Run `probe` over every item at once, each within its own budget, so one
+/// unreachable host never holds the others. Results keep the input order.
+pub(super) fn in_parallel<T, R>(items: &[T], probe: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    std::thread::scope(|scope| {
+        let handles = items
+            .iter()
+            .map(|item| {
+                let probe = &probe;
+                scope.spawn(move || probe(item))
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
     })
 }
 

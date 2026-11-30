@@ -1,40 +1,23 @@
 //! Decision requests: listing and showing are plain reads. Answering is
 //! refused at the tool entry — the operation is registered inactive, and
 //! this preempt keeps that refusal explicit if it is ever reached: an
-//! agent may see that a human is being asked; it may not answer. A resident
-//! cycle granted `answer_triage` reaches the host's answer only through its
-//! broker, which never passes this entry.
+//! agent may see that a human is being asked; it may not answer.
 //! Submitting through a registered channel and the digest that raises
 //! approval requests pass to the host, where core binds the caller to
 //! the registration and verifies the token; the channel-administration
-//! and apply-tool allowlist verbs are operator CLI only and refused here
-//! like answering.
-
+//! verbs are operator CLI only and refused here like answering.
+use super::operation::GuardedModes;
+use crate::ToolContext;
 use orbit_common::{
     OrbitError,
-    governance::{
-        decision::DecisionVerb,
-        operation::{OperationInput, ToolOnlyRegistration},
-    },
+    governance::{decision::DecisionVerb, operation::OperationInput},
 };
 use serde_json::Value;
 
-use super::operation::GuardedModes;
-use crate::ToolContext;
-
 impl GuardedModes for DecisionVerb {
-    fn tool_only_registration(self) -> Option<ToolOnlyRegistration> {
-        (self == Self::PluginRaise).then_some(ToolOnlyRegistration::Active)
-    }
-
     fn preempt(self, _ctx: &ToolContext, _input: &Value) -> Option<Result<Value, OrbitError>> {
         match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise => None,
+            Self::List | Self::Show | Self::Raise | Self::Submit | Self::Digest => None,
             Self::Answer => Some(Err(OrbitError::PolicyDenied(
                 "answering a decision request is the operator's: use `orbit decision answer` or the dashboard".into(),
             ))),
@@ -53,15 +36,6 @@ impl GuardedModes for DecisionVerb {
             | Self::ChannelRotateKey => Some(Err(OrbitError::PolicyDenied(
                 "decision channels are registered from the operator CLI: use `orbit decision channel register|list|revoke|rotate-key`".into(),
             ))),
-            Self::ApplyToolAllow | Self::ApplyToolRevoke | Self::ApplyToolList => {
-                Some(Err(OrbitError::PolicyDenied(
-                    concat!(
-                "decision apply tools are allowed from the operator CLI: ",
-                "use `orbit decision apply-tool allow|revoke|list`"
-            )
-            .into(),
-                )))
-            }
         }
     }
 
@@ -80,14 +54,10 @@ impl GuardedModes for DecisionVerb {
             | Self::Consolidate
             | Self::Submit
             | Self::Digest
-            | Self::PluginRaise
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
+            | Self::ChannelRotateKey => None,
         }
     }
 
@@ -102,14 +72,10 @@ impl GuardedModes for DecisionVerb {
             | Self::Consolidate
             | Self::Submit
             | Self::Digest
-            | Self::PluginRaise
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => Ok(()),
+            | Self::ChannelRotateKey => Ok(()),
         }
     }
 
@@ -124,14 +90,10 @@ impl GuardedModes for DecisionVerb {
             | Self::Consolidate
             | Self::Submit
             | Self::Digest
-            | Self::PluginRaise
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
+            | Self::ChannelRotateKey => None,
         }
     }
 }

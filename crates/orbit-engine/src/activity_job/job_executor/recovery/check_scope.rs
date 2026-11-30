@@ -35,34 +35,6 @@ struct PathReason {
     reason: String,
 }
 
-/// What binding an admitted check repair decided.
-pub(super) enum CheckScopeBind {
-    /// The repair explained its edits; commit it before the retry.
-    Bound,
-    /// The repair made no edit and wrote no scope record. Nothing is
-    /// committed; the retry reruns completion on the unchanged head, where
-    /// the watcher reruns the failed checks once.
-    NoEdit,
-}
-
-struct BoundCheckRepair<'a> {
-    root: &'a Path,
-    head: String,
-    task: String,
-    owner_run: String,
-    pr: String,
-    admitted: orbit_types::workflow::PrAutoFixAttempt,
-    relative: String,
-}
-
-/// The task, owner run, pull request and failed head a no-edit repair reruns.
-struct NoEditRerunTarget<'a> {
-    task: &'a str,
-    owner_run: &'a str,
-    pr: &'a str,
-    head: &'a str,
-}
-
 fn report_path(run: &str, step: &str, failure: &str) -> String {
     let key = format!("{run}\0{step}\0{failure}");
     let digest = lower_hex(Sha256::digest(key.as_bytes()));
@@ -89,6 +61,16 @@ fn refused(detail: impl std::fmt::Display) -> RecoveryCommitRefusal {
     RecoveryCommitRefusal::Uncommittable(format!("CI repair scope: {detail}"))
 }
 
+/// What binding an admitted check repair decided.
+pub(super) enum CheckScopeBind {
+    /// The repair explained its edits; commit it before the retry.
+    Bound,
+    /// The repair made no edit and wrote no scope record. Nothing is
+    /// committed; the retry reruns completion on the unchanged head, where
+    /// the watcher reruns the failed checks once.
+    NoEdit,
+}
+
 /// Whether the worktree holds a delivery edit outside `.orbit/` scratch.
 ///
 /// Uses the NUL-delimited porcelain form through [`git_output_paths`]:
@@ -96,12 +78,8 @@ fn refused(detail: impl std::fmt::Display) -> RecoveryCommitRefusal {
 /// result (` M x` becomes `M x`), misaligning the path offset and hiding
 /// a one-character path. A rename or copy record carries its source as
 /// the following NUL field; both sides count as delivery paths.
-fn worktree_has_delivery_edit(
-    process_env: &orbit_common::Env,
-    root: &Path,
-) -> Result<bool, RecoveryCommitRefusal> {
+fn worktree_has_delivery_edit(root: &Path) -> Result<bool, RecoveryCommitRefusal> {
     let fields = git_output_paths(
-        process_env,
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )
@@ -128,6 +106,16 @@ fn worktree_has_delivery_edit(
     Ok(false)
 }
 
+struct BoundCheckRepair<'a> {
+    root: &'a Path,
+    head: String,
+    task: String,
+    owner_run: String,
+    pr: String,
+    admitted: orbit_types::workflow::PrAutoFixAttempt,
+    relative: String,
+}
+
 fn bind_preflight<'a>(
     ctx: &ExecCtx<'_>,
     step: &JobV2Step,
@@ -147,12 +135,7 @@ fn bind_preflight<'a>(
             .and_then(Value::as_str)
             .unwrap_or_default(),
     );
-    let head = git_output(
-        &ctx.host.process_env(),
-        root,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    )
-    .map_err(refused)?;
+    let head = git_output(root, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(refused)?;
     let ids = bound
         .get("task_ids")
         .and_then(Value::as_array)
@@ -229,7 +212,7 @@ pub(super) fn bind_no_edit_only(
 ) -> Result<bool, RecoveryCommitRefusal> {
     let preflight = bind_preflight(ctx, step, failure, bound)?;
     if scope_record_presence(preflight.root, &preflight.relative)?
-        || worktree_has_delivery_edit(&ctx.host.process_env(), preflight.root)?
+        || worktree_has_delivery_edit(preflight.root)?
     {
         return Ok(false);
     }
@@ -269,7 +252,7 @@ pub(super) fn bind(
     // An absent record is a repair outcome, not an OS error: with no edit
     // it hands the head to the one rerun; with edits it refuses in words.
     if !scope_record_presence(root, &relative)? {
-        if worktree_has_delivery_edit(&ctx.host.process_env(), root)? {
+        if worktree_has_delivery_edit(root)? {
             return Err(refused(
                 "the CI repair changed files but wrote no scope record; \
                  no scope record was written, so no edit is explained",
@@ -341,6 +324,14 @@ pub(super) fn bind(
     bound["ci_repair_paths"] = json!(paths);
     bound["ci_repair_evidence"] = evidence;
     Ok(CheckScopeBind::Bound)
+}
+
+/// The task, owner run, pull request and failed head a no-edit repair reruns.
+struct NoEditRerunTarget<'a> {
+    task: &'a str,
+    owner_run: &'a str,
+    pr: &'a str,
+    head: &'a str,
 }
 
 /// Record a no-edit repair durably before the retry, so the completion

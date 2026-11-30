@@ -2,17 +2,15 @@ use clap::Args;
 use orbit_cmd::registry_runtime::{
     RegisteredRuntimeFactory, global_root_for, workspace_runtime_binding,
 };
-use orbit_cmd::{MigrateStatus, migrate_dry_run_at};
-use orbit_common::OrbitError;
-use orbit_core::Core;
-use orbit_core::app::agent::{ClaimedEffortBackfill, DispatchEffortBackfill};
-use orbit_core::app::codebase::{DIFF_STATS_BACKFILL_DEFAULT_LIMIT, DiffStatsBackfill};
-use orbit_core::app::run::TaskCrewBackfill;
-use orbit_core::app::workspace::WorkspaceAuthorityAdoption;
-use orbit_core::app::workspace::{self, Command, Outcome};
+use orbit_cmd::{MigrateCommands, MigrateStatus, migrate_dry_run_at};
+use orbit_core::application::agents::{ClaimedEffortBackfill, DispatchEffortBackfill};
+use orbit_core::application::codebase::{DIFF_STATS_BACKFILL_DEFAULT_LIMIT, DiffStatsBackfill};
+use orbit_core::application::job::TaskCrewBackfill;
+use orbit_core::composition::WorkspaceAuthorityAdoption;
+use orbit_core::{OrbitError, OrbitRuntime};
 use serde_json::json;
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::command::{Block, CommandOut, Execute, Payload};
 
 // ORB-10012: source provenance for the versioned migration surface.
 /// Inspect or apply pending `.orbit/` workspace upgrades.
@@ -146,55 +144,23 @@ impl MigrateCommand {
     }
 }
 
-impl ExecuteCore for MigrateCommand {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for MigrateCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         if self.backfill_diff_stats {
-            let Outcome::DiffStatsBackfill(report) =
-                workspace::exec(core, Command::BackfillDiffStats(self.limit))?
-            else {
-                return Err(OrbitError::Execution(
-                    "migrate backfill answered an unexpected outcome".to_string(),
-                ));
-            };
-            return backfill_payload(&report);
+            return backfill_payload(&runtime.backfill_landed_diff_stats(self.limit)?);
         }
         if self.backfill_task_crews {
-            let Outcome::TaskCrewBackfill(report) =
-                workspace::exec(core, Command::BackfillTaskCrews)?
-            else {
-                return Err(OrbitError::Execution(
-                    "migrate backfill answered an unexpected outcome".to_string(),
-                ));
-            };
-            return task_crew_backfill_payload(&report);
+            return task_crew_backfill_payload(&runtime.backfill_admitted_task_crews()?);
         }
         if self.backfill_dispatch_effort {
-            let Outcome::DispatchEffortBackfill(report) =
-                workspace::exec(core, Command::BackfillDispatchEffort)?
-            else {
-                return Err(OrbitError::Execution(
-                    "migrate backfill answered an unexpected outcome".to_string(),
-                ));
-            };
-            return dispatch_effort_backfill_payload(&report);
+            return dispatch_effort_backfill_payload(&runtime.backfill_dispatch_effort()?);
         }
         if self.backfill_claimed_effort {
-            let Outcome::ClaimedEffortBackfill(report) =
-                workspace::exec(core, Command::BackfillClaimedEffort)?
-            else {
-                return Err(OrbitError::Execution(
-                    "migrate backfill answered an unexpected outcome".to_string(),
-                ));
-            };
-            return claimed_effort_backfill_payload(&report);
+            return claimed_effort_backfill_payload(&runtime.backfill_claimed_leaf_effort()?);
         }
-        // Apply path: opening the workspace (before this command ran) already
+        // Apply path: opening the runtime (before this command ran) already
         // applied everything pending; report the outcome.
-        let Outcome::MigrateStatus(status) = workspace::exec(core, Command::MigrateStatus)? else {
-            return Err(OrbitError::Execution(
-                "migrate status answered an unexpected outcome".to_string(),
-            ));
-        };
+        let status = runtime.migrate_status()?;
         status_payload(&status, false)
     }
 }
@@ -415,7 +381,7 @@ fn status_payload(status: &MigrateStatus, dry_run: bool) -> CommandOut {
 
     // A fixed-shape status readout, not a result set: every component is named
     // even when the two version columns happen to agree.
-    use crate::output::common::table::{Column, Table};
+    use crate::output::table::{Column, Table};
     let mut table = Table::new(vec![
         Column::new("COMPONENT").fixed(),
         Column::new("CURRENT").fixed(),
@@ -483,9 +449,9 @@ fn status_trailer(status: &MigrateStatus) -> String {
         if status.pending_total() == 0 {
             trailer.push_str(&format!(
                 "\n\n{}",
-                crate::output::common::color::text(
+                crate::output::color::text(
                     "Workspace is up to date.",
-                    crate::output::common::color::Role::Ok
+                    crate::output::color::Role::Ok
                 )
             ));
         } else {

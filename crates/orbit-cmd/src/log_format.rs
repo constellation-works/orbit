@@ -1,23 +1,65 @@
 //! Process-log filters, path resolution and plain-text source/code columns
 //! shared by `orbit log` and the dashboard's log view.
 
-use chrono::{DateTime, Duration, Utc};
-use orbit_common::Env;
-use orbit_common::OrbitError;
-use orbit_common::protocol::tool_input;
-use serde_json::Value;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, Utc};
+use orbit_common::protocol::tool_input;
+use orbit_core::OrbitError;
+use serde_json::Value;
 
 /// Target of the supervisor's per-line agent output events
 /// (`orbit-engine`'s `cli_runner/supervisor/output.rs`), the only producer of
 /// `provider`/`stream`/`line` fields.
 pub const AGENT_OUTPUT_TARGET: &str = "orbit_engine::activity_job::cli_runner::supervisor";
 
-/// How far out of order the process log's timestamps may run. They are taken
-/// when a record is formatted, not when it is appended, and several Orbit
-/// processes append to one file, so a record can land after a slightly later one.
-const WINDOW_SKEW_SECS: i64 = 60;
+pub fn format_source(target: &str, fields: &Value) -> String {
+    // High-value targets get short, fixed labels for the source column.
+    if let Some(label) = match target {
+        "orbit.policy.deny" => Some("policy"),
+        "orbit.friction.reported" => Some("friction"),
+        t if t.starts_with("orbit.job.") => Some("job"),
+        _ => None,
+    } {
+        return label.to_string();
+    }
+
+    // Agent output events: prefer the `provider` field as the source
+    // so the reader sees `claude-4.5` / `codex` / etc. directly.
+    if target == AGENT_OUTPUT_TARGET
+        && let Some(provider) = fields.get("provider").and_then(Value::as_str)
+    {
+        return provider.to_string();
+    }
+
+    // Generic fallback: the last segment of a `.`- or `::`-qualified target.
+    target
+        .rsplit([':', '.'])
+        .next()
+        .unwrap_or(target)
+        .to_string()
+}
+
+pub fn format_code(target: &str, level: &str, fields: &Value) -> String {
+    match target {
+        "orbit.policy.deny" => "DENY".to_string(),
+        "orbit.friction.reported" => "FRC".to_string(),
+        "orbit.job.step_retry" => "RTRY".to_string(),
+        "orbit.job.step_finished" => match fields.get("success").and_then(Value::as_bool) {
+            Some(true) => "OK".to_string(),
+            Some(false) => "ERR".to_string(),
+            None => "INF".to_string(),
+        },
+        _ => match level {
+            "ERROR" => "ERR".to_string(),
+            "WARN" => "WRN".to_string(),
+            "INFO" => "INF".to_string(),
+            "DEBUG" => "DBG".to_string(),
+            "TRACE" => "TRC".to_string(),
+            other => other.chars().take(3).collect::<String>().to_uppercase(),
+        },
+    }
+}
 
 /// Minimum severity accepted by a process-log filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,53 +216,10 @@ impl Filters {
     }
 }
 
-pub fn format_source(target: &str, fields: &Value) -> String {
-    // High-value targets get short, fixed labels for the source column.
-    if let Some(label) = match target {
-        "orbit.policy.deny" => Some("policy"),
-        "orbit.friction.reported" => Some("friction"),
-        t if t.starts_with("orbit.job.") => Some("job"),
-        _ => None,
-    } {
-        return label.to_string();
-    }
-
-    // Agent output events: prefer the `provider` field as the source
-    // so the reader sees `claude-4.5` / `codex` / etc. directly.
-    if target == AGENT_OUTPUT_TARGET
-        && let Some(provider) = fields.get("provider").and_then(Value::as_str)
-    {
-        return provider.to_string();
-    }
-
-    // Generic fallback: the last segment of a `.`- or `::`-qualified target.
-    target
-        .rsplit([':', '.'])
-        .next()
-        .unwrap_or(target)
-        .to_string()
-}
-
-pub fn format_code(target: &str, level: &str, fields: &Value) -> String {
-    match target {
-        "orbit.policy.deny" => "DENY".to_string(),
-        "orbit.friction.reported" => "FRC".to_string(),
-        "orbit.job.step_retry" => "RTRY".to_string(),
-        "orbit.job.step_finished" => match fields.get("success").and_then(Value::as_bool) {
-            Some(true) => "OK".to_string(),
-            Some(false) => "ERR".to_string(),
-            None => "INF".to_string(),
-        },
-        _ => match level {
-            "ERROR" => "ERR".to_string(),
-            "WARN" => "WRN".to_string(),
-            "INFO" => "INF".to_string(),
-            "DEBUG" => "DBG".to_string(),
-            "TRACE" => "TRC".to_string(),
-            other => other.chars().take(3).collect::<String>().to_uppercase(),
-        },
-    }
-}
+/// How far out of order the process log's timestamps may run. They are taken
+/// when a record is formatted, not when it is appended, and several Orbit
+/// processes append to one file, so a record can land after a slightly later one.
+const WINDOW_SKEW_SECS: i64 = 60;
 
 /// Extract a parsable RFC 3339 timestamp from a JSON log record.
 pub fn event_timestamp(event: &Value) -> Option<DateTime<Utc>> {
@@ -250,17 +249,16 @@ pub fn build_filters(
 }
 
 /// Resolve an explicit log path, then ORBIT_LOG_PATH, then the global JSONL log.
-pub fn resolve_log_path(override_path: Option<&Path>, env: &Env) -> Result<PathBuf, OrbitError> {
+pub fn resolve_log_path(override_path: Option<&Path>) -> Result<PathBuf, OrbitError> {
     if let Some(path) = override_path {
         return Ok(path.to_path_buf());
     }
-    if let Some(path) = env.orbit_log_path().and_then(OsStr::to_str)
-        && !path.is_empty()
+    if let Ok(env) = std::env::var("ORBIT_LOG_PATH")
+        && !env.is_empty()
     {
-        return Ok(PathBuf::from(path));
+        return Ok(PathBuf::from(env));
     }
-    orbit_common::observability::logging::global_jsonl_log_path(
-        &orbit_core::app::host::composition_env(),
-    )
-    .map_err(|err| OrbitError::InvalidInput(format!("cannot resolve global JSONL log path: {err}")))
+    orbit_common::observability::logging::global_jsonl_log_path().map_err(|err| {
+        OrbitError::InvalidInput(format!("cannot resolve global JSONL log path: {err}"))
+    })
 }

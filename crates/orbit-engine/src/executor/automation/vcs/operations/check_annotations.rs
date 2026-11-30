@@ -20,11 +20,26 @@ use super::DEFAULT_TIMEOUT_MS;
 use super::input::{number, required_string, same, text, valid_expected_remote_sha};
 use super::process::execute_with_transient_retry;
 
-/// The provider's annotation page size.
-const PAGE: u64 = 100;
+// Invalid or absent fields retain the same conservative interpretation as JSON
+// lookups: they cannot prove a failure, but do not hide other annotations.
+fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
+}
 
-/// Annotation pages one read follows before it refuses as too large.
-const MAX_PAGES: u64 = 10;
+fn optional_run<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<CiCheckAnnotationRun>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(if value.is_object() {
+        serde_json::from_value(value).ok()
+    } else {
+        None
+    })
+}
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(bound(deserialize = "A: DeserializeOwned"))]
@@ -127,26 +142,10 @@ pub(in super::super) enum CiAnnotationLevel {
     Other,
 }
 
-// Invalid or absent fields retain the same conservative interpretation as JSON
-// lookups: they cannot prove a failure, but do not hide other annotations.
-fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
-}
-
-fn optional_run<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<CiCheckAnnotationRun>, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    Ok(if value.is_object() {
-        serde_json::from_value(value).ok()
-    } else {
-        None
-    })
-}
+/// The provider's annotation page size.
+const PAGE: u64 = 100;
+/// Annotation pages one read follows before it refuses as too large.
+const MAX_PAGES: u64 = 10;
 
 fn refused(reason: &str) -> OrbitError {
     OrbitError::Execution(format!(
@@ -155,10 +154,7 @@ fn refused(reason: &str) -> OrbitError {
 }
 
 /// Read one required check run's annotations on a pull request's head.
-pub(super) fn ci_check_annotations(
-    process_env: &orbit_common::Env,
-    input: &Value,
-) -> Result<Value, OrbitError> {
+pub(super) fn ci_check_annotations(input: &Value) -> Result<Value, OrbitError> {
     let workspace = Path::new(required_string(input, "workspace_path")?);
     let pr = required_string(input, "pr")?;
     let head = required_string(input, "head_sha")?;
@@ -179,11 +175,8 @@ pub(super) fn ci_check_annotations(
     let read = |endpoint: String| -> Result<Value, OrbitError> {
         let args = vec!["api".to_string(), endpoint];
         let result = match deadline {
-            Some(deadline) => {
-                deadline.execute(process_env, "gh", args, workspace, "check annotations")?
-            }
+            Some(deadline) => deadline.execute("gh", args, workspace, "check annotations")?,
             None => execute_with_transient_retry(
-                process_env,
                 "gh",
                 &args,
                 Some(workspace),

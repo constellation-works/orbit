@@ -1,7 +1,6 @@
 use std::path::Path;
 
-use orbit_core::adapter::engine_host::EngineHost;
-use orbit_engine::Dispatch;
+use orbit_engine::RuntimeHost;
 use orbit_types::workflow::ExecutorSandboxKind;
 
 use super::engine_support::{runtime_with_workspace_layout, seed_executor};
@@ -72,16 +71,12 @@ fn macos_implementer_worktree_denies_registered_and_linked_git_metadata() {
             Some(ExecutorSandboxKind::MacosSandboxExec),
         );
         for checkout in &checkouts {
-            let sandbox = EngineHost::new(&runtime)
+            let sandbox = runtime
                 .resolve_executor_sandbox(provider, Some("implementer"), Some(checkout))
                 .expect("resolve implementer sandbox")
                 .expect("sandbox");
-            let sbpl = orbit_exec::compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
-                &sandbox.fs_profile,
-                provider,
-            )
-            .expect("compile implementer profile");
+            let sbpl = orbit_exec::compile_macos_sandbox_profile(&sandbox.fs_profile, provider)
+                .expect("compile implementer profile");
             let mut protected = shared.clone();
             protected.push(checkout.join(".git"));
             for path in &protected {
@@ -108,7 +103,6 @@ fn macos_implementer_worktree_denies_registered_and_linked_git_metadata() {
                 "the implementer must retain source writes: {sbpl}"
             );
             if orbit_exec::macos_sandbox_test_guard(
-                &orbit_common::Env::capture(),
                 "macos_implementer_worktree_denies_registered_and_linked_git_metadata",
             ) {
                 assert_native_writes(&sbpl, &source, &protected);

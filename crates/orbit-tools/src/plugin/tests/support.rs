@@ -1,12 +1,12 @@
 //! Spec and tracing fixtures for the admitted private diagnostic test.
 
-use orbit_types::plugin::{
-    PluginGrant, PluginGrantSet, PluginPermissions, PluginProvenance, PluginSandbox,
-};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::super::backend::PluginBackendSpec;
+use orbit_types::plugin::{
+    PluginGrant, PluginGrantSet, PluginPermissions, PluginProvenance, PluginSandbox,
+};
 
 pub(super) fn spec(
     command: PathBuf,

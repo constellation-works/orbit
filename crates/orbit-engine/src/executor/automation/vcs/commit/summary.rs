@@ -37,7 +37,7 @@ use orbit_types::task::{DERIVED_EXECUTION_SUMMARY_PREFIX, EXECUTION_SUMMARY_DERI
 use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, DeliveryVerdict};
 use serde_json::{Value, json};
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::context::{RuntimeHost, TaskAutomationUpdate};
 
 use super::super::claim::{carries_implementer_output, implementer_summary};
 use super::super::conventions::meaningful_execution_summary;
@@ -54,17 +54,10 @@ const EXECUTION_SUMMARY_PERSISTED_EVENT: &str = "execution_summary_persisted";
 /// implement loop; its checkpointed output carries the returned summary.
 const IMPLEMENT_STEP_ID: &str = "implement_one";
 
-/// One worktree entry, reduced to the two facts a summary reports.
-#[derive(Debug, Eq, PartialEq)]
-struct WorktreeChange {
-    pub(super) kind: &'static str,
-    pub(super) path: String,
-}
-
 /// This run's implementation output for commit evidence. Explicit step input
 /// wins; owner pipelines otherwise checkpoint it under `implement_one`.
 /// A resumed run that skipped implementation may have no such output.
-pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
+pub(super) fn commit_implementation_input<H: RuntimeHost + ?Sized>(
     host: &H,
     run_id: &str,
     input: &Value,
@@ -84,9 +77,7 @@ pub(super) fn commit_implementation_input<H: RunLifecycle + ?Sized>(
 /// from here on: unchanged when a meaningful summary is already persisted or
 /// none can be recovered, otherwise carrying the returned or derived summary
 /// just written to the record.
-pub(super) fn ensure_durable_execution_summary<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn ensure_durable_execution_summary<H: RuntimeHost + ?Sized>(
     host: &H,
     task: Task,
     workspace_path: &Path,
@@ -121,7 +112,7 @@ pub(super) fn ensure_durable_execution_summary<
         return Ok(task);
     }
 
-    let changes = worktree_changes(&host.process_env(), workspace_path)?;
+    let changes = worktree_changes(workspace_path)?;
     let (summary, note) = if !changes.is_empty() {
         (
             render_derived_summary(&task.id, run_id, &changes),
@@ -167,7 +158,7 @@ pub(super) fn ensure_durable_execution_summary<
 /// `implementation`). Otherwise the `implement_one` output this run
 /// checkpointed is read. A resumed run that skipped implementation has none,
 /// so the derivations still apply.
-fn returned_summary<H: RunLifecycle + ?Sized>(
+fn returned_summary<H: RuntimeHost + ?Sized>(
     host: &H,
     run_id: &str,
     input: &Value,
@@ -181,16 +172,19 @@ fn returned_summary<H: RunLifecycle + ?Sized>(
     Ok(summary.filter(|summary| meaningful_execution_summary(summary).is_some()))
 }
 
+/// One worktree entry, reduced to the two facts a summary reports.
+#[derive(Debug, Eq, PartialEq)]
+struct WorktreeChange {
+    pub(super) kind: &'static str,
+    pub(super) path: String,
+}
+
 /// Read the change this step will deliver without staging or mutating anything.
 ///
 /// `--untracked-files=all` matches what `git add --all` would stage, so the
 /// derived summary describes the same file set the commit contains.
-fn worktree_changes(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-) -> Result<Vec<WorktreeChange>, OrbitError> {
+fn worktree_changes(workspace_path: &Path) -> Result<Vec<WorktreeChange>, OrbitError> {
     let raw = git_output_raw(
-        process_env,
         workspace_path,
         &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
     )?;

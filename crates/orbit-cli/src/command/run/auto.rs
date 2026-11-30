@@ -1,17 +1,18 @@
 //! `orbit run auto` workspace logistics entrypoint.
 
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::run::{
-    AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, WorkspacePullRequest,
-};
-use orbit_core::app::run::{AutoDrainSubmissionProfile, DrainAdmissionsStopOutcome};
-use orbit_core::app::run::{Command, exec};
-use orbit_core::app::run::{
+use orbit_core::application::distributed::{
     PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, pull_start_review_refusal,
 };
+use orbit_core::application::job::{
+    AutoDrainSubmissionProfile, AutoDrainSubmissionSource, DrainAdmissionsStopOutcome,
+};
+use orbit_core::{
+    AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime,
+    WorkspacePullRequest,
+};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::command::{CommandOut, Execute, Payload};
 use crate::parse::parse_duration_seconds;
 
 use super::support::auto_drain_submission_payload;
@@ -88,35 +89,35 @@ pub struct AutoCommand {
     pub stop: bool,
 }
 
-impl ExecuteCore for AutoCommand {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for AutoCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         if self.stop {
-            return execute_stop(core, self.claim_token.as_deref());
+            return execute_stop(runtime, self.claim_token.as_deref());
         }
         if let Some(selector) = self.pull.as_deref() {
             if let Some(refusal) = pull_start_review_refusal(self.review.is_some()) {
-                return Err(orbit_common::OrbitError::InvalidInput(refusal.into()));
+                return Err(orbit_core::OrbitError::InvalidInput(refusal.into()));
             }
             let for_seconds = self
                 .for_duration
                 .as_deref()
                 .map(parse_duration_seconds)
                 .transpose()?;
-            let receipt = exec(
-                core,
-                Command::pull(
-                    WorkspacePullRequest {
-                        selector,
-                        for_seconds,
-                        max_active_leaf_runs: self.concurrency,
-                        allowed_crews: &self.allow_crew,
-                        actor: None,
-                    },
-                    orbit_types::workflow::JobRunTrigger::cli(),
-                    AutoDrainSubmissionProfile::Cli,
-                ),
-            )?
-            .value;
+            let invoke = runtime.submit_workspace_pull_run(
+                WorkspacePullRequest {
+                    selector,
+                    for_seconds,
+                    max_active_leaf_runs: self.concurrency,
+                    allowed_crews: &self.allow_crew,
+                    actor: None,
+                },
+                orbit_types::workflow::JobRunTrigger::cli(),
+            )?;
+            let receipt = runtime.auto_drain_submission_receipt(
+                &invoke,
+                AutoDrainSubmissionSource::Pull { selector },
+                AutoDrainSubmissionProfile::Cli,
+            )?;
             return auto_drain_submission_payload(&receipt);
         }
         let complexity_crews = orbit_config::ComplexityCrewPools {
@@ -135,51 +136,43 @@ impl ExecuteCore for AutoCommand {
         } else {
             CompletionPolicy::Review
         };
-        let receipt = exec(
-            core,
-            Command::auto(
-                AutoDrainRequest {
-                    for_seconds,
-                    max_active_leaf_runs: self.concurrency,
-                    completion,
-                    allowed_crews: &self.allow_crew,
-                    complexity_crews,
-                    actor: None,
-                    claim_token: self.claim_token.as_deref(),
-                    trigger: orbit_types::workflow::JobRunTrigger::cli(),
-                    strict_containment: self.strict_worker_containment,
-                    approve_proposed: self.approve_proposed,
-                    auto_fix: self.auto_fix,
-                    auto_concurrency: self
-                        .auto_concurrency
-                        .as_deref()
-                        .map(str::parse)
-                        .transpose()
-                        .map_err(|message: &str| {
-                            orbit_common::OrbitError::InvalidInput(message.into())
-                        })?,
-                    review: self.review,
-                },
-                AutoDrainSubmissionProfile::Cli,
-            ),
-        )?
-        .value;
+        let invoke = runtime.submit_workspace_auto_run(AutoDrainRequest {
+            for_seconds,
+            max_active_leaf_runs: self.concurrency,
+            completion,
+            allowed_crews: &self.allow_crew,
+            complexity_crews,
+            actor: None,
+            claim_token: self.claim_token.as_deref(),
+            trigger: orbit_types::workflow::JobRunTrigger::cli(),
+            strict_containment: self.strict_worker_containment,
+            approve_proposed: self.approve_proposed,
+            auto_fix: self.auto_fix,
+            auto_concurrency: self
+                .auto_concurrency
+                .as_deref()
+                .map(str::parse)
+                .transpose()
+                .map_err(|message: &str| orbit_core::OrbitError::InvalidInput(message.into()))?,
+            review: self.review,
+        })?;
+        let receipt = runtime.auto_drain_submission_receipt(
+            &invoke,
+            AutoDrainSubmissionSource::Local,
+            AutoDrainSubmissionProfile::Cli,
+        )?;
         auto_drain_submission_payload(&receipt)
     }
 }
 
-fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
-    let result = exec(
-        core,
-        Command::stop(DrainAdmissionsStopRequest {
-            actor: "cli",
-            source: "run_auto_stop",
-            reason: None,
-            claim_token,
-            force: false,
-        }),
-    )?
-    .value;
+fn execute_stop(runtime: &OrbitRuntime, claim_token: Option<&str>) -> CommandOut {
+    let result = runtime.stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+        actor: "cli",
+        source: "run_auto_stop",
+        reason: None,
+        claim_token,
+        force: false,
+    })?;
     let doc = result.to_json();
     let settlement_lines = super::support::pull_settlement_lines(&result.pull_settlements);
     if result.coordinators.is_empty() {
@@ -232,7 +225,7 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
                     child.run_id, child.job_name, child.phase, status
                 ));
             }
-            lines.push(if change.job_id == orbit_core::app::run::PULL_DRAIN_JOB {
+            lines.push(if change.job_id == orbit_core::application::contracts::PULL_DRAIN_JOB {
                 format!(
                     "Claimed leaves finish and settle on their own. `orbit run cancel {} --confirm` \
                      waits for them and then ends the drain; add `--force` to stop them and return \

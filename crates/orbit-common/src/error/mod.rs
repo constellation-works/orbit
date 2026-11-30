@@ -1,5 +1,3 @@
-//! Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers; imports `fs` and `orbit-types`.
-
 mod classification;
 mod conversions;
 mod kinds;
@@ -13,11 +11,11 @@ pub use kinds::{
     ArtifactOrigin, ArtifactOriginMode, BoundWorkspace, BoundWorkspaceRemedy, CandidateAbsorbed,
     ClaimRefusalKind, ConflictedFile, DecisionRefusalCode, DependencyNotDelivered,
     ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
-    GithubCoreQuotaHold, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
-    PrivateVcsFailureClass, ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode,
-    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
-    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
-    UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure, PrivateVcsFailureClass,
+    ProviderReadThrottle, RecoverableVcsConflict, RemoteToolCode, SourceRepairAuthorityRefusal,
+    SourceRepairRunStateRefusal, SqliteContention, StorageLayer, TaskPilotRefusalCode,
+    UnknownWorkspaceSelector, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
-pub use orbit_error::{McpErrorSurface, OrbitError};
+pub use orbit_error::OrbitError;
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

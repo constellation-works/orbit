@@ -10,18 +10,12 @@ use orbit_types::identity::normalize_optional_attribution_label;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
-use super::ArtifactRedactionReport;
 use crate::OrbitRuntime;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
 
-#[derive(Debug)]
-pub(super) struct ArtifactTarget<'a> {
-    artifact_type: &'static str,
-    artifact_id: &'a str,
-    task_id: Option<&'a str>,
-}
+use super::ArtifactRedactionReport;
 
 pub(super) fn emit_audit_events(
     runtime: &OrbitRuntime,
@@ -64,7 +58,6 @@ pub(super) fn emit_audit_events(
                 role: &actor,
                 status: AuditEventStatus::Success,
                 arguments_json: payload.to_string(),
-                error_message: None,
                 workspace_id: None,
                 task_id: artifact.task_id,
                 attribution: AuditRunAttribution::Environment { run_id: None },
@@ -72,6 +65,13 @@ pub(super) fn emit_audit_events(
         )?;
     }
     Ok(())
+}
+
+#[derive(Debug)]
+pub(super) struct ArtifactTarget<'a> {
+    artifact_type: &'static str,
+    artifact_id: &'a str,
+    task_id: Option<&'a str>,
 }
 
 fn artifact_target<'a>(

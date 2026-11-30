@@ -1,3 +1,12 @@
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+// Legacy process-execution surfaces still need a focused documentation pass.
+#![allow(missing_docs)]
+// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
+#![cfg_attr(
+    not(any(test, feature = "test-support")),
+    deny(clippy::disallowed_methods)
+)]
 //! Process spawning, sandboxing, and timeout handling for Orbit tool execution.
 //!
 //! Provides the low-level primitives for launching child processes with
@@ -17,8 +26,6 @@
 //! # Key exports
 //! - [`run_process`] — primary entry point for spawning a subprocess
 //! - [`run_process_supervised`] — the same with structured supervisor stop metadata
-//! - [`run_process_kill_at_once`] — the same, but a child stopped at its budget
-//!   is killed at once rather than given the termination grace period
 //! - [`supervise_child`] — supervise a child spawned through a sandbox wrapper
 //! - [`spawn_supervised_cancellable`] — the same, with signals intercepted
 //!   before the spawn
@@ -48,16 +55,6 @@
 //! # Dependency direction
 //! `orbit-types` → `orbit-exec` → orbit-tools
 
-#![deny(clippy::print_stderr, clippy::print_stdout)]
-// Legacy process-execution surfaces still need a focused documentation pass.
-#![allow(missing_docs)]
-// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
-#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
-#![cfg_attr(
-    not(any(test, feature = "test-support")),
-    deny(clippy::disallowed_methods)
-)]
-
 pub mod browser_kit;
 mod build_sandbox;
 mod credential_paths;
@@ -70,6 +67,8 @@ mod result;
 mod runner;
 mod sandbox;
 mod supervision;
+#[cfg(test)]
+mod tests;
 mod validation_env;
 
 pub use build_sandbox::{
@@ -94,7 +93,7 @@ pub use linux_landlock::{
 pub use linux_sandbox::probe_bwrap_fresh_for_user;
 pub use linux_sandbox::{
     BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, HOST_BWRAP_PATH,
-    LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand, LinuxBwrapMask,
+    LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapMask,
     LinuxBwrapMountAuthority, LinuxBwrapPlan, LinuxBwrapPostRunGuard, LinuxBwrapScratchRemoval,
     LinuxBwrapSpawnRequest, UnsatisfiedWriteGrant, WriteAnchorKind, bwrap_deferral_notice,
     bwrap_path, bwrap_program_for_audit, compile_linux_bwrap_argv,
@@ -102,6 +101,8 @@ pub use linux_sandbox::{
     linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
     probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral, spawn_under_linux_bwrap,
 };
+#[cfg(feature = "test-support")]
+pub use macos_sandbox::force_seatbelt_refusal_for_test;
 pub use macos_sandbox::{
     MacosLoginKeychainAccess, MacosNetworkAccess, MacosSandboxSpawnRequest, SandboxExecApplyProbe,
     append_macos_file_mask, append_macos_network_access, append_macos_read_boundary,
@@ -116,9 +117,8 @@ pub use process::{InheritedFd, spawn_with_inherited_fds};
 pub use result::ExecutionResult;
 pub use runner::{
     EnvironmentMode, ExecRequest, StdinMode, SupervisedOutcome, run_process,
-    run_process_kill_at_once, run_process_streaming_stdout, run_process_supervised,
-    spawn_owned_supervised_cancellable, spawn_supervised_cancellable, supervise_child,
-    supervise_child_cancellable,
+    run_process_streaming_stdout, run_process_supervised, spawn_owned_supervised_cancellable,
+    spawn_supervised_cancellable, supervise_child, supervise_child_cancellable,
 };
 pub use sandbox::{NoSandbox, Sandbox};
 pub use supervision::{
@@ -130,9 +130,3 @@ pub use validation_env::{
     VALIDATION_LOGIN_SHELL, VALIDATION_PATH_MODE, ValidationEnvPolicy, ValidationEnvSource,
     ValidationEnvironment, ValidationPathMode, program_on_path,
 };
-
-#[cfg(feature = "test-support")]
-pub use macos_sandbox::force_seatbelt_refusal_for_test;
-
-#[cfg(test)]
-mod tests;

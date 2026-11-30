@@ -1,10 +1,9 @@
 //! Review-to-backlog updates authenticate a publication before admitting it.
 use super::*;
-use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 
 fn put_in_review(f: &Fixture) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -33,7 +32,7 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
         // than stopping at the incorrectly admitted task update.
         let (run, setup) = published_owner::next(&f);
         let error = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &f.runtime,
             "candidate_resume",
             &json!({}),
             &json!({"job_run_id":run.run_id,"task_ids":[f.task],
@@ -259,7 +258,7 @@ fn review_returns_refuse_ambiguous_or_unreadable_preservations() {
             "untrusted" => entry.by = "human".into(),
             _ => (),
         }
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        f.runtime
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -277,7 +276,7 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
         let (f, _) = failed_publication::escalated_handoff_fixture(None, None);
         put_in_review(&f);
         if case == "discarded" {
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            f.runtime
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -290,15 +289,13 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
                             to_status: None,
                             operation_id: None,
                             decision: None,
-                            surface: None,
-                            caller: None,
                         }],
                         ..Default::default()
                     },
                 )
                 .unwrap();
         } else {
-            orbit_core::test_support::EngineHost::new(&f.runtime)
+            f.runtime
                 .insert_job_run(
                     "task_pr_pipeline",
                     1,

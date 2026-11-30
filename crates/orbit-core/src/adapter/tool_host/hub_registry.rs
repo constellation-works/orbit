@@ -3,11 +3,12 @@
 //! Task and friction tool CRUD belong to the checkout-backed runtime host.
 //! This type only registers and binds a workspace in the task registry.
 
+use std::path::Path;
+
 use orbit_common::OrbitError;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
-use std::path::Path;
 
 /// Registers and binds a logical workspace in the hub task registry.
 ///

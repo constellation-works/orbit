@@ -2,11 +2,11 @@
 
 use orbit_types::task::TaskStatus;
 
-use super::task::enter_isolated_child;
+use super::enter_isolated_child;
 use crate::application::task::{TaskAddParams, TaskWriteScreen};
 
 fn runtime_with_operator() -> (tempfile::TempDir, crate::OrbitRuntime) {
-    super::task::assert_isolated_child();
+    super::assert_isolated_child();
     let root = tempfile::tempdir().expect("tempdir");
     let global_root = root.path().join("global");
     let workspace_root = root.path().join("repo").join(".orbit");
@@ -40,8 +40,8 @@ fn file(runtime: &crate::OrbitRuntime, description: &str) -> Vec<String> {
                 title: "Operator task".into(),
                 description: description.into(),
                 acceptance_criteria: vec!["The operator can run it.".into()],
-                status: Some(TaskStatus::Proposed),
                 crew: Some("operator".into()),
+                status: Some(TaskStatus::Proposed),
                 ..Default::default()
             },
             &TaskWriteScreen::unbound(true),

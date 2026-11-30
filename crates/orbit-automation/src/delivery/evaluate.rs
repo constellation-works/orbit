@@ -1,22 +1,13 @@
 //! One evaluation pass: baseline, reconcile, observe, then admit what is due.
 
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::*;
-
 use super::adopt::{Adoption, adopt};
 use super::reconcile::{reconcile, retire_covered_prefix};
 use super::{DEFINITION_CHANGED, DeliveryHost, Evaluation, input_digest, observe, stall};
 use crate::checkpoint::{commit, diagnostic};
 use crate::{AutomationError, DeferredReason};
-
-/// What admitting the claimed attempt left behind.
-enum Admission {
-    /// The action was minted and its id recorded.
-    Admitted(AutomationState),
-    /// The host holds the claim; the consumer is stalled until it clears.
-    Held(AutomationDiagnostic),
-}
+use orbit_store::contracts::AutomationStoreBackend;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::*;
 
 /// Evaluate explicit configuration without another scheduler or ticking loop.
 ///
@@ -25,7 +16,7 @@ enum Admission {
 /// whether the consumer has to stop and say so. Preview never writes, so it
 /// reports the deferral exactly as the evaluator saw it.
 pub fn evaluate(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn DeliveryHost,
     request: Evaluation<'_>,
 ) -> Result<AutomationDiagnostic, AutomationError> {
@@ -39,7 +30,7 @@ pub fn evaluate(
 
 /// One ordinary evaluation pass: reconcile, observe, then admit what is due.
 fn evaluate_pass(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn DeliveryHost,
     request: Evaluation<'_>,
 ) -> Result<AutomationDiagnostic, AutomationError> {
@@ -55,10 +46,7 @@ fn evaluate_pass(
     trigger.validate().map_err(orbit_common::OrbitError::from)?;
 
     // The first evaluation pins a baseline at the branch head; nothing before it is debt.
-    let mut state = match store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(consumer))?
-    {
+    let mut state = match store.automation_state(consumer)? {
         Some(state) => state,
         None => {
             // Disabled definitions never pin a baseline. Preview must match the
@@ -94,7 +82,7 @@ fn evaluate_pass(
             // Another evaluator may have pinned its own baseline since the
             // read above. Its state is the persisted one; this pass's
             // candidate was never written, so it must not be reported.
-            if !dry_run && !store.write(|tx| crate::checkpoint::initialize(tx, &state))? {
+            if !dry_run && !store.automation_initialize(&state)? {
                 return Err(AutomationError::Deferred(
                     DeferredReason::ConcurrentEvaluation,
                 ));
@@ -384,10 +372,18 @@ fn evaluate_pass(
     )
 }
 
+/// What admitting the claimed attempt left behind.
+enum Admission {
+    /// The action was minted and its id recorded.
+    Admitted(AutomationState),
+    /// The host holds the claim; the consumer is stalled until it clears.
+    Held(AutomationDiagnostic),
+}
+
 /// Hand the claimed attempt to Core and record the durable action id it
 /// resolved, unless the host holds it under the current configuration.
 fn admit_active(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn DeliveryHost,
     request: &Evaluation<'_>,
     state: &AutomationState,

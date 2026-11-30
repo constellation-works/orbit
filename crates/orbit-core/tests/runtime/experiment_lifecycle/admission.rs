@@ -1,6 +1,5 @@
 //! Fresh admission authority is separate from immutable enrollment.
 use super::*;
-use orbit_core::app::experiment;
 use orbit_types::workflow::JobRunState;
 
 struct Fixture {
@@ -36,29 +35,17 @@ enabled = true
         .unwrap();
         let job = capture_job(root.path());
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let experiment = experiment::create_experiment(
-            &runtime,
-            "admission-authority",
-            ExperimentDefinitionInput {
-                mode: Some("live".into()),
-                arms: Some(json!([
-                    {
-                        "name":"control", "control":true, "weight":1,
-                        "overlay":{"crew":{"pool":[{"crew":"treated","weight":1}]}}
-                    },
-                    {
-                        "name":"treatment", "weight":1,
-                        "overlay":{"crew":{"pool":[{"crew":"treated","weight":1}]}}
-                    }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                ..Default::default()
-            },
-            actor(),
-        )
-        .unwrap()
-        .id;
-        experiment::change_experiment(&runtime, &experiment, ExperimentChange::Start, actor())
+        let experiment = runtime.create_experiment("admission-authority", ExperimentDefinitionInput {
+            mode: Some("live".into()),
+            arms: Some(json!([
+                {"name":"control", "control":true, "weight":1, "overlay":{"crew":{"pool":[{"crew":"treated","weight":1}]}}},
+                {"name":"treatment", "weight":1, "overlay":{"crew":{"pool":[{"crew":"treated","weight":1}]}}}
+            ])),
+            primary_metric: Some("total_tokens".into()),
+            ..Default::default()
+        }, actor()).unwrap().id;
+        runtime
+            .change_experiment(&experiment, ExperimentChange::Start, actor())
             .unwrap();
         let task = runtime
             .add_task(TaskAddParams {
@@ -134,12 +121,13 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         let first = f.admit(None);
         let frozen = first.input.as_ref().unwrap();
         assert_eq!(frozen["crew_selection"]["crew"], "treated");
-        let rows = experiment::task_experiments(&f.runtime, &f.task).unwrap();
-        experiment::change_experiment(&f.runtime, &f.experiment, end, actor()).unwrap();
-        let events =
-            serde_json::to_value(experiment::experiment_view(&f.runtime, &f.experiment).unwrap())
-                .unwrap()["events"]
-                .clone();
+        let rows = f.runtime.task_experiments(&f.task).unwrap();
+        f.runtime
+            .change_experiment(&f.experiment, end, actor())
+            .unwrap();
+        let events = serde_json::to_value(f.runtime.experiment_view(&f.experiment).unwrap())
+            .unwrap()["events"]
+            .clone();
         let next = f.admit(None);
         let input = next.input.unwrap();
         assert_eq!(
@@ -148,13 +136,9 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         );
         assert_eq!(input["experiment_capture"]["assignments"][0]["live"], false);
         assert!(input["crew_selection"]["experiment_overlay_digest"].is_null());
+        assert_eq!(f.runtime.task_experiments(&f.task).unwrap(), rows);
         assert_eq!(
-            experiment::task_experiments(&f.runtime, &f.task).unwrap(),
-            rows
-        );
-        assert_eq!(
-            serde_json::to_value(experiment::experiment_view(&f.runtime, &f.experiment).unwrap())
-                .unwrap()["events"],
+            serde_json::to_value(f.runtime.experiment_view(&f.experiment).unwrap()).unwrap()["events"],
             events
         );
         assert_eq!(
@@ -172,10 +156,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
         f.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &failed, None)
-            })
+            .upsert_job_run_for_workspace(&f.runtime.workspace_id().unwrap(), &failed, None)
             .unwrap();
         let resumed = f
             .runtime
@@ -218,20 +199,18 @@ fn later_operator_crew_wins_over_running_enrollment_and_force() {
     }
     let f = Fixture::new();
     f.admit(None);
-    let rows = experiment::task_experiments(&f.runtime, &f.task).unwrap();
+    let rows = f.runtime.task_experiments(&f.task).unwrap();
     f.pin();
     let fresh = f.admit(None).input.unwrap();
     assert_eq!(fresh["crew_selection"]["crew"], "normal");
     assert_eq!(fresh["crew_selection"]["source"], "task.crew");
     assert_eq!(fresh["experiment_capture"]["assignments"][0]["live"], false);
-    assert_eq!(
-        experiment::task_experiments(&f.runtime, &f.task).unwrap(),
-        rows
-    );
+    assert_eq!(f.runtime.task_experiments(&f.task).unwrap(), rows);
     assert!(fresh["crew_selection"]["experiment_suppressions"].is_array());
     let f = Fixture::new();
     f.pin();
-    experiment::force_experiment_assignment(&f.runtime, &f.experiment, &f.task, "treatment")
+    f.runtime
+        .force_experiment_assignment(&f.experiment, &f.task, "treatment")
         .unwrap();
     assert_eq!(
         f.admit(None).input.unwrap()["crew_selection"]["crew"],
@@ -245,7 +224,7 @@ fn later_operator_crew_wins_over_running_enrollment_and_force() {
         f.admit(None).input.unwrap()["crew_selection"]["crew"],
         "normal"
     );
-    assert!(experiment::task_experiments(&f.runtime, &f.task).unwrap()[0].forced);
+    assert!(f.runtime.task_experiments(&f.task).unwrap()[0].forced);
 }
 
 #[test]
@@ -255,44 +234,42 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
     ) {
         return;
     }
+    use orbit_store::contracts::ExperimentStoreBackend as _;
     let f = Fixture::new();
     // Fix the enrolled arm to isolate readout behavior from hash allocation.
     f.runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            orbit_core::app::experiment::assign_experiments(
-                tx,
-                &f.runtime.workspace_id().unwrap(),
-                &f.task,
-                true,
-                true,
-                &|records, _, _| {
-                    let record = records
-                        .iter()
-                        .find(|record| record.experiment.id == f.experiment)
-                        .unwrap();
-                    let arm = record
-                        .arms
-                        .iter()
-                        .find(|arm| arm.name == "treatment")
-                        .unwrap();
-                    Ok(vec![orbit_store::contract::ExperimentAssignment {
-                        experiment: f.experiment.clone(),
-                        task_id: f.task.clone(),
-                        arm: Some(arm.name.clone()),
-                        segment: Some(record.experiment.segment),
-                        digest: Some(arm.overlay_digest.clone()),
-                        assigned_at: chrono::Utc::now(),
-                        forced: false,
-                        exclusion_reason: None,
-                    }])
-                },
-            )
-        })
+        .assign_experiments(
+            &f.runtime.workspace_id().unwrap(),
+            &f.task,
+            true,
+            true,
+            &|records, _, _| {
+                let record = records
+                    .iter()
+                    .find(|record| record.experiment.id == f.experiment)
+                    .unwrap();
+                let arm = record
+                    .arms
+                    .iter()
+                    .find(|arm| arm.name == "treatment")
+                    .unwrap();
+                Ok(vec![orbit_store::contracts::ExperimentAssignment {
+                    experiment: f.experiment.clone(),
+                    task_id: f.task.clone(),
+                    arm: Some(arm.name.clone()),
+                    segment: Some(record.experiment.segment),
+                    digest: Some(arm.overlay_digest.clone()),
+                    assigned_at: chrono::Utc::now(),
+                    forced: false,
+                    exclusion_reason: None,
+                }])
+            },
+        )
         .unwrap();
     f.admit(None);
-    let before = experiment::experiment_readout(&f.runtime, &f.experiment, None).unwrap();
+    let before = f.runtime.experiment_readout(&f.experiment, None).unwrap();
     let treatment = before
         .arms
         .iter()
@@ -302,7 +279,7 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
     let explicit = f.admit(Some("treated")).input.unwrap();
     assert_eq!(explicit["crew_selection"]["source"], "explicit");
     assert!(explicit["crew_selection"]["experiment_overlay_digest"].is_null());
-    let after = experiment::experiment_readout(&f.runtime, &f.experiment, None).unwrap();
+    let after = f.runtime.experiment_readout(&f.experiment, None).unwrap();
     let treatment = after
         .arms
         .iter()

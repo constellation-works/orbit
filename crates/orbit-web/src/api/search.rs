@@ -1,14 +1,14 @@
 //! Lexical search over the dashboard HTTP API.
 
-use axum::extract::RawQuery;
-use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 use std::str::FromStr;
 
-use super::{bad_request, blocking, non_empty_string};
+use axum::extract::RawQuery;
+use axum::response::{IntoResponse, Json, Response};
+use orbit_core::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
+
 use crate::state::Ws;
-use crate::state::run_read;
+
+use super::{bad_request, blocking, non_empty_string};
 
 pub(super) async fn search(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
     let request = match parse_search_query(raw.as_deref()) {
@@ -16,10 +16,7 @@ pub(super) async fn search(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response
         Err(message) => return bad_request(message),
     };
     match blocking("search", move || {
-        run_read(
-            &runtime,
-            RunCommand::search(SearchRequestProfile::Http, request),
-        )
+        runtime.search_with_profile(SearchRequestProfile::Http, request)
     })
     .await
     {

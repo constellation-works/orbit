@@ -2,7 +2,7 @@ use std::path::Path;
 
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
-use orbit_store::contract::{CandidateFreshReason, KeptClaimCandidate};
+use orbit_store::contracts::{CandidateFreshReason, KeptClaimCandidate};
 use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     FailureHandoffDecision, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_FINDINGS_EVENT,
@@ -11,7 +11,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
@@ -24,20 +24,9 @@ use super::{
     REVIEW_VERDICT_STEP,
 };
 
-/// How the task's latest status decision released held run `run_id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeldDecision {
-    /// Every named check arrived: review the held candidate again.
-    Received,
-    /// [ORB-18660] An owner evidence run reported findings: repair it.
-    Findings,
-}
-
 /// Apply the task's preserved candidate onto this run's base, if it may be
 /// resumed, and decide whether the implementation step runs.
-pub(in crate::executor::automation) fn candidate_resume<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation) fn candidate_resume<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -67,15 +56,9 @@ pub(in crate::executor::automation) fn candidate_resume<
             .get("claim_repair")
             .filter(|repair| repair.is_object())
         {
-            return claim_repair_resume(&host.process_env(), repair, &workspace_path, &base_sha);
+            return claim_repair_resume(repair, &workspace_path, &base_sha);
         }
-        return claimed_resume(
-            &host.process_env(),
-            input,
-            task_id,
-            &workspace_path,
-            &base_sha,
-        );
+        return claimed_resume(input, task_id, &workspace_path, &base_sha);
     }
     let task = host.get_task(task_id)?;
     if host.source_repair_admission(&run_id)?.is_some() {
@@ -151,14 +134,7 @@ pub(in crate::executor::automation) fn candidate_resume<
         Preserved::Refused(candidate, reason) => (candidate, Outcome::Fresh(reason)),
         Preserved::Usable(candidate) => {
             let from_claim = candidate.claim.is_some();
-            let outcome = resume(
-                &host.process_env(),
-                &task.id,
-                &candidate,
-                &workspace_path,
-                &base_sha,
-                from_claim,
-            )?;
+            let outcome = resume(&task.id, &candidate, &workspace_path, &base_sha, from_claim)?;
             (candidate, outcome)
         }
     };
@@ -177,7 +153,6 @@ pub(in crate::executor::automation) fn candidate_resume<
 /// [ORB-14257] Resume the candidate the owner kept from the task's last
 /// claim. Nothing is written to the task: its history lives on the owner.
 fn claimed_resume(
-    process_env: &orbit_common::Env,
     input: &Value,
     task_id: &str,
     workspace_path: &Path,
@@ -196,14 +171,7 @@ fn claimed_resume(
             base_sha,
         ));
     };
-    let outcome = resume(
-        process_env,
-        task_id,
-        &candidate,
-        workspace_path,
-        base_sha,
-        true,
-    )?;
+    let outcome = resume(task_id, &candidate, workspace_path, base_sha, true)?;
     tracing::info!(target: "orbit_engine::executor::automation::vcs::candidate_resume",
         task_id,
         outcome = outcome_name(&outcome),
@@ -239,13 +207,7 @@ fn claimed_resume(
             candidate.prior_pull_request_head(),
             candidate.branch
         )),
-        _ => adopt_published_branch(
-            process_env,
-            workspace_path,
-            task_id,
-            &candidate,
-            &candidate.head_sha,
-        )?,
+        _ => adopt_published_branch(workspace_path, task_id, &candidate, &candidate.head_sha)?,
     };
     match adoption {
         Adoption::Adopted => {
@@ -275,7 +237,6 @@ fn claim_candidate(preserved: &Value, claim: Option<ClaimSource>) -> Option<Cand
     // candidate is complete.
     let failed_step_id =
         input_string_field(preserved, "failed_step_id").unwrap_or_else(|| "handoff".to_string());
-    let needs_review_repair = failed_step_id == REVIEW_VERDICT_STEP;
     Some(Candidate {
         run_id: input_string_field(preserved, "source_run_id")
             .unwrap_or_else(|| "an earlier claim".to_string()),
@@ -283,8 +244,8 @@ fn claim_candidate(preserved: &Value, claim: Option<ClaimSource>) -> Option<Cand
         head_sha,
         durable_ref: input_string_field(preserved, "durable_ref")
             .filter(|reference| valid_candidate_ref(reference)),
+        needs_review_repair: failed_step_id == REVIEW_VERDICT_STEP,
         failed_step_id,
-        needs_review_repair,
         held: false,
         claim,
         published: preserved.get("published").and_then(Value::as_bool) == Some(true),
@@ -304,7 +265,7 @@ fn claim_candidate(preserved: &Value, claim: Option<ClaimSource>) -> Option<Cand
 /// The candidate recorded by the failure handoff of the run the task was last
 /// linked to, or else the one its evidence hold kept, or why there is none to
 /// resume.
-fn preserved_candidate<H: RunLifecycle + ReviewGate + ?Sized>(
+fn preserved_candidate<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     prior_run_id: Option<String>,
@@ -370,7 +331,7 @@ fn preserved_candidate<H: RunLifecycle + ReviewGate + ?Sized>(
 /// run reported findings on it. A held run ends before the failure handoff,
 /// so the hold artifact is what names the exact commit the evidence was
 /// checked against.
-fn held_candidate<H: RunLifecycle + ?Sized>(
+fn held_candidate<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     prior_run_id: &str,
@@ -438,7 +399,7 @@ fn held_candidate<H: RunLifecycle + ?Sized>(
 /// executed on another machine: the candidate the owner kept from the task's
 /// last claim, never anything this machine's run store holds under that
 /// run's id.
-fn foreign_candidate<H: ReviewGate + ?Sized>(
+fn foreign_candidate<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     foreign: &ForeignRun,
@@ -457,7 +418,7 @@ fn foreign_candidate<H: ReviewGate + ?Sized>(
 
 /// [ORB-14603] The candidate the owner kept from the claim whose leaf was
 /// this machine's run `prior_run_id`, when that leaf left no failure handoff.
-fn local_claim_candidate<H: ReviewGate + ?Sized>(
+fn local_claim_candidate<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     prior_run_id: &str,
@@ -513,6 +474,15 @@ fn kept_candidate(kept: KeptClaimCandidate) -> Result<Preserved, OrbitError> {
     Ok(Preserved::Refused(candidate, reason))
 }
 
+/// How the task's latest status decision released held run `run_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldDecision {
+    /// Every named check arrived: review the held candidate again.
+    Received,
+    /// [ORB-18660] An owner evidence run reported findings: repair it.
+    Findings,
+}
+
 /// Whether the latest status decision in `history` released held run
 /// `run_id`, and how. Admission into this run is not a decision.
 fn held_decision(history: &[TaskHistoryEntry], run_id: &str) -> Option<HeldDecision> {
@@ -539,7 +509,7 @@ fn held_decision(history: &[TaskHistoryEntry], run_id: &str) -> Option<HeldDecis
 /// [ORB-18660] The repair output for a held candidate an owner evidence run
 /// reported findings on: the system-written findings for held run `run_id`,
 /// or where to find them when that record is unreadable.
-fn evidence_findings<H: RunLifecycle + ?Sized>(
+fn evidence_findings<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     run_id: &str,
@@ -587,7 +557,7 @@ fn evidence_findings<H: RunLifecycle + ?Sized>(
 /// the task's description or acceptance criteria changed since
 /// `recorded_spec` was taken. `Some(None)` is a record that should carry a
 /// spec digest and does not; `None` is one that never did.
-fn refuse_stale<H: RunLifecycle + ?Sized>(
+fn refuse_stale<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     candidate: Candidate,
@@ -634,7 +604,6 @@ fn refuse_stale<H: RunLifecycle + ?Sized>(
 /// owner landing stopped on its base. Unlike a kept candidate it must not be
 /// dropped, so a candidate that cannot be restored fails the leaf.
 fn claim_repair_resume(
-    process_env: &orbit_common::Env,
     repair: &Value,
     workspace_path: &Path,
     base_sha: &str,
@@ -666,13 +635,7 @@ fn claim_repair_resume(
         landing_stop: None,
         evidence_findings: None,
     };
-    let outcome = match apply(
-        process_env,
-        &candidate,
-        &candidate.head_sha,
-        workspace_path,
-        base_sha,
-    )? {
+    let outcome = match apply(&candidate, &candidate.head_sha, workspace_path, base_sha)? {
         Applied::Refused(reason) => {
             return Err(OrbitError::Execution(format!(
                 "candidate_resume: repair candidate {} could not be restored: {reason}",

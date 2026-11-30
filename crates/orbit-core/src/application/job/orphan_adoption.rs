@@ -57,7 +57,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::{AuditEventFilter, JobRunOrder, JobRunQuery};
+use orbit_store::contracts::{AuditEventFilter, JobRunOrder, JobRunQuery};
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{self, DeliveryRefusal, JobRun, JobRunState};
@@ -420,7 +420,7 @@ impl OrbitRuntime {
                 format!("not read after this pass's earlier forge failure: {error}"),
             ));
         }
-        let repo_root = self.paths().repo_root.clone();
+        let repo_root = self.context.paths().repo_root.clone();
         match self.task_pr_forge().open_pull_request(&repo_root, number) {
             Ok(Some(pull)) if pull.head_branch == head => {}
             Ok(_) => {
@@ -573,18 +573,16 @@ impl OrbitRuntime {
 
     /// Whether an earlier pass already adopted or skipped `run_id`.
     fn orphan_adoption_decided(&self, run_id: &str) -> Result<bool, OrbitError> {
-        let decisions =
-            self.stores()
-                .host_store()
-                .read()?
-                .audit_event()
-                .list(&AuditEventFilter {
-                    tool_name: Some(ORPHAN_ADOPTION_AUDIT.to_string()),
-                    status: Some(AuditEventStatus::Success),
-                    job_run_id: Some(run_id.to_string()),
-                    limit: 1,
-                    ..AuditEventFilter::default()
-                })?;
+        let decisions = self
+            .stores()
+            .audit_events()
+            .list_audit_events(&AuditEventFilter {
+                tool_name: Some(ORPHAN_ADOPTION_AUDIT.to_string()),
+                status: Some(AuditEventStatus::Success),
+                job_run_id: Some(run_id.to_string()),
+                limit: 1,
+                ..AuditEventFilter::default()
+            })?;
         Ok(!decisions.is_empty())
     }
 

@@ -4,7 +4,6 @@
 use super::inline_publication::{refused_without_effects, reload, rework};
 use super::published_owner::{move_published_branch, publication, record_auto_fix_push, save_run};
 use super::*;
-use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryDecision,
     FinalRecoveryKey, FinalRecoveryRepairCommit, PR_AUTO_FIX_ADMITTED_EVENT,
@@ -35,7 +34,7 @@ fn resume_receipt(f: &Fixture) -> FinalRecoveryCheckpoint {
 }
 
 fn record_admitted_attempt(f: &Fixture, attempt: u32, head: &str) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -53,8 +52,6 @@ fn record_admitted_attempt(f: &Fixture, attempt: u32, head: &str) {
                     to_status: None,
                     operation_id: None,
                     decision: None,
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -113,7 +110,7 @@ fn incident() -> (Fixture, PathBuf, String, String) {
     f.source.finished_at = Some(Utc::now());
     save_run(&f, &f.source);
     f.state = state;
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {

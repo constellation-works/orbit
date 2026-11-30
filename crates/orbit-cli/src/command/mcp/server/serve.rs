@@ -5,10 +5,11 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use orbit_common::{Env, OrbitError};
+use orbit_common::OrbitError;
+use orbit_core::OrbitRuntime;
 use orbit_mcp::federated;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener, McpSessionAuthority};
-use orbit_types::tool::{McpToolsetSelection, ToolSessionContext, WorkerInvocation};
+use orbit_types::tool::{McpToolsetSelection, ToolSessionContext};
 
 use super::host::ServerMcpHost;
 
@@ -35,25 +36,6 @@ pub(in super::super) struct StdioLaunch {
     pub(in super::super) worker_host: bool,
 }
 
-/// Configuration for composing one local MCP server and its trusted session
-/// envelope.
-pub(in crate::command::mcp) struct McpServerConfig {
-    /// Global Orbit root holding machine identity and host registry state.
-    pub(in crate::command::mcp) global_root: PathBuf,
-    /// Caller machine label forwarded by Orbit's SSH routes, if any.
-    pub(in crate::command::mcp) remote_caller_machine_id: Option<String>,
-    /// Authority granted to sessions this server answers.
-    pub(in crate::command::mcp) authority: McpSessionAuthority,
-    /// Optional default workspace selector bound at launch.
-    pub(in crate::command::mcp) bound_workspace: Option<String>,
-    /// Optional default orchestrator attribution selector bound at launch.
-    pub(in crate::command::mcp) bound_orchestrator: Option<String>,
-    /// Toolsets this server advertises.
-    pub(in crate::command::mcp) toolsets: McpToolsetSelection,
-    /// Managed worker invocation context, when launched by a worker.
-    pub(in crate::command::mcp) worker_invocation: Option<WorkerInvocation>,
-}
-
 /// Serve one stdio MCP session.
 ///
 /// This is the entry point an SSH caller reaches, and its `--operator` is a
@@ -61,24 +43,27 @@ pub(in crate::command::mcp) struct McpServerConfig {
 /// an SSH login to this machine, which is ownership of it, so there is no
 /// second authorization for the destination to make [ORB-12564].
 pub(in super::super) fn serve_mcp_stdio(
-    config: McpServerConfig,
+    global_root: PathBuf,
+    remote_caller_machine_id: Option<String>,
+    authority: McpSessionAuthority,
+    bound_workspace: Option<String>,
+    bound_orchestrator: Option<String>,
     launch: StdioLaunch,
-    env: &Env,
+    toolsets: McpToolsetSelection,
 ) -> Result<(), OrbitError> {
-    let (host, mut session_context) = compose_server(config, env)?;
+    let (host, mut session_context) = compose_server(
+        global_root,
+        remote_caller_machine_id,
+        authority,
+        bound_workspace,
+        bound_orchestrator,
+        toolsets,
+    )?;
     session_context.worker_host_call = launch.worker_host;
     let exit = if launch.internal_drain {
-        block_on_server(orbit_mcp::serve_internal_drain_stdio(
-            host,
-            session_context,
-            env,
-        ))?
+        block_on_server(orbit_mcp::serve_internal_drain_stdio(host, session_context))?
     } else {
-        block_on_server(orbit_mcp::serve_stdio_with_context(
-            host,
-            session_context,
-            env,
-        ))?
+        block_on_server(orbit_mcp::serve_stdio_with_context(host, session_context))?
     };
     finish_stdio_session(exit)
 }
@@ -92,10 +77,9 @@ pub(in super::super) fn serve_mcp_stdio(
 pub(crate) fn federated_aggregate_client(
     global_root: PathBuf,
     authority: McpSessionAuthority,
-    env: &Env,
 ) -> Result<federated::FederatedMcpHost, OrbitError> {
     let remotes = federated::load_destinations(&global_root)?;
-    let identity = orbit_mcp::mcp_server_identity(&global_root, None, authority, env)?;
+    let identity = orbit_mcp::mcp_server_identity(&global_root, None, authority)?;
     let destinations = federated::federated_membership(
         identity.process_machine_id.clone(),
         identity.process_machine_name.clone(),
@@ -106,7 +90,6 @@ pub(crate) fn federated_aggregate_client(
         global_root,
         identity.process_machine_id.clone(),
         identity.process_machine_name.clone(),
-        env,
     ));
     let probe = federated::CompositeDestinationProbe::new(
         Arc::new(federated::InProcessDestinationProbe::new(
@@ -127,13 +110,11 @@ pub(crate) fn federated_aggregate_client(
     )
 }
 
-/// The fixed attention fan-out budget, registered names for attribution,
-/// and the registry to reread for active offline acknowledgements.
+/// The attention fan-out with the registered host names items are
+/// attributed to. Its deadline is fixed; an unreadable host file leaves the
+/// names empty, since the caller already validated it.
 pub(crate) fn attention_fanout(global_root: &std::path::Path) -> federated::AttentionFanout {
-    let mut fanout = federated::AttentionFanout {
-        host_registry_root: Some(global_root.to_path_buf()),
-        ..Default::default()
-    };
+    let mut fanout = federated::AttentionFanout::default();
     if let Ok(registry) = orbit_registry::hosts::load_host_registry(global_root) {
         fanout.host_names = registry
             .hosts()
@@ -163,8 +144,6 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     bound_orchestrator: Option<String>,
     authority: McpSessionAuthority,
     toolsets: McpToolsetSelection,
-    worker_invocation: Option<WorkerInvocation>,
-    env: &Env,
 ) -> Result<(), OrbitError> {
     let remotes = federated::load_destinations(&global_root)?;
     // The mux is a client to each remote, and identifies itself with the same
@@ -173,14 +152,15 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     // and the SSH probe asks each destination for the same thing in its argv
     // [ORB-12564]. Local and remote workspaces therefore behave alike in one
     // namespace, which is the whole point of the mux.
-    let mut identity = orbit_mcp::mcp_server_identity(&global_root, None, authority, env)?;
+    let mut identity = orbit_mcp::mcp_server_identity(&global_root, None, authority)?;
     // The mux binds no workspace, but it does carry one attribution default.
     // Local destinations read it from this context; remote ones are told in
     // their own argv, because a routed SSH session forwards no context
     // [ORB-11313].
     let bound_orchestrator = normalized_selector(bound_orchestrator);
     identity.session_context.orchestrator = bound_orchestrator.clone();
-    identity.session_context.worker_invocation = worker_invocation;
+    identity.session_context.worker_invocation =
+        OrbitRuntime::current_worker_invocation(&global_root)?;
     if let Some(binding) = &identity.session_context.worker_invocation {
         identity.session_context.workspace = Some(binding.owner_destination.clone());
         identity
@@ -198,7 +178,6 @@ pub(in super::super) fn serve_mcp_federated_stdio(
         global_root,
         identity.process_machine_id.clone(),
         identity.process_machine_name.clone(),
-        env,
     ));
     // Two budgets, not one: the probe timeout bounds the round trips that
     // decide where a call goes, while the routed `tools/call` is stamped
@@ -234,7 +213,6 @@ pub(in super::super) fn serve_mcp_federated_stdio(
         &identity.session_context,
         &global_root_for_bridge,
         &identity.process_machine_id,
-        env,
     );
     // The mux lists and refuses for every destination at once, so each remote
     // row gets this server's toolsets; its own SSH session serves them all.
@@ -248,7 +226,6 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     finish_stdio_session(block_on_server(orbit_mcp::serve_stdio_with_context(
         host,
         identity.session_context,
-        env,
     ))?)
 }
 
@@ -276,8 +253,6 @@ pub(in super::super) fn serve_mcp_listener(
     exposure: ListenerExposure,
     bound_workspace: Option<String>,
     toolsets: McpToolsetSelection,
-    worker_invocation: Option<WorkerInvocation>,
-    env: &Env,
 ) -> Result<(), OrbitError> {
     // A listener has no forwarding proxy in front of it, so there is no caller
     // machine label to trust; each accepted connection contributes only the
@@ -301,16 +276,12 @@ pub(in super::super) fn serve_mcp_listener(
     // only when its local user id matches this process; that check does not
     // make the listener an operator session [ORB-12564].
     let (host, session_context) = compose_server(
-        McpServerConfig {
-            global_root,
-            remote_caller_machine_id: None,
-            authority: McpSessionAuthority::Agent,
-            bound_workspace,
-            bound_orchestrator: None,
-            toolsets,
-            worker_invocation,
-        },
-        env,
+        global_root,
+        None,
+        McpSessionAuthority::Agent,
+        bound_workspace,
+        None,
+        toolsets,
     )?;
     block_on_server(async move {
         let listener = McpListener::bind(addr, exposure, host, session_context).await?;
@@ -333,39 +304,38 @@ pub(in super::super) fn serve_mcp_listener(
 /// resolved against this machine's registry on every call and overridden by an
 /// explicit per-call `workspace`.
 fn compose_server(
-    config: McpServerConfig,
-    env: &Env,
+    global_root: PathBuf,
+    remote_caller_machine_id: Option<String>,
+    authority: McpSessionAuthority,
+    bound_workspace: Option<String>,
+    bound_orchestrator: Option<String>,
+    toolsets: McpToolsetSelection,
 ) -> Result<(Arc<dyn McpHost>, ToolSessionContext), OrbitError> {
-    let mut identity = orbit_mcp::mcp_server_identity(
-        &config.global_root,
-        config.remote_caller_machine_id,
-        config.authority,
-        env,
-    )?;
-    identity.session_context.worker_invocation = config.worker_invocation;
+    let mut identity =
+        orbit_mcp::mcp_server_identity(&global_root, remote_caller_machine_id, authority)?;
+    identity.session_context.worker_invocation =
+        OrbitRuntime::current_worker_invocation(&global_root)?;
     if identity.session_context.worker_invocation.is_some() {
         identity
             .session_context
             .effective_capabilities
             .remove(&orbit_types::tool::McpCapability::Operator);
     }
-    identity.session_context.workspace = normalized_selector(config.bound_workspace);
-    identity.session_context.orchestrator = normalized_selector(config.bound_orchestrator);
+    identity.session_context.workspace = normalized_selector(bound_workspace);
+    identity.session_context.orchestrator = normalized_selector(bound_orchestrator);
     let host: Arc<dyn McpHost> = Arc::new(ServerMcpHost::new(
-        config.global_root.clone(),
+        global_root.clone(),
         identity.process_machine_id.clone(),
         identity.process_machine_name,
-        env,
     ));
     let host = with_claimed_owner_bridge(
         host,
         &identity.session_context,
-        &config.global_root,
+        &global_root,
         &identity.process_machine_id,
-        env,
     );
     Ok((
-        orbit_mcp::with_mcp_toolsets(host, config.toolsets),
+        orbit_mcp::with_mcp_toolsets(host, toolsets),
         identity.session_context,
     ))
 }
@@ -377,7 +347,6 @@ fn with_claimed_owner_bridge(
     session_context: &ToolSessionContext,
     global_root: &Path,
     process_machine_id: &str,
-    env: &Env,
 ) -> Arc<dyn McpHost> {
     #[cfg(unix)]
     if session_context.worker_invocation.is_some() {
@@ -385,11 +354,10 @@ fn with_claimed_owner_bridge(
             inner: host,
             global_root: global_root.to_path_buf(),
             process_machine_id: process_machine_id.to_string(),
-            env: env.clone(),
         });
     }
     #[cfg(not(unix))]
-    let _ = (session_context, global_root, process_machine_id, env);
+    let _ = (session_context, global_root, process_machine_id);
     host
 }
 

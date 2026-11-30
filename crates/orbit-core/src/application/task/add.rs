@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_store::contract::TaskCreateParams as StoreTaskCreateParams;
+use orbit_store::contracts::TaskCreateParams as StoreTaskCreateParams;
 use orbit_types::identity::{Crew, all_agent_families};
 use orbit_types::task::{
     GRANTED_TOOLS_FIELD, OrchestratorModelSource, REQUIRES_LABELS_FIELD, Task, TaskOrigin,
@@ -33,9 +33,6 @@ const TASK_PROVENANCE_TITLE_PREFIXES: &[(&str, &str)] = &[
     ("friction-curation", "[friction-curation] "),
 ];
 
-/// Longest explicit `orchestrator_model` a create accepts.
-const MAX_ORCHESTRATOR_MODEL_LEN: usize = 128;
-
 impl OrbitRuntime {
     /// Validate task-scoped tool requirements against the current registry
     /// and the implementing activity's disallow list.
@@ -66,21 +63,6 @@ impl OrbitRuntime {
             return Ok(Vec::new());
         }
         let warnings = self.validate_task_tool_names("required_tools", required_tools)?;
-        for name in normalize_required_tools(required_tools.to_vec()) {
-            let name = tool_requirement_name(&name);
-            if self
-                .tool_registry()
-                .plugin_binding(&name)
-                .is_some_and(|binding| {
-                    binding.execution_kind == orbit_types::plugin::PluginExecutionKind::Mutating
-                        && !binding.agent_callable
-                })
-            {
-                return Err(OrbitError::InvalidInput(format!(
-                    "required_tools cannot require '{name}': its mutating plugin tool requires operator or runner capability and cannot be called by agent_implement; have an operator perform the step separately"
-                )));
-            }
-        }
         let Some(disallow_list) = self.required_tool_implementer_disallow_list()? else {
             return Ok(warnings);
         };
@@ -132,9 +114,8 @@ impl OrbitRuntime {
 
             let stored_disabled = self
                 .stores()
-                .host_store()
-                .read()
-                .and_then(|snapshot| snapshot.tool().get(&name))?
+                .tools()
+                .get_tool(&name)?
                 .is_some_and(|tool| !tool.enabled);
             if stored_disabled {
                 warnings.push(format!(
@@ -239,16 +220,7 @@ impl OrbitRuntime {
         }
         params.comment = params.comment.map(|comment| redact_all(&comment));
 
-        let mut normalized_tags = normalize_task_tags(params.tags.clone());
-        if let Some(hold) = &mut params.hold {
-            hold.validate()?;
-            hold.reason = redact_all(&hold.reason);
-            hold.until = redact_all(&hold.until);
-            let tag = orbit_types::task::NO_DRAIN_TAG;
-            if !normalized_tags.iter().any(|value| value == tag) {
-                normalized_tags.push(tag.into());
-            }
-        }
+        let normalized_tags = normalize_task_tags(params.tags.clone());
         validate_os_tags(&normalized_tags)?;
         super::readiness_waiver::refuse_filed_readiness_waiver(&normalized_tags)?;
         // A label requirement no registered serving host carries is refused
@@ -358,7 +330,6 @@ impl OrbitRuntime {
 
         let (task, replayed) = self.stores().task_records().create_guarded(
             StoreTaskCreateParams {
-                write_provenance: None,
                 actor: create_label.clone(),
                 parent_id: params.parent_id.clone(),
                 title: params.title.clone(),
@@ -367,7 +338,6 @@ impl OrbitRuntime {
                 dependencies: dependencies.clone(),
                 relations: params.relations.clone(),
                 tags: normalized_tags.clone(),
-                hold: params.hold.clone(),
                 required_tools: normalize_required_tools(params.required_tools.clone()),
                 granted_tools: normalize_required_tools(params.granted_tools.clone()),
                 requires_labels: requires_labels.clone(),
@@ -486,6 +456,9 @@ fn creation_creator_model(system_created: bool, model: Option<&str>) -> Option<S
         model.len() <= MAX_ORCHESTRATOR_MODEL_LEN && !model.chars().any(char::is_control);
     (!system_created && !bare_family && recordable).then(|| model.to_string())
 }
+
+/// Longest explicit `orchestrator_model` a create accepts.
+const MAX_ORCHESTRATOR_MODEL_LEN: usize = 128;
 
 /// The orchestrator model a new task records, and the rule that supplied
 /// it: an explicit `orchestrator_model` input, else the configured model of

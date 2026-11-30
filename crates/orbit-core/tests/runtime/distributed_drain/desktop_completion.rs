@@ -17,11 +17,9 @@
 //! stopped, including a held red base; operator recovery alone does not.
 
 use super::*;
-use orbit_engine::HostEnvironment;
-use orbit_engine::RunLifecycle;
 
-use orbit_core::app::review::ExpectedCandidate;
-use orbit_store::contract::ClaimSettlementKind;
+use orbit_core::application::review::ExpectedCandidate;
+use orbit_store::contracts::ClaimSettlementKind;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest, DesktopTaskSnapshot,
@@ -95,7 +93,7 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
         Some("https://example.com/issues/123".into()),
     )
     .unwrap();
-    orbit_core::test_support::EngineHost::new(owner)
+    owner
         .apply_task_automation_update(
             task,
             orbit_engine::TaskAutomationUpdate {
@@ -111,9 +109,9 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     assert!(settled["error"].is_null(), "{settled}");
     retain_legacy_missing_pr_ref(owner, task);
     let claims = owner.inspect_execution_claims().unwrap();
-    let requests = orbit_core::app::review::landing_start_requests(owner).unwrap();
+    let requests = owner.landing_start_requests().unwrap();
     assert_eq!(
-        orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
+        owner.repair_missing_handoff_pr_refs().unwrap(),
         vec![task.clone()]
     );
     assert_eq!(
@@ -124,16 +122,9 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
         ]
     );
     assert_eq!(owner.get_task(task).unwrap().status, TaskStatus::Review);
-    assert!(
-        orbit_core::app::review::repair_missing_handoff_pr_refs(owner)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(owner.repair_missing_handoff_pr_refs().unwrap().is_empty());
     assert_eq!(owner.inspect_execution_claims().unwrap(), claims);
-    assert_eq!(
-        orbit_core::app::review::landing_start_requests(owner).unwrap(),
-        requests
-    );
+    assert_eq!(owner.landing_start_requests().unwrap(), requests);
     assert_eq!(
         owner
             .get_task_history(task)
@@ -194,7 +185,6 @@ fn pull_request_is(state: &str, head: &str, base: &str, merge_commit: Option<&st
             "baseRefName": base,
             "mergeCommit": merge_commit.map(|oid| json!({"oid": oid})),
             "url": PR_URL,
-            "statusCheckRollup": [],
         })
         .to_string(),
     )
@@ -464,10 +454,7 @@ impl Delivery {
         let settled = pair.pass(&drain);
         assert!(settled["error"].is_null(), "{settled}");
         assert_eq!(pair.owner_status(&task), "review");
-        let claim =
-            orbit_core::app::review::distributed_claim_console(&pair.wire.owner).unwrap()["claims"]
-                [0]
-            .clone();
+        let claim = pair.wire.owner.distributed_claim_console().unwrap()["claims"][0].clone();
         std::fs::write(
             home().join("pr-branch"),
             claim["handoff"]["candidate"]["source_branch"]
@@ -570,21 +557,18 @@ impl Delivery {
         // fixture records each substitute's (run, pid) handshake; the guard
         // in `Self` releases and reaps it before the fixture root is removed.
         let started = pair._root.path().join("started-{run_id}");
-        let mut workers = crate::worker_fixture::install_owned_workers(&started, repo.clone());
-        workers.retain_workspace(pair._root.clone());
-        let claim_id = claim["claim_id"].as_str().unwrap().to_string();
-        let handoff_id = claim["handoff"]["handoff_id"].as_str().unwrap().to_string();
+        let workers = crate::worker_fixture::install_owned_workers(&started, repo.clone());
 
         Self {
             _workers: workers,
+            claim_id: claim["claim_id"].as_str().unwrap().to_string(),
+            handoff_id: claim["handoff"]["handoff_id"].as_str().unwrap().to_string(),
             pair,
             owner,
             repo,
             task,
             leaf,
             landing,
-            claim_id,
-            handoff_id,
             head,
             merge,
         }
@@ -598,26 +582,26 @@ impl Delivery {
             candidate_commit: "a".repeat(40),
             base_commit: "c".repeat(40),
         };
-        orbit_core::app::review::revoke_handoff_as_operator(
-            &self.owner,
-            &self.handoff_id,
-            &expected,
-            "operator",
-            "merged by hand",
-            "operator-revoke",
-            "revoke",
-        )
-        .expect("revoke");
-        orbit_core::app::review::recover_claim_as_operator(
-            &self.owner,
-            &self.claim_id,
-            "handed_off",
-            TaskStatus::Blocked,
-            "operator",
-            "landing stopped on a conflict; merged by hand",
-            ("operator-recover", "recover"),
-        )
-        .expect("recover");
+        self.owner
+            .revoke_handoff_as_operator(
+                &self.handoff_id,
+                &expected,
+                "operator",
+                "merged by hand",
+                "operator-revoke",
+                "revoke",
+            )
+            .expect("revoke");
+        self.owner
+            .recover_claim_as_operator(
+                &self.claim_id,
+                "handed_off",
+                TaskStatus::Blocked,
+                "operator",
+                "landing stopped on a conflict; merged by hand",
+                ("operator-recover", "recover"),
+            )
+            .expect("recover");
         back_to_review(&self.owner, &self.task, None);
     }
 
@@ -669,7 +653,7 @@ impl Delivery {
         assert_eq!(stored["state"], "full");
         assert_eq!(
             stored["receipt"]["request"]["caller_schema"],
-            orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA
+            orbit_store::contracts::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA
         );
         assert_eq!(stored["receipt"]["request"]["ship"]["before_pr"], false);
         assert!(stored["receipt"]["request"]["ship"].get("review").is_none());
@@ -738,7 +722,7 @@ impl Delivery {
     fn reconcile_on(&self, owner: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
         let mut input = input;
         input["id"] = json!(self.task);
-        orbit_core::test_support::EngineHost::new(owner).run_tool_with_context(
+        owner.run_tool_with_context(
             RECONCILE,
             input,
             ToolContext {
@@ -817,14 +801,9 @@ impl Delivery {
 
     fn stored(&self, reconciliation: &str) -> ReviewReconciliation {
         self.owner
-            .sqlite_store()
+            .review_store()
             .unwrap()
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .reconciliation(&self.owner.workspace_id().unwrap(), reconciliation)
-            })
+            .review_reconciliation(&self.owner.workspace_id().unwrap(), reconciliation)
             .unwrap()
             .expect("retained reconciliation")
     }
@@ -846,15 +825,9 @@ impl Delivery {
         record.binding_digest = sha256_hex(&serde_json::to_vec(&record.binding).unwrap());
         let refused = self
             .owner
-            .sqlite_store()
+            .review_store()
             .unwrap()
-            .write(|tx| {
-                orbit_core::test_support::review_ledger::update_reconciliation(
-                    tx,
-                    &self.owner.workspace_id().unwrap(),
-                    &record,
-                )
-            })
+            .review_reconciliation_update(&self.owner.workspace_id().unwrap(), &record)
             .expect_err("the store never rewrites a binding or schema");
         assert!(refused.to_string().contains("immutable"), "{refused}");
         let database = self.owner.global_root().join("orbit.db");
@@ -974,7 +947,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     // A legacy owner's task may have no PR reference. Even with history
     // alone, the exact accepted handoff selects #42.
     let without_history = delivery.snapshot(McpCapability::Operator).reviewed_head;
-    orbit_core::test_support::EngineHost::new(owner)
+    owner
         .apply_task_automation_update(
             task,
             orbit_engine::TaskAutomationUpdate {
@@ -991,7 +964,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
         delivery.snapshot(McpCapability::Operator).reviewed_head,
         without_history
     );
-    orbit_core::test_support::EngineHost::new(owner)
+    owner
         .apply_task_automation_update(
             task,
             orbit_engine::TaskAutomationUpdate {
@@ -1101,7 +1074,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
 
     // Agents can neither produce the evidence nor complete.
     let agent = session(McpCapability::Agent);
-    let denied = orbit_core::test_support::EngineHost::new(owner)
+    let denied = owner
         .run_tool_with_context(
             RECONCILE,
             json!({"action": "submit", "id": task, "request_key": "agent"}),
@@ -1214,7 +1187,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     assert_contains(&audit, &format!("pull_request={PR_URL}"), "recovered");
     assert_contains(&audit, &reconciliation, "recovered");
     assert_single_desktop_mutation(&completed, "recovered");
-    let retained = orbit_core::app::review::distributed_claim_console(owner).unwrap();
+    let retained = owner.distributed_claim_console().unwrap();
     assert_eq!(retained["claims"][0]["phase"], "revoked", "recovered");
     assert_eq!(
         retained["claims"][0]["handoff"]["handoff_id"].as_str(),
@@ -1474,14 +1447,9 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
 
     let stored = delivery
         .owner
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .read()
-        .and_then(|snapshot| {
-            snapshot
-                .review()
-                .reconciliation(&delivery.owner.workspace_id().unwrap(), &reconciliation)
-        })
+        .review_reconciliation(&delivery.owner.workspace_id().unwrap(), &reconciliation)
         .unwrap()
         .expect("retained reconciliation");
     assert_eq!(stored.contract.required_commands, vec![command.clone()]);
@@ -1494,15 +1462,10 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
     assert!(!task_comments.contains(&reason_secret), "{task_comments}");
     assert_contains(&task_comments, "[REDACTED_SECRET]", "baseline");
 
-    let audit_events = orbit_core::app::audit::list_audit_events(
-        &delivery.owner,
-        None,
-        Some(RECONCILE.into()),
-        None,
-        None,
-        100,
-    )
-    .unwrap();
+    let audit_events = delivery
+        .owner
+        .list_audit_events(None, Some(RECONCILE.into()), None, None, 100)
+        .unwrap();
     assert!(
         audit_events
             .iter()
@@ -1554,25 +1517,21 @@ fn a_baseline_failure_completes_only_on_an_operator_disposition() {
 
     // No ordinary review certificate was invented for the merged head.
     let merged = &retained["record"]["binding"]["pull_request"];
-    let store = delivery.owner.sqlite_store().unwrap();
+    let store = delivery.owner.review_store().unwrap();
     assert!(
         store
-            .read()
-            .and_then(|snapshot| snapshot.review().certificates_for_tree(
+            .review_certificates_for_tree(
                 merged["repository"].as_str().unwrap(),
                 merged["merged_head"]["tree"].as_str().unwrap(),
                 10,
-            ))
+            )
             .unwrap()
             .is_empty(),
         "a disposition must not mint a passed review certificate"
     );
     assert!(
         store
-            .read()
-            .and_then(|snapshot| snapshot
-                .review()
-                .certificate(&delivery.owner.workspace_id().unwrap(), &reconciliation))
+            .review_certificate(&delivery.owner.workspace_id().unwrap(), &reconciliation)
             .unwrap()
             .is_none(),
         "baseline"
@@ -2231,21 +2190,20 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     let live = owner.desktop_task_snapshot(&task, &operator).unwrap();
     assert_completion_refusal(&live, "recover the claim", "same-run");
 
-    let claim =
-        orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0].clone();
-    orbit_core::app::review::recover_claim_as_operator(
-        owner,
-        claim["claim_id"].as_str().unwrap(),
-        "running",
-        TaskStatus::Blocked,
-        "operator",
-        "the follower went away",
-        ("operator-recover", "recover"),
-    )
-    .expect("recover");
+    let claim = owner.distributed_claim_console().unwrap()["claims"][0].clone();
+    owner
+        .recover_claim_as_operator(
+            claim["claim_id"].as_str().unwrap(),
+            "running",
+            TaskStatus::Blocked,
+            "operator",
+            "the follower went away",
+            ("operator-recover", "recover"),
+        )
+        .expect("recover");
 
     // The owner's own job store gains a successful run with the leaf's id.
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -2338,7 +2296,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(claim["claim"]["phase"], "revoked", "release: {claim:#}");
     assert_eq!(claim["bound_run"]["machine_id"], FOLLOWER, "release");
     assert_eq!(claim["bound_run"]["run_id"], leaf, "release");
-    let settlements = orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap();
+    let settlements = owner.leaf_settlements(None, false).unwrap();
     let settlement = &settlements[0];
     assert_eq!(settlement.kind, Some(ClaimSettlementKind::Release));
     assert_eq!(settlement.evidence, "baseline_red", "release");
@@ -2346,7 +2304,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(settlement.leaf_run_id.as_deref(), Some(leaf.as_str()));
     assert_eq!(settlement.machine_id, FOLLOWER, "release");
     assert_eq!(pair.run_state(&leaf), JobRunState::Held, "release");
-    let owner_jobs = orbit_core::runtime::JobRuns::shared(
+    let owner_jobs = orbit_store::compose::workspace_job_run_store(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -2360,7 +2318,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     // A settlement on one host/run cannot substitute for another binding.
     // Build these hostile documents through the public store fixture surface;
     // production callers cannot rewrite the trusted execution location.
-    use orbit_store::contract::TaskDocumentUpdateParams;
+    use orbit_store::contracts::TaskDocumentUpdateParams;
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     let documents = orbit_store::compose::workspace_coordinated_backends(
         TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
@@ -2425,7 +2383,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     );
     // Release evidence proves only stopped execution. It does not make a PR
     // reconciliation eligible without an accepted PR handoff.
-    let reconciliation = orbit_core::test_support::EngineHost::new(owner)
+    let reconciliation = owner
         .run_tool_with_context(
             RECONCILE,
             json!({"id": task, "action": "inspect"}),
@@ -2508,7 +2466,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(completed["job_run_machine"]["machine_id"], FOLLOWER);
     assert!(owner_jobs.get_job_run(&leaf).unwrap().is_none(), "release");
     assert_eq!(
-        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap()[0].kind,
+        owner.leaf_settlements(None, false).unwrap()[0].kind,
         Some(ClaimSettlementKind::Release),
         "release"
     );

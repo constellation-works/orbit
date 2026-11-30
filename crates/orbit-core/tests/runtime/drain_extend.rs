@@ -5,13 +5,10 @@
 //! request is audited against the run with the old and new deadline.
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use orbit_common::OrbitError;
 use orbit_core::application::job::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
-use orbit_core::application::job::{DrainWindowExtensionRequest, DrainWorkerLimitRequest};
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_store::contract::AuditEventFilter;
+use orbit_core::{DrainWindowExtensionRequest, DrainWorkerLimitRequest, OrbitError, OrbitRuntime};
+use orbit_engine::RuntimeHost;
+use orbit_store::contracts::{AuditEventFilter, JobRunStoreBackend};
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
@@ -29,7 +26,7 @@ const WORKERS_COMPLETED_AUDIT: &str = "pipeline.run.workers.completed";
 struct Drains {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<JobRuns>,
+    jobs: Arc<dyn JobRunStoreBackend>,
 }
 
 impl Drains {
@@ -40,7 +37,7 @@ impl Drains {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -95,7 +92,7 @@ impl Drains {
 
     /// The drain's own window answer for the deadline its loop echoes.
     fn window(&self, run_id: &str, echoed: DateTime<Utc>) -> Value {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .run_deterministic(
                 "drain_window",
                 &json!({}),
@@ -116,20 +113,18 @@ impl Drains {
 
     /// Audit arguments for `tool_name` recorded against `run_id`, newest first.
     fn audits(&self, run_id: &str, tool_name: &str, status: AuditEventStatus) -> Vec<Value> {
-        orbit_core::app::audit::list_audit_events_filtered(
-            &self.runtime,
-            &AuditEventFilter {
+        self.runtime
+            .list_audit_events_filtered(&AuditEventFilter {
                 tool_name: Some(tool_name.to_string()),
                 status: Some(status),
                 job_run_id: Some(run_id.to_string()),
                 limit: 10,
                 ..AuditEventFilter::default()
-            },
-        )
-        .unwrap()
-        .iter()
-        .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
-        .collect()
+            })
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
+            .collect()
     }
 }
 
@@ -205,14 +200,10 @@ fn extending_a_pull_or_owner_drain_moves_the_deadline_its_window_reads_and_never
     }
 
     // Readiness reports the owner drain's extended deadline, not the stamp.
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &drains.runtime,
-        &[],
-        None,
-        10,
-        &[],
-    )
-    .unwrap();
+    let readiness = drains
+        .runtime
+        .workspace_auto_readiness(&[], None, 10, &[])
+        .unwrap();
     let extended = drains
         .jobs
         .list_job_runs(OWNER)
@@ -306,14 +297,10 @@ fn readiness_exposes_running_drain_task_slots_separately_from_leaf_capacity() {
         ));
     });
 
-    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-        &drains.runtime,
-        &[],
-        Some(15),
-        10,
-        &[],
-    )
-    .unwrap();
+    let readiness = drains
+        .runtime
+        .workspace_auto_readiness(&[], Some(15), 10, &[])
+        .unwrap();
     assert_eq!(readiness["capacity"]["drain_run_id"], drain);
     assert_eq!(readiness["capacity"]["max_active_leaf_runs"], 15);
     assert_eq!(readiness["capacity"]["drain_concurrency"], 2);

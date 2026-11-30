@@ -6,10 +6,11 @@
 //! its SHA-256. The prefix lets `orbit-common`'s redaction recognize a token
 //! in captured output.
 
+use std::fmt;
+
 use orbit_common::OrbitError;
 use orbit_common::security::token;
 use sha2::{Digest, Sha256};
-use std::fmt;
 
 /// Prefix of every lease token secret.
 pub const LEASE_TOKEN_PREFIX: &str = "orbl_";

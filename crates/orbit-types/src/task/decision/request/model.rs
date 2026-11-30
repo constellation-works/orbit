@@ -12,24 +12,8 @@ use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 
 /// History event that raises a [`DecisionRequest`].
 pub const DECISION_REQUESTED_EVENT: &str = "decision_requested";
-
-/// History event with the id of a plugin request the raiser withdrew.
-pub const DECISION_WITHDRAWN_EVENT: &str = "decision_withdrawn";
-
-/// History event with the id of an approval retired by a plugin decision.
-pub const DECISION_SUPERSEDED_EVENT: &str = "decision_superseded";
-
 /// History event that records an applied answer to a [`DecisionRequest`].
 pub const DECISION_ANSWERED_EVENT: &str = "decision_answered";
-
-/// History event that records what a plugin request's apply tool did once
-/// its answer was recorded. The note is a [`DecisionApplied`] record.
-pub const DECISION_APPLIED_EVENT: &str = "decision_applied";
-
-/// Grace past the apply tool's timeout before a still-pending apply reads
-/// `unknown`, in seconds.
-pub const DECISION_APPLY_UNKNOWN_GRACE_SECS: i64 = 60;
-
 /// History event that re-opens a precedent answer. A later human answer
 /// clears it. Restoring status without this event does not reopen a request.
 pub const DECISION_REOPENED_EVENT: &str = "decision_reopened";
@@ -77,13 +61,6 @@ pub enum DecisionRequestState {
 }
 
 impl DecisionRequestState {
-    /// The state a stable name ([`Self::as_str`]) denotes.
-    pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Open, Self::Answered, Self::Superseded, Self::Expired]
-            .into_iter()
-            .find(|state| state.as_str() == name)
-    }
-
     /// Stable state name.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -238,11 +215,6 @@ pub struct DecisionResolution {
     /// answer itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation: Option<ModelAnswerConfirmation>,
-    /// The apply step a [`DecisionGate::PluginRequest`] answer started,
-    /// written `pending` with the answer. Its outcome fields are derived on
-    /// read from a later [`DECISION_APPLIED_EVENT`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apply: Option<DecisionApplyRecord>,
 }
 
 impl DecisionResolution {
@@ -252,134 +224,6 @@ impl DecisionResolution {
         let actor = self.answered_by.trim();
         actor == PRECEDENT_ACTOR || crate::identity::is_automation_actor(actor)
     }
-}
-
-/// Effective state of a plugin request's apply step, derived on read. It
-/// never feeds [`DecisionRequestState`], which keeps its four values.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionApplyState {
-    /// The answer is recorded and no outcome yet.
-    Pending,
-    /// The apply tool returned success.
-    Applied,
-    /// The apply tool failed or refused; `code` is the plugin's own.
-    Failed,
-    /// The call timed out, is still pending past the tool's timeout plus a
-    /// grace, or its writer process is gone. Never retried.
-    Unknown,
-}
-
-impl DecisionApplyState {
-    /// Stable state name.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Applied => "applied",
-            Self::Failed => "failed",
-            Self::Unknown => "unknown",
-        }
-    }
-}
-
-impl From<DecisionApplyOutcome> for DecisionApplyState {
-    fn from(outcome: DecisionApplyOutcome) -> Self {
-        match outcome {
-            DecisionApplyOutcome::Applied => Self::Applied,
-            DecisionApplyOutcome::Failed => Self::Failed,
-            DecisionApplyOutcome::Unknown => Self::Unknown,
-        }
-    }
-}
-
-/// Outcome a [`DECISION_APPLIED_EVENT`] records.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionApplyOutcome {
-    /// The apply tool returned success.
-    Applied,
-    /// The apply tool returned an error.
-    Failed,
-    /// The call timed out, so it cannot say whether its effect happened.
-    Unknown,
-}
-
-/// The `apply` block of a plugin request's `decision_answered` entry.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DecisionApplyRecord {
-    /// The apply tool that runs once.
-    pub tool: String,
-    /// SHA-256 of the pinned input, before the reserved `decision` key.
-    pub input_sha256: String,
-    /// The plugin's revision the answer commits to.
-    pub revision: String,
-    /// `pending` as written; the effective state on read.
-    pub state: DecisionApplyState,
-    /// The backend timeout the call ran under, in milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeout_ms: Option<u64>,
-    /// Process that wrote the pending entry and runs the call.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub writer_pid: Option<u32>,
-    /// The plugin's error code, verbatim, from the outcome.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    /// One-line outcome summary.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// When the outcome was recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-/// The human answer a plugin request's apply call runs under. The apply
-/// call's audit row and every callback it makes carry it beside the plugin's
-/// own provenance; it is never the writer label of those writes.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DecisionApplyProvenance {
-    /// The answered plugin request.
-    pub request_id: String,
-    /// The human who answered it.
-    pub answered_by: String,
-    /// The surface the answer arrived through.
-    pub via: String,
-}
-
-/// Note body of a [`DECISION_APPLIED_EVENT`].
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DecisionApplied {
-    /// The answered plugin request.
-    pub request_id: String,
-    /// What the apply tool returned.
-    pub outcome: DecisionApplyOutcome,
-    /// The plugin's error code, verbatim, when it failed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<String>,
-    /// One-line outcome summary.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    /// When the call returned.
-    pub finished_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// Immutable apply metadata recorded when a plugin raises a decision.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PluginApply {
-    /// Owning plugin namespace.
-    pub plugin: String,
-    /// Stable object identifier within the plugin.
-    pub subject: String,
-    /// Canonical name of the plugin's apply tool.
-    pub tool: String,
-    /// Installed manifest digest at raise.
-    pub manifest_digest: String,
-    /// Pinned input for the apply tool.
-    pub input: serde_json::Value,
-    /// Opaque revision supplied by the plugin.
-    pub revision: String,
-    /// Writer label of the caller that spawned the plugin backend.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_by: Option<String>,
 }
 
 /// A request for a human decision on held work, stored as a
@@ -412,9 +256,7 @@ pub struct DecisionRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<String>,
     /// The exact action outside Orbit that unblocks the task, when no option
-    /// can: the request then carries one "Done — requeue" answer, or only a
-    /// `dismiss` answer when a requeue cannot apply (a run held on a forge
-    /// observation, which the action resumes).
+    /// can: the request then carries one "Done — requeue" answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_action: Option<String>,
     /// Structured topic (or corpus rule id) an agent-raised request carries,
@@ -448,9 +290,6 @@ pub struct DecisionRequest {
     /// [`DecisionGate::ScriptGrant`] request asks consent for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_grant: Option<ScriptGrantRequest>,
-    /// Apply tool and pinned input for a plugin request.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plugin_apply: Option<Box<PluginApply>>,
 }
 
 impl DecisionRequest {
@@ -497,20 +336,16 @@ impl DecisionRequest {
                     _ => DecisionRiskTier::Unknown,
                 },
                 // Either answer is the human's call on authority.
-                DecisionGate::ResidentAuthority
-                | DecisionGate::ScriptGrant
-                | DecisionGate::PluginRequest => DecisionRiskTier::Authority,
+                DecisionGate::ResidentAuthority | DecisionGate::ScriptGrant => {
+                    DecisionRiskTier::Authority
+                }
             };
         }
-        let risk_tier = if gate == DecisionGate::PluginRequest {
-            DecisionRiskTier::Authority
-        } else {
-            answers
-                .iter()
-                .map(|answer| answer.risk_tier)
-                .max()
-                .unwrap_or_default()
-        };
+        let risk_tier = answers
+            .iter()
+            .map(|answer| answer.risk_tier)
+            .max()
+            .unwrap_or_default();
         Self {
             id,
             task_id,
@@ -531,14 +366,7 @@ impl DecisionRequest {
             resolution: None,
             resident_grant: None,
             script_grant: None,
-            plugin_apply: None,
         }
-    }
-
-    /// Attach the pinned metadata for a plugin request.
-    pub fn with_plugin_apply(mut self, apply: PluginApply) -> Self {
-        self.plugin_apply = Some(Box::new(apply));
-        self
     }
 
     /// Attach the script, digest, capabilities and diff a script grant
@@ -641,11 +469,6 @@ impl DecisionRequest {
             return None;
         }
         Some(request)
-    }
-
-    /// The apply step of an answered plugin request, as last derived.
-    pub fn apply(&self) -> Option<&DecisionApplyRecord> {
-        self.resolution.as_ref()?.apply.as_ref()
     }
 
     /// Whether `answer_id` is one of this request's allowed answers.

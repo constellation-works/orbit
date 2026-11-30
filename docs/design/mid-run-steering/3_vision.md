@@ -1,8 +1,7 @@
 ---
 title: Mid-Run Operator Steering — Vision
 owner: codex
-created_date: 2026-10-17
-updated_date: 2026-10-31
+last_updated: 2026-10-31
 last_validated: 2026-10-31
 status: Accepted
 feature: mid-run-steering
@@ -50,7 +49,7 @@ Steering through the system of record rather than a live socket: the comment, th
 
 - [activity-job 2_design.md](../activity-job/2_design.md)
 - [review-gate 1_overview.md](../review-gate/1_overview.md)
-- [executor-onboarding.md](../../runbooks/RB-08-executor-onboarding.md)
+- [executor-onboarding.md](../../runbooks/executor-onboarding.md)
 
 **External**
 

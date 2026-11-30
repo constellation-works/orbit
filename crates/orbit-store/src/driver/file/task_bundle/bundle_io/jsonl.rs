@@ -11,10 +11,6 @@ use std::path::Path;
 
 use super::read_required_bytes;
 
-struct JsonlTailScan {
-    truncate_at: u64,
-}
-
 pub(super) fn write_jsonl_file<T>(path: &Path, rows: &[T]) -> Result<(), OrbitError>
 where
     T: serde::Serialize,
@@ -69,40 +65,26 @@ where
         );
         encoded.push('\n');
     }
-    // Refuse a symlinked bundle directory or leaf before the lock runs: its
-    // sibling `.<name>.lock` is created beside the canonical parent, which
-    // would otherwise write into a symlink target. A missing parent is left to
-    // the lock, which creates it.
-    match super::validated_bundle_file_path(path) {
-        Ok(_) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(OrbitError::from_write_io(path, err)),
-    }
     with_exclusive_file_lock(path, "task jsonl", || {
-        let validated_path = super::validated_bundle_file_path(path)
+        repair_jsonl_tail(path)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
             .map_err(|err| OrbitError::from_write_io(path, err))?;
-        repair_jsonl_tail(&validated_path)?;
-        let mut options = OpenOptions::new();
-        options.create(true).append(true);
-        let mut file = super::open_bundle_file_no_follow(&validated_path, &mut options)
-            .map_err(|err| OrbitError::from_write_io(&validated_path, err))?;
         file.write_all(encoded.as_bytes())
-            .map_err(|err| OrbitError::from_write_io(&validated_path, err))?;
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
         file.flush()
-            .map_err(|err| OrbitError::from_write_io(&validated_path, err))?;
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
         orbit_common::fs::io::sync_file(&file)
-            .map_err(|err| OrbitError::from_write_io(&validated_path, err))?;
+            .map_err(|err| OrbitError::from_write_io(path, err))?;
         Ok(())
     })
 }
 
 fn repair_jsonl_tail(path: &Path) -> Result<(), OrbitError> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true);
-    let mut file = match super::open_bundle_file_no_follow(path, &mut options) {
-        Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(OrbitError::from_write_io(path, err)),
+    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(path) else {
+        return Ok(());
     };
 
     let mut raw = Vec::new();
@@ -135,6 +117,10 @@ where
             })
         })
         .collect()
+}
+
+struct JsonlTailScan {
+    truncate_at: u64,
 }
 
 fn scan_jsonl_tail(path: &Path, raw: &[u8]) -> Result<JsonlTailScan, OrbitError> {

@@ -1,7 +1,6 @@
 //! `ci_red` and `friction_untriaged` at the public `orbit.attention` boundary.
-
+use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -38,8 +37,8 @@ fn call_with(runtime: &OrbitRuntime, input: Value, session: ToolSessionContext) 
 }
 
 fn add_open_friction(runtime: &OrbitRuntime) -> String {
-    use orbit_store::contract::FrictionAddParams;
-    let store = orbit_core::runtime::stored::friction::store_for(runtime).unwrap();
+    use orbit_store::contracts::FrictionAddParams;
+    let store = orbit_core::runtime::friction::store_for(runtime).unwrap();
     store
         .add(FrictionAddParams {
             model: "test".into(),
@@ -232,7 +231,6 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
                     compiler_cause_digest: None,
                     open_compiler_set: None,
                     signature: None,
-                    excerpt_signature: None,
                     tested_commit: fixture.head.clone(),
                     sources: vec![orbit_types::task::CiFailureSource {
                         run_id: "42".into(),
@@ -501,7 +499,6 @@ fn ci_red_folds_into_existing_repair_task() {
                     compiler_cause_digest: None,
                     open_compiler_set: None,
                     signature: None,
-                    excerpt_signature: None,
                     tested_commit: fixture.head.clone(),
                     sources: vec![orbit_types::task::CiFailureSource {
                         run_id: "42".into(),
@@ -532,8 +529,8 @@ fn friction_untriaged_lists_only_open() {
     std::fs::create_dir_all(&orbit).unwrap();
     std::fs::write(orbit.join("config.toml"), "").unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-    let store = orbit_core::runtime::stored::friction::store_for(&runtime).unwrap();
-    use orbit_store::contract::FrictionAddParams;
+    let store = orbit_core::runtime::friction::store_for(&runtime).unwrap();
+    use orbit_store::contracts::FrictionAddParams;
     let open = store
         .add(FrictionAddParams {
             model: "test".into(),
@@ -1015,7 +1012,7 @@ fn ci_red_keeps_id_workflow_apart_from_name_spelling_its_key() {
 /// with missing history shrinks but one stays degraded, and keeps waiting
 /// while that membership holds.
 fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
-    use orbit_core::app::attention::AttentionWaitStatus;
+    use orbit_core::application::attention::AttentionWaitStatus;
     let fixture = Fixture::new(true);
     let minted = call_with(
         &fixture.runtime,
@@ -1134,7 +1131,7 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
 /// failures differ only in diagnostic text, and surfaces the latest
 /// diagnostic on timeout.
 fn ci_red_wait_keeps_polling_when_provider_diagnostic_changes() {
-    use orbit_core::app::attention::AttentionWaitStatus;
+    use orbit_core::application::attention::AttentionWaitStatus;
     let fixture = Fixture::new(true);
     let minted = call_with(
         &fixture.runtime,
@@ -1208,7 +1205,7 @@ fn ci_red_wait_keeps_polling_when_provider_diagnostic_changes() {
 /// when swapping degraded membership, so the wait still wakes with
 /// `degraded_changed`.
 fn ci_red_wait_wakes_when_same_named_degraded_workflows_swap() {
-    use orbit_core::app::attention::AttentionWaitStatus;
+    use orbit_core::application::attention::AttentionWaitStatus;
     let fixture = Fixture::new(true);
     let minted = call_with(
         &fixture.runtime,

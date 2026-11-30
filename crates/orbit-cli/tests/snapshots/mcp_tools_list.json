@@ -1,7 +1,7 @@
 [
   {
     "name": "orbit_attention",
-    "description": "List operator waits and next actions, including `review_delivery_stalled`. See the Orbit skill's `references/attention-reading.md`.",
+    "description": "List operator waits and suggested next actions. Details: installed Orbit skill `references/attention-reading.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -33,11 +33,9 @@
               "blocked",
               "decision_open",
               "review_waiting",
-              "review_delivery_stalled",
               "run_failed",
               "run_stuck",
               "claim_stale",
-              "delivery_stale_base",
               "ci_red",
               "friction_untriaged",
               "host_unhealthy",
@@ -45,8 +43,7 @@
               "resident_stalled",
               "routine_tripped",
               "drain_paused",
-              "drain_breaker_open",
-              "held_ready"
+              "drain_breaker_open"
             ]
           },
           "description": "Include kinds."
@@ -61,11 +58,9 @@
               "blocked",
               "decision_open",
               "review_waiting",
-              "review_delivery_stalled",
               "run_failed",
               "run_stuck",
               "claim_stale",
-              "delivery_stale_base",
               "ci_red",
               "friction_untriaged",
               "host_unhealthy",
@@ -73,21 +68,20 @@
               "resident_stalled",
               "routine_tripped",
               "drain_paused",
-              "drain_breaker_open",
-              "held_ready"
+              "drain_breaker_open"
             ]
           },
           "description": "Exclude kinds."
         },
         "severity": {
           "type": "string",
+          "description": "Min severity.",
           "enum": [
             "low",
             "medium",
             "high",
             "critical"
-          ],
-          "description": "Min severity."
+          ]
         },
         "status": {
           "type": "array",
@@ -162,11 +156,11 @@
       "properties": {
         "action": {
           "type": "string",
+          "description": "Action (required fields): add (body); update (id).",
           "enum": [
             "add",
             "update"
-          ],
-          "description": "Action (required fields): add (body); update (id)."
+          ]
         },
         "body": {
           "type": "string",
@@ -235,7 +229,7 @@
   },
   {
     "name": "orbit_search",
-    "description": "Search tasks, frictions and decisions using lexical matching.",
+    "description": "Search tasks and frictions using lexical matching.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -246,13 +240,7 @@
         },
         "kind": {
           "type": "string",
-          "enum": [
-            "task",
-            "friction",
-            "decision",
-            "all"
-          ],
-          "description": "Corpus kind (default: all)."
+          "description": "task, friction, or all (default: all)."
         },
         "limit": {
           "type": "integer",
@@ -365,10 +353,6 @@
           },
           "description": "Tags."
         },
-        "hold": {
-          "type": "object",
-          "description": "Set a hold and add no-drain."
-        },
         "required_tools": {
           "type": "array",
           "items": {
@@ -407,23 +391,11 @@
         },
         "priority": {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
-          ],
-          "description": "Priority (default: medium)."
+          "description": "low|medium|high|critical"
         },
         "complexity": {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "hard",
-            "xhard"
-          ],
-          "description": "Complexity."
+          "description": "low|medium|hard|xhard"
         },
         "type": {
           "type": "string",
@@ -463,12 +435,7 @@
         },
         "origin": {
           "type": "string",
-          "enum": [
-            "operator_request",
-            "orchestrator_initiative",
-            "automation"
-          ],
-          "description": "Origin."
+          "description": "operator_request | orchestrator_initiative | automation"
         },
         "fields": {
           "type": "array",
@@ -553,11 +520,11 @@
       "properties": {
         "action": {
           "type": "string",
+          "description": "Action (required fields): get (id, path); put (id, source_path).",
           "enum": [
             "get",
             "put"
-          ],
-          "description": "Action (required fields): get (id, path); put (id, source_path)."
+          ]
         },
         "id": {
           "type": "string",
@@ -591,7 +558,7 @@
   },
   {
     "name": "orbit_task_eligible",
-    "description": "List backlog and proposed tasks with no lock conflict against work in flight (read-only).",
+    "description": "List backlog and proposed tasks that can be picked up now without colliding with work in flight.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -632,25 +599,14 @@
   },
   {
     "name": "orbit_task_list",
-    "description": "List tasks as {tasks, total, truncated}; rules: installed Orbit skill `references/task-fields-projections.md`.",
+    "description": "List tasks as {tasks, total, truncated}; rules are in the installed Orbit skill `references/task-fields-projections.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "status": {
           "type": "array",
           "items": {
-            "type": "string",
-            "enum": [
-              "proposed",
-              "backlog",
-              "in-progress",
-              "review",
-              "done",
-              "blocked",
-              "archived",
-              "rejected",
-              "someday"
-            ]
+            "type": "string"
           },
           "description": "Statuses."
         },
@@ -660,12 +616,6 @@
         },
         "type": {
           "type": "string",
-          "enum": [
-            "feature",
-            "bug",
-            "refactor",
-            "chore"
-          ],
           "description": "Task type."
         },
         "scheduled": {
@@ -682,11 +632,6 @@
         },
         "origin": {
           "type": "string",
-          "enum": [
-            "operator_request",
-            "orchestrator_initiative",
-            "automation"
-          ],
           "description": "Origin."
         },
         "job_run_id": {
@@ -702,11 +647,6 @@
         },
         "runs_on": {
           "type": "string",
-          "enum": [
-            "linux",
-            "macos",
-            "windows"
-          ],
           "description": "Host OS."
         },
         "pilot_warnings": {
@@ -734,7 +674,7 @@
         },
         "view": {
           "type": "string",
-          "description": "Bounded view; requires `workspace`; rejects `fields` and filters beyond status, priority, search, offset, limit. Only value: `bounded`."
+          "description": "Bounded view; requires `workspace`, rejects `fields` and non-bounded filters (`status`, `priority`, `search`, `offset`, `limit` only). Only value: `bounded`."
         },
         "offset": {
           "type": "integer",
@@ -746,12 +686,6 @@
         },
         "priority": {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
-          ],
           "description": "Priority."
         },
         "external_ref": {
@@ -776,7 +710,7 @@
   },
   {
     "name": "orbit_task_show",
-    "description": "Fetch a task as JSON by globally unique `id`; optional `workspace` filters fail-closed. Use `fields` (`field`) for projections or `field: \"delivery\"` for commit/landing evidence. Projection, routing and delivery details: installed Orbit skill `references/task-fields-projections.md`.",
+    "description": "Fetch a task as JSON by globally unique `id`; optional `workspace` is a fail-closed filter. Use `fields` (alias `field`) for projections, or `field: \"delivery\"` for bounded commit/landing evidence. Projection, routing and delivery details: installed Orbit skill `references/task-fields-projections.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -793,11 +727,11 @@
           "items": {
             "type": "string"
           },
-          "description": "Keyed response fields (`delivery`, `snapshot` or task). Rejects `view`, claimed pagination."
+          "description": "Keyed response fields (`delivery`: commit/landing evidence). Rejects `snapshot`, `view`, pagination."
         },
         "field": {
           "type": "string",
-          "description": "Single-field alias for `fields` (e.g. `\"artifacts\"`). Rejects `view`, claimed pagination."
+          "description": "Single-field alias for `fields` (e.g. `\"artifacts\"`). Rejects `snapshot`, `view`, pagination."
         },
         "run_id": {
           "type": "string",
@@ -813,7 +747,7 @@
         },
         "limit": {
           "type": "integer",
-          "description": "Claimed/bounded page size; no projections, except `snapshot` (ignores it, noted)."
+          "description": "Claimed read page size; not with `snapshot` or projections."
         },
         "comments_offset": {
           "type": "integer",
@@ -888,10 +822,6 @@
           },
           "description": "New tags."
         },
-        "hold": {
-          "type": "object",
-          "description": "Hold; {} releases."
-        },
         "granted_tools": {
           "type": "array",
           "items": {
@@ -939,23 +869,11 @@
         },
         "priority": {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
-          ],
-          "description": "Priority."
+          "description": "low|medium|high|critical"
         },
         "complexity": {
           "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "hard",
-            "xhard"
-          ],
-          "description": "Complexity."
+          "description": "low|medium|hard|xhard"
         },
         "type": {
           "type": "string",
@@ -1005,12 +923,7 @@
         },
         "origin": {
           "type": "string",
-          "enum": [
-            "operator_request",
-            "orchestrator_initiative",
-            "automation"
-          ],
-          "description": "Origin."
+          "description": "operator_request | orchestrator_initiative | automation"
         },
         "context_files": {
           "type": "array",

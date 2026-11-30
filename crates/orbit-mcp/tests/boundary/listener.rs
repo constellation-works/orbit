@@ -1,22 +1,18 @@
 //! Initialization deadlines and session recovery through the actual TCP API.
 
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use orbit_common::OrbitError;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
 use rmcp::ServiceExt;
 use rmcp::model::ClientConfig;
 use serde_json::Value;
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-
-/// Sessions one listener serves at once. Matches the listener's ceiling; the
-/// permit gate itself is not part of the public API, so release is observed
-/// by whether another client can start.
-const SESSION_CEILING: usize = 64;
 
 struct NoTools;
 
@@ -174,6 +170,11 @@ async fn initialized_sessions_remain_usable_after_the_initialization_budget() {
     client.cancel().await.expect("close session");
     accepting.abort();
 }
+
+/// Sessions one listener serves at once. Matches the listener's ceiling; the
+/// permit gate itself is not part of the public API, so release is observed
+/// by whether another client can start.
+const SESSION_CEILING: usize = 64;
 
 #[tokio::test]
 async fn non_loopback_addresses_are_refused_before_the_socket_opens() {

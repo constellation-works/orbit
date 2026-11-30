@@ -1,18 +1,4 @@
 //! Public records of the read-only operator attention feed.
-mod empty_as_null {
-    use serde::{Deserialize, Deserializer, Serializer};
-    pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
-        if value.is_empty() {
-            serializer.serialize_none()
-        } else {
-            serializer.serialize_str(value)
-        }
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-        Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
-    }
-}
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,16 +16,12 @@ pub enum AttentionKind {
     DecisionOpen,
     /// The `review_waiting` source condition.
     ReviewWaiting,
-    /// A review task whose delivery PR has stalled.
-    ReviewDeliveryStalled,
     /// The `run_failed` source condition.
     RunFailed,
     /// The `run_stuck` source condition.
     RunStuck,
     /// The `claim_stale` source condition.
     ClaimStale,
-    /// Deliveries are held because the local base is stale or diverged.
-    DeliveryStaleBase,
     /// The `ci_red` source condition.
     CiRed,
     /// The `friction_untriaged` source condition.
@@ -63,9 +45,6 @@ pub enum AttentionKind {
     /// keeper enabled, its crash breaker is open and it submits no drain until
     /// a person starts one.
     DrainBreakerOpen,
-    /// The `held_ready` source condition: a `backlog` task that only its
-    /// `no-drain` tag has kept out of every drain for two hours.
-    HeldReady,
 }
 impl AttentionKind {
     /// Stable wire names, including kinds implemented by later source slices.
@@ -75,11 +54,9 @@ impl AttentionKind {
         "blocked",
         "decision_open",
         "review_waiting",
-        "review_delivery_stalled",
         "run_failed",
         "run_stuck",
         "claim_stale",
-        "delivery_stale_base",
         "ci_red",
         "friction_untriaged",
         "host_unhealthy",
@@ -88,7 +65,6 @@ impl AttentionKind {
         "routine_tripped",
         "drain_paused",
         "drain_breaker_open",
-        "held_ready",
     ];
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
@@ -99,11 +75,9 @@ impl AttentionKind {
         "blocked",
         "decision_open",
         "review_waiting",
-        "review_delivery_stalled",
         "run_failed",
         "run_stuck",
         "claim_stale",
-        "delivery_stale_base",
         "ci_red",
         "friction_untriaged",
         "host_unhealthy",
@@ -112,17 +86,15 @@ impl AttentionKind {
         "routine_tripped",
         "drain_paused",
         "drain_breaker_open",
-        "held_ready",
     ];
-    /// Task conditions reported by the workspace's owner host.
+    /// Kinds derived from one workspace's task, decision and review records,
+    /// which only the workspace's owner host reports.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
         "pilot_warning",
         "pilot_hold",
         "blocked",
         "decision_open",
         "review_waiting",
-        "review_delivery_stalled",
-        "held_ready",
     ];
     /// Stable wire name.
     pub fn as_str(self) -> &'static str {
@@ -132,11 +104,9 @@ impl AttentionKind {
             Self::Blocked => "blocked",
             Self::DecisionOpen => "decision_open",
             Self::ReviewWaiting => "review_waiting",
-            Self::ReviewDeliveryStalled => "review_delivery_stalled",
             Self::RunFailed => "run_failed",
             Self::RunStuck => "run_stuck",
             Self::ClaimStale => "claim_stale",
-            Self::DeliveryStaleBase => "delivery_stale_base",
             Self::CiRed => "ci_red",
             Self::FrictionUntriaged => "friction_untriaged",
             Self::HostUnhealthy => "host_unhealthy",
@@ -145,7 +115,6 @@ impl AttentionKind {
             Self::RoutineTripped => "routine_tripped",
             Self::DrainPaused => "drain_paused",
             Self::DrainBreakerOpen => "drain_breaker_open",
-            Self::HeldReady => "held_ready",
         }
     }
 }
@@ -189,6 +158,19 @@ impl AttentionWorkspace {
     /// The `{id: null, name: null}` workspace of a host-level item.
     pub fn none() -> Self {
         Self::local("", "")
+    }
+}
+mod empty_as_null {
+    use serde::{Deserialize, Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        if value.is_empty() {
+            serializer.serialize_none()
+        } else {
+            serializer.serialize_str(value)
+        }
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
     }
 }
 /// Reachability of one host in a federated response.
@@ -395,9 +377,6 @@ pub struct AttentionEnvelope {
     /// Per-host reachability; present when more than the local host was in scope.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<AttentionHostStatus>,
-    /// Registered peers skipped because an operator marked them offline.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub acknowledged: Vec<crate::identity::AcknowledgedHost>,
     /// Incomplete or unreadable sources.
     pub degraded: Vec<AttentionDegraded>,
     /// Explicit human-readable result, including empty and quiet states.

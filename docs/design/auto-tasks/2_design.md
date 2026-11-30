@@ -1,8 +1,7 @@
 ---
 title: Auto-tasks — Design
 owner: claude
-created_date: 2026-07-12
-updated_date: 2026-11-22
+last_updated: 2026-11-22
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -10,7 +9,7 @@ doc_role: design
 type: design
 summary: Current implementation of the auto-task record, due-math, host-local cursor, generic scheduler, CRUD surfaces, the on-demand manual mint, and the dashboard Operations surface.
 tags: [auto-tasks]
-paths: ["crates/orbit-core/src/app/auto_task/**", "crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs", "crates/orbit-web/src/api/auto_tasks.rs", "crates/orbit-web/assets/dashboard/js/operations-auto-tasks.js"]
+paths: ["crates/orbit-core/src/application/auto_tasks/**", "crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs", "crates/orbit-web/src/api/auto_tasks.rs", "crates/orbit-web/assets/dashboard/js/operations-auto-tasks.js"]
 related_features: [auto-tasks, routines]
 related_artifacts: [ORB-10149, ORB-10439, ORB-10441, ORB-10446, ORB-10472, ORB-10583, ORB-10800, ORB-10876, ORB-11095, ORB-11315, ORB-11730, ORB-12665, ORB-12698, ORB-13422, ORB-15327, ORB-20704]
 ---
@@ -38,7 +37,7 @@ semantics remain current.
 contract a job step requires ([auto-task steps](../activity-job/specs/auto-task-step.md#phase-3-as-built)), and
 provenance (`created_by/at`, `updated_by/at`). `schedule` is an untagged enum
 — exactly one of `{ cron: "…" }`, `{ every_minutes: N }`,
-`{ deliveries_landed: { … } }`, or `{ condition: { … } }`. A `condition` fires once per subject edge on the workspace owner; the other forms take an optional `when` guard ([condition triggers](../condition-triggers/1_overview.md)). Delivery schedules use source evaluation and
+`{ deliveries_landed: { … } }`, or `{ condition: { … } }`. A `condition` fires once per subject edge on the workspace owner; the other forms take an optional `when` guard ([condition triggers](../condition-triggers/1_scope.md)). Delivery schedules use source evaluation and
 durable coverage state rather than time-slot due-math. `template` carries `title`, `description`,
 `acceptance_criteria`, `task_type`, `tags`, `priority`, optional `complexity`,
 `crew`, optional `required_tools` and `context_files`, and `status` (default `backlog`).
@@ -49,17 +48,12 @@ No-diff tasks retain their configured or default status and pilot path.
 The creation history records the effective initial status under `system`,
 and the task's `auto-task:<name>` tag identifies its source definition.
 See [the initial-status decision](4_decisions.md#implementation-auto-tasks-enter-proposed-at-mint-time).
-Context selectors are copied into minted tasks, dropping a file or directory
-anchor the target checkout lacks, so a minted task never names a missing lock
-anchor the pilot would drop with a promotion-holding warning [ORB-28151].
-Diff-producing chores must declare a scope in their YAML template; otherwise
-admission holds them for task-pilot. Older definitions without selectors
-remain readable.
+Context selectors are copied unchanged into minted tasks. Diff-producing
+chores must declare a scope in their YAML template; otherwise admission holds
+them for task-pilot. Older definitions without selectors remain readable.
 `doc-duties` declares a bounded template footprint (`dir:docs` plus the
-tracked top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,
-`ARCHITECTURE.md` and `RELEASING.md`). A file the target checkout lacks loses
-its selector at mint time, so the task mints without that selector. Its brief
-assigns batch selection to the executing worker, which drops generated indexes,
+tracked top-level `README.md` and `CONTRIBUTING.md`). Its brief assigns
+batch selection to the executing worker, which drops generated indexes,
 archives and records the repository identifies as historical, including
 paths on the repository's link-check or doc-index exclusion list. The task
 pilot keeps that template footprint. It does not replace the bound with a
@@ -274,7 +268,7 @@ skip_if_unchanged:
 ```
 
 Evaluated after dedupe, on `Fire` only. `orbit-core`'s
-`auto_task::change_probe` resolves the ref's tip, selects the sweep whose
+`auto_tasks::change_probe` resolves the ref's tip, selects the sweep whose
 cursor applies, reads that sweep's cursor, and answers `Unchanged`, `Changed`
 or `Unknown`:
 
@@ -428,8 +422,7 @@ the definition itself is proven by loading and seeding it through the
 existing loader.
 
 Unlike `doc-duties`, which locks `dir:docs` plus the tracked top-level
-`README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md`
-and `RELEASING.md` and keeps that bound through task-pilot
+`README.md` and `CONTRIBUTING.md` and keeps that bound through task-pilot
 preparation (the worker selects the batch inside it, and the pilot does
 not name a document the brief excludes), `comment-hygiene` declares no
 `context_files` and mints as `proposed`: a selector-free instance is not a
@@ -569,7 +562,7 @@ recorded. It stays the active definition and reports `body: forked` against
 the bundled body, so the settings-only fork migration leaves it alone too.
 
 A default demoted for unproven yield (`orbit_config::DEMOTED_DEFAULT_AUTO_TASKS`)
-is not retired. Before reconciliation, `auto_task::demoted` drops each demoted
+is not retired. Before reconciliation, `auto_tasks::demoted` drops each demoted
 name from the manifest and reports one `migrated` action, so reconciliation sees
 no recorded digest and leaves the file in place; the settings-table entry, which
 the loader applies by name, keeps applying. Create-only seeding releases
@@ -768,21 +761,6 @@ disclosure. All-workspace and inactive/unknown workspace selections stay
 read-only. Refresh and hash navigation only GET — they never replay a toggle
 or mint.
 
-**Create** opens a form for the selected workspace. It takes a name,
-description, schedule and task template, with optional template settings
-and dedupe under Advanced options. Enabled starts off. On refusal the
-form keeps the draft and shows the command's error. On success it closes
-and filters the refreshed list to the new definition.
-
-`POST /api/auto-tasks/create` accepts the structured add fields `name`,
-`description`, `schedule`, `template`, `granted_tools` and `dedupe`,
-plus the initial `enabled` flag. Omit `enabled` to use the CLI defaults.
-The form sends the flag explicitly so creation is one write under the
-cursor lock. The route shares validation and persistence with
-`orbit auto-task add`, returns the created definition with HTTP 201 and
-audits the operation as `auto_task.create`. The audit records the target,
-the requested enabled state and a digest of the structured add fields.
-
 **Delete** removes one definition with `POST /api/auto-tasks/delete`, a body of
 `name`, an optional `reason` and an optional `force` flag, scoped to the selected
 workspace. The governed operation is `auto_task.delete`, operator-only like the
@@ -813,18 +791,13 @@ Both duplicate flags use the scheduler's shared listed-set rule: done,
 archived, rejected and someday instances do not count as open. Delivery-schedule
 automation diagnostics reuse the same open-instance result. The projection is
 recomputed on each request; it does not cache instance state.
-Each HTTP definition row carries `orbit_default`, true when the name is in
-`orbit_config::SHIPPED_DEFAULT_AUTO_TASKS`. The dashboard shows it as an
-"Orbit default" badge in the definition's chip row; an operator's edit to a
-default keeps the badge, because seeding keys shipped defaults by name.
 
 `GET /api/auto-tasks` returns separate `capabilities` decisions for
-`auto_task_create`, `auto_task_toggle`, `auto_task_mint`, `auto_task_schedule`
-and `auto_task_delete`.
+`auto_task_toggle`, `auto_task_mint`, `auto_task_schedule` and `auto_task_delete`.
 Each decision uses the same governed operation as its POST endpoint
-(`auto_task.create`, `auto_task.toggle`, `auto_task.mint`, `auto_task.set_schedule` and
+(`auto_task.toggle`, `auto_task.mint`, `auto_task.set_schedule` and
 `auto_task.delete`); no client-side grant is inferred from another action. All
-five currently require operator authority, while bounded-window submission has a
+four currently require operator authority, while bounded-window submission has a
 separate policy. Routine toggle and the clock capabilities are on the routines
 list response instead. The legacy `controls_authorized` field remains for existing
 API consumers and still answers only for toggle and mint.

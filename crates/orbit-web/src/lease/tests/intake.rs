@@ -1,15 +1,16 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use chrono::Utc;
 use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
+use orbit_core::OrbitRuntime;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::stored::locks::lease;
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use orbit_core::runtime::task::locks::lease;
 use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::time::Duration;
 
 use crate::api::tests::test_support::enter_isolated_child;
 use crate::lease_intake::{
@@ -18,83 +19,6 @@ use crate::lease_intake::{
     LeaseIntakeOperation, LeaseIntakeRequest, LeaseIntakeResponse, LeaseIntakeSocket,
 };
 use crate::state::{DashboardState, RegistrySource, SINGLE_WORKSPACE_ID};
-
-struct FrameLimitFixture {
-    runtime: Arc<FixtureRuntime>,
-    socket_path: std::path::PathBuf,
-    _socket: LeaseIntakeSocket,
-    _tokio: tokio::runtime::Runtime,
-    _tmp: tempfile::TempDir,
-}
-
-impl FrameLimitFixture {
-    fn start() -> Self {
-        Self::start_with(IntakeLimits::default())
-    }
-
-    fn start_with(limits: IntakeLimits) -> Self {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(tmp.path().join("global")).expect("global root");
-        seed_registered_workspace(tmp.path(), "ws_frame_limit");
-        Self::serve(tmp, limits, "intake.sock")
-    }
-
-    /// Stop serving and serve the same owner store again from a new runtime
-    /// and socket, as after an Orbit Web or listener restart.
-    fn restart(self, limits: IntakeLimits) -> Self {
-        let Self {
-            runtime,
-            _socket,
-            _tokio,
-            _tmp,
-            ..
-        } = self;
-        drop(_socket);
-        _tokio.shutdown_background();
-        drop(runtime);
-        Self::serve(_tmp, limits, "intake-restarted.sock")
-    }
-
-    fn serve(tmp: tempfile::TempDir, limits: IntakeLimits, socket_name: &str) -> Self {
-        let global_root = tmp.path().join("global");
-        let repo = tmp.path().join("ws_frame_limit");
-        let runtime = Arc::new(
-            FixtureRuntime::from_roots(&global_root, &repo.join(".orbit")).expect("runtime"),
-        );
-        let socket_path = tmp.path().join(socket_name);
-        let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let own_uid = unsafe { libc::geteuid() };
-        let mut socket =
-            LeaseIntakeSocket::for_test_listener(listener, socket_path.clone(), own_uid);
-        let tokio = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        let accept = {
-            let _entered = tokio.enter();
-            socket
-                .serve(
-                    DashboardState::single(Arc::new(fixture_core(&runtime))),
-                    limits,
-                )
-                .expect("serve")
-        };
-        tokio.spawn(accept);
-        Self {
-            runtime,
-            socket_path,
-            _socket: socket,
-            _tokio: tokio,
-            _tmp: tmp,
-        }
-    }
-
-    fn connect(&self) -> LeaseIntakeClient {
-        LeaseIntakeClient::connect(&self.socket_path, Duration::from_secs(10)).expect("connect")
-    }
-}
 
 fn call(
     client: &mut LeaseIntakeClient,
@@ -167,7 +91,7 @@ fn seed_registered_workspace(base: &std::path::Path, id: &str) -> std::path::Pat
     let orbit_dir = repo_root.join(".orbit");
     std::fs::create_dir_all(orbit_dir.join("local")).expect("create workspace directories");
     std::fs::create_dir_all(repo_root.join("src")).expect("create source directory");
-    super::lease::enable_leases(&orbit_dir);
+    super::enable_leases(&orbit_dir);
     std::fs::write(
         orbit_dir.join("config.yaml"),
         format!("schema_version: 1\nworkspace_id: {id}\n"),
@@ -194,6 +118,80 @@ fn refusal(response: LeaseIntakeResponse) -> LeaseIntakeError {
     }
 }
 
+struct FrameLimitFixture {
+    runtime: Arc<OrbitRuntime>,
+    socket_path: std::path::PathBuf,
+    _socket: LeaseIntakeSocket,
+    _tokio: tokio::runtime::Runtime,
+    _tmp: tempfile::TempDir,
+}
+
+impl FrameLimitFixture {
+    fn start() -> Self {
+        Self::start_with(IntakeLimits::default())
+    }
+
+    fn start_with(limits: IntakeLimits) -> Self {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(tmp.path().join("global")).expect("global root");
+        seed_registered_workspace(tmp.path(), "ws_frame_limit");
+        Self::serve(tmp, limits, "intake.sock")
+    }
+
+    /// Stop serving and serve the same owner store again from a new runtime
+    /// and socket, as after an Orbit Web or listener restart.
+    fn restart(self, limits: IntakeLimits) -> Self {
+        let Self {
+            runtime,
+            _socket,
+            _tokio,
+            _tmp,
+            ..
+        } = self;
+        drop(_socket);
+        _tokio.shutdown_background();
+        drop(runtime);
+        Self::serve(_tmp, limits, "intake-restarted.sock")
+    }
+
+    fn serve(tmp: tempfile::TempDir, limits: IntakeLimits, socket_name: &str) -> Self {
+        let global_root = tmp.path().join("global");
+        let repo = tmp.path().join("ws_frame_limit");
+        let runtime = Arc::new(
+            OrbitRuntime::from_roots(&global_root, &repo.join(".orbit")).expect("runtime"),
+        );
+        let socket_path = tmp.path().join(socket_name);
+        let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let own_uid = unsafe { libc::geteuid() };
+        let mut socket =
+            LeaseIntakeSocket::for_test_listener(listener, socket_path.clone(), own_uid);
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let accept = {
+            let _entered = tokio.enter();
+            socket
+                .serve(DashboardState::single(Arc::clone(&runtime)), limits)
+                .expect("serve")
+        };
+        tokio.spawn(accept);
+        Self {
+            runtime,
+            socket_path,
+            _socket: socket,
+            _tokio: tokio,
+            _tmp: tmp,
+        }
+    }
+
+    fn connect(&self) -> LeaseIntakeClient {
+        LeaseIntakeClient::connect(&self.socket_path, Duration::from_secs(10)).expect("connect")
+    }
+}
+
 fn oversized_response_paths() -> Vec<String> {
     (0..200)
         .map(|index| format!("file:src/{index:03}-{}.rs", "x".repeat(180)))
@@ -209,17 +207,16 @@ fn oversized_read_responses_are_bounded_errors_and_other_connections_still_work(
         return;
     }
     let fixture = FrameLimitFixture::start();
-    let granted = fixture
-        .runtime
-        .request_lease(
-            json!({
-                "principal": "alice", "selectors": ["dir:src"],
-                "tags": ["x".repeat(LEASE_INTAKE_MAX_FRAME_BYTES as usize)]
-            }),
-            None,
-            None,
-        )
-        .expect("seed a large lease through the runtime API");
+    let granted = lease::request(
+        &fixture.runtime,
+        json!({
+            "principal": "alice", "selectors": ["dir:src"],
+            "tags": ["x".repeat(LEASE_INTAKE_MAX_FRAME_BYTES as usize)]
+        }),
+        None,
+        None,
+    )
+    .expect("seed a large lease through the runtime API");
     let lease_id = granted["lease"]["lease_id"].as_str().expect("lease id");
     let paths = oversized_response_paths();
     for (operation, input, result) in [
@@ -269,14 +266,14 @@ fn oversized_read_responses_are_bounded_errors_and_other_connections_still_work(
 }
 
 /// Every notice in the workspace, oldest first.
-fn all_notices(runtime: &FixtureRuntime) -> Vec<Value> {
+fn all_notices(runtime: &OrbitRuntime) -> Vec<Value> {
     let page = lease::notices(runtime, json!({"after": 0, "limit": 500})).expect("notices");
     let notices = page["notices"].as_array().expect("notices").clone();
     assert!(notices.len() < 500, "the fixture must read every notice");
     notices
 }
 
-fn active_lease_ids(runtime: &FixtureRuntime) -> Vec<String> {
+fn active_lease_ids(runtime: &OrbitRuntime) -> Vec<String> {
     lease::list(runtime).expect("list")["leases"]
         .as_array()
         .expect("leases")
@@ -297,14 +294,13 @@ fn oversized_token_request_is_refused_before_any_grant_or_notice() {
         return;
     }
     let fixture = FrameLimitFixture::start();
-    let held = fixture
-        .runtime
-        .request_lease(
-            json!({"principal": "alice", "selectors": ["dir:src"]}),
-            None,
-            None,
-        )
-        .expect("seed an overlapping lease");
+    let held = lease::request(
+        &fixture.runtime,
+        json!({"principal": "alice", "selectors": ["dir:src"]}),
+        None,
+        None,
+    )
+    .expect("seed an overlapping lease");
     let notices_before = all_notices(&fixture.runtime);
     let mut client = fixture.connect();
     for _ in 0..2 {
@@ -381,14 +377,13 @@ fn token_queued_selector_expansion_retries_do_not_double_count() {
     std::fs::write(fixture._tmp.path().join("ws_frame_limit/free/carol.rs"), "")
         .expect("create Carol selector file");
 
-    fixture
-        .runtime
-        .request_lease(
-            json!({"principal": "alice", "selectors": ["dir:blocked"], "mode": "hard"}),
-            None,
-            None,
-        )
-        .expect("Alice holds the blocked directory");
+    lease::request(
+        &fixture.runtime,
+        json!({"principal": "alice", "selectors": ["dir:blocked"], "mode": "hard"}),
+        None,
+        None,
+    )
+    .expect("Alice holds the blocked directory");
     let mut client = fixture.connect();
     let bob = ok(call_scoped(
         &mut client,
@@ -570,17 +565,16 @@ fn token_grant_answers_fit_the_frame_without_compensating_release() {
     let fixture = FrameLimitFixture::start_with(limits);
     let held: Vec<String> = (0..40)
         .map(|index| {
-            let granted = fixture
-                .runtime
-                .request_lease(
-                    json!({
-                        "principal": "alice",
-                        "selectors": [format!("file:src/{index:02}-{}.rs", "h".repeat(120))],
-                    }),
-                    None,
-                    None,
-                )
-                .expect("seed a disjoint advisory lease");
+            let granted = lease::request(
+                &fixture.runtime,
+                json!({
+                    "principal": "alice",
+                    "selectors": [format!("file:src/{index:02}-{}.rs", "h".repeat(120))],
+                }),
+                None,
+                None,
+            )
+            .expect("seed a disjoint advisory lease");
             granted["lease"]["lease_id"].as_str().unwrap().to_string()
         })
         .collect();
@@ -668,18 +662,17 @@ fn token_hard_holder_lists_are_bounded_while_every_holder_still_blocks() {
     std::fs::write(repo.join("own/carol.rs"), "").expect("create Carol's file");
     let mut held: Vec<String> = (0..HOLDERS)
         .map(|index| {
-            let granted = fixture
-                .runtime
-                .request_lease(
-                    json!({
-                        "principal": "alice",
-                        "selectors": [format!("file:src/{index:02}.rs")],
-                        "mode": "hard",
-                    }),
-                    None,
-                    None,
-                )
-                .expect("seed a disjoint hard lease");
+            let granted = lease::request(
+                &fixture.runtime,
+                json!({
+                    "principal": "alice",
+                    "selectors": [format!("file:src/{index:02}.rs")],
+                    "mode": "hard",
+                }),
+                None,
+                None,
+            )
+            .expect("seed a disjoint hard lease");
             assert_eq!(granted["lease"]["mode"], "hard", "{granted}");
             granted["lease"]["lease_id"].as_str().unwrap().to_string()
         })
@@ -843,19 +836,18 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     // The operator path remains unbounded and confirms all three tasks block
     // this selector. Its first conflict also sizes a budget that fits exactly
     // one conflict while leaving room for the runtime's omission witness.
-    let unbounded = fixture
-        .runtime
-        .request_lease(
-            json!({
-                "principal": "operator",
-                "selectors": [BLOCKED],
-                "mode": "hard",
-                "wait": false,
-            }),
-            None,
-            None,
-        )
-        .expect("operator request against task holders");
+    let unbounded = lease::request(
+        &fixture.runtime,
+        json!({
+            "principal": "operator",
+            "selectors": [BLOCKED],
+            "mode": "hard",
+            "wait": false,
+        }),
+        None,
+        None,
+    )
+    .expect("operator request against task holders");
     assert_eq!(unbounded["granted"], false, "{unbounded}");
     assert_eq!(unbounded["queued"], false, "{unbounded}");
     assert_eq!(unbounded["truncated"], false, "{unbounded}");
@@ -899,17 +891,16 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
         client_address: "192.0.2.7".to_string(),
         max_response_bytes: FRAME,
     };
-    let request_probe = fixture
-        .runtime
-        .request_lease_with_token(
-            json!({
-                "selectors": ["file:src/new.rs"],
-                "mode": "hard",
-                "tags": ["x".repeat(FRAME)],
-            }),
-            &grant,
-        )
-        .expect_err("the fixed request answer with a maximum tag exceeds the frame");
+    let request_probe = lease::request_with_token(
+        &fixture.runtime,
+        json!({
+            "selectors": ["file:src/new.rs"],
+            "mode": "hard",
+            "tags": ["x".repeat(FRAME)],
+        }),
+        &grant,
+    )
+    .expect_err("the fixed request answer with a maximum tag exceeds the frame");
     let request_needed = preflight_needed_bytes(&request_probe.to_string());
     let request_tag_len = 2 * FRAME - holder_slack - request_needed;
     assert!((1..FRAME).contains(&request_tag_len), "{request_tag_len}");
@@ -968,19 +959,18 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     // different set of fields and the existing lease record. The oversized
     // operator-created lease is only a fixture for the public token preflight;
     // that refusal occurs before it can change the lease.
-    let expansion_probe = fixture
-        .runtime
-        .request_lease(
-            json!({
-                "principal": "carol",
-                "selectors": ["file:src/new.rs"],
-                "mode": "hard",
-                "tags": ["x".repeat(FRAME)],
-            }),
-            None,
-            None,
-        )
-        .expect("create expansion budget probe");
+    let expansion_probe = lease::request(
+        &fixture.runtime,
+        json!({
+            "principal": "carol",
+            "selectors": ["file:src/new.rs"],
+            "mode": "hard",
+            "tags": ["x".repeat(FRAME)],
+        }),
+        None,
+        None,
+    )
+    .expect("create expansion budget probe");
     let expansion_probe_id = expansion_probe["lease"]["lease_id"].as_str().unwrap();
     let expansion_error = refusal(call(
         &mut client,
@@ -1003,19 +993,18 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     )
     .expect("release expansion budget probe");
 
-    let expandable = fixture
-        .runtime
-        .request_lease(
-            json!({
-                "principal": "carol",
-                "selectors": ["file:src/new.rs"],
-                "mode": "hard",
-                "tags": ["x".repeat(expansion_tag_len)],
-            }),
-            None,
-            None,
-        )
-        .expect("create lease for token expansion");
+    let expandable = lease::request(
+        &fixture.runtime,
+        json!({
+            "principal": "carol",
+            "selectors": ["file:src/new.rs"],
+            "mode": "hard",
+            "tags": ["x".repeat(expansion_tag_len)],
+        }),
+        None,
+        None,
+    )
+    .expect("create lease for token expansion");
     let expandable_id = expandable["lease"]["lease_id"].as_str().unwrap();
     let expanded = ok(call(
         &mut client,
@@ -1087,7 +1076,7 @@ fn token_active_leases_are_bounded_per_principal_across_restart_and_tokens() {
         assert_eq!(granted["granted"], true, "{granted}");
         first.get_or_insert_with(|| granted["lease"]["lease_id"].clone());
     }
-    let refused_unchanged = |runtime: &FixtureRuntime, refused: Value| {
+    let refused_unchanged = |runtime: &OrbitRuntime, refused: Value| {
         assert_eq!(refused["granted"], false, "{refused}");
         assert_eq!(refused["reason"], "active_lease_limit", "{refused}");
         assert_eq!(refused["limit"], LIMIT, "{refused}");
@@ -1210,8 +1199,7 @@ fn token_renewal_obeys_current_scope_and_workspace_policy() {
             ..lease::LeasePolicy::FIXED
         },
     );
-    let restricted =
-        Arc::new(FixtureRuntime::from_roots(&root.join("global"), &workspace).unwrap());
+    let restricted = Arc::new(OrbitRuntime::from_roots(&root.join("global"), &workspace).unwrap());
     let path = root.join("restricted.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     // SAFETY: geteuid has no preconditions.
@@ -1221,7 +1209,7 @@ fn token_renewal_obeys_current_scope_and_workspace_policy() {
         let _entered = fixture._tokio.enter();
         socket
             .serve(
-                DashboardState::single(Arc::new(fixture_core(&restricted))),
+                DashboardState::single(Arc::clone(&restricted)),
                 IntakeLimits::default(),
             )
             .unwrap()
@@ -1296,10 +1284,10 @@ fn token_renews_and_releases_only_its_own_principals_leases() {
     std::fs::create_dir_all(repo_root.join("src")).unwrap();
     std::fs::create_dir_all(&workspace_root).unwrap();
     std::fs::write(repo_root.join("src/x.rs"), "pub fn x() {}\n").unwrap();
-    super::lease::enable_leases(&workspace_root);
+    super::enable_leases(&workspace_root);
     let runtime =
-        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
-    let state = DashboardState::single(Arc::new(fixture_core(&runtime)));
+        Arc::new(OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+    let state = DashboardState::single(runtime);
 
     let socket_path = tmp.path().join("intake.sock");
     let listener = std::os::unix::net::UnixListener::bind(&socket_path).expect("bind");
@@ -1449,7 +1437,6 @@ fn ambiguous_workspace_id_name_selector_is_refused_without_touching_either_works
     let state = DashboardState::from_registry(
         global_root.clone(),
         RegistrySource::new(global_root.join("workspaces.json"), None, None),
-        orbit_common::Env::default(),
     )
     .expect("registry-backed dashboard state");
 
@@ -1582,14 +1569,13 @@ fn notice_pages_over_the_frame_limit_are_shortened_without_skipping_a_notice() {
         let selectors: Vec<String> = (0..90)
             .map(|index| format!("file:src/{lease}-{index:03}-{}.rs", "x".repeat(180)))
             .collect();
-        fixture
-            .runtime
-            .request_lease(
-                json!({"principal": "alice", "selectors": selectors}),
-                None,
-                None,
-            )
-            .expect("seed a lease with a large granted notice");
+        lease::request(
+            &fixture.runtime,
+            json!({"principal": "alice", "selectors": selectors}),
+            None,
+            None,
+        )
+        .expect("seed a lease with a large granted notice");
     }
     let expected = lease::notices(&fixture.runtime, json!({"after": 0})).unwrap();
     let expected = expected["notices"].as_array().unwrap().clone();
@@ -1676,7 +1662,7 @@ fn a_listener_of_another_protocol_version_is_refused_naming_both_versions() {
     }
 }
 
-fn lease_record(runtime: &FixtureRuntime, lease_id: &str) -> Value {
+fn lease_record(runtime: &OrbitRuntime, lease_id: &str) -> Value {
     lease::show(runtime, json!({"lease_id": lease_id})).expect("show lease")["lease"].clone()
 }
 
@@ -1736,10 +1722,7 @@ fn token_expansion_accounts_for_a_near_limit_deadlock_cycle() {
         if let Some(tag) = tag {
             input["tags"] = json!([tag]);
         }
-        let granted = fixture
-            .runtime
-            .request_lease(input, None, None)
-            .expect("seed hard lease");
+        let granted = lease::request(&fixture.runtime, input, None, None).expect("seed hard lease");
         assert_eq!(granted["granted"], true, "{granted}");
         assert_eq!(granted["lease"]["mode"], "hard", "{granted}");
         granted["lease"]["lease_id"]
@@ -1748,14 +1731,13 @@ fn token_expansion_accounts_for_a_near_limit_deadlock_cycle() {
             .to_string()
     };
     let expand_operator = |lease_id: &str, selector: &str| {
-        fixture
-            .runtime
-            .expand_lease(
-                json!({"lease_id": lease_id, "selectors": [selector]}),
-                None,
-                None,
-            )
-            .expect("operator expand")
+        lease::expand(
+            &fixture.runtime,
+            json!({"lease_id": lease_id, "selectors": [selector]}),
+            None,
+            None,
+        )
+        .expect("operator expand")
     };
 
     // A small cycle still returns the full deadlock and keeps the older waiter.

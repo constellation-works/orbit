@@ -1,4 +1,8 @@
-//! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown; imports `api`, `assets`, `connect`, `health`, `heap`, `lease`, `shutdown`, `state`, and composition/core crates.
+use std::future::{Future, IntoFuture};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -7,48 +11,19 @@ use axum::response::Response;
 use axum::routing::get;
 use clap::Args;
 use orbit_cmd::registry_runtime;
-use orbit_common::Env;
-use orbit_common::OrbitError;
-/// Set on a dashboard exec'd to take over from a replaced image.
-use orbit_common::env_vars::ORBIT_DASHBOARD_HANDOVER as HANDOVER_ENV;
-use orbit_core::Core;
+use orbit_core::{OrbitError, OrbitRuntime};
 use orbit_registry::workspace_registry;
-use std::future::{Future, IntoFuture};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 
 #[cfg(unix)]
 use crate::lease_intake;
-use crate::{api, assets, health, heap, permalink, state};
+use crate::{api, assets, health, heap, state};
 
 // Compatibility shims for names serve still calls. Retirement: import `connect`
 // and `shutdown` at the call sites, then drop these re-exports.
 pub(crate) use crate::connect::{DEFAULT_DASHBOARD_PORT, open_browser};
 pub(crate) use crate::shutdown::shutdown_signal;
-
-/// Upper bound on graceful connection drain once shutdown begins (a shutdown
-/// signal or a lifecycle boundary such as an Orbit upgrade) — well under
-/// `orbit-web.service`'s `TimeoutStopUSec=90s` (see the 2026-09-05 restart
-/// incident, ORB-11246: `stop-sigterm` timed out and systemd fell back to
-/// SIGKILL). As soon as shutdown begins, `run_server` also tells long-lived
-/// streaming handlers (`api::request_shutdown`, e.g. `/api/log/stream`) to close
-/// cooperatively, so in practice the drain below finishes almost immediately;
-/// this timeout is a deterministic backstop for a connection that doesn't
-/// cooperate, so the process still exits on its own instead of relying on
-/// systemd's SIGKILL.
-const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(10);
-
-/// The former `lease.intake.peer_user` default (unset), fixed when the key
-/// was removed [ORB-22808]: the OS user Orbit Web's lease intake socket
-/// accepts. With none, Orbit Web serves no intake socket.
-const LEASE_INTAKE_PEER_USER: Option<&str> = None;
-
-/// How often the dashboard checks for a replacement or a pending switch.
-const LIFECYCLE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Arguments for `orbit web serve` (and the library entry point).
 #[derive(Args, Clone)]
@@ -92,18 +67,17 @@ pub struct ServeArgs {
 }
 
 /// Boot the dashboard for a single, already-built runtime and block until
-/// shutdown (ctrl-c or SIGTERM). Admits loopback Hosts only: the
-/// `machine.web.trusted_*` keys apply to [`serve_from_env`]. Single-workspace mode is no longer reachable
+/// shutdown (ctrl-c or SIGTERM). Single-workspace mode is no longer reachable
 /// from `orbit web serve` (see [`serve_from_env`], ORB-10029); this stays for
-/// callers that already hold a [`Core`] and want it embedded directly.
-/// The supplied workspace is retained for the server's lifetime. Config writes
-/// still update its files, but config and plugin changes do not reopen
-/// it; the caller controls when to open and serve a new one.
-pub fn serve(core: Core, args: ServeArgs, env: &Env) -> Result<(), OrbitError> {
+/// callers that already hold an `OrbitRuntime` and want it embedded directly.
+/// The supplied runtime is retained for the server's lifetime. Config writes
+/// still update its files, but config and plugin changes do not reconstruct
+/// the runtime; the caller controls when to build and serve a new one.
+pub fn serve(runtime: &OrbitRuntime, args: ServeArgs) -> Result<(), OrbitError> {
     heap::configure();
-    let state = state::DashboardState::single_with_env(Arc::new(core), env.clone());
+    let state = state::DashboardState::single(Arc::new(runtime.clone()));
     state.set_operator_session(args.operator);
-    run_server(&args, state, env)
+    run_server(&args, state)
 }
 
 /// Boot the dashboard, resolving every registered workspace from the current
@@ -122,34 +96,11 @@ pub fn serve(core: Core, args: ServeArgs, env: &Env) -> Result<(), OrbitError> {
 /// nothing from the machine-global registry (ORB-11388). Which workspace the
 /// browser opens on is a separate question: `--workspace` only supplies the
 /// registry default hint described on `build_state`.
-pub fn serve_from_env(
-    args: ServeArgs,
-    root_override: Option<&Path>,
-    env: &Env,
-) -> Result<(), OrbitError> {
+pub fn serve_from_env(args: ServeArgs, root_override: Option<&Path>) -> Result<(), OrbitError> {
     heap::configure();
-    let trusted = trusted_hosts_from_config(root_override)?;
-    let state = build_state(root_override, args.workspace.as_deref(), env)?;
+    let state = build_state(root_override, args.workspace.as_deref())?;
     state.set_operator_session(args.operator);
-    if trusted.hosts().next().is_some() {
-        tracing::info!(
-            hosts = %trusted.hosts().collect::<Vec<_>>().join(","),
-            logins = trusted.login_count(),
-            "dashboard admits trusted hosts with a listed Tailscale-User-Login"
-        );
-    }
-    state.set_remote_access(state::RemoteAccess::from_config(trusted));
-    run_server(&args, state, env)
-}
-
-/// The trusted-host policy from the global `machine.web.trusted_hosts` and
-/// `machine.web.trusted_logins` keys. Hosts without logins refuse startup.
-fn trusted_hosts_from_config(
-    root_override: Option<&Path>,
-) -> Result<state::TrustedHosts, OrbitError> {
-    let global_root = registry_runtime::global_root_for(root_override)?;
-    let web = orbit_config::load_machine_web_settings(&global_root)?;
-    state::TrustedHosts::new(web.trusted_hosts, web.trusted_logins)
+    run_server(&args, state)
 }
 
 /// Resolve dashboard state from the environment: registry-backed global mode
@@ -189,7 +140,6 @@ fn trusted_hosts_from_config(
 pub(crate) fn build_state(
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
-    env: &Env,
 ) -> Result<state::DashboardState, OrbitError> {
     let global_root = registry_runtime::global_root_for(root_override)?;
     let registry_path = workspace_registry::registry_path_for(&global_root);
@@ -199,41 +149,40 @@ pub(crate) fn build_state(
         workspace_selector.map(ToOwned::to_owned),
         cwd,
     );
-    state::DashboardState::from_registry(global_root, source, env.clone())
+    state::DashboardState::from_registry(global_root, source)
 }
 
-/// `/healthz` with the same Host/Origin and nosniff layers as `/api`, under
-/// `state`'s trusted-host policy.
+/// Upper bound on graceful connection drain once shutdown begins (a shutdown
+/// signal or a lifecycle boundary such as an Orbit upgrade) — well under
+/// `orbit-web.service`'s `TimeoutStopUSec=90s` (see the 2026-09-05 restart
+/// incident, ORB-11246: `stop-sigterm` timed out and systemd fell back to
+/// SIGKILL). As soon as shutdown begins, `run_server` also tells long-lived
+/// streaming handlers (`api::request_shutdown`, e.g. `/api/log/stream`) to close
+/// cooperatively, so in practice the drain below finishes almost immediately;
+/// this timeout is a deterministic backstop for a connection that doesn't
+/// cooperate, so the process still exits on its own instead of relying on
+/// systemd's SIGKILL.
+const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(10);
+
+/// `/healthz` with the same Host/Origin and nosniff layers as `/api`.
 ///
 /// The detailed form returns workspace names and the log-sink path, so it
 /// must not skip the DNS-rebinding Host gate that `/api` already has
-/// (ORB-12531). The dashboard shell and assets take the Host, supplied
-/// Origin, and trusted-host Fetch Metadata checks in [`build_app`].
-pub(crate) fn health_router(state: &state::DashboardState) -> Router<state::DashboardState> {
+/// (ORB-12531). Static dashboard assets stay on the outer router and are
+/// unchanged.
+pub(crate) fn health_router() -> Router<state::DashboardState> {
     Router::new()
         .route("/healthz", get(health::healthz))
-        .layer(middleware::from_fn_with_state(
-            state.remote_access(),
-            api::require_localhost_origin,
-        ))
+        .layer(middleware::from_fn(api::require_localhost_origin))
         // Outer so Host/Origin 403s and handler bodies both carry nosniff.
         .layer(middleware::map_response(api::nosniff_json_responses))
 }
 
-/// The complete dashboard app: embedded assets, the `/t/<id>` and `/r/<id>`
-/// permalinks, `/healthz` and `/api`, all behind [`security_headers`]. The
-/// embedded assets require an admitted Host (loopback, or a trusted host with
-/// a listed Tailscale login) and validate a supplied Origin (STD-05
-/// §§R16–R17). Trusted hosts also enforce Fetch Metadata on the shell, assets
-/// and permalinks.
+/// The complete dashboard app: embedded assets, `/healthz` and `/api`, all
+/// behind [`security_headers`].
 pub(crate) fn build_app(state: state::DashboardState) -> Result<Router, OrbitError> {
     Ok(assets::dashboard_file_router()?
-        .merge(permalink::router())
-        .layer(middleware::from_fn_with_state(
-            state.remote_access(),
-            api::require_localhost_host,
-        ))
-        .merge(health_router(&state))
+        .merge(health_router())
         .nest("/api", api::router(state.clone()))
         // Stream JSON through gzip when negotiated. SSE and other media stay
         // untouched; tower-http also preserves already-encoded remote bodies
@@ -274,7 +223,7 @@ pub(crate) async fn security_headers(mut response: Response) -> Response {
 }
 
 /// Build the axum app and block on the tokio runtime until graceful shutdown.
-fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Result<(), OrbitError> {
+fn run_server(args: &ServeArgs, state: state::DashboardState) -> Result<(), OrbitError> {
     check_bindable_host(args.host, args.port)?;
     // Before the TCP bind, so a refused intake peer user stops startup.
     let mut lease_intake = bind_lease_intake(state.global_root())?;
@@ -282,12 +231,11 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
 
     let addr = SocketAddr::new(args.host, args.port);
     // A dashboard that took over from a replaced image already has its tab.
-    let no_open = args.no_open || env.orbit_dashboard_handover().is_some();
+    let no_open = args.no_open || std::env::var_os(HANDOVER_ENV).is_some();
     let handover = Arc::new(std::sync::Mutex::new(None::<std::path::PathBuf>));
     let handover_target = Arc::clone(&handover);
     let host_tunnels = Arc::clone(state.host_tunnels());
     let close_host_streams = Arc::clone(&host_tunnels);
-    let remote_access = state.remote_access();
     let app = build_app(state)?;
 
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
@@ -307,7 +255,6 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         // `--port 0` asks the OS for a free port, so report the address that
         // was actually bound rather than the one requested.
         let bound = listener.local_addr().unwrap_or(addr);
-        remote_access.set_bound_addr(bound);
         let url = format!("http://{bound}");
 
         #[allow(clippy::print_stdout)]
@@ -407,6 +354,11 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     Ok(())
 }
 
+/// The former `lease.intake.peer_user` default (unset), fixed when the key
+/// was removed [ORB-22808]: the OS user Orbit Web's lease intake socket
+/// accepts. With none, Orbit Web serves no intake socket.
+const LEASE_INTAKE_PEER_USER: Option<&str> = None;
+
 /// Bind the lease intake socket when there is an intake peer user; `None`
 /// when there is none.
 #[cfg(unix)]
@@ -440,6 +392,12 @@ pub(crate) fn teardown_runtime(runtime: tokio::runtime::Runtime) {
     runtime.shutdown_background();
 }
 
+/// Set on a dashboard exec'd to take over from a replaced image.
+const HANDOVER_ENV: &str = "ORBIT_DASHBOARD_HANDOVER";
+
+/// How often the dashboard checks for a replacement or a pending switch.
+const LIFECYCLE_INTERVAL: Duration = Duration::from_secs(5);
+
 /// Resolve when this dashboard should stop serving: with the installed
 /// executable to hand over to when a newer one replaced it, or `None` to
 /// exit so a pending breaking upgrade can proceed (a supervisor restarts it
@@ -452,9 +410,7 @@ async fn lifecycle_boundary() -> Option<std::path::PathBuf> {
         interval.tick().await;
         let decision = tokio::task::spawn_blocking(|| {
             generation::process_participation()?;
-            if let Some(executable) =
-                generation::handover_target(&orbit_core::app::host::composition_env(), None)
-            {
+            if let Some(executable) = generation::handover_target(None) {
                 return Some(Some(executable));
             }
             generation::pending_switch_for_this_process().map(|_| None)
@@ -523,18 +479,13 @@ pub(crate) async fn drain_with_grace_period(
 ///
 /// SECURITY (ORB-00360): the dashboard has no authentication of its own.
 /// Request-level checks in [`api::require_localhost_origin`] mitigate browser
-/// CSRF (`Origin`, ORB-11613) and DNS rebinding (`Host`, ORB-12506), and
-/// [`api::require_localhost_host`] applies the Host check and any supplied
-/// Origin check to the shell and assets, plus Fetch Metadata on trusted hosts.
-/// All inspect client-supplied headers
-/// and are trivially spoofable by any non-browser client (curl, a LAN script).
-/// They are NOT an access-control boundary. Binding to a non-loopback address
-/// would expose the full unauthenticated read/write API to the network, so we
-/// refuse. For remote access, bind loopback and front the dashboard with an
-/// authenticated tunnel/reverse proxy: `ssh -L`, or Tailscale Serve with the
-/// Serve name in `machine.web.trusted_hosts`. That path authenticates through
-/// the `Tailscale-User-Login` header Serve sets, which only holds because
-/// this bind keeps every other network client out.
+/// CSRF (`Origin`, ORB-11613) and DNS rebinding (`Host`, ORB-12506). Both
+/// inspect client-supplied headers and are trivially spoofable by any
+/// non-browser client (curl, a LAN script). They are NOT an access-control
+/// boundary. Binding to a non-loopback address would expose the full
+/// unauthenticated read/write API to the network, so we refuse. For remote
+/// access, bind loopback and front the dashboard with an authenticated
+/// tunnel/reverse proxy (e.g. `ssh -L`).
 pub(crate) fn check_bindable_host(host: IpAddr, port: u16) -> Result<(), OrbitError> {
     if host == IpAddr::V4(Ipv4Addr::LOCALHOST) || host == IpAddr::V6(Ipv6Addr::LOCALHOST) {
         return Ok(());

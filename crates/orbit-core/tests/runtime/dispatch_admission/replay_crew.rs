@@ -4,11 +4,8 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_types::task::TaskComplexity;
-use orbit_types::task::TaskStatus;
+use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::workflow::{
     JobRunState, JobRunTrigger, PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureClass,
     ProviderFailureHold,
@@ -81,7 +78,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
                 "eligible_pool": [{"name": "held", "weight": 1}],
             });
         }
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -109,7 +106,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
                 not_before: Utc::now() + Duration::hours(1),
                 run_id: source.run_id.clone(),
             };
-            orbit_core::test_support::EngineHost::new(&runtime)
+            runtime
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -118,7 +115,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
                     },
                 )
                 .unwrap();
-            orbit_core::test_support::EngineHost::new(&runtime)
+            runtime
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {

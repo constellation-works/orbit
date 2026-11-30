@@ -7,8 +7,9 @@
 //! and never re-parse it, so there is no second grammar to drift and no
 //! consumer-side parse failure that could quietly drop a limit.
 
-use serde::{Serialize, Serializer};
 use std::fmt;
+
+use serde::{Serialize, Serializer};
 
 /// A systemd memory limit (`MemoryHigh=` / `MemoryMax=`).
 ///

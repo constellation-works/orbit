@@ -8,7 +8,6 @@ use orbit_common::governance::experiment::EXPERIMENT;
 use orbit_common::governance::friction::FRICTION;
 use orbit_common::governance::notice::NOTICE;
 use orbit_common::governance::resident::RESIDENT;
-use orbit_common::governance::search::SEARCH;
 use orbit_common::governance::task::TASK;
 use orbit_common::governance::workflow::WORKFLOW;
 use orbit_common::governance::workspace_claim::WORKSPACE_CLAIM;
@@ -16,6 +15,7 @@ use orbit_types::tool::McpToolScope;
 
 use super::{command, operation, pipeline};
 use crate::ToolRegistry;
+use orbit_common::governance::search::SEARCH;
 
 pub fn register(registry: &mut ToolRegistry) {
     registry.register_mcp(

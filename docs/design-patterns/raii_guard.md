@@ -23,7 +23,7 @@ Four shapes in the codebase carry distinct lessons.
 
 ## Reference: `AuditGuard` — record the scope's outcome once
 
-Adapted from the CLI guard that `crates/orbit-core/src/app/invocation.rs` (`InvocationAuditScope`, `OwnRow`) replaced (ORB-28407):
+From `crates/orbit-cli/src/audit_middleware.rs:27`:
 
 ```rust
 pub struct AuditGuard<'a> {

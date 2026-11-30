@@ -13,16 +13,18 @@
 //! declared failure with the original one attached, and the worktree keeps
 //! the candidate.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
 use serde_json::{Value, json};
 
+use super::super::super::audit_writer::V2AuditWriter;
 use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
-use super::dispatch::{CliDispatchContext, dispatch_cli_invocation};
+use super::dispatch::dispatch_cli_invocation;
 use super::prepare::{invocation_timeout_seconds, reject_removed_trusted_host_execution};
 use super::response_correction;
-use crate::context::Dispatch;
+use crate::context::RuntimeHost;
 
 /// Orbit-owned step output key carrying the typed request the projection
 /// read from the invocation's envelope, or null. Written over any
@@ -55,26 +57,25 @@ impl ContinuationRefusal {
 
 /// Run a CLI agent-loop step, continuing a typed unfinished implementation
 /// within the activity's own budget when its spec admits that.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "policy authorizes the activity name while audit and the worktree boundary report the step id"
+)]
 pub(crate) fn run_cli_backend_for_step(
-    step: CliDispatchContext<'_>,
+    host: &dyn RuntimeHost,
+    spec: &AgentLoopSpec,
+    step_id: &str,
+    activity_name: &str,
+    run_id: &str,
+    audit: Arc<V2AuditWriter>,
+    input: &Value,
+    fs_profile: Option<&str>,
     wall_clock_bound: Option<u64>,
 ) -> Result<DispatchOutcome, DispatchError> {
-    let CliDispatchContext {
-        host,
-        spec,
-        step_id,
-        activity_name,
-        run_id,
-        audit,
-        input,
-        ..
-    } = step;
     // Resolve workspace policy once. Per-invocation dispatch must keep the
     // reduced spec a continuation/correction supplies instead of refilling it.
-    let mut wall_clock_bound = wall_clock_bound.or_else(|| {
-        host.run_settings()
-            .activity_wall_clock_timeout_seconds(activity_name)
-    });
+    let mut wall_clock_bound =
+        wall_clock_bound.or_else(|| host.activity_wall_clock_timeout_seconds(activity_name));
     if let Some(deadline) = host
         .source_repair_admission(run_id)
         .map_err(|error| DispatchError::JobExecution(error.to_string()))?
@@ -100,11 +101,16 @@ pub(crate) fn run_cli_backend_for_step(
     let spec = resolved_spec.as_ref().unwrap_or(spec);
     let started = Instant::now();
     let invoke = |spec: &AgentLoopSpec, input: &Value| {
-        dispatch_cli_invocation(CliDispatchContext {
+        dispatch_cli_invocation(
+            host,
             spec,
+            step_id,
+            activity_name,
+            run_id,
+            Arc::clone(&audit),
             input,
-            ..step
-        })
+            fs_profile,
+        )
     };
     // The superseded invocation's usage is still spent by this step; the
     // executor persists only the trace of the outcome it receives.
@@ -231,7 +237,7 @@ fn continuation_request(outcome: &DispatchOutcome) -> Option<Vec<String>> {
 
 /// The first bound a requested continuation would cross, if any.
 fn refuse_continuation(
-    host: &(impl Dispatch + ?Sized),
+    host: &dyn RuntimeHost,
     run_id: &str,
     step_id: &str,
     input: &Value,

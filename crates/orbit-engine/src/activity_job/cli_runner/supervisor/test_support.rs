@@ -2,18 +2,10 @@
 
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
-thread_local! {
-    static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
-}
-
 type Clock = Rc<dyn Fn() -> Instant>;
 
-struct Restore(Option<Clock>);
-
-impl Drop for Restore {
-    fn drop(&mut self) {
-        CLOCK.with(|slot| slot.replace(self.0.take()));
-    }
+thread_local! {
+    static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
 }
 
 /// Use `clock` for CLI supervision deadlines on this thread during `operation`.
@@ -26,6 +18,14 @@ pub fn with_cli_supervision_clock<T>(
 ) -> T {
     let _restore = Restore(CLOCK.with(|slot| slot.replace(Some(Rc::new(clock)))));
     operation()
+}
+
+struct Restore(Option<Clock>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        CLOCK.with(|slot| slot.replace(self.0.take()));
+    }
 }
 
 pub(super) fn now() -> Option<Instant> {

@@ -1,10 +1,8 @@
 //! Generic coordination writes translated into owner claim transactions.
-
 use orbit_common::governance::agents::AgentsVerb;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::automation::AutomationVerb;
 use orbit_common::governance::codebase::CodebaseVerb;
-use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -12,8 +10,8 @@ use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
-use orbit_common::{ClaimRefusalKind, DecisionRefusalCode, OrbitError};
-use orbit_store::contract::{
+use orbit_common::{ClaimRefusalKind, OrbitError};
+use orbit_store::contracts::{
     ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun, ClaimSteeringRecord, ClaimWorkerUpdate,
 };
 use orbit_tools::OrbitBuiltinAction;
@@ -21,7 +19,6 @@ use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::app::experiment;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the
@@ -163,16 +160,6 @@ pub(crate) fn execute(
     action: OrbitBuiltinAction,
     input: &Value,
 ) -> Result<Option<Value>, OrbitError> {
-    if matches!(
-        action,
-        OrbitBuiltinAction::Decision(DecisionVerb::PluginRaise)
-    ) && session.worker_invocation.is_some()
-    {
-        return Err(OrbitError::decision_refused(
-            DecisionRefusalCode::HostNotOwner,
-            "a claimed worker cannot raise a plugin decision request",
-        ));
-    }
     let Some(route) = worker_route(action) else {
         return Ok(None);
     };
@@ -226,14 +213,13 @@ fn worker_friction_add(
     binding.validate_arguments(input)?;
     let parsed = FrictionVerb::Add.spec().parse_input(input.clone())?;
     let model = claimed_friction_model(runtime, binding);
-    let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
+    let (mut params, substitutions) = super::friction_tools::add_params(&parsed, Some(model))?;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?
+    let taxonomy = crate::runtime::friction::store_for(runtime)?
         .tags()?
         .into_iter()
         .collect();
-    params.tags =
-        orbit_common::governance::friction::normalize_friction_tags(params.tags, &taxonomy)?;
+    params.tags = orbit_store::contracts::normalize_friction_tags(params.tags, &taxonomy)?;
     apply(
         runtime,
         session,
@@ -358,7 +344,7 @@ fn worker_read(
         }
         "tasks" => serde_json::to_value(runtime.list_tasks()?),
         "task_metadata" => {
-            return runtime.owner_task_metadata_page(input);
+            return crate::application::task::metadata::owner_metadata_page(runtime, input);
         }
         // [ORB-22806] Regression-risk marks were removed. A follower still
         // on an earlier build asks for them at each prompt; answer "no
@@ -369,7 +355,7 @@ fn worker_read(
         // leaf already holds the captured block and must not receive
         // another copy of the notes, or this workspace's memory tables.
         "crew_memory_policy" => Ok(serde_json::json!({
-            "enabled": experiment::crew_memory_experiment_running(runtime),
+            "enabled": runtime.crew_memory_experiment_running(),
         })),
         "status_index" => serde_json::to_value(runtime.task_status_index()?),
         "completion_by_complexity" => serde_json::to_value(
@@ -646,8 +632,8 @@ fn apply(
     let mutation_id = blake3::hash(&bytes).to_hex().to_string();
     let result = runtime.mutate_execution_claim(Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        return crate::app::friction::record_to_json_with_tag_normalizations(
-            orbit_store::contract::StoredFrictionRecord { record, path: None },
+        return super::friction_tools::record_to_json_with_tag_normalizations(
+            orbit_store::contracts::StoredFrictionRecord { record, path: None },
             friction_tag_substitutions,
         );
     }

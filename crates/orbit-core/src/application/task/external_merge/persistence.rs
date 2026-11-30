@@ -1,63 +1,66 @@
 use orbit_common::OrbitError;
-use orbit_store::contract::{ClaimInvocation, ClaimMutation};
+use orbit_store::contracts::{ClaimInvocation, ClaimMutation};
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{ExternalRef, Task, TaskStatus, push_external_ref_if_missing};
 
 use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::application::task::{
-    TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort,
-};
+use crate::application::task::{TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::MergedPullRequest;
 
 use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
-use super::model::{BacklogDelivery, ExternalMergeSettlement};
+use super::model::ExternalMergeSettlement;
 use super::{refusal, rescued};
+
+/// How the task landed (`pull request #N, merged into B at T as C outside Orbit`),
+/// and the landing note its settlement records. A merge at a verified base
+/// refresh of the published head names both heads; the merged head is the
+/// delivered candidate.
+fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (String, String) {
+    let refresh = refreshed_from
+        .map(|published| {
+            format!(
+                " (published head {published}; delivered head {} adds only base merges)",
+                landing.head_sha
+            )
+        })
+        .unwrap_or_default();
+    let landed = format!(
+        "pull request #{}{refresh}, merged into {} at {} as {} outside Orbit",
+        landing.pull.number,
+        landing.base_branch,
+        landing
+            .merged_at
+            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+        landing.merge_commit
+    );
+    let note = format!("settled from {landed}");
+    (landed, note)
+}
+
+/// The full merge commit a settlement note from [`landing_note`] records;
+/// `None` for any other note or an abbreviated commit.
+pub(crate) fn settled_merge_commit(note: &str) -> Option<&str> {
+    let landed = note.strip_prefix("settled from pull request #")?;
+    let (_, merged) = landed.split_once(", merged into ")?;
+    let merged = merged
+        .strip_suffix(" outside Orbit")
+        .or_else(|| merged.strip_suffix(" by owner decision"))?;
+    let (_, commit) = merged.rsplit_once(" as ")?;
+    is_sha1_commit_id(commit).then_some(commit)
+}
 
 /// What a settlement's landing note records besides the merge.
 pub(super) enum SettlementNote<'a> {
     /// An operator-rescued follower claim's merge.
     Rescued(&'a rescued::RecoveredMerge),
-    /// A recorded delivery's merge. When the pull request merged at a clean
-    /// base refresh, this names the verified starting head: the published
-    /// head, or an accepted complete review's authenticated final candidate.
-    Landing {
-        refreshed_from: Option<&'a str>,
-        backlog_delivery: Option<BacklogDelivery>,
-        owner_revision: Option<&'a OwnerPublicationRevision>,
-    },
-}
-
-/// The mutable records used to authenticate an exact owner publication.
-/// Comparing them under the write lock needs no Git or forge call.
-#[derive(PartialEq, Eq)]
-pub(super) struct OwnerPublicationRevision {
-    run: blake3::Hash,
-    history: String,
+    /// A recorded delivery's merge, with the published head when the pull
+    /// request merged at a verified base refresh of it.
+    Landing { refreshed_from: Option<&'a str> },
 }
 
 impl OrbitRuntime {
-    pub(super) fn owner_publication_revision(
-        &self,
-        task: &Task,
-    ) -> Result<Option<OwnerPublicationRevision>, OrbitError> {
-        let Some(run) = self.current_publication_run_digest(task)? else {
-            return Ok(None);
-        };
-        let history = match self.stores().task_history().task_history_stamp(&task.id)? {
-            Some(stamp) => stamp,
-            None => {
-                let history =
-                    serde_json::to_vec(&self.get_task_history(&task.id)?).map_err(|error| {
-                        OrbitError::Store(format!("could not encode task history: {error}"))
-                    })?;
-                blake3::hash(&history).to_hex().to_string()
-            }
-        };
-        Ok(Some(OwnerPublicationRevision { run, history }))
-    }
-
     /// Settle `candidate` from `landing`, through its revoked handoff's claim
     /// when it has one.
     pub(super) fn write_settlement(
@@ -87,8 +90,6 @@ impl OrbitRuntime {
                 actor,
                 SettlementNote::Landing {
                     refreshed_from: landing.refreshed_from.as_deref(),
-                    backlog_delivery: candidate.backlog_delivery,
-                    owner_revision: landing.owner_revision.as_ref(),
                 },
             ),
         }
@@ -187,18 +188,14 @@ impl OrbitRuntime {
         let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
         let id = observed.id.as_str();
         let number = landing.pull.number;
-        let (landed, note, rescue, backlog_delivery, owner_revision) = match source {
+        let (landed, note, rescue) = match source {
             SettlementNote::Rescued(rescue) => {
                 let (landed, note) = rescue.landing_note(landing);
-                (landed, note, Some(rescue), None, None)
+                (landed, note, Some(rescue))
             }
-            SettlementNote::Landing {
-                refreshed_from,
-                backlog_delivery,
-                owner_revision,
-            } => {
+            SettlementNote::Landing { refreshed_from } => {
                 let (landed, note) = landing_note(landing, refreshed_from);
-                (landed, note, None, backlog_delivery, owner_revision)
+                (landed, note, None)
             }
         };
         let task = self.with_task_write_locked(id, || {
@@ -212,14 +209,8 @@ impl OrbitRuntime {
                     ),
                 ));
             }
-            if (task.status != TaskStatus::Backlog
-                || matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_))))
-                && task.updated_at != observed.updated_at
-            {
-                return Err(refusal::refused(
-                    id,
-                    "the task changed after the merge was matched",
-                ));
+            if task.status != TaskStatus::Backlog && task.updated_at != observed.updated_at {
+                return Err(refusal::refused(id, "the task changed after the merge was matched"));
             }
             if let Some(live) = self.live_task_delivery(&task) {
                 return Err(refusal::refused(id, &live));
@@ -227,31 +218,14 @@ impl OrbitRuntime {
             if task.status == TaskStatus::Backlog {
                 // Recheck the narrow backlog exception under the write lock:
                 // a later rewrite, discard or run binding must invalidate it.
-                let current = self
-                    .settlement_candidate(
-                        task.clone(),
-                        &crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?,
-                    )
+                let current = self.settlement_candidate(task.clone(), &self.live_leaf_task_ids()?)
                     .map_err(|reason| refusal::refused(id, &reason))?;
-                let matches_landing = match current.backlog_delivery {
-                    Some(BacklogDelivery::OwnerPublication(_)) => {
-                        owner_revision.is_some()
-                            && self.owner_publication_revision(&task)?.as_ref() == owner_revision
-                    }
-                    Some(BacklogDelivery::FailureHandoff(_)) => {
-                        self.delivery_target_branch(&task) == landing.base_branch
-                    }
-                    None => false,
-                };
-                if current.backlog_delivery != backlog_delivery
-                    || task.job_run_id != observed.job_run_id
-                    || task.job_run_machine != observed.job_run_machine
-                    || !current.pr_numbers().contains(&number)
-                    || !matches_landing
+                if !current.pr_numbers().contains(&number)
+                    || self.delivery_target_branch(&task) != landing.base_branch
                 {
                     return Err(refusal::refused(
                         id,
-                        "the preserved delivery changed after the merge was matched",
+                        "the preserved failure-handoff delivery changed after the merge was matched",
                     ));
                 }
             }
@@ -278,11 +252,11 @@ impl OrbitRuntime {
                 id,
                 TaskRecordUpdateParams {
                     actor: history_actor.clone(),
-                    execution_summary,
                     status: Some(TaskStatus::Done),
-                    external_refs: Some(external_refs),
                     status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.to_string()),
                     status_note: Some(note.clone()),
+                    execution_summary,
+                    external_refs: Some(external_refs),
                     expected_status: Some(vec![task.status]),
                     ..TaskRecordUpdateParams::default()
                 },
@@ -307,43 +281,4 @@ impl OrbitRuntime {
             merge_commit: landing.merge_commit.clone(),
         })
     }
-}
-
-/// How the task landed (`pull request #N, merged into B at T as C outside Orbit`),
-/// and the landing note its settlement records. A merge at a verified clean
-/// base refresh of the published head, or of an accepted complete review's
-/// authenticated final candidate, names both heads. The merged head is the
-/// delivered candidate.
-fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (String, String) {
-    let refresh = refreshed_from
-        .map(|published| {
-            format!(
-                " (verified head {published}; delivered head {} adds only base merges)",
-                landing.head_sha
-            )
-        })
-        .unwrap_or_default();
-    let landed = format!(
-        "pull request #{}{refresh}, merged into {} at {} as {} outside Orbit",
-        landing.pull.number,
-        landing.base_branch,
-        landing
-            .merged_at
-            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-        landing.merge_commit
-    );
-    let note = format!("settled from {landed}");
-    (landed, note)
-}
-
-/// The full merge commit a settlement note from [`landing_note`] records;
-/// `None` for any other note or an abbreviated commit.
-pub(crate) fn settled_merge_commit(note: &str) -> Option<&str> {
-    let landed = note.strip_prefix("settled from pull request #")?;
-    let (_, merged) = landed.split_once(", merged into ")?;
-    let merged = merged
-        .strip_suffix(" outside Orbit")
-        .or_else(|| merged.strip_suffix(" by owner decision"))?;
-    let (_, commit) = merged.rsplit_once(" as ")?;
-    is_sha1_commit_id(commit).then_some(commit)
 }

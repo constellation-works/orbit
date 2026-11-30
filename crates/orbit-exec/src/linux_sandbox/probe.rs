@@ -1,13 +1,15 @@
-use orbit_common::process::{BoundedRunError, CapturedOutput, run_bounded_capped_typed};
+use super::*;
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
+
 use std::time::Duration;
+
+use orbit_common::process::{BoundedRunError, CapturedOutput, run_bounded_capped_typed};
 
 use super::wrapper::{
     BUNDLED_BWRAP_PATH, BwrapSource, HOST_BWRAP_PATH, verified_bwrap_path,
     verify_root_owned_wrapper,
 };
-use super::*;
 
 /// Namespace setup and `--help` answer in milliseconds; a probe still running
 /// after this is a wedged wrapper, which is not usable either.
@@ -18,17 +20,6 @@ const PROBE_OUTPUT_LIMIT: usize = 256 * 1024;
 /// The process's settled capability probe, shared by dispatch and the plan
 /// compiler so a plan names the wrapper the probe selected.
 static SETTLED: OnceLock<BwrapProbeOutcome> = OnceLock::new();
-
-/// Fixed wording `orbit init` keys on to install a capable wrapper.
-const MISSING_BIND_FD: &str =
-    "does not support the required --bind-fd and --ro-bind-fd object-authority mounts";
-
-/// One probe attempt classified for the process-level memo.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum BwrapProbeMemo {
-    Settled(BwrapProbeOutcome),
-    Unsettled(BwrapProbeOutcome),
-}
 
 /// The wrapper a plan names: the binary the settled probe selected, or the
 /// host's before any probe has settled. Never consults `PATH`.
@@ -68,8 +59,8 @@ pub fn probe_bwrap() -> BwrapProbeOutcome {
 }
 
 /// The line a test prints when it returns without exercising its
-/// Bubblewrap-confined path because the agent lane's own sandbox refuses the
-/// nested namespace
+/// Bubblewrap-confined path because this host cannot create the namespaces,
+/// as inside an agent lane whose own sandbox refuses a nested one
 /// [ORB-14334]. Host evidence judges a run that printed it as skipped, and a
 /// reviewer lists it in the validation record's `deferred`, so a run that
 /// deferred never counts as executing the path.
@@ -84,10 +75,6 @@ pub fn bwrap_deferral_notice(test: &str, detail: &str) -> String {
 /// Write [`bwrap_deferral_notice`] straight to this process's stderr, past
 /// the test harness's output capture, so a passing test's deferral shows in
 /// any run's output, with or without `--nocapture`.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "deferral evidence must bypass test output capture"
-)]
 pub fn report_bwrap_deferral(test: &str, detail: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "{}", bwrap_deferral_notice(test, detail));
@@ -131,6 +118,13 @@ fn drop_to_probe_user(command: &mut Command, uid: u32, gid: u32) {
             Ok(())
         });
     }
+}
+
+/// One probe attempt classified for the process-level memo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BwrapProbeMemo {
+    Settled(BwrapProbeOutcome),
+    Unsettled(BwrapProbeOutcome),
 }
 
 /// Apply the memo policy to one probe attempt. Settled outcomes are stored in
@@ -238,6 +232,10 @@ fn select_wrapper(identity: Option<(u32, u32)>) -> Result<BwrapSource, BwrapProb
         Err(outcome) => Err(outcome),
     }
 }
+
+/// Fixed wording `orbit init` keys on to install a capable wrapper.
+const MISSING_BIND_FD: &str =
+    "does not support the required --bind-fd and --ro-bind-fd object-authority mounts";
 
 fn advertises_bind_fd(
     source: BwrapSource,

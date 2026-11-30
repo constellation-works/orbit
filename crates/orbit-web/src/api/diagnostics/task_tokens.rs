@@ -8,14 +8,14 @@
 //! managed invocation linked to it, whenever that invocation ran, so spend
 //! recorded while the task was in flight never lands in an earlier bucket.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Query, State};
 use axum::response::Response;
-use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::{TaskTokenSpend, TaskTokenTotals};
+use orbit_core::OrbitRuntime;
+use orbit_core::metrics::cost::{TaskTokenSpend, TaskTokenTotals};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 use super::super::map_runtime_error;
 use super::metrics::DiagnosticsRange;
@@ -23,7 +23,6 @@ use super::trend::{
     CohortCell, CohortFilters, CohortSeriesMap, CohortWindowData, MIN_TASKS, available_tags_json,
     average, memoized_trend_response, sorted_counts, trimmed_non_empty,
 };
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 #[derive(Deserialize, Default)]
@@ -53,6 +52,68 @@ struct Filters {
     cohort: CohortFilters,
     implement_only: bool,
     model: Option<String>,
+}
+
+fn parse_filters(q: &TaskTokensQuery) -> Result<Filters, orbit_core::OrbitError> {
+    let cohort = CohortFilters::parse(
+        q.outcome.as_deref(),
+        q.complexity.as_deref(),
+        q.tags.as_deref(),
+    )?;
+    let implement_only = match q.scope.as_deref().unwrap_or("all") {
+        "all" => false,
+        "implement" => true,
+        other => {
+            return Err(orbit_core::OrbitError::InvalidInput(format!(
+                "unknown scope '{other}': expected all or implement"
+            )));
+        }
+    };
+    let model = trimmed_non_empty(q.model.as_deref());
+    Ok(Filters {
+        cohort,
+        implement_only,
+        model,
+    })
+}
+
+pub(in crate::api) async fn diagnostics_task_tokens(
+    State(state): State<DashboardState>,
+    Ws(runtime): Ws,
+    Query(q): Query<TaskTokensQuery>,
+) -> Response {
+    let filters = match parse_filters(&q) {
+        Ok(filters) => filters,
+        Err(error) => return map_runtime_error(error),
+    };
+    // Normalized key over every parameter that changes the result. Filter
+    // parsing above rejects invalid inputs before the memo, so errors are
+    // never cached.
+    memoized_trend_response(
+        &state,
+        runtime,
+        "task_tokens",
+        (q.since, q.month),
+        filters,
+        |range, filters| {
+            let complexities = filters.cohort.complexities_key();
+            let scope = if filters.implement_only {
+                "implement"
+            } else {
+                "all"
+            };
+            serde_json::to_string(&(
+                &range.key,
+                filters.cohort.outcome_label(),
+                scope,
+                &complexities,
+                &filters.cohort.tags,
+                &filters.model,
+            ))
+        },
+        task_token_trend,
+    )
+    .await
 }
 
 /// What one task adds to the points it falls in.
@@ -115,83 +176,17 @@ impl CohortCell for Cell {
     }
 }
 
-fn parse_filters(q: &TaskTokensQuery) -> Result<Filters, orbit_common::OrbitError> {
-    let cohort = CohortFilters::parse(
-        q.outcome.as_deref(),
-        q.complexity.as_deref(),
-        q.tags.as_deref(),
-    )?;
-    let implement_only = match q.scope.as_deref().unwrap_or("all") {
-        "all" => false,
-        "implement" => true,
-        other => {
-            return Err(orbit_common::OrbitError::InvalidInput(format!(
-                "unknown scope '{other}': expected all or implement"
-            )));
-        }
-    };
-    let model = trimmed_non_empty(q.model.as_deref());
-    Ok(Filters {
-        cohort,
-        implement_only,
-        model,
-    })
-}
-
-pub(in crate::api) async fn diagnostics_task_tokens(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
-    Query(q): Query<TaskTokensQuery>,
-) -> Response {
-    let filters = match parse_filters(&q) {
-        Ok(filters) => filters,
-        Err(error) => return map_runtime_error(error),
-    };
-    // Normalized key over every parameter that changes the result. Filter
-    // parsing above rejects invalid inputs before the memo, so errors are
-    // never cached.
-    memoized_trend_response(
-        &state,
-        runtime,
-        "task_tokens",
-        (q.since, q.month),
-        filters,
-        |range, filters| {
-            let complexities = filters.cohort.complexities_key();
-            let scope = if filters.implement_only {
-                "implement"
-            } else {
-                "all"
-            };
-            serde_json::to_string(&(
-                &range.key,
-                filters.cohort.outcome_label(),
-                scope,
-                &complexities,
-                &filters.cohort.tags,
-                &filters.model,
-            ))
-        },
-        task_token_trend,
-    )
-    .await
-}
-
 fn task_token_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     filters: &Filters,
-) -> Result<Value, orbit_common::OrbitError> {
+) -> Result<Value, orbit_core::OrbitError> {
     let cohort_window = CohortWindowData::load(runtime, range, &filters.cohort, true)?;
-    let totals: BTreeMap<String, TaskTokenTotals> =
-        if cohort_window.in_window.is_empty() && cohort_window.lead_rows.is_empty() {
-            BTreeMap::new()
-        } else {
-            run_read(
-                runtime,
-                RunCommand::task_token_totals(cohort_window.invocation_read_since()),
-            )?
-        };
+    let totals: BTreeMap<String, TaskTokenTotals> = if cohort_window.in_window.is_empty() {
+        BTreeMap::new()
+    } else {
+        runtime.task_token_totals(cohort_window.invocation_read_since())?
+    };
 
     let mut series = CohortSeriesMap::<Cell>::new(&filters.cohort, &cohort_window.window);
     let mut tag_counts: BTreeMap<&str, u64> = BTreeMap::new();

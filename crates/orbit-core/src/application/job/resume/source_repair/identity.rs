@@ -16,14 +16,13 @@ pub(super) struct PublicationIdentity<'a> {
 }
 
 impl OrbitRuntime {
-    pub(super) fn bind_source_publication_with(
+    pub(super) fn bind_source_publication(
         &self,
         source: JobRun,
         task: Task,
         state: PipelineState,
         definition: JobV2,
         identity: PublicationIdentity<'_>,
-        observational: bool,
     ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
         let PublicationIdentity {
             branch,
@@ -51,7 +50,7 @@ impl OrbitRuntime {
             .filter(|tip| tip != head)
             .filter(|tip| same_tree(repo, tip, head))
             .is_some_and(|tip| {
-                self.held_commit_explains_tip_with(&task.id, &source.run_id, &tip, observational)
+                self.held_commit_explains_tip(&task.id, &source.run_id, &tip)
                     .unwrap_or(false)
             });
         // [ORB-24993] A footprint-held resume recommits the published patch on
@@ -166,7 +165,6 @@ impl OrbitRuntime {
                 .map(|tip| tip.head.clone())
                 .or_else(|| preserved_review.map(|tip| tip.head.clone())),
             candidate_ref: preserved_review.map(|tip| tip.durable_ref.clone()),
-            retained_patch: None,
         };
         Ok((source, task, binding))
     }
@@ -178,17 +176,16 @@ impl OrbitRuntime {
     /// patch, so the retained branch names a different commit with the same
     /// content. Anything else (an empty or divergent manual commit, another
     /// run's work) answers `false` and keeps the ordinary refusal.
-    fn held_commit_explains_tip_with(
+    fn held_commit_explains_tip(
         &self,
         task_id: &str,
         source_id: &str,
         tip: &str,
-        observational: bool,
     ) -> Result<bool, OrbitError> {
         let runs =
             self.stores()
                 .jobs()
-                .list_job_runs_filtered(&orbit_store::contract::JobRunQuery {
+                .list_job_runs_filtered(&orbit_store::contracts::JobRunQuery {
                     job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.into()),
                     task_id: Some(task_id.into()),
                     limit: Some(super::successor::SUCCESSOR_CHAIN_WINDOW),
@@ -204,11 +201,7 @@ impl OrbitRuntime {
             if !super::published_owner::footprint_held(&run) {
                 continue;
             }
-            if self
-                .footprint_held_adopted_source_with(&run, observational)?
-                .as_deref()
-                != Some(source_id)
-            {
+            if self.footprint_held_adopted_source(&run)?.as_deref() != Some(source_id) {
                 continue;
             }
             let Ok(Some(state)) = self.read_run_state(&run.run_id) else {

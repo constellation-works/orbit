@@ -5,11 +5,11 @@ use tempfile::TempDir;
 
 use super::support;
 use orbit_store::compose::workspace_task_backends;
-use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_store::contracts::TaskArtifactUpdateParams;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
-use orbit_store::migrate::task::{
+use orbit_store::workflow::task::{
     ExportSelection, ImportConflictPolicy, export_tasks, import_tasks,
 };
 use orbit_types::task::{TaskArtifact, TaskStatus};
@@ -41,7 +41,6 @@ fn import_refuses_an_archive_entry_that_is_a_symlink() {
         .upsert_task_artifacts(
             &id,
             TaskArtifactUpdateParams {
-                write_provenance: None,
                 origin: None,
                 actor: "codex".into(),
                 owner_run_id: None,

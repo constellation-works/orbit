@@ -39,10 +39,6 @@ pub use compile::{
     append_macos_network_access, append_macos_read_boundary, append_macos_subpath_mask,
     compile_macos_sandbox_profile, macos_login_keychain_access,
 };
-pub use probe::{
-    SandboxExecApplyProbe, macos_sandbox_test_guard, probe_sandbox_exec_apply,
-    seatbelt_deferral_notice,
-};
 pub use provider_dirs::claude_state_dir_from_env;
 pub use spawn::{
     MacosSandboxSpawnRequest, sandbox_exec_available, sandbox_exec_path,
@@ -51,3 +47,7 @@ pub use spawn::{
 
 #[cfg(feature = "test-support")]
 pub use probe::force_seatbelt_refusal_for_test;
+pub use probe::{
+    SandboxExecApplyProbe, macos_sandbox_test_guard, probe_sandbox_exec_apply,
+    seatbelt_deferral_notice,
+};

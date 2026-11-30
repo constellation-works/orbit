@@ -10,5 +10,5 @@ git -C <workspace_path> log --oneline --decorate --graph --max-count=12 --all
 git -C <workspace_path> ls-remote origin refs/heads/<branch> refs/heads/<base_branch>
 ```
 
-Use read-only `git merge-tree` to understand conflicts (Git rebase has no general
-dry-run mode). Resolve conflicts only when asked to fix the run, not to investigate it.
+Use read-only `git merge-tree` to understand conflicts; Git rebase has no
+general dry-run mode — don't resolve conflicts unless asked to fix the run, not merely investigate it.

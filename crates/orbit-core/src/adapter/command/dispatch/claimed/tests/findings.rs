@@ -14,7 +14,7 @@
 //! [`RunDispatch`]: crate::adapter::command::dispatch::brokered::RunDispatch
 
 use base64::Engine as _;
-use orbit_store::contract::{ClaimCandidateRef, ClaimEvidence, ClaimMutation, LocalPullMutation};
+use orbit_store::contracts::{ClaimCandidateRef, ClaimEvidence, ClaimMutation, LocalPullMutation};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     FINAL_RECOVERY_ACTIVITY, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_HOLD_ARTIFACT,
@@ -152,15 +152,10 @@ fn a_claimed_implementer_reads_every_finding_on_the_candidate_it_resumes() {
         assert_eq!(input["id"], TASK, "{input}");
         assert_eq!(session.worker_invocation.as_ref(), Some(&fixture.binding));
     }
-    let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
-        None,
-        Some(GET.to_string()),
-        None,
-        None,
-        20,
-    )
-    .unwrap();
+    let rows = fixture
+        .runtime
+        .list_audit_events(None, Some(GET.to_string()), None, None, 20)
+        .unwrap();
     assert!(
         !rows.is_empty()
             && rows.iter().all(|row| row.brokered

@@ -2,7 +2,6 @@
 //! the owner receives it. Late supervisor observations amend only the run.
 
 use super::*;
-use orbit_core::test_support::deliver_recorded_pull_settlements;
 use orbit_core::test_support::{
     WorkerReapPhase, install_substitute_pipeline_worker, install_worker_reap_hook,
     pipeline_worker_observer_completed,
@@ -37,23 +36,19 @@ fn mark_old(pair: &Pair, leaf: &str, pid: u32, long_identity: bool) {
     pair.follower
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&pair.follower.workspace_id().unwrap(), &run, None)
-        })
+        .upsert_job_run_for_workspace(&pair.follower.workspace_id().unwrap(), &run, None)
         .unwrap();
 }
 
 fn owner_reason(pair: &Pair, leaf: &str) -> String {
-    let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
     let settlement = settlements
         .iter()
         .find(|settlement| settlement.leaf_run_id.as_deref() == Some(leaf))
         .expect("owner durably recorded the leaf release");
     assert_eq!(
         settlement.kind,
-        Some(orbit_store::contract::ClaimSettlementKind::Release)
+        Some(orbit_store::contracts::ClaimSettlementKind::Release)
     );
     assert_eq!(settlement.failure_class, Some(ClaimFailureClass::Transient));
     assert_eq!(pair.owner_status(&pair.claimed_task(leaf)), "backlog");
@@ -151,7 +146,7 @@ fn reconciliation_carries_observed_exit_and_freezes_unavailable_late_exit() {
         let owner_before = pair.owner_task(&pair.claimed_task(&leaf));
         for _ in 0..2 {
             pair.pass_over(&drain, json!({"window_expired": true}));
-            deliver_recorded_pull_settlements(&pair.follower);
+            pair.follower.deliver_recorded_pull_settlements();
         }
         assert_eq!(pair.admission(&leaf).settlement, Some(recorded));
         assert_eq!(owner_reason(&pair, &leaf), reason);
@@ -190,9 +185,8 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
         mark_old(&pair, &leaf, pid, false);
         if scope {
             let unit = format!("orbit-worker-{leaf}-fixture.scope");
-            orbit_core::app::audit::record_audit_event(
-                &pair.follower,
-                &orbit_store::contract::AuditEventInsertParams {
+            pair.follower
+                .record_audit_event(&orbit_store::contracts::AuditEventInsertParams {
                     execution_id: format!("claim-{leaf}"),
                     command: "pipeline".into(),
                     subcommand: None,
@@ -231,9 +225,8 @@ fn an_unobserved_worker_release_carries_available_scope_evidence() {
                     job_run_id: Some(leaf.clone()),
                     activity_id: None,
                     step_index: None,
-                },
-            )
-            .unwrap();
+                })
+                .unwrap();
         }
         let run = pair.follower.show_job_run(&leaf).unwrap();
         assert_eq!(run.state, JobRunState::Interrupted);

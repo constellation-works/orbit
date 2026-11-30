@@ -1,12 +1,10 @@
 //! Forced local drain cancellation preserves the operator's task disposition.
 
 use chrono::Utc;
-use orbit_core::application::job::DrainAdmissionsStopRequest;
 use orbit_core::application::job::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_core::{DrainAdmissionsStopRequest, OrbitRuntime};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
 use serde_json::json;
@@ -31,7 +29,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -56,7 +54,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
                 ..Default::default()
             })
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        runtime
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {

@@ -1,5 +1,47 @@
 //! Bounded retries and diagnostics for read-only delivery remote probes.
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use orbit_common::OrbitError;
+
+use super::git::{
+    direct_remote_target, git_failure_error, git_run, timeout_recovery_error,
+    verify_direct_remote_target,
+};
+
+const PROBE_ATTEMPTS: u32 = 3;
+const INITIAL_BACKOFF_MS: u64 = 250;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static BACKOFF_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(INITIAL_BACKOFF_MS) };
+}
+
+/// Scale retry waits in fixtures without changing attempt counts or production defaults.
+#[cfg(feature = "test-support")]
+pub fn with_remote_probe_backoff<T>(milliseconds: u64, operation: impl FnOnce() -> T) -> T {
+    struct Restore(u64);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BACKOFF_MS.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(BACKOFF_MS.with(|slot| slot.replace(milliseconds)));
+    operation()
+}
+
+fn initial_backoff_ms() -> u64 {
+    #[cfg(feature = "test-support")]
+    {
+        BACKOFF_MS.with(std::cell::Cell::get)
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        INITIAL_BACKOFF_MS
+    }
+}
+
 // PR polling has a five-second production floor. These fixtures retain
 // requested delay accounting while exercising the next observation immediately;
 // ordinary builds and unscoped tests still perform the original real wait.
@@ -39,65 +81,8 @@ mod fixed_wait_fixture {
     }
 }
 
-use std::path::Path;
-use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-
-use super::git::{
-    direct_remote_target, git_failure_error, git_run, timeout_recovery_error,
-    verify_direct_remote_target,
-};
-
 #[cfg(feature = "test-support")]
 pub use fixed_wait_fixture::with_vcs_retry_wait;
-
-const PROBE_ATTEMPTS: u32 = 3;
-
-const INITIAL_BACKOFF_MS: u64 = 250;
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    static BACKOFF_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(INITIAL_BACKOFF_MS) };
-}
-
-pub(super) struct RemoteBranchProbe {
-    pub(super) sha: Option<String>,
-    pub(super) attempts: u32,
-    pub(super) elapsed_ms: u64,
-    pub(super) waited_ms: u64,
-}
-
-pub(super) struct RemoteRefProbe {
-    pub(super) stdout: String,
-    pub(super) attempts: u32,
-    pub(super) elapsed_ms: u64,
-    pub(super) waited_ms: u64,
-}
-
-/// Scale retry waits in fixtures without changing attempt counts or production defaults.
-#[cfg(feature = "test-support")]
-pub fn with_remote_probe_backoff<T>(milliseconds: u64, operation: impl FnOnce() -> T) -> T {
-    struct Restore(u64);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            BACKOFF_MS.with(|slot| slot.set(self.0));
-        }
-    }
-    let _restore = Restore(BACKOFF_MS.with(|slot| slot.replace(milliseconds)));
-    operation()
-}
-
-fn initial_backoff_ms() -> u64 {
-    #[cfg(feature = "test-support")]
-    {
-        BACKOFF_MS.with(std::cell::Cell::get)
-    }
-    #[cfg(not(feature = "test-support"))]
-    {
-        INITIAL_BACKOFF_MS
-    }
-}
 
 pub(crate) fn fixed_wait(duration: Duration) {
     #[cfg(feature = "test-support")]
@@ -105,6 +90,13 @@ pub(crate) fn fixed_wait(duration: Duration) {
         return;
     }
     std::thread::sleep(duration);
+}
+
+pub(super) struct RemoteBranchProbe {
+    pub(super) sha: Option<String>,
+    pub(super) attempts: u32,
+    pub(super) elapsed_ms: u64,
+    pub(super) waited_ms: u64,
 }
 
 /// Probe `branch` at `remote`, the effective publication destination.
@@ -116,13 +108,12 @@ pub(crate) fn fixed_wait(duration: Duration) {
 /// a direct remote target so `insteadOf` is not applied to the
 /// already-resolved URL a second time [ORB-17686].
 pub(super) fn pre_push_remote_branch(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     branch: &str,
     remote: &str,
 ) -> Result<RemoteBranchProbe, OrbitError> {
     let target = direct_remote_target(remote);
-    verify_direct_remote_target(process_env, repo_root, remote, &target)?;
+    verify_direct_remote_target(repo_root, remote, &target)?;
     let reference = format!("refs/heads/{branch}");
     let mut owned: Vec<String> = target.prefix_args();
     owned.extend([
@@ -132,7 +123,7 @@ pub(super) fn pre_push_remote_branch(
         reference,
     ]);
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let probe = remote_ref_output(process_env, repo_root, &args, "git_push pre-push")?;
+    let probe = remote_ref_output(repo_root, &args, "git_push pre-push")?;
     Ok(RemoteBranchProbe {
         sha: exact_remote_branch_sha(&probe.stdout, branch),
         attempts: probe.attempts,
@@ -160,13 +151,19 @@ pub(super) fn exact_remote_branch_sha(stdout: &str, branch: &str) -> Option<Stri
     exact_remote_ref_sha(stdout, &format!("refs/heads/{branch}"))
 }
 
+pub(super) struct RemoteRefProbe {
+    pub(super) stdout: String,
+    pub(super) attempts: u32,
+    pub(super) elapsed_ms: u64,
+    pub(super) waited_ms: u64,
+}
+
 /// Retry only supervisor deadlines, never a completed Git refusal. Each child
 /// retains the activity's Git budget and secured environment; backoff is bounded
 /// to 250 ms then 500 ms. The probe acquires no Orbit repository lock. Callers
 /// supply only read-only `ls-remote` arguments and parse refs through
 /// [`exact_remote_ref_sha`].
 pub(super) fn remote_ref_output(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     args: &[&str],
     stage: &str,
@@ -176,7 +173,7 @@ pub(super) fn remote_ref_output(
     let mut lock_observed = false;
     let mut waited_ms = 0;
     for attempt in 1..=PROBE_ATTEMPTS {
-        let outcome = git_run(process_env, repo_root, args)?;
+        let outcome = git_run(repo_root, args)?;
         if !outcome.timed_out {
             if !outcome.success {
                 return Err(git_failure_error(

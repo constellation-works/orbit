@@ -3,14 +3,13 @@ summary: "MCP Session Context — Design"
 type: design
 title: "MCP Session Context — Design"
 owner: codex
-created_date: 2026-05-21
-updated_date: 2026-11-20
+last_updated: 2026-11-20
 last_validated: 2026-11-20
 status: Implemented
 feature: mcp-session-context
 doc_role: design
 tags: ["mcp-session-context", "mcp", "workspace", "audit"]
-paths: ["crates/orbit-types/src/tool/**", "crates/orbit-mcp/src/**", "crates/orbit-cli/src/command/mcp/**", "crates/orbit-core/src/adapter/command/**", "crates/orbit-store/src/repository/audit/event/**", "crates/orbit-agent/src/providers/codex/**", "crates/orbit-engine/src/activity_job/cli_runner/**", "crates/orbit-common/src/security/child_env.rs"]
+paths: ["crates/orbit-types/src/tool/**", "crates/orbit-mcp/src/**", "crates/orbit-cli/src/command/mcp/**", "crates/orbit-core/src/adapter/command/**", "crates/orbit-store/src/driver/sqlite/audit_event_store/**", "crates/orbit-agent/src/providers/codex/**", "crates/orbit-engine/src/activity_job/cli_runner/**", "crates/orbit-common/src/security/child_env.rs"]
 related_features: ["mcp-session-context"]
 related_artifacts: []
 ---
@@ -78,7 +77,7 @@ orbit.task.show and orbit.task.artifact action get [ORB-23280] are the ID-resolv
 
 OrbitToolServer holds one context for its stdio session. Initialize may replace the workspace selector and the untrusted self-reported actor claim. For every tools/call, the adapter clones the session context and mints one fresh trace_id without writing it back.
 
-tools/list is derived from the authoritative host and its validated result is cached per session/selector. Each definition carries a ToolSchema, one McpToolScope (Global or WorkspaceRequired) and, for a plugin tool that declares one, its own input schema, which is advertised as written instead of the schema derived from the ToolSchema parameters ([plugins §4.2](../plugins/2_design.md#42-execution-protocol)). Scope controls only workspace-selector injection and server dispatch; it is not authorization metadata.
+tools/list is derived from the authoritative host and its validated result is cached per session/selector. Each definition carries a ToolSchema, one McpToolScope (Global or WorkspaceRequired) and, for a plugin tool that declares one, its own input schema, which is advertised as written instead of the schema derived from the ToolSchema parameters ([plugins §4.2](../plugins/1_scope.md#42-execution-protocol)). Scope controls only workspace-selector injection and server dispatch; it is not authorization metadata.
 
 Workspace-bound schema decoration follows the same session selector. In particular, the `orbit.friction` action `add` and `orbit.friction` action `update` [ORB-23280] tag schemas enumerate the bound workspace's operator-owned taxonomy with descriptions. Before a workspace is bound, the schema falls back to the shipped taxonomy and explicitly notes that `.orbit/frictions/tags.yaml` may extend it. The tools-list cache key includes the normalized session selector so re-initializing a connection for another workspace cannot retain the previous workspace's vocabulary.
 

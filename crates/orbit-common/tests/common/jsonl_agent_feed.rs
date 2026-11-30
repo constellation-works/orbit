@@ -6,9 +6,11 @@
 // The gate is a FIFO the writer opens on its first line, so the queue fills
 // before any byte is stored. No retries and no weaker count.
 
+const AGENT_FEED_CHILD: &str = "agent_feed_keeps_lines_while_its_writer_is_stalled_child";
+const AGENT_FEED_TARGET: &str = "orbit.test.agent_feed";
+
 #[test]
 fn agent_feed_keeps_lines_while_its_writer_is_stalled() {
-    const AGENT_FEED_CHILD: &str = "agent_feed_keeps_lines_while_its_writer_is_stalled_child";
     assert_child_test_exists(AGENT_FEED_CHILD);
     let home = tempfile::tempdir().expect("temp home");
     let gate = home.path().join("agent-write.gate");
@@ -40,9 +42,8 @@ fn agent_feed_keeps_lines_while_its_writer_is_stalled() {
 #[test]
 #[ignore = "re-executed by agent_feed_keeps_lines_while_its_writer_is_stalled"]
 fn agent_feed_keeps_lines_while_its_writer_is_stalled_child() {
-    const AGENT_FEED_TARGET: &str = "orbit.test.agent_feed";
     let lines = logging::JSONL_QUEUE_LINES + 2;
-    logging::init_subscriber_with_file_filter(&orbit_common::Env::capture(), "error", "info");
+    logging::init_subscriber_with_file_filter("error", "info");
 
     let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let attempted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -112,8 +113,7 @@ fn agent_feed_keeps_lines_while_its_writer_is_stalled_child() {
     logging::shutdown_jsonl_writer();
     drop(release);
 
-    let operational = logging::global_jsonl_log_path(&orbit_common::Env::capture())
-        .expect("operational log path");
+    let operational = logging::global_jsonl_log_path().expect("operational log path");
     let agent = logging::agent_jsonl_log_path(&operational).expect("agent log path");
     let raw = std::fs::read_to_string(&agent).unwrap_or_default();
     let mut seqs = Vec::new();

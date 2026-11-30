@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::git::git_output;
 use super::base_tip::base_tip_check_evidence;
@@ -34,9 +34,7 @@ pub(in crate::executor::automation::vcs) enum InheritedFailure {
 /// log cites a path the candidate changed against its fork point. A stopped
 /// job with no log, or a log that cannot be read, proves nothing and is not
 /// inherited; a throttled read defers.
-pub(in crate::executor::automation::vcs) fn base_inherited_failure<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn base_inherited_failure<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace: &Path,
     head: &str,
@@ -69,8 +67,7 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
             "the fork point has no conclusive failing job for every required failure".to_string(),
         ));
     }
-    let Ok(fork_point) = git_output(&host.process_env(), workspace, &["merge-base", head, tip])
-    else {
+    let Ok(fork_point) = git_output(workspace, &["merge-base", head, tip]) else {
         return Ok(InheritedFailure::NotInherited(
             "the head's fork point on the base branch cannot be read".to_string(),
         ));
@@ -109,7 +106,7 @@ pub(in crate::executor::automation::vcs) fn base_inherited_failure<
                 return Ok(InheritedFailure::NotInherited(reason));
             }
         };
-        match cites_changed_candidate(&host.process_env(), workspace, head, &fork_point, &log) {
+        match cites_changed_candidate(workspace, head, &fork_point, &log) {
             Ok(false) => {}
             Ok(true) => {
                 return Ok(InheritedFailure::NotInherited(format!(

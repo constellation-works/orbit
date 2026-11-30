@@ -16,16 +16,48 @@
 //! the same way, raises the approval requests proposed and review tasks
 //! are missing, and returns them beside the requests nearing expiry.
 //! Registering, listing, revoking and rotating a channel are operator CLI
-//! verbs with no MCP scope, like answering, and so are allowing, revoking
-//! and listing the plugin apply tools a plugin decision request may name.
-
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
+//! verbs with no MCP scope, like answering.
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec,
-    ParamType, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry,
-    required,
+    ParamType, ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry, required,
 };
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
+operation_registry! {
+    noun: DECISION;
+    /// The decision-request verbs.
+    pub enum DecisionVerb;
+    /// Decision operations in declaration order.
+    pub const DECISION_OPERATIONS;
+    {
+        /// Open decision requests across the workspace.
+        List => LIST,
+        /// One decision request with its answers and binding.
+        Show => SHOW,
+        /// Raise a multiple-choice decision request on a human-crew task.
+        Raise => RAISE,
+        /// Answer one open decision request (operator CLI only).
+        Answer => ANSWER,
+        /// Re-open a precedent or model answer (operator CLI only).
+        Reverse => REVERSE,
+        /// Set auto on one current corpus rule (operator CLI only).
+        RuleAuto => RULE_AUTO,
+        /// Propose corpus rule edits without writing them (operator CLI only).
+        Consolidate => CONSOLIDATE,
+        /// Submit a human's answer through a registered decision channel.
+        Submit => SUBMIT,
+        /// Raise missing approval requests and return the decision digest.
+        Digest => DIGEST,
+        /// Register a decision channel on this host (operator CLI only).
+        ChannelRegister => CHANNEL_REGISTER,
+        /// List this host's decision channels (operator CLI only).
+        ChannelList => CHANNEL_LIST,
+        /// Revoke a decision channel on this host (operator CLI only).
+        ChannelRevoke => CHANNEL_REVOKE,
+        /// Rotate a decision channel's token key (operator CLI only).
+        ChannelRotateKey => CHANNEL_ROTATE_KEY,
+    }
+}
 
 /// The decision noun's shared declaration.
 pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
@@ -35,18 +67,11 @@ pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
     cli_about: "List, show and answer human decision requests on held work",
     audit_target_type: "decision_request",
     audit_target_param: "id",
-    cli_groups: &[
-        CliGroup {
-            name: "channel",
-            cli_about: "Register, list, revoke and rotate this host's decision channels",
-            params: &[],
-        },
-        CliGroup {
-            name: "apply-tool",
-            cli_about: "Allow, revoke and list the plugin tools a decision answer may apply",
-            params: &[],
-        },
-    ],
+    cli_groups: &[CliGroup {
+        name: "channel",
+        cli_about: "Register, list, revoke and rotate this host's decision channels",
+        params: &[],
+    }],
     operations: DECISION_OPERATIONS,
 };
 
@@ -55,36 +80,19 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("block_triage"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
-    EnumValue::plain("plugin_request"),
     EnumValue::plain("proposed_approval"),
     EnumValue::plain("resident_authority"),
     EnumValue::plain("review_approval"),
     EnumValue::plain("script_grant"),
 ];
 
-const STATES: &[EnumValue] = &[
-    EnumValue::plain("open"),
-    EnumValue::plain("answered"),
-    EnumValue::plain("superseded"),
-    EnumValue::plain("expired"),
-];
-
-const PROJECTIONS: &[EnumValue] = &[EnumValue::plain("full"), EnumValue::plain("summary")];
-
 const LIST_FILTER: &[ParamSpec] = &[
     both(
-        "state",
-        ParamType::EnumList(STATES),
-        "States to include; open by default, all with include_closed.",
-        CliArgKind::flag("state"),
-        "Only requests in this effective state, repeatable. Default: open, or every state with --all",
-    ),
-    both(
         "gate",
-        ParamType::EnumList(GATES),
-        "Only requests waiting on these gates.",
+        ParamType::Enum(GATES),
+        "Gate: agent_request, block_triage, model_answer_review, pilot_admission, proposed_approval, resident_authority, review_approval, script_grant.",
         CliArgKind::flag("gate"),
-        "Only requests waiting on this gate, repeatable",
+        "Only requests waiting on this gate",
     ),
     both(
         "task_id",
@@ -96,44 +104,16 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "topic",
         ParamType::String,
-        "Exact topic.",
+        "Exact structured topic filter.",
         CliArgKind::flag("topic"),
         "Only requests carrying exactly this topic",
     ),
     both(
         "include_closed",
         ParamType::Switch,
-        "Include closed requests.",
+        "Include answered, superseded, and expired requests.",
         CliArgKind::flag("all"),
         "Include answered, superseded and expired requests",
-    ),
-    both(
-        "q",
-        ParamType::String,
-        "Match all whitespace-separated terms in question, topic, answers, note, request or task ID (case-insensitive).",
-        CliArgKind::flag("q"),
-        "Only requests whose question, topic, answers, note, request id or task id hold every term, case-insensitively",
-    ),
-    both(
-        "projection",
-        ParamType::Enum(PROJECTIONS),
-        "Full by default; summary returns one answer row, no options, binding or note.",
-        CliArgKind::flag("projection"),
-        "full returns whole records; summary returns one row per request with its answer",
-    ),
-    both(
-        "limit",
-        ParamType::Integer,
-        "Page size 1-200; default 50 for closed, else all open.",
-        CliArgKind::flag("limit"),
-        "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
-    ),
-    both(
-        "offset",
-        ParamType::Integer,
-        "Matches to skip before the page.",
-        CliArgKind::flag("offset"),
-        "Matching requests to skip before the page",
     ),
 ];
 
@@ -141,11 +121,7 @@ const LIST: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::List,
     cli_path: &["list"],
     tool_name: "orbit.decision.list",
-    tool_description: concat!(
-        "List open human decision requests on held work (or closed ones with include_closed or state), read-only. ",
-        "Closed listings are newest first and paged (limit 50 by default; total and truncated report the rest). ",
-        "Details: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
-    ),
+    tool_description: "List the workspace's human decision requests on held work, open ones unless include_closed is set. Each request names its task, gate, allowed answers, expiry and effective state (open, answered, superseded or expired, with supersession and expiry derived when read). Filter by gate, task_id or an exact topic. Read-only: seeing a request never answers it; an operator answers from the CLI or the dashboard.",
     cli_about: "List decision requests held work is waiting on",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -251,7 +227,7 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Answer,
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
-    tool_description: "Answer one open human decision request as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
+    tool_description: "Answer one open human decision request as the operator. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool, so an agent session cannot answer a request. The answer is applied as the human writer and the request then reads answered; a superseded or expired request is refused and nothing changes.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -269,7 +245,7 @@ const REVERSE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Reverse,
     cli_path: &["reverse"],
     tool_name: "orbit.decision.reverse",
-    tool_description: "Re-open a precedent or model answer as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
+    tool_description: "Re-open a precedent or model answer as the operator. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool. The request becomes open again and the task returns to the status it had before the automation answer; a model answer's open review request is retired. A human answer is refused and nothing changes.",
     cli_about: "Re-open a precedent or model answer",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -305,7 +281,7 @@ const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::RuleAuto,
     cli_path: &["rule-auto"],
     tool_name: "orbit.decision.rule_auto",
-    tool_description: "Set auto on one current corpus decision rule as the operator (CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Raising a decision`.",
+    tool_description: "Set auto on one current corpus decision rule as the operator. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool, so an agent session cannot mark a rule auto. on records that the operator approved the rule; off clears it. A stale or superseded rule is refused and nothing is written.",
     cli_about: "Set auto on one current corpus rule",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -397,7 +373,7 @@ const SUBMIT: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Submit,
     cli_path: &["submit"],
     tool_name: "orbit.decision.submit",
-    tool_description: "Submit a human's answer to one open decision request through a registered decision channel. Refusal codes, DKIM rules and retry: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: "Submit a human's answer to one open decision request through a registered decision channel. Callable only by the plugin the channel is bound to, through its callback session, or by the operator testing the channel, never by an agent session. Core verifies the channel, the request's binding, the answer and the single-use token, and checks a forwarded raw message's DKIM signature itself. A refusal returns its error code and applies nothing. The refusal codes, DKIM rules and retry behaviour are in the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
     cli_about: "Submit a human's answer through a registered decision channel",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -423,7 +399,7 @@ const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Digest,
     cli_path: &["digest"],
     tool_name: "orbit.decision.digest",
-    tool_description: "Raise missing approval requests for a decision channel and return the digest. Rules and result fields: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: "Raise the approval decision requests a decision channel's digest presents, and return the whole digest in one call. Callable only by the plugin the channel is bound to, through its callback session, or by the operator, never by an agent session. Repeated calls reuse requests for unchanged task bindings; newly eligible tasks can add requests. With the decision channel disabled, it returns no requests. The binding rules and result fields are in the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
     cli_about: "Raise missing approval requests and show the decision digest",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -432,66 +408,6 @@ const DIGEST: OperationSpec<DecisionVerb> = OperationSpec {
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
-/// Canonical name of the authenticated plugin callback that raises or withdraws a request.
-pub const PLUGIN_RAISE_TOOL: &str = "orbit.decision.plugin_raise";
-
-const PLUGIN_RAISE_PARAMS: &[ParamSpec] = &[
-    mcp_only(
-        "task_id",
-        ParamType::String,
-        "The task to attach the request to. Omit for a plugin holder task.",
-    ),
-    required(mcp_only(
-        "subject",
-        ParamType::RawString,
-        "The plugin's stable object identifier.",
-    )),
-    free_text(mcp_only(
-        "summary",
-        ParamType::RawString,
-        "The question the operator should answer.",
-    )),
-    mcp_only(
-        "answers",
-        ParamType::Array,
-        "Two to four answer objects with id, label and consequence.",
-    ),
-    mcp_only(
-        "recommended",
-        ParamType::RawString,
-        "The id of the recommended answer.",
-    ),
-    mcp_only(
-        "apply",
-        ParamType::Object,
-        "The plugin's tool, pinned input and object revision.",
-    ),
-    mcp_only(
-        "withdraw",
-        ParamType::Boolean,
-        "Supersede the open request for the subject.",
-    ),
-];
-
-const PLUGIN_RAISE: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::PluginRaise,
-    cli_path: &[],
-    tool_name: PLUGIN_RAISE_TOOL,
-    tool_description: concat!(
-        "Raise or withdraw a human decision request for a plugin object. ",
-        "Requires an authenticated callback from the owning plugin."
-    ),
-    cli_about: "",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Write,
-    params: &[PLUGIN_RAISE_PARAMS],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
-    mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
@@ -538,7 +454,7 @@ const CHANNEL_REGISTER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::ChannelRegister,
     cli_path: &["channel", "register"],
     tool_name: "orbit.decision.channel_register",
-    tool_description: "Register a decision channel on this host (operator CLI only; inactive as an agent tool). Keying and DKIM rules: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: "Register a decision channel on this host: its name, the human it speaks for, and the plugin allowed to submit through it. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool, and registering is refused from an agent envelope and from any plugin callback, so no running code can mint itself a human. Registration generates the channel key, mirrors it to the plugin's `channel_key` secret, and starts key epoch 1. With require_dkim_verification, every submission on the channel must forward the raw message and pass core-side DKIM verification.",
     cli_about: "Register a decision channel on this host",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -570,7 +486,7 @@ const CHANNEL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::ChannelRevoke,
     cli_path: &["channel", "revoke"],
     tool_name: "orbit.decision.channel_revoke",
-    tool_description: "Revoke a decision channel on this host immediately (operator CLI only; inactive as an agent tool). Details: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: "Revoke a decision channel on this host, immediately: its outstanding tokens stop verifying and every submission through it is refused `channel_revoked`. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool, and revoking is refused from an agent envelope and from any plugin callback.",
     cli_about: "Revoke a decision channel on this host",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -586,7 +502,7 @@ const CHANNEL_ROTATE_KEY: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::ChannelRotateKey,
     cli_path: &["channel", "rotate-key"],
     tool_name: "orbit.decision.channel_rotate_key",
-    tool_description: "Rotate a decision channel's token key (operator CLI only; inactive as an agent tool). Epoch and token rules: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: "Rotate a decision channel's token key: a fresh key is generated and mirrored to the bound plugin's `channel_key` secret, and the key epoch bumps, invalidating every outstanding token — a token minted under the previous epoch is refused even while its request is unexpired. Open requests wait to be re-presented under fresh tokens. Operator CLI only: this operation has no MCP scope and is registered inactive as a tool, and rotating is refused from an agent envelope and from any plugin callback.",
     cli_about: "Rotate a decision channel's token key",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -597,115 +513,3 @@ const CHANNEL_ROTATE_KEY: OperationSpec<DecisionVerb> = OperationSpec {
     mcp_scope: None,
     id_route: McpIdRouteDeclaration::Unspecified,
 };
-
-const APPLY_TOOL_NAME: &[ParamSpec] = &[required(both(
-    "tool",
-    ParamType::String,
-    "The plugin apply tool, `<ns>.<verb>`, as its plugin's manifest declares it.",
-    CliArgKind::Positional,
-    "The plugin apply tool, <ns>.<verb>",
-))];
-
-const APPLY_TOOL_ALLOW: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::ApplyToolAllow,
-    cli_path: &["apply-tool", "allow"],
-    tool_name: "orbit.decision.apply_tool_allow",
-    tool_description: concat!(
-        "Allow a plugin apply tool for plugin decision requests on this host, pinned to the ",
-        "plugin's installed manifest digest (operator CLI only; inactive as an agent tool). ",
-        "A plugin upgrade suspends the entry until it is allowed again."
-    ),
-    cli_about: "Allow a plugin apply tool for plugin decision requests on this host",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Write,
-    params: &[APPLY_TOOL_NAME],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
-    mcp_scope: None,
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
-const APPLY_TOOL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::ApplyToolRevoke,
-    cli_path: &["apply-tool", "revoke"],
-    tool_name: "orbit.decision.apply_tool_revoke",
-    tool_description: concat!(
-        "Revoke a plugin apply tool on this host immediately (operator CLI only; inactive as ",
-        "an agent tool). Open requests naming it stay open but cannot be applied until it is ",
-        "allowed again."
-    ),
-    cli_about: "Revoke a plugin apply tool on this host",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Write,
-    params: &[APPLY_TOOL_NAME],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
-    mcp_scope: None,
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
-const APPLY_TOOL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::ApplyToolList,
-    cli_path: &["apply-tool", "list"],
-    tool_name: "orbit.decision.apply_tool_list",
-    tool_description: concat!(
-        "List this host's allowed plugin apply tools: tool, plugin, the manifest digest ",
-        "allowed, the operator and time, and whether a plugin upgrade suspended it (operator ",
-        "CLI only; inactive as an agent tool)."
-    ),
-    cli_about: "List this host's allowed plugin apply tools",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Read,
-    params: &[],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
-    mcp_scope: None,
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
-operation_registry! {
-    noun: DECISION;
-    /// The decision-request verbs.
-    pub enum DecisionVerb;
-    /// Decision operations in declaration order.
-    pub const DECISION_OPERATIONS;
-    {
-        /// Open decision requests across the workspace.
-        List => LIST,
-        /// One decision request with its answers and binding.
-        Show => SHOW,
-        /// Raise a multiple-choice decision request on a human-crew task.
-        Raise => RAISE,
-        /// Answer one open decision request (operator CLI only).
-        Answer => ANSWER,
-        /// Re-open a precedent or model answer (operator CLI only).
-        Reverse => REVERSE,
-        /// Set auto on one current corpus rule (operator CLI only).
-        RuleAuto => RULE_AUTO,
-        /// Propose corpus rule edits without writing them (operator CLI only).
-        Consolidate => CONSOLIDATE,
-        /// Submit a human's answer through a registered decision channel.
-        Submit => SUBMIT,
-        /// Raise missing approval requests and return the decision digest.
-        Digest => DIGEST,
-        /// Raise or withdraw a request from an authenticated plugin callback.
-        PluginRaise => PLUGIN_RAISE,
-        /// Register a decision channel on this host (operator CLI only).
-        ChannelRegister => CHANNEL_REGISTER,
-        /// List this host's decision channels (operator CLI only).
-        ChannelList => CHANNEL_LIST,
-        /// Revoke a decision channel on this host (operator CLI only).
-        ChannelRevoke => CHANNEL_REVOKE,
-        /// Rotate a decision channel's token key (operator CLI only).
-        ChannelRotateKey => CHANNEL_ROTATE_KEY,
-        /// Allow a plugin apply tool on this host (operator CLI only).
-        ApplyToolAllow => APPLY_TOOL_ALLOW,
-        /// Revoke a plugin apply tool on this host (operator CLI only).
-        ApplyToolRevoke => APPLY_TOOL_REVOKE,
-        /// List this host's allowed plugin apply tools (operator CLI only).
-        ApplyToolList => APPLY_TOOL_LIST,
-    }
-}

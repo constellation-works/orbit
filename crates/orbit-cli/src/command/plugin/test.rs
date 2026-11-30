@@ -1,15 +1,12 @@
-use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use clap::Args;
-use orbit_common::Env;
-use orbit_core::Core;
-use orbit_core::app::plugin::{Command, Outcome, exec};
-use orbit_core::app::plugin::{PluginTestOptions, PluginTestValidationGate};
+use orbit_core::OrbitRuntime;
+use orbit_core::adapter::command::{PluginTestOptions, PluginTestValidationGate};
 use serde_json::json;
 
-use crate::command::{Block, CommandOut, Payload};
-use crate::output::common::color::Domain;
+use crate::command::{Block, CommandOut, Execute, Payload};
+use crate::output::color::Domain;
 
 #[derive(Args)]
 pub struct PluginTestArgs {
@@ -47,8 +44,8 @@ pub struct PluginTestArgs {
     pub update_goldens: bool,
 }
 
-impl PluginTestArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+impl Execute for PluginTestArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         let configuration = self.fixture_config.as_ref().map_or_else(
             || "Configuration: manifest defaults; caller plugin settings excluded.".to_string(),
             |path| format!(
@@ -56,28 +53,22 @@ impl PluginTestArgs {
                 path.display()
             ),
         );
-        let Outcome::Tested(report) = exec(
-            core,
-            Command::Test {
-                dir: self.dir,
-                options: PluginTestOptions {
-                    first_party: self.first_party,
-                    grants: self.grants,
-                    accept_requested: self.accept_requested,
-                    case: self.case,
-                    fixture_config: self.fixture_config.clone(),
-                    update_goldens: self.update_goldens,
-                    validation_gate: validation_gate_from_env(env),
-                    require_sandbox_exec: env.orbit_require_sandbox_exec().and_then(OsStr::to_str)
-                        == Some("1"),
-                },
+        let report = runtime.test_plugin_dir(
+            &self.dir,
+            &PluginTestOptions {
+                first_party: self.first_party,
+                grants: self.grants,
+                accept_requested: self.accept_requested,
+                case: self.case,
+                fixture_config: self.fixture_config.clone(),
+                update_goldens: self.update_goldens,
+                validation_gate: validation_gate_from_env(),
+                require_sandbox_exec: std::env::var("ORBIT_REQUIRE_SANDBOX_EXEC").as_deref()
+                    == Ok("1"),
             },
-        )?
-        else {
-            unreachable!("plugin command returned an unrelated outcome");
-        };
+        )?;
 
-        use crate::output::common::table::{Column, Table};
+        use crate::output::table::{Column, Table};
         use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("TEST").fixed(),
@@ -90,7 +81,7 @@ impl PluginTestArgs {
             table.add_row(vec![
                 Cell::new(&result.name),
                 Cell::new(&result.tool),
-                crate::output::common::color::cell(
+                crate::output::color::cell(
                     if result.updated {
                         "updated"
                     } else if result.deferred {
@@ -110,17 +101,6 @@ impl PluginTestArgs {
             "{configuration}\nRequested grants: {}.",
             report.requested_grants
         );
-        // Names the failing cases. The summary shows it, and a nonzero exit
-        // records it on the audit row, so the row says what failed.
-        let failure_line = || {
-            format!(
-                "{} of {} conformance test(s) failed against Orbit {}: {}",
-                report.failures().len(),
-                report.results.len(),
-                report.orbit_version,
-                report.failures().join(", ")
-            )
-        };
         let summary = if let Some(deferral) = &report.deferral {
             // Each notice leads its own line: the validation step and the
             // deferral handoff read them by prefix.
@@ -141,7 +121,13 @@ impl PluginTestArgs {
                 report.certification_note
             )
         } else {
-            format!("{grant_line}\n{}", failure_line())
+            format!(
+                "{grant_line}\n{} of {} conformance test(s) failed against Orbit {}: {}",
+                report.failures().len(),
+                report.results.len(),
+                report.orbit_version,
+                report.failures().join(", ")
+            )
         };
         let updated = report
             .results
@@ -189,30 +175,27 @@ impl PluginTestArgs {
         // suite deferred to a host replay exits 0 with its notices; only a
         // gate run that asked for a validation summary can defer.
         let exit_code = report.exit_code();
-        let payload = Payload::blocks(doc, vec![Block::table(table), Block::text(summary)]);
-        let payload = if exit_code == 0 {
-            payload
-        } else {
-            payload.with_audit_message(failure_line())
-        };
-        Ok(payload.with_exit_code(exit_code).into())
+        Ok(
+            Payload::blocks(doc, vec![Block::table(table), Block::text(summary)])
+                .with_exit_code(exit_code)
+                .into(),
+        )
     }
 }
 
 /// The validation gate a runner named through `ORBIT_VALIDATION_SUMMARY`,
 /// `ORBIT_VALIDATION_GATE` and `ORBIT_VALIDATION_BASE`; `None` without a
 /// summary path.
-fn validation_gate_from_env(env: &Env) -> Option<PluginTestValidationGate> {
-    let trimmed = |value: Option<&OsStr>| {
-        value
-            .and_then(OsStr::to_str)
-            .map(str::trim)
+fn validation_gate_from_env() -> Option<PluginTestValidationGate> {
+    let named = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
     };
     Some(PluginTestValidationGate {
-        summary: PathBuf::from(trimmed(env.orbit_validation_summary())?),
-        command: trimmed(env.orbit_validation_gate()),
-        base: trimmed(env.orbit_validation_base()),
+        summary: PathBuf::from(named("ORBIT_VALIDATION_SUMMARY")?),
+        command: named("ORBIT_VALIDATION_GATE"),
+        base: named("ORBIT_VALIDATION_BASE"),
     })
 }

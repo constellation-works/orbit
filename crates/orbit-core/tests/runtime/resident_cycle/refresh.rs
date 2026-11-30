@@ -5,7 +5,6 @@
 //! under the prior review while refusing any other commit after the reviewed
 //! head (ORB-26834).
 
-use orbit_core::app::resident;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -18,10 +17,8 @@ use orbit_core::runtime::task_pr_forge::{
     PullRequestBlockers, PullRequestMergeOutcome, PullRequestRefreshOutcome, TaskPrForge,
     inspect_base_merge,
 };
-use orbit_core::runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
-};
-use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_core::{FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope};
+use orbit_store::contracts::TaskArtifactUpdateParams;
 use orbit_types::task::{ArtifactWriter, ExternalRef, TaskArtifact, TaskComplexity, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
@@ -185,12 +182,7 @@ impl TaskPrForge for RefreshForge {
             repo_root,
             &["rev-parse", &format!("{base_branch}^{{commit}}")],
         );
-        match inspect_base_merge(
-            &orbit_common::Env::capture(),
-            repo_root,
-            expected_head_sha,
-            &base_sha,
-        )? {
+        match inspect_base_merge(repo_root, expected_head_sha, &base_sha)? {
             BaseMergeInspection::AlreadyUpToDate => {
                 Ok(PullRequestRefreshOutcome::AlreadyUpToDate {
                     head_sha: expected_head_sha.to_string(),
@@ -361,28 +353,24 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (
         fx.grant(&mandate, rights);
     }
     let run = fx.cycle_run(&mandate, "resident-cycle-refresh");
-    resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
+    fx.runtime.begin_resident_cycle(&run, Utc::now()).unwrap();
     (mandate, run)
 }
 
 fn call_refresh(runtime: &OrbitRuntime, task: &str, workspace: &str) -> Result<Value, String> {
-    let env = orbit_common::Env::capture();
     runtime
-        .execute_tool_command_dispatch_with_session_context_and_env(
-            &env,
-            orbit_core::adapter::command::ToolCommandCall {
-                name: "orbit.workflow",
-                input: json!({
-                    "action": "refresh",
-                    "task_id": task,
-                    "workspace": workspace,
-                    "model": "codex"
-                }),
-                agent_override: None,
-                model_override: None,
-                entry_point: ToolEntryPoint::Mcp,
-                session_context: session(McpCapability::Agent),
-            },
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.workflow",
+            json!({
+                "action": "refresh",
+                "task_id": task,
+                "workspace": workspace,
+                "model": "codex"
+            }),
+            None,
+            None,
+            ToolEntryPoint::Mcp,
+            session(McpCapability::Agent),
         )
         .map(|outcome| outcome.value)
         .map_err(|error| error.to_string())
@@ -519,9 +507,9 @@ fn record_passing_review_certificate(
     };
     let ws = fx.runtime.workspace_id().unwrap();
     fx.runtime
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
+        .review_certificate_record(&ws, &cert)
         .unwrap();
     let artifact =
         TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
@@ -708,7 +696,7 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     let mandate2 = fx2.mandate(&watched);
     fx2.grant(&mandate2, &["refresh"]);
     let run2 = fx2.cycle_run(&mandate2, "resident-cycle-refresh-scope");
-    resident::begin_resident_cycle(&fx2.runtime, &run2, Utc::now()).unwrap();
+    fx2.runtime.begin_resident_cycle(&run2, Utc::now()).unwrap();
     let foreign_task = other_rt
         .add_task(TaskAddParams {
             title: "Uncovered workspace leaf".into(),
@@ -931,14 +919,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
     // Advance base twice and perform two conflict-free refresh merges onto the PR.
     let base1 = commit_file(&fx.repo, "main", "base_fix_1.txt", "fix 1\n", "fix: base 1");
-    let tree1 = match inspect_base_merge(
-        &orbit_common::Env::capture(),
-        &fx.repo,
-        &reviewed_head,
-        &base1,
-    )
-    .unwrap()
-    {
+    let tree1 = match inspect_base_merge(&fx.repo, &reviewed_head, &base1).unwrap() {
         BaseMergeInspection::Clean { merged_tree } => merged_tree,
         other => panic!("expected clean merge 1, got {other:?}"),
     };
@@ -956,9 +937,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     let base2 = commit_file(&fx.repo, "main", "base_fix_2.txt", "fix 2\n", "fix: base 2");
-    let tree2 = match inspect_base_merge(&orbit_common::Env::capture(), &fx.repo, &refresh1, &base2)
-        .unwrap()
-    {
+    let tree2 = match inspect_base_merge(&fx.repo, &refresh1, &base2).unwrap() {
         BaseMergeInspection::Clean { merged_tree } => merged_tree,
         other => panic!("expected clean merge 2, got {other:?}"),
     };
@@ -1081,14 +1060,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // B3: A merge commit merging a non-base branch commit.
     git_out(&fx.repo, &["checkout", "-qb", "side-branch", &base0]);
     let side_commit = commit_file(&fx.repo, "side-branch", "side.txt", "side\n", "side commit");
-    let side_tree = match inspect_base_merge(
-        &orbit_common::Env::capture(),
-        &fx.repo,
-        &reviewed_bad,
-        &side_commit,
-    )
-    .unwrap()
-    {
+    let side_tree = match inspect_base_merge(&fx.repo, &reviewed_bad, &side_commit).unwrap() {
         BaseMergeInspection::Clean { merged_tree } => merged_tree,
         other => panic!("expected clean side merge, got {other:?}"),
     };

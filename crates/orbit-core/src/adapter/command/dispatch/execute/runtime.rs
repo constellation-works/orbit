@@ -1,15 +1,21 @@
 //! `OrbitRuntime` tool entry methods: the CLI and in-process entry points and
 //! the runtime-backed dispatch that resolves identity, policy and capability.
 
+#[cfg(unix)]
+use std::path::Path;
+
+use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_common::{Env, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
 use orbit_types::tool::{ToolSessionContext, is_tool_family_operation, tool_family};
 use serde_json::Value;
-use std::path::Path;
+
+use crate::OrbitRuntime;
+use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 use super::super::audit::{
-    managed_run_context, reservation_owner_from_env, resolve_agent_identity_for_entry_point,
+    activity_binding_from_env, managed_run_context, reservation_owner_from_env,
+    resolve_agent_identity_for_entry_point,
 };
 use super::super::callback::{
     enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
@@ -17,35 +23,12 @@ use super::super::callback::{
     read_proc_spawn_budget_from_env,
 };
 use super::audit_store::{
-    AuditedToolCall, BrokeredAudit, ToolDispatchAuditContext, ToolDispatchOutcome,
-    execute_tool_dispatch_with_audit_store, stamp_registered_tool_denial_liveness_if_absent,
+    BrokeredAudit, ToolDispatchAuditContext, ToolDispatchOutcome,
+    execute_tool_dispatch_with_audit_store,
 };
 #[cfg(unix)]
 use super::entry::broker_entry_point;
 use super::entry::{ToolEntryPoint, mark_tool_audit_recorded, tool_suggestion_context};
-use crate::OrbitRuntime;
-use crate::adapter::command::dispatch::is_notice_mutation;
-#[cfg(unix)]
-use crate::app::resident;
-use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
-
-/// One tool command as its caller makes it: the tool, its input, the
-/// caller's identity overrides, the entry point and the invocation envelope.
-#[derive(Debug)]
-pub struct ToolCommandCall<'a> {
-    /// The tool or tool-family name the caller gave.
-    pub name: &'a str,
-    /// The call's input.
-    pub input: Value,
-    /// The agent the caller names in place of the resolved one.
-    pub agent_override: Option<String>,
-    /// The model the caller names in place of the resolved one.
-    pub model_override: Option<String>,
-    /// The entry point the call arrived through.
-    pub entry_point: ToolEntryPoint,
-    /// The caller's invocation envelope.
-    pub session_context: ToolSessionContext,
-}
 
 impl OrbitRuntime {
     /// Execute a tool by name and return its JSON value. CLI-callers use this
@@ -118,41 +101,8 @@ impl OrbitRuntime {
         agent_override: Option<String>,
         model_override: Option<String>,
         entry_point: ToolEntryPoint,
-        session_context: ToolSessionContext,
+        mut session_context: ToolSessionContext,
     ) -> Result<ToolDispatchOutcome, OrbitError> {
-        let env = self.execution_env_policy().process_env();
-        self.execute_tool_command_dispatch_with_session_context_and_env(
-            env,
-            ToolCommandCall {
-                name,
-                input,
-                agent_override,
-                model_override,
-                entry_point,
-                session_context,
-            },
-        )
-    }
-
-    /// Execute a tool using the caller's captured process environment.
-    ///
-    /// Transport adapters that own the process environment pass their startup
-    /// snapshot here. Runtime-only callers can use
-    /// [`Self::execute_tool_command_dispatch_with_session_context`], which uses
-    /// the environment captured when the runtime was composed.
-    pub fn execute_tool_command_dispatch_with_session_context_and_env(
-        &self,
-        env: &Env,
-        call: ToolCommandCall<'_>,
-    ) -> Result<ToolDispatchOutcome, OrbitError> {
-        let ToolCommandCall {
-            name,
-            input,
-            agent_override,
-            model_override,
-            entry_point,
-            mut session_context,
-        } = call;
         // The authorization decision and entry-point row describe one call.
         // CLI invocations have no transport-minted trace, so create it here
         // before either path receives the session (and preserve MCP's trace).
@@ -176,7 +126,6 @@ impl OrbitRuntime {
                 }
                 Err(error) => {
                     return self.execute_tool_dispatch_with(
-                        env,
                         name,
                         input,
                         ToolDispatchAuditContext {
@@ -200,12 +149,9 @@ impl OrbitRuntime {
         // sandbox denies, so its descendants hand them to the host that
         // spawned it, which audits what it dispatches. A route that did not
         // answer is this caller's to audit; never answered locally instead.
-        if let Some(outcome) = orbit_tools::plugin::forward_host_routed_callback(
-            env,
-            &self.global_root(),
-            name,
-            &input,
-        ) {
+        if let Some(outcome) =
+            orbit_tools::plugin::forward_host_routed_callback(&self.global_root(), name, &input)
+        {
             let error = match outcome {
                 orbit_tools::plugin::HostRouteOutcome::Answered(result) => {
                     mark_tool_audit_recorded();
@@ -217,7 +163,6 @@ impl OrbitRuntime {
                 orbit_tools::plugin::HostRouteOutcome::Unanswered(error) => error,
             };
             return self.execute_tool_dispatch_with(
-                env,
                 name,
                 input,
                 ToolDispatchAuditContext {
@@ -231,41 +176,33 @@ impl OrbitRuntime {
                 |_| Err(error),
             );
         }
-        // The broker audits dispatched plugin calls, host-credentialed reads
-        // and managed notice mutations. Claimed notices use the owner route
-        // below. Broker refusals are never retried through local execution.
+        // The broker audits dispatched plugin calls and host-credentialed
+        // reads. Listener refusals and unusable responses belong to this
+        // caller's audit boundary; never execute them locally as a fallback.
         #[cfg(unix)]
         let host_read = crate::runtime::plugin::broker::is_host_credentialed_read(name);
-        #[cfg(unix)]
-        let notice_write = is_notice_mutation(name)
-            && self.run().claim_owner().is_none()
-            && session_context.worker_invocation.is_none();
         // A resident cycle's ship is brokered for the same reason: the leaf's
         // worker must start beside the cycle's sandbox, not inside it. Its
         // decision raise is brokered because the raise's lock lies in the
-        // `.orbit` that sandbox mounts read-only. The broker reads local drain
-        // status using the run it authenticated. Its landing and its move of
+        // `.orbit` that sandbox mounts read-only. Its landing and its move of
         // a task to `done` are brokered because they reach the forge with the
         // host's `gh` credentials.
         #[cfg(unix)]
         let resident_call = (crate::runtime::plugin::broker::is_brokered_resident_tool(name)
-            || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input)
-            || crate::runtime::authorization::is_resident_drain_status_call(name, &input))
-            && (self.env_names_resident_cycle(env)
+            || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input))
+            && (self.env_names_resident_cycle()
                 || (name
                     == crate::runtime::plugin::broker::BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
-                    && crate::runtime::run_input::managed_run_context_run_id_from_env(env)
-                        .is_some_and(|run_id| {
-                            resident::is_live_resident_cycle_run(self, &run_id)
-                        })));
+                    && crate::runtime::run_input::managed_run_context_run_id_from_env()
+                        .is_some_and(|run_id| self.is_live_resident_cycle_run(&run_id))));
         #[cfg(unix)]
-        if let Some(socket) = env.orbit_plugin_broker()
+        if let Some(socket) = std::env::var_os("ORBIT_PLUGIN_BROKER")
             && session_context.application.is_none()
-            && env.orbit_application_credential_fd().is_none()
-            && (host_read
-                || notice_write
-                || resident_call
-                || self.tool_registry().plugin_binding(name).is_some())
+            && std::env::var_os(
+                orbit_common::security::application_credential::APPLICATION_CREDENTIAL_FD_ENV,
+            )
+            .is_none()
+            && (host_read || resident_call || self.tool_registry().plugin_binding(name).is_some())
         {
             let forwarded = input.clone();
             let cwd = std::env::current_dir()?;
@@ -279,7 +216,7 @@ impl OrbitRuntime {
                 .map(|_| self.workspace_id())
                 .transpose()?;
             let result = crate::runtime::plugin::broker::forward_call_with_status(
-                Path::new(socket),
+                Path::new(&socket),
                 name,
                 forwarded,
                 &cwd,
@@ -297,7 +234,6 @@ impl OrbitRuntime {
                 }
                 Err(crate::runtime::plugin::broker::ForwardCallError::CallerAudit(error)) => {
                     return self.execute_tool_dispatch_with(
-                        env,
                         name,
                         input,
                         ToolDispatchAuditContext {
@@ -325,22 +261,22 @@ impl OrbitRuntime {
         let mut claimed_owner_refusal = None;
         #[cfg(unix)]
         match if session_context.application.is_some()
-            || env.orbit_application_credential_fd().is_some()
+            || std::env::var_os(
+                orbit_common::security::application_credential::APPLICATION_CREDENTIAL_FD_ENV,
+            )
+            .is_some()
         {
             None
         } else {
-            super::super::claimed::bridge_claimed_owner_call_with_env(
-                env,
+            super::super::claimed::bridge_claimed_owner_call(
                 &self.global_root(),
-                crate::adapter::command::dispatch::claimed::ClaimedOwnerCall {
-                    binding: self.run().claim_owner().map(|owner| owner.binding()),
-                    process_machine_id: self.automation_machine_identity(),
-                    name,
-                    input: &input,
-                    cwd: &std::env::current_dir()?,
-                    workspace_root: &self.paths().repo_root,
-                    entry_point,
-                },
+                self.worker_invocation(),
+                self.automation_machine_identity(),
+                name,
+                &input,
+                &std::env::current_dir()?,
+                &self.paths().repo_root,
+                entry_point,
             )
         } {
             Some(super::super::claimed::ClaimedOwnerRoute::Forwarded(result)) => {
@@ -357,7 +293,6 @@ impl OrbitRuntime {
         }
         let audit_session_context = session_context.clone();
         self.execute_tool_dispatch_with(
-            env,
             name,
             input,
             ToolDispatchAuditContext {
@@ -396,23 +331,11 @@ impl OrbitRuntime {
                 }
                 self.ensure_tool_agent_facing_with_context(
                     name,
-                    &tool_suggestion_context(env, entry_point, session_context.clone()),
+                    &tool_suggestion_context(entry_point, session_context.clone()),
                 )?;
                 #[cfg(unix)]
                 if let Some(error) = claimed_owner_refusal {
                     return Err(error);
-                }
-                if is_notice_mutation(name)
-                    && (env.orbit_managed_run_context().is_some()
-                        || env.orbit_plugin_broker().is_some())
-                {
-                    self.bind_worker_session(&mut session_context)?;
-                    if session_context.worker_invocation.is_none() {
-                        return Err(OrbitError::notice_refused(
-                            NoticeRefusalCode::PosterUnidentified,
-                            "managed notice writes require a host-attested activity binding",
-                        ));
-                    }
                 }
                 #[cfg(unix)]
                 if host_read {
@@ -421,33 +344,32 @@ impl OrbitRuntime {
                         name,
                     )?;
                 }
-                let trusted_env = entry_point != ToolEntryPoint::Mcp || managed_run_context(env);
+                let trusted_env = entry_point != ToolEntryPoint::Mcp || managed_run_context();
                 let activity_tool_policy = if trusted_env {
-                    read_activity_tool_policy_from_env(env)
+                    read_activity_tool_policy_from_env()
                 } else {
                     Default::default()
                 };
                 let (agent_name, model_name) = resolve_agent_identity_for_entry_point(
-                    env,
                     entry_point,
                     agent_override,
                     model_override,
                 )?;
                 let proc_allowed_programs = if trusted_env {
-                    read_proc_allowed_programs_from_env(env)
+                    read_proc_allowed_programs_from_env()
                 } else {
                     Vec::new()
                 };
                 let proc_disallowed_programs = if trusted_env {
-                    read_proc_disallowed_programs_from_env(env)
+                    read_proc_disallowed_programs_from_env()
                 } else {
                     None
                 };
-                let proc_spawn_activity_scoped = managed_run_context(env);
+                let proc_spawn_activity_scoped = managed_run_context();
                 // Only a managed run's envelope carries an activity deadline;
                 // an interactive call keeps the unscoped ceiling.
                 let proc_spawn_budget = if proc_spawn_activity_scoped {
-                    read_proc_spawn_budget_from_env(env)
+                    read_proc_spawn_budget_from_env()
                 } else {
                     None
                 };
@@ -468,7 +390,8 @@ impl OrbitRuntime {
                     proc_spawn_environment,
                     proc_spawn_activity_scoped,
                     proc_spawn_budget,
-                    reservation_owner: reservation_owner_from_env(env),
+                    reservation_owner: reservation_owner_from_env(),
+                    activity_binding: activity_binding_from_env(),
                     ..Default::default()
                 };
                 if proc_spawn_activity_scoped {
@@ -478,31 +401,12 @@ impl OrbitRuntime {
                     ToolEntryPoint::Cli => CapabilityEnforcement::Enforce,
                     ToolEntryPoint::Mcp => CapabilityEnforcement::McpSessionOnly,
                 };
-                if self.tool_registry().plugin_binding(name).is_some() {
-                    use crate::app::plugin::{Command, Outcome, ToolCall, exec};
-
-                    let core = crate::Core::within_tool_entry(self.clone());
-                    let Outcome::ToolOutput(output) = exec(
-                        &core,
-                        Command::InvokeTool(Box::new(ToolCall {
-                            name,
-                            input,
-                            context: tool_context,
-                            enforcement: capability_enforcement,
-                        })),
-                    )?
-                    else {
-                        unreachable!("plugin tool returned an unrelated outcome");
-                    };
-                    Ok(output)
-                } else {
-                    self.run_tool_with_context_and_capability(
-                        name,
-                        input,
-                        tool_context,
-                        capability_enforcement,
-                    )
-                }
+                self.run_tool_with_context_and_capability(
+                    name,
+                    input,
+                    tool_context,
+                    capability_enforcement,
+                )
             },
         )
     }
@@ -524,9 +428,7 @@ impl OrbitRuntime {
     where
         F: FnOnce(Value) -> Result<Value, OrbitError>,
     {
-        let env = self.execution_env_policy().process_env();
         self.execute_tool_dispatch_with(
-            env,
             name,
             input,
             ToolDispatchAuditContext {
@@ -556,9 +458,7 @@ impl OrbitRuntime {
     where
         F: FnOnce(Value) -> Result<Value, OrbitError>,
     {
-        let env = self.execution_env_policy().process_env();
         self.execute_tool_dispatch_with(
-            env,
             name,
             input,
             ToolDispatchAuditContext {
@@ -575,7 +475,6 @@ impl OrbitRuntime {
 
     fn execute_tool_dispatch_with<F>(
         &self,
-        env: &Env,
         name: &str,
         input: Value,
         audit: ToolDispatchAuditContext,
@@ -589,7 +488,7 @@ impl OrbitRuntime {
             .execution_kind(name)
             .unwrap_or(ToolExecutionKind::Mutating);
         // A plugin-backed entry stamps its identity on the audit row (design
-        // `docs/design/plugins/2_design.md` §4.4). The registry is the only
+        // `docs/design/plugins/1_scope.md` §4.4). The registry is the only
         // source: tool input never names a plugin.
         let plugin = self
             .tool_registry()
@@ -601,7 +500,9 @@ impl OrbitRuntime {
                 .session_context
                 .as_ref()
                 .and_then(|session| session.orchestrator.as_deref())
-                .and_then(|name| orbit_types::identity::find_crew(name, self.settings().crews()))
+                .and_then(|name| {
+                    orbit_types::identity::find_crew(name, self.context.settings().crews())
+                })
                 .map(|crew| crew.assignment.model)
                 .filter(|model| !model.trim().is_empty());
         }
@@ -611,43 +512,25 @@ impl OrbitRuntime {
             ToolEntryPoint::Mcp => CapabilityEnforcement::McpSessionOnly,
         };
         execute_tool_dispatch_with_audit_store(
-            env,
-            AuditedToolCall {
-                name,
-                input,
-                execution_kind,
-                plugin,
-            },
+            name,
+            input,
+            execution_kind,
+            plugin,
             audit,
             |params, invocation| self.record_audit_event_with_invocation(params, invocation),
             |input| {
-                let result = (|| {
-                    self.admit_application_call(
-                        name,
-                        &input,
-                        &mut application_session,
-                        application_enforcement,
-                    )?;
-                    enforce_plugin_callback_allowlist(
-                        env,
-                        &self.global_root(),
-                        self.stores().host_store(),
-                        name,
-                    )?;
-                    dispatch(input)
-                })();
-                if result.is_err() {
-                    // The registered-tool path stamps the host's run when it
-                    // handled the call. A refusal before that still records
-                    // whether this process's managed run is a live cycle.
-                    let live =
-                        crate::runtime::run_input::managed_run_context_run_id_from_env(self.env())
-                            .is_some_and(|run_id| {
-                                crate::app::resident::is_live_resident_cycle_run(self, &run_id)
-                            });
-                    stamp_registered_tool_denial_liveness_if_absent(live);
-                }
-                result
+                self.admit_application_call(
+                    name,
+                    &input,
+                    &mut application_session,
+                    application_enforcement,
+                )?;
+                enforce_plugin_callback_allowlist(
+                    &self.global_root(),
+                    self.stores().plugins(),
+                    name,
+                )?;
+                dispatch(input)
             },
         )
     }

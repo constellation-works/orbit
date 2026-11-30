@@ -11,9 +11,10 @@
 //! would put every client in one bucket. `Forwarded` (RFC 7239) is never
 //! read, so a client cannot choose which header is believed.
 
-use orbit_common::OrbitError;
 use std::fmt;
 use std::net::IpAddr;
+
+use orbit_common::OrbitError;
 
 /// One trusted-proxy entry: an address, or a CIDR range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +68,13 @@ impl AddressRange {
             }
             _ => false,
         }
+    }
+}
+
+fn address_bits(address: IpAddr) -> u8 {
+    match address {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
     }
 }
 
@@ -127,13 +135,6 @@ impl ClientAddressRefusal {
 impl fmt::Display for ClientAddressRefusal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
-    }
-}
-
-fn address_bits(address: IpAddr) -> u8 {
-    match address {
-        IpAddr::V4(_) => 32,
-        IpAddr::V6(_) => 128,
     }
 }
 

@@ -13,49 +13,16 @@ use super::test_support::{spawn_test_request, stdin_trace};
 
 const STDIN_CHILD: &str =
     "activity_job::cli_runner::supervisor::tests::spawn::stdin_lifecycle_child";
-
 const STDIN_DIR_ENV: &str = "ORBIT_TEST_STDIN_LIFECYCLE_DIR";
-
 #[cfg(target_os = "linux")]
 const STDIN_HOLDER: &str =
     "activity_job::cli_runner::supervisor::tests::spawn::escaped_stdin_holder";
-
 #[cfg(target_os = "linux")]
 const HOLDER_DIR_ENV: &str = "ORBIT_TEST_STDIN_HOLDER_DIR";
-
 #[cfg(target_os = "linux")]
 const STDIN_PROVIDER: &str = "activity_job::cli_runner::supervisor::tests::spawn::stdin_provider";
-
 #[cfg(target_os = "linux")]
 const PROVIDER_MODE_ENV: &str = "ORBIT_TEST_STDIN_PROVIDER_MODE";
-
-#[cfg(target_os = "linux")]
-struct StdinHolderGuard(std::path::PathBuf);
-
-#[cfg(target_os = "linux")]
-impl Drop for StdinHolderGuard {
-    fn drop(&mut self) {
-        // The outer guard walks the isolated fixture directories as a fallback
-        // when the child process cannot run its per-holder guard.
-        if let Ok(entries) = std::fs::read_dir(&self.0) {
-            for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
-                let _guard = Self(entry.path());
-            }
-        }
-        let pid = std::fs::read_to_string(self.0.join("holder.pid"))
-            .ok()
-            .and_then(|pid| pid.parse::<libc::pid_t>().ok());
-        if let Some(pid) = pid.filter(|pid| *pid > 1) {
-            // SAFETY: only the fixture-owned holder publishes this pid. The
-            // isolated child is a subreaper and can also reap it; the outer
-            // fallback may receive ECHILD, which needs no further action.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-                libc::waitpid(pid, std::ptr::null_mut(), 0);
-            }
-        }
-    }
-}
 
 /// Kernel pipe ownership and injected wait failures require the private
 /// supervisor seam. Re-exec keeps process-wide thread/descriptor observations
@@ -116,20 +83,17 @@ fn stdin_lifecycle_child() {
                 let args = Vec::new();
                 let (stdout, stderr, exit_code, _, timed_out, _) =
                     with_supervisor_seam(seam(), || {
-                        spawn_with_timeout(
-                            &orbit_common::Env::capture(),
-                            SpawnWithTimeoutRequest {
-                                stdin_bytes: &payload,
-                                output_capture_limit: Some(payload.len() + 1),
-                                ..spawn_test_request(
-                                    "/bin/cat",
-                                    &args,
-                                    None,
-                                    Duration::from_secs(10),
-                                    stdin_trace(),
-                                )
-                            },
-                        )
+                        spawn_with_timeout(SpawnWithTimeoutRequest {
+                            stdin_bytes: &payload,
+                            output_capture_limit: Some(payload.len() + 1),
+                            ..spawn_test_request(
+                                "/bin/cat",
+                                &args,
+                                None,
+                                Duration::from_secs(10),
+                                stdin_trace(),
+                            )
+                        })
                     })
                     .expect("normal stdin delivery");
                 assert_eq!(
@@ -145,19 +109,16 @@ fn stdin_lifecycle_child() {
             let args = sh_args("printf 'early exit\\n' >&2; exit 7");
             let payload = vec![b'x'; 4 * 1024 * 1024];
             let (_, stderr, code, _, timed_out, _) = with_supervisor_seam(seam(), || {
-                spawn_with_timeout(
-                    &orbit_common::Env::capture(),
-                    SpawnWithTimeoutRequest {
-                        stdin_bytes: &payload,
-                        ..spawn_test_request(
-                            "/bin/sh",
-                            &args,
-                            None,
-                            Duration::from_secs(10),
-                            stdin_trace(),
-                        )
-                    },
-                )
+                spawn_with_timeout(SpawnWithTimeoutRequest {
+                    stdin_bytes: &payload,
+                    ..spawn_test_request(
+                        "/bin/sh",
+                        &args,
+                        None,
+                        Duration::from_secs(10),
+                        stdin_trace(),
+                    )
+                })
             })
             .expect("broken stdin pipe preserves provider outcome");
             assert_eq!(code, Some(7));
@@ -245,24 +206,21 @@ fn exercise_escaped_stdin(root: &Path, without_wakeup: bool) {
             },
             || {
                 with_supervisor_seam(seam, || {
-                    spawn_with_timeout(
-                        &orbit_common::Env::capture(),
-                        SpawnWithTimeoutRequest {
-                            stdin_bytes: &payload,
-                            env: &env,
-                            ..spawn_test_request(
-                                program,
-                                &args,
-                                None,
-                                if mode == "timeout" {
-                                    Duration::from_secs(2)
-                                } else {
-                                    Duration::from_secs(10)
-                                },
-                                stdin_trace(),
-                            )
-                        },
-                    )
+                    spawn_with_timeout(SpawnWithTimeoutRequest {
+                        stdin_bytes: &payload,
+                        env: &env,
+                        ..spawn_test_request(
+                            program,
+                            &args,
+                            None,
+                            if mode == "timeout" {
+                                Duration::from_secs(2)
+                            } else {
+                                Duration::from_secs(10)
+                            },
+                            stdin_trace(),
+                        )
+                    })
                 })
             },
         );
@@ -449,6 +407,34 @@ fn escaped_stdin_holder() {
     std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
 }
 
+#[cfg(target_os = "linux")]
+struct StdinHolderGuard(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for StdinHolderGuard {
+    fn drop(&mut self) {
+        // The outer guard walks the isolated fixture directories as a fallback
+        // when the child process cannot run its per-holder guard.
+        if let Ok(entries) = std::fs::read_dir(&self.0) {
+            for entry in entries.flatten().filter(|entry| entry.path().is_dir()) {
+                let _guard = Self(entry.path());
+            }
+        }
+        let pid = std::fs::read_to_string(self.0.join("holder.pid"))
+            .ok()
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok());
+        if let Some(pid) = pid.filter(|pid| *pid > 1) {
+            // SAFETY: only the fixture-owned holder publishes this pid. The
+            // isolated child is a subreaper and can also reap it; the outer
+            // fallback may receive ECHILD, which needs no further action.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+}
+
 /// A provider whose shell tool stops itself: the supervisor ends the stopped
 /// descendant once the threshold passes, reports it, and the provider's wait
 /// returns so the invocation finishes long before its wall clock.
@@ -464,27 +450,24 @@ fn a_provider_blocked_on_a_stopped_descendant_finishes_once_the_supervisor_ends_
         let args = sh_args(script);
         let reports = std::cell::RefCell::new(Vec::<StoppedDescendant>::new());
         let report = |stopped: &StoppedDescendant| reports.borrow_mut().push(stopped.clone());
-        let outcome = spawn_with_timeout(
-            &orbit_common::Env::capture(),
-            SpawnWithTimeoutRequest {
-                stopped_descendants: Some(StoppedDescendantReporter {
-                    threshold,
-                    report: &report,
-                }),
-                ..spawn_test_request(
-                    "/bin/sh",
-                    &args,
-                    None,
-                    timeout,
-                    SpawnTraceContext {
-                        provider: "fixture",
-                        job_run_id: "job-stopped-descendant",
-                        task_id: None,
-                        cwd: None,
-                    },
-                )
-            },
-        )
+        let outcome = spawn_with_timeout(SpawnWithTimeoutRequest {
+            stopped_descendants: Some(StoppedDescendantReporter {
+                threshold,
+                report: &report,
+            }),
+            ..spawn_test_request(
+                "/bin/sh",
+                &args,
+                None,
+                timeout,
+                SpawnTraceContext {
+                    provider: "fixture",
+                    job_run_id: "job-stopped-descendant",
+                    task_id: None,
+                    cwd: None,
+                },
+            )
+        })
         .expect("spawn succeeds");
         (outcome, reports.into_inner())
     };

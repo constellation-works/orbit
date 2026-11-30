@@ -5,11 +5,8 @@ use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::storage::blob_store::BlobStore;
-use orbit_core::Core;
-use orbit_core::app::audit::V2AuditEventFilter;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::{AuditStepOutcome, RunAuditStep};
-use orbit_types::workflow::JobRunState;
+use orbit_core::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
+use orbit_core::{JobRunState, OrbitRuntime, V2AuditEventFilter};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -27,70 +24,7 @@ use crate::log_format::{
     resolve_log_path,
 };
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
-
-/// Most stderr blobs one `/api/diagnostics/errors` computation reads from
-/// disk. Each `cli_invocation_finished` event costs one blob read, so a long
-/// history of invocations with no structured error lines would otherwise read
-/// thousands of files per poll. Newest invocations are read first, so the cap
-/// only ever drops the oldest, and the feed reports the oldest invocation read
-/// as the start of its stderr coverage.
-pub(super) const MAX_STDERR_BLOBS_PER_REQUEST: usize = 256;
-
-/// Newest v2 envelope events the Errors feed scans for agent stderr.
-const STDERR_SCAN_EVENTS: usize = 50_000;
-
-/// Store rows read per page of that scan.
-const STDERR_SCAN_PAGE: usize = 5_000;
-
-type ErrorRowsWithCoverage = (Vec<Value>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ParsedErrorLine {
-    pub ts: String,
-    pub target: String,
-    pub message: String,
-}
-
-/// The fields the Errors feed reads from one v2 envelope event. A full JSON
-/// tree per event made the 50,000-event scan the largest allocation of a
-/// dashboard poll; these fields take a small fraction of that.
-#[derive(Deserialize)]
-struct StderrScanEvent {
-    #[serde(default, deserialize_with = "string_field")]
-    event_id: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    parent_event_id: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    body_kind: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    step_id: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    run_id: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    ts: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    stderr_blob_ref: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    task_id: Option<String>,
-    #[serde(default, deserialize_with = "string_field")]
-    provider: Option<String>,
-}
-
-impl EnvelopeLinks for StderrScanEvent {
-    fn step_id(&self) -> Option<&str> {
-        self.step_id.as_deref()
-    }
-
-    fn parent_event_id(&self) -> Option<&str> {
-        self.parent_event_id.as_deref()
-    }
-
-    fn body_kind(&self) -> Option<&str> {
-        self.body_kind.as_deref()
-    }
-}
 
 fn read_blob_text_best_effort(blob_store: &BlobStore, blob_ref: &str) -> String {
     blob_store
@@ -114,11 +48,10 @@ pub(in crate::api) async fn list_diagnostics_errors(
     // Errors tab polls it: memoized so overlapping polls share one scan, and
     // computed on the blocking pool, not the worker serving the request.
     let compute_runtime = Arc::clone(&runtime);
-    let env = state.env().clone();
     match state
         .diagnostics_errors_memo()
         .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            diagnostics_errors(&compute_runtime, &env, &range, limit)
+            diagnostics_errors(&compute_runtime, &range, limit)
         })
         .await
     {
@@ -135,17 +68,16 @@ pub(in crate::api) async fn list_diagnostics_errors(
 /// Each item's `message` is a bounded excerpt; `truncated` says it was cut,
 /// and the owning run keeps the full text.
 fn diagnostics_errors(
-    runtime: &Core,
-    env: &orbit_common::Env,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     limit: usize,
-) -> Result<Value, orbit_common::OrbitError> {
+) -> Result<Value, orbit_core::OrbitError> {
     let mut coverage_since = range.since;
     let rows = if limit == 0 {
         Vec::new()
     } else {
         let (rows, process_coverage, stderr_coverage) =
-            diagnostics_error_rows(runtime, env, range, limit)?;
+            diagnostics_error_rows(runtime, range, limit)?;
         coverage_since = [coverage_since, process_coverage, stderr_coverage]
             .into_iter()
             .flatten()
@@ -159,14 +91,15 @@ fn diagnostics_errors(
     }))
 }
 
+type ErrorRowsWithCoverage = (Vec<Value>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
 fn diagnostics_error_rows(
-    runtime: &Core,
-    env: &orbit_common::Env,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     limit: usize,
-) -> Result<ErrorRowsWithCoverage, orbit_common::OrbitError> {
+) -> Result<ErrorRowsWithCoverage, orbit_core::OrbitError> {
     // Read beyond the display cap so duplicate events cannot crowd out distinct failures.
-    let (mut rows, process_coverage) = global_error_rows_in_range(env, range, 50_000)?;
+    let (mut rows, process_coverage) = global_error_rows_in_range(range, 50_000)?;
     rows.sort_by_key(|row| std::cmp::Reverse(row_timestamp(row)));
     let mut seen_process = HashSet::new();
     rows.retain(|row| {
@@ -179,8 +112,7 @@ fn diagnostics_error_rows(
     // steps, and a foreign row would keep the generic `step <id> finished
     // error` text; rows for runs this workspace does not own are dropped.
     // Filtering precedes the cap so foreign rows cannot crowd out local ones.
-    // An unreadable workspace identity fails the read, as it always has.
-    run_read(runtime, RunCommand::workspace_id())?;
+    let workspace_id = runtime.workspace_id()?;
     let mut runs = HashMap::new();
     let mut scoped = Vec::new();
     for mut row in rows {
@@ -192,14 +124,18 @@ fn diagnostics_error_rows(
             continue;
         };
         let (owned, steps, succeeded_at) = runs.entry(run.clone()).or_insert_with(|| {
-            let steps =
-                run_read(runtime, RunCommand::audit_step_attempts(&run)).unwrap_or_else(|error| {
+            let steps = runtime
+                .collect_run_audit_step_attempts(&run)
+                .unwrap_or_else(|error| {
                     tracing::warn!(%run, %error, "diagnostics step join unavailable");
                     Vec::new()
                 });
-            let record = run_read(runtime, RunCommand::stored_run(&run))
-                .ok()
-                .flatten();
+            let record = runtime.sqlite_store().ok().and_then(|store| {
+                store
+                    .get_job_run_for_workspace(&workspace_id, &run)
+                    .ok()
+                    .flatten()
+            });
             let owned = !steps.is_empty() || record.is_some();
             let succeeded_at = record
                 .filter(|record| record.state == JobRunState::Success)
@@ -274,11 +210,10 @@ fn step_attempt_for_error<'a>(steps: &'a [RunAuditStep], row: &Value) -> Option<
 /// reaches into the window, with the instant the retained segments (or the
 /// `limit` scan cap) actually start from when that is later than the window.
 fn global_error_rows_in_range(
-    env: &orbit_common::Env,
     range: &DiagnosticsRange,
     limit: usize,
-) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_common::OrbitError> {
-    let path = resolve_log_path(None, env)?;
+) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_core::OrbitError> {
+    let path = resolve_log_path(None)?;
     let filters = LogFilters::new(
         None,
         Some(crate::log_format::LevelFilter::Error),
@@ -287,9 +222,8 @@ fn global_error_rows_in_range(
     .with_until(range.until);
     let scanned =
         read_recent_matching_events_across_segments(&path, &filters, limit).map_err(|error| {
-            orbit_common::OrbitError::Io(format!("read log {}: {error}", path.display()))
+            orbit_core::OrbitError::Io(format!("read log {}: {error}", path.display()))
         })?;
-    let home = env.home().and_then(std::ffi::OsStr::to_str);
     let rows = scanned
         .events
         .into_iter()
@@ -299,7 +233,7 @@ fn global_error_rows_in_range(
                 .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
                 .is_some_and(|ts| range.contains(ts.with_timezone(&Utc)))
         })
-        .map(|event| process_error_row(&event, home))
+        .map(|event| process_error_row(&event))
         .collect();
     Ok((rows, scanned.coverage_since))
 }
@@ -313,7 +247,7 @@ fn row_timestamp(row: &Value) -> Option<DateTime<Utc>> {
     row["ts"].as_str().and_then(|ts| ts.parse().ok())
 }
 
-fn process_error_row(event: &Value, home: Option<&str>) -> Value {
+fn process_error_row(event: &Value) -> Value {
     let ts = event.get("timestamp").and_then(Value::as_str).unwrap_or("");
     let target = event.get("target").and_then(Value::as_str).unwrap_or("-");
     let empty_fields = Value::Object(Default::default());
@@ -331,7 +265,7 @@ fn process_error_row(event: &Value, home: Option<&str>) -> Value {
             redacted_excerpt(if target == "orbit.job.step_finished" {
                 "no failure detail recorded".to_string()
             } else {
-                strip_htmlish(&format_message_html(target, fields, home))
+                strip_htmlish(&format_message_html(target, fields))
             })
         });
 
@@ -362,14 +296,22 @@ fn optional_log_field<'a>(fields: &'a Value, keys: &[&str]) -> Option<&'a str> {
     })
 }
 
+/// Most stderr blobs one `/api/diagnostics/errors` computation reads from
+/// disk. Each `cli_invocation_finished` event costs one blob read, so a long
+/// history of invocations with no structured error lines would otherwise read
+/// thousands of files per poll. Newest invocations are read first, so the cap
+/// only ever drops the oldest, and the feed reports the oldest invocation read
+/// as the start of its stderr coverage.
+pub(super) const MAX_STDERR_BLOBS_PER_REQUEST: usize = 256;
+
 /// Agent-stderr rows newest first, with the timestamp of the oldest invocation
 /// read when the blob cap stopped the scan before the window start, combined
 /// with the raw audit-event scan's coverage boundary.
 fn agent_stderr_error_rows(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     limit: usize,
-) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_common::OrbitError> {
+) -> Result<(Vec<Value>, Option<DateTime<Utc>>), orbit_core::OrbitError> {
     // Ancestors can precede the selected window. Keep them for step attribution,
     // but only read stderr blobs belonging to invocations in the requested range.
     let (events, mut coverage_since) = stderr_scan_events(runtime, range.until)?;
@@ -378,7 +320,7 @@ fn agent_stderr_error_rows(
         .filter_map(|event| event.event_id.as_deref().map(|id| (id, event)))
         .collect();
     let step_index_by_id = step_index_by_id(&events);
-    let blob_store = audit_blob_store(runtime)?;
+    let blob_store = audit_blob_store(runtime);
     let mut rows = Vec::new();
     let mut blobs_read = 0usize;
     let mut oldest_read = None;
@@ -465,6 +407,13 @@ fn agent_stderr_error_rows(
     Ok((rows, coverage_since))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ParsedErrorLine {
+    pub ts: String,
+    pub target: String,
+    pub message: String,
+}
+
 fn parse_structured_error_lines(stderr: &str, fallback_ts: &str) -> Vec<ParsedErrorLine> {
     stderr
         .lines()
@@ -520,6 +469,51 @@ fn step_index_by_id(events: &[StderrScanEvent]) -> HashMap<(&str, &str), u32> {
     result
 }
 
+/// Newest v2 envelope events the Errors feed scans for agent stderr.
+const STDERR_SCAN_EVENTS: usize = 50_000;
+
+/// Store rows read per page of that scan.
+const STDERR_SCAN_PAGE: usize = 5_000;
+
+/// The fields the Errors feed reads from one v2 envelope event. A full JSON
+/// tree per event made the 50,000-event scan the largest allocation of a
+/// dashboard poll; these fields take a small fraction of that.
+#[derive(Deserialize)]
+struct StderrScanEvent {
+    #[serde(default, deserialize_with = "string_field")]
+    event_id: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    parent_event_id: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    body_kind: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    step_id: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    run_id: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    ts: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    stderr_blob_ref: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    task_id: Option<String>,
+    #[serde(default, deserialize_with = "string_field")]
+    provider: Option<String>,
+}
+
+impl EnvelopeLinks for StderrScanEvent {
+    fn step_id(&self) -> Option<&str> {
+        self.step_id.as_deref()
+    }
+
+    fn parent_event_id(&self) -> Option<&str> {
+        self.parent_event_id.as_deref()
+    }
+
+    fn body_kind(&self) -> Option<&str> {
+        self.body_kind.as_deref()
+    }
+}
+
 /// A string payload field, or `None` for any other JSON type, matching the
 /// `Value::as_str` reads this view replaced.
 fn string_field<'de, D: serde::Deserializer<'de>>(
@@ -536,9 +530,9 @@ fn string_field<'de, D: serde::Deserializer<'de>>(
 /// Pages through the store so one page of rows is alive at a time. One-row
 /// lookahead distinguishes an exactly-full exhausted source from truncation.
 fn stderr_scan_events(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     until: DateTime<Utc>,
-) -> Result<(Vec<StderrScanEvent>, Option<DateTime<Utc>>), orbit_common::OrbitError> {
+) -> Result<(Vec<StderrScanEvent>, Option<DateTime<Utc>>), orbit_core::OrbitError> {
     let mut events = Vec::new();
     let mut scanned = 0;
     let mut oldest_scanned = None;
@@ -546,16 +540,16 @@ fn stderr_scan_events(
     while scanned < STDERR_SCAN_EVENTS {
         let requested = STDERR_SCAN_PAGE.min(STDERR_SCAN_EVENTS - scanned);
         let final_page = scanned + requested == STDERR_SCAN_EVENTS;
-        let page = run_read(
+        let page = OrbitRuntime::list_v2_audit_events(
             runtime,
-            RunCommand::audit_events(V2AuditEventFilter {
+            V2AuditEventFilter {
                 workspace_id: String::new(),
                 until: Some(until),
                 source: Some("v2_envelope".to_string()),
                 limit: Some(requested + usize::from(final_page)),
                 offset: Some(scanned),
                 ..Default::default()
-            }),
+            },
         )?;
         let fetched = page.len();
         truncated = fetched > requested;

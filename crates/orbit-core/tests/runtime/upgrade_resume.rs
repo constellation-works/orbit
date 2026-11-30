@@ -18,19 +18,19 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fs2::FileExt;
-use orbit_common::OrbitError;
 use orbit_common::fs::generation::{
     CompatibilityIdentity, LedgerCompatibility, ParticipantRole, PendingSwitch, pending_switch,
 };
-use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
-use orbit_core::app::run::ReliabilityWindow;
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::{
+use orbit_core::application::routines::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use orbit_core::application::routines::{
+    RoutineMachineIdentity, SweepOptions, run_sweep_at_with_providers,
+};
+use orbit_core::metrics::reliability::ReliabilityWindow;
+use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_store::contracts::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, AuditEventFilter,
-    DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, JobRunStepParams, LocalPullAdmission, LocalPullPhase,
-    PullDestination,
+    DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, JobRunStepParams, JobRunStoreBackend, LocalPullAdmission,
+    LocalPullPhase, PullDestination,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
@@ -68,7 +68,7 @@ struct TestContext {
     global: PathBuf,
     workspace: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<JobRuns>,
+    jobs: Arc<dyn JobRunStoreBackend>,
 }
 
 fn run_isolated_test(test_name: &str) -> bool {
@@ -101,11 +101,11 @@ fn run_isolated_test(test_name: &str) -> bool {
     true
 }
 
-fn record_upgrade_interruption(jobs: &JobRuns, run_id: &str) {
+fn record_upgrade_interruption(jobs: &dyn JobRunStoreBackend, run_id: &str) {
     record_upgrade_interruption_at(jobs, run_id, Utc::now());
 }
 
-fn record_upgrade_interruption_at(jobs: &JobRuns, run_id: &str, now: DateTime<Utc>) {
+fn record_upgrade_interruption_at(jobs: &dyn JobRunStoreBackend, run_id: &str, now: DateTime<Utc>) {
     jobs.complete_job_run_step(
         run_id,
         &JobRunStepParams {
@@ -149,7 +149,7 @@ spec:
 
     let workspace = repo.join(".orbit");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -275,7 +275,6 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
         settlement: None,
         refusal: None,
         settlement_refusal: None,
-        settlement_phase: None,
         build_output_reclaim_complete: false,
     };
     ctx.runtime
@@ -346,12 +345,11 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
     assert!(pending_switch(&ctx.global).is_some());
 
     // Clock tick during pending generation switch must NOT resume anything.
-    let sweep = orbit_core::test_support::run_sweep_at(
+    let sweep = run_sweep_at_with_providers(
         &ctx.global,
         SweepOptions::default(),
         machine.clone(),
         &provider,
-        chrono::Utc::now(),
     )
     .expect("sweep runs");
     assert!(!sweep.lock_busy);
@@ -370,12 +368,11 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
     assert!(pending_switch(&ctx.global).is_none());
 
     // Clock tick after generation settles must resume the upgrade run.
-    let sweep = orbit_core::test_support::run_sweep_at(
+    let sweep = run_sweep_at_with_providers(
         &ctx.global,
         SweepOptions::default(),
         machine.clone(),
         &provider,
-        chrono::Utc::now(),
     )
     .expect("sweep runs");
     assert!(!sweep.lock_busy);
@@ -414,12 +411,11 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
 
     // ---- Phase 3: Repeat clock sweep (second tick) ----
     // Subsequent clock ticks must NOT re-resume the already-resumed run.
-    let sweep2 = orbit_core::test_support::run_sweep_at(
+    let sweep2 = run_sweep_at_with_providers(
         &ctx.global,
         SweepOptions::default(),
         machine.clone(),
         &provider,
-        chrono::Utc::now(),
     )
     .expect("sweep runs");
     assert!(!sweep2.lock_busy);
@@ -452,7 +448,7 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
         .unwrap();
     record_upgrade_interruption(ctx.jobs.as_ref(), &run_dry.run_id);
 
-    let dry_sweep = orbit_core::test_support::run_sweep_at(
+    let dry_sweep = run_sweep_at_with_providers(
         &ctx.global,
         SweepOptions {
             dry_run: true,
@@ -461,7 +457,6 @@ fn clock_sweep_resumes_upgrade_interrupted_run_once_after_generation_settles() {
         },
         machine,
         &provider,
-        chrono::Utc::now(),
     )
     .expect("dry run sweep");
     assert!(!dry_sweep.lock_busy);
@@ -543,20 +538,18 @@ fn review_admission(runtime: &OrbitRuntime) -> ReviewAdmission {
 
 /// Every successful auto-resume decision recorded for `run_id`.
 fn decisions(ctx: &TestContext, run_id: &str) -> Vec<serde_json::Value> {
-    orbit_core::app::audit::list_audit_events_filtered(
-        &ctx.runtime,
-        &AuditEventFilter {
+    ctx.runtime
+        .list_audit_events_filtered(&AuditEventFilter {
             tool_name: Some(UPGRADE_RESUME_AUDIT.to_string()),
             status: Some(AuditEventStatus::Success),
             job_run_id: Some(run_id.to_string()),
             limit: 10,
             ..AuditEventFilter::default()
-        },
-    )
-    .unwrap()
-    .iter()
-    .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
-    .collect()
+        })
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
+        .collect()
 }
 
 fn assert_skipped(ctx: &TestContext, run_id: &str, reason: &str) {
@@ -677,12 +670,11 @@ fn clock_sweep_resumes_only_the_current_upgrades_interruptions_and_audits_each_d
         machine_name: "test-host".into(),
     };
     let tick = || {
-        let sweep = orbit_core::test_support::run_sweep_at(
+        let sweep = run_sweep_at_with_providers(
             &ctx.global,
             SweepOptions::default(),
             machine.clone(),
             &provider,
-            chrono::Utc::now(),
         )
         .expect("sweep runs");
         assert!(!sweep.lock_busy);
@@ -818,7 +810,7 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
     };
     let provider = SingleWorkspace(ctx.runtime.clone());
     let tick = || {
-        let sweep = orbit_core::test_support::run_sweep_at(
+        let sweep = run_sweep_at_with_providers(
             &ctx.global,
             SweepOptions::default(),
             RoutineMachineIdentity {
@@ -826,7 +818,6 @@ fn clock_sweep_resumes_a_drain_captured_under_the_deprecated_review_switches() {
                 machine_name: "test-host".into(),
             },
             &provider,
-            chrono::Utc::now(),
         )
         .expect("sweep runs");
         assert!(!sweep.lock_busy);
@@ -942,14 +933,8 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
         machine_id: "test-mach".into(),
         machine_name: "test-host".into(),
     };
-    orbit_core::test_support::run_sweep_at(
-        &ctx.global,
-        SweepOptions::default(),
-        machine,
-        &provider,
-        chrono::Utc::now(),
-    )
-    .expect("sweep runs");
+    run_sweep_at_with_providers(&ctx.global, SweepOptions::default(), machine, &provider)
+        .expect("sweep runs");
     assert_eq!(
         ctx.jobs.job_run_retries(&paused, 1).unwrap().len(),
         1,
@@ -982,12 +967,11 @@ fn clock_sweep_caps_successful_upgrade_resumes_per_tick() {
         machine_name: "test-host".into(),
     };
     let tick = || {
-        let sweep = orbit_core::test_support::run_sweep_at(
+        let sweep = run_sweep_at_with_providers(
             &ctx.global,
             SweepOptions::default(),
             machine.clone(),
             &provider,
-            chrono::Utc::now(),
         )
         .expect("sweep runs");
         assert!(!sweep.lock_busy);
@@ -1032,12 +1016,11 @@ fn clock_sweep_defers_an_upgrade_interrupted_run_while_its_claim_is_unreadable()
         machine_name: "test-host".into(),
     };
     let tick = || {
-        let sweep = orbit_core::test_support::run_sweep_at(
+        let sweep = run_sweep_at_with_providers(
             &ctx.global,
             SweepOptions::default(),
             machine.clone(),
             &provider,
-            chrono::Utc::now(),
         )
         .expect("sweep runs");
         assert!(!sweep.lock_busy);
@@ -1120,14 +1103,9 @@ fn clock_sweep_defers_one_unreadable_upgrade_run_and_resumes_the_later_page() {
         machine_id: "test-mach".into(),
         machine_name: "test-host".into(),
     };
-    let sweep = orbit_core::test_support::run_sweep_at(
-        &ctx.global,
-        SweepOptions::default(),
-        machine,
-        &provider,
-        chrono::Utc::now(),
-    )
-    .expect("one unreadable run does not fail the sweep");
+    let sweep =
+        run_sweep_at_with_providers(&ctx.global, SweepOptions::default(), machine, &provider)
+            .expect("one unreadable run does not fail the sweep");
     assert!(!sweep.lock_busy);
 
     assert!(

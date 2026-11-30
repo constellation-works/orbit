@@ -7,20 +7,12 @@ use orbit_types::task::{
 
 use crate::OrbitRuntime;
 
-/// Where a decision read takes artifact manifests from: the manifest it has
-/// already loaded, if any, and whether it observes those artifacts.
-#[derive(Clone, Copy)]
-struct ArtifactReads<'a> {
-    manifest: Option<&'a [ArtifactManifestFileV2]>,
-    observational: bool,
-}
-
 impl OrbitRuntime {
     /// Read effective human-decision requests, rechecking the current task,
     /// block episode and pilot admission hold without changing task records.
     pub fn get_task_decision_requests(&self, id: &str) -> Result<Vec<DecisionRequest>, OrbitError> {
         // Owner-routed reads retain their authority and transport contract.
-        if self.stored().task().held_by_owner() {
+        if self.worker_invocation().is_some() {
             let task = self.get_task(id)?;
             let history = self.get_task_history(id)?;
             let comments = self.get_task_comments(id)?;
@@ -29,7 +21,7 @@ impl OrbitRuntime {
         let stamps = self.task_bundle_stamps(&[id.to_string()]);
         let (requests, observed_at) = self.get_task_decision_requests_for_scan(id)?;
         if !requests.is_empty() || stamps.contains_key(id) {
-            self.record_decision_snapshots(&[orbit_store::contract::TaskDecisionSnapshot {
+            self.record_decision_snapshots(&[orbit_store::contracts::TaskDecisionSnapshot {
                 task_id: id.to_string(),
                 // An unstampable observation can still index the owner;
                 // an empty stamp never matches a real bundle proof.
@@ -37,10 +29,6 @@ impl OrbitRuntime {
                 projection_key: self.decision_projection_key(),
                 observed_at,
                 requests: requests.clone(),
-                history: requests
-                    .iter()
-                    .map(orbit_types::task::DecisionHistoryProjection::of)
-                    .collect(),
             }]);
         }
         Ok(requests)
@@ -52,7 +40,7 @@ impl OrbitRuntime {
         &self,
         id: &str,
     ) -> Result<(Vec<DecisionRequest>, chrono::DateTime<chrono::Utc>), OrbitError> {
-        if self.stored().task().held_by_owner() {
+        if self.worker_invocation().is_some() {
             return Ok((self.get_task_decision_requests(id)?, chrono::Utc::now()));
         }
         // Keep the row and its immutable payload checks in one task read
@@ -80,10 +68,7 @@ impl OrbitRuntime {
                 &row.history,
                 &row.comments,
                 observed_at,
-                ArtifactReads {
-                    manifest: Some(&row.artifacts),
-                    observational: false,
-                },
+                Some(&row.artifacts),
                 &|receipt| {
                     self.task_pilot_audit_with_reader(id, receipt, &|path| match row
                         .artifacts
@@ -113,42 +98,9 @@ impl OrbitRuntime {
         comments: &[TaskComment],
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<DecisionRequest>, OrbitError> {
-        self.task_decision_requests_with_audit(
-            task,
-            history,
-            comments,
-            now,
-            ArtifactReads {
-                manifest: None,
-                observational: false,
-            },
-            &|receipt| self.task_pilot_audit(&task.id, receipt),
-        )
-    }
-
-    /// Observational [`Self::task_decision_requests_in`]: resolves any
-    /// artifact-backed pilot receipt and block-triage candidate/review reads
-    /// from the already-loaded records and settled bundles without entering
-    /// the task-commit boundary.
-    pub(crate) fn observe_task_decision_requests_in(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-        comments: &[TaskComment],
-        artifacts: &[ArtifactManifestFileV2],
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Vec<DecisionRequest>, OrbitError> {
-        self.task_decision_requests_with_audit(
-            task,
-            history,
-            comments,
-            now,
-            ArtifactReads {
-                manifest: Some(artifacts),
-                observational: true,
-            },
-            &|receipt| self.observe_task_pilot_audit(&task.id, receipt),
-        )
+        self.task_decision_requests_with_audit(task, history, comments, now, None, &|receipt| {
+            self.task_pilot_audit(&task.id, receipt)
+        })
     }
 
     fn task_decision_requests_with_audit(
@@ -157,15 +109,11 @@ impl OrbitRuntime {
         history: &[TaskHistoryEntry],
         comments: &[TaskComment],
         now: chrono::DateTime<chrono::Utc>,
-        reads: ArtifactReads<'_>,
+        manifest: Option<&[ArtifactManifestFileV2]>,
         audit: &dyn Fn(
             orbit_types::task::CommentReceipt<'_>,
         ) -> Result<serde_json::Value, OrbitError>,
     ) -> Result<Vec<DecisionRequest>, OrbitError> {
-        let ArtifactReads {
-            manifest,
-            observational,
-        } = reads;
         let pilot_operation = if task.status == TaskStatus::Backlog
             && self
                 .pilot_admission_hold_with_audit(task, comments, &|| Ok(history.to_vec()), audit)?
@@ -177,16 +125,8 @@ impl OrbitRuntime {
         };
         let mut requests =
             orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
-        self.refresh_plugin_decision_states(&mut requests)?;
-        self.add_handoff_landing_answers_with(task, &mut requests, manifest, observational)?;
-        self.add_candidate_disposition_answers_with(
-            task,
-            history,
-            comments,
-            manifest,
-            &mut requests,
-            observational,
-        )?;
+        self.add_handoff_landing_answers(task, &mut requests, manifest)?;
+        self.add_candidate_disposition_answers(task, &mut requests)?;
         Ok(requests)
     }
 }

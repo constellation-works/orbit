@@ -4,7 +4,7 @@
 use super::*;
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::application::task::TaskAddParams;
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_core::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};
 use toml_edit::{DocumentMut, value};
@@ -79,14 +79,14 @@ fn native_provider_usage_events_are_visible_in_readiness_and_weekly_pressure() {
     }
     let fixture = Fixture::init();
     configure_crews(&fixture);
-    let runtime =
-        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
+        orbit_core::runtime::OrbitRuntimeRoots {
             global_root: fixture.home.join(".orbit"),
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
-        })
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap();
+        },
+    )
+    .unwrap();
     for (provider, window, scope) in [
         ("grok", "weekly", None),
         ("antigravity", "gemini-weekly", Some("flash")),
@@ -161,14 +161,14 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         })
     })
     .unwrap();
-    let runtime =
-        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
+        orbit_core::runtime::OrbitRuntimeRoots {
             global_root: fixture.home.join(".orbit"),
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
-        })
-        .map(orbit_core::composition::Opening::into_runtime)
-        .unwrap();
+        },
+    )
+    .unwrap();
     let reading_host = runtime.automation_machine_identity().unwrap();
     // Claude past the default 90% threshold, Codex well below it; Gemini
     // reports no usage at all.
@@ -381,22 +381,20 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
 
     // A seven-day ledger reading with a live reset still stays neutral.
     runtime
-        .insert_invocation_trace_record(
-            &orbit_core::test_support::fixture_store::InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: "pressure-ledger-fixture".into(),
-                account: None,
-                activity_id: "implement_one".into(),
-                agent: "grok".into(),
-                provider: Some("grok".into()),
-                model: None,
-                task_ids: Vec::new(),
-                trace: orbit_types::telemetry::InvocationTrace {
-                    provider_cost_usd: Some(90.0),
-                    ..Default::default()
-                },
+        .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "pressure-ledger-fixture".into(),
+            account: None,
+            activity_id: "implement_one".into(),
+            agent: "grok".into(),
+            provider: Some("grok".into()),
+            model: None,
+            task_ids: Vec::new(),
+            trace: orbit_types::telemetry::InvocationTrace {
+                provider_cost_usd: Some(90.0),
+                ..Default::default()
             },
-        )
+        })
         .unwrap();
     // The same public snapshot adds pressure without changing the existing gate.
     let weekly = |provider, window: &str, used, remaining| {

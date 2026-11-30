@@ -2,13 +2,10 @@ use std::path::Path;
 
 use chrono::Utc;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
-use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
-use orbit_core::app::routine::RoutineSeedIdentity;
-use orbit_core::app::run::HostLifetime;
-use orbit_core::app::workspace::WorkspacePreset;
-use orbit_core::app::workspace::{self, InitOptions, init_workspace_at_root};
+use orbit_core::application::workspace_preset::WorkspacePreset;
+use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
+use orbit_core::{OrbitError, RoutineSeedIdentity};
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::identity::validate_machine_id;
@@ -20,16 +17,16 @@ use serde::Serialize;
 
 use crate::command::init::agent_detect::detect;
 use crate::command::init::config_seed_from_detection;
-use crate::command::workspace::support;
 use crate::command::{CommandOut, Payload};
-use crate::entry::resolved::Resolved;
 
+use super::super::support::{
+    detect_git_remote, dir_name_or_fallback, ensure_orbit_gitignore_entry,
+};
 use super::WorkspaceInitArgs;
 use super::WorkspaceInitResult;
 use super::browser_kit::offer_browser_kit;
 use super::report::{
-    AppliedPresetOutcome, InitReportOptions, collect_init_report, format_workspace_init,
-    workspace_init_json,
+    AppliedPresetOutcome, collect_init_report, format_workspace_init, workspace_init_json,
 };
 use super::validate::{
     canonical_workspace_id, preserve_corrupt_workspace_identity, read_workspace_identity,
@@ -38,12 +35,7 @@ use super::validate::{
 };
 
 impl WorkspaceInitArgs {
-    pub fn execute_without_runtime(
-        self,
-        root_override: Option<&Path>,
-        env: &Env,
-        resolved: &Resolved,
-    ) -> CommandOut {
+    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
         let cwd = std::env::current_dir().map_err(|e| OrbitError::Io(e.to_string()))?;
         let roots = RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(&cwd, root_override)?;
         let orbit_dir = roots.shared_root;
@@ -72,12 +64,7 @@ impl WorkspaceInitArgs {
             .map(WorkspacePreset::load)
             .transpose()?;
         if let Some(preset) = &preset {
-            preset.validate_for_workspace(
-                env,
-                orbit_core::app::workspace::store_opener(),
-                &global_root,
-                &orbit_dir,
-            )?;
+            preset.validate_for_workspace(&global_root, &orbit_dir)?;
         }
 
         let init_result = self.execute_at_path(
@@ -86,27 +73,22 @@ impl WorkspaceInitArgs {
             &global_root,
             &registry_path,
             preset.clone(),
-            env,
         )?;
         let preset = preset
             .map(|preset| apply_preset_definitions(&global_root, &init_result, preset))
             .transpose()?;
         // Offered after registration, so a declined or failed install never
         // undoes the workspace.
-        let browser_kit = offer_browser_kit(&init_result.root, install_browser_kit, env);
+        let browser_kit = offer_browser_kit(&init_result.root, install_browser_kit);
         let exit_code = i32::from(browser_kit.failed());
         let report = collect_init_report(
             init_result,
             &global_root,
-            resolved.global_orbit_dir().ok(),
-            InitReportOptions {
-                task_id_start,
-                mcp,
-                inject_rules,
-                browser_kit,
-                preset,
-            },
-            env,
+            task_id_start,
+            mcp,
+            inject_rules,
+            browser_kit,
+            preset,
         )?;
 
         Ok(
@@ -123,12 +105,11 @@ impl WorkspaceInitArgs {
         global_root: &Path,
         registry_path: &Path,
         preset: Option<WorkspacePreset>,
-        env: &Env,
     ) -> Result<WorkspaceInitResult, OrbitError> {
         // Validate before bootstrapping any workspace state so invalid modes
         // fail closed at the command boundary.
         if let Some(mode) = self.ship_mode.as_deref() {
-            orbit_core::app::run::ShipMode::parse(mode)?;
+            orbit_core::ShipMode::parse(mode)?;
         }
         let (local_machine_id, task_prefix) = match inspect_machine_identity(global_root)? {
             MachineIdentityState::Present(identity) => {
@@ -171,12 +152,10 @@ impl WorkspaceInitArgs {
             _ => {}
         }
 
-        let name = self
-            .name
-            .unwrap_or_else(|| support::dir_name_or_fallback(cwd));
+        let name = self.name.unwrap_or_else(|| dir_name_or_fallback(cwd));
         let id = canonical_workspace_id(&name);
-        let git_remote = support::detect_git_remote(cwd, env)?;
-        let default_base_branch = checked_out_branch(cwd, env)?;
+        let git_remote = detect_git_remote(cwd)?;
+        let default_base_branch = checked_out_branch(cwd)?;
         // Every read of the registry below feeds the write at the end; the lock
         // keeps a concurrent sweep or init from saving over this registration.
         let (reconciling_existing, registered_shared_root, checkout_role, owner_machine_id) =
@@ -203,10 +182,10 @@ impl WorkspaceInitArgs {
                 let seeded_ship_mode = self
                     .ship_mode
                     .as_deref()
-                    .map(orbit_core::app::run::ShipMode::parse)
+                    .map(orbit_core::ShipMode::parse)
                     .transpose()?
-                    .or_else(|| existing_workspace.map(orbit_core::app::run::resolved_ship_mode))
-                    .unwrap_or(orbit_core::app::run::ShipMode::Pr);
+                    .or_else(|| existing_workspace.map(orbit_core::resolved_ship_mode))
+                    .unwrap_or(orbit_core::ShipMode::Pr);
                 // Seeded routine names are suffixed with the registered workspace
                 // name, not the checkout directory, so two checkouts sharing a
                 // basename stay distinct on one host [ORB-12107]. Validate the
@@ -314,12 +293,12 @@ impl WorkspaceInitArgs {
                         workspace_ship_mode: Some(seeded_ship_mode),
                         // Host detection is a CLI concern: Core seeds config from the
                         // families this adapter reports, never by probing PATH itself.
-                        config_seed: Some(config_seed_from_detection(&detect(env))),
+                        config_seed: Some(config_seed_from_detection(&detect())),
                         workspace_preset: preset,
                         ..Default::default()
                     },
                 )?;
-                workspace::ensure_orbit_gitignore_entry(cwd, orbit_dir)?;
+                ensure_orbit_gitignore_entry(cwd, orbit_dir)?;
                 let mut checkout_added = false;
                 if let Some(existing) = registry.workspaces.iter_mut().find(|w| w.id == id) {
                     if let Some(ship_mode) = self.ship_mode {
@@ -379,7 +358,7 @@ impl WorkspaceInitArgs {
                         local_machine_id.as_deref(),
                     )?;
                 }
-                orbit_core::app::workspace::HubCoordinationExecutor::register_workspace(
+                orbit_core::adapter::HubCoordinationExecutor::register_workspace(
                     global_root,
                     &id,
                     &name,
@@ -389,7 +368,7 @@ impl WorkspaceInitArgs {
                 // orbit_dir (UNIQUE) and must not steal that row. `--force` rebinds
                 // a leftover synthetic parent(data-dir) mint.
                 if !registered_shared_root {
-                    orbit_core::app::workspace::HubCoordinationExecutor::bind_checkout(
+                    orbit_core::adapter::HubCoordinationExecutor::bind_checkout(
                         global_root,
                         &id,
                         &name,
@@ -436,12 +415,6 @@ impl WorkspaceInitArgs {
     }
 }
 
-#[derive(Serialize)]
-struct WorkspaceIdentityDocument<'a> {
-    schema_version: u32,
-    workspace_id: &'a str,
-}
-
 /// Enable the plugin-seeded definitions `preset` names through the registered
 /// checkout's runtime, then record the preset as applied.
 fn apply_preset_definitions(
@@ -472,13 +445,9 @@ fn apply_preset_definitions(
                     init_result.id
                 ))
             })?;
-        let core = RegisteredRuntimeFactory::open_registered_checkout_core_for(
-            global_root,
-            workspace,
-            checkout,
-            HostLifetime::ShortLived,
-        )?;
-        enabled = orbit_core::app::workspace::enable_preset_definitions(&core, &preset)?;
+        let runtime =
+            RegisteredRuntimeFactory::open_registered_checkout(global_root, workspace, checkout)?;
+        enabled = runtime.enable_preset_definitions(&preset)?;
     }
     preset.record_applied(&init_result.orbit_dir)?;
     Ok(AppliedPresetOutcome {
@@ -493,8 +462,8 @@ fn apply_preset_definitions(
 /// An explicit `--base-branch` always wins. Repositories without a checked-out
 /// branch retain the long-standing `main` fallback. A Git that timed out is an
 /// error rather than that fallback.
-fn checked_out_branch(cwd: &Path, env: &Env) -> Result<String, OrbitError> {
-    let branch = match orbit_common::fs::git::run_git(env, cwd, &["branch", "--show-current"]) {
+fn checked_out_branch(cwd: &Path) -> Result<String, OrbitError> {
+    let branch = match orbit_common::fs::git::run_git(cwd, &["branch", "--show-current"]) {
         Ok(output) if output.success => output.stdout.trim().to_string(),
         Ok(_) => String::new(),
         Err(error @ OrbitError::ProcessTimeout { .. }) => return Err(error),
@@ -508,6 +477,12 @@ fn checked_out_branch(cwd: &Path, env: &Env) -> Result<String, OrbitError> {
     } else {
         branch
     })
+}
+
+#[derive(Serialize)]
+struct WorkspaceIdentityDocument<'a> {
+    schema_version: u32,
+    workspace_id: &'a str,
 }
 
 fn write_workspace_identity(orbit_dir: &Path, workspace_id: &str) -> Result<(), OrbitError> {

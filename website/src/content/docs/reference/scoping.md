@@ -25,11 +25,12 @@ see [Back up and move state](/how-to/state-and-backup/).
 ```text
 .orbit/
   auto_tasks/        # auto-task definitions
-  frictions/         # workspace friction tag taxonomy (tags.yaml) plus legacy friction records kept for import and rollback
+  frictions/         # friction tag taxonomy (tags.yaml)
   resources/         # workspace-local activities/, executors/, jobs/, policies/
   routines/          # routine definitions
   state/
     audit/
+    diagnostics/
     job-runs/
     logs/
     worktrees/

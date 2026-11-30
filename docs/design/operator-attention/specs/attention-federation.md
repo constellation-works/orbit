@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, federated-mcp, spec]
 related_features: [operator-attention, federated-mcp, host-registry, distributed-drain, mcp-session-context]
 related_artifacts: [ORB-21164, ORB-21171]
-last_updated: 2026-11-23
+last_updated: 2026-11-14
 ---
 
 # Spec: Attention federation
@@ -36,7 +36,7 @@ is authoritative for, from its catalog role for each workspace
 
 | Checkout role on the answering host | Kinds derived |
 |---|---|
-| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `delivery_stale_base`, `claim_stale`, `ci_red`, `friction_untriaged`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
+| **Owner** (`owner_machine_id` is this machine) | all task-level kinds, `claim_stale`, `ci_red`, `friction_untriaged`, its own `run_failed` / `run_stuck`, its own `host_unhealthy` |
 | **Replica** | its own `run_failed` / `run_stuck` and its own `host_unhealthy` only |
 
 Task, decision, review, claim and friction records on a replica are not authoritative, so a
@@ -261,13 +261,6 @@ the aggregator because the destination cannot report on itself:
 | `severity` | `critical` when the host is the owner of any in-scope workspace, as the local replica checkouts name it (`owner_machine_id`); otherwise `high` |
 | `next` | `orbit host show <name>`; `also`: `orbit host list` for a live re-probe, and for `tool_not_on_this_host` the binary-update runbook |
 
-The accepting machine's active `orbit host offline` acknowledgements skip those peers before opening
-sessions. The envelope reports each skipped host once in `acknowledged`, with its `machine_id`,
-`name`, `reason`, `set_by`, `since` and optional `until`. Acknowledged hosts do not produce a
-`host_unhealthy` item or a `degraded` entry, including when a read would have reported an unread
-workspace owner. Local attention also reports active marks from its own registry. At expiry or
-after `orbit host online`, the normal attention rules resume.
-
 Each such failure is *also* a `degraded` entry on the envelope (code `unreachable_destination`,
 `tool_not_on_this_host`, or `attention_read_refused`, scope `host:<name>`). A destination
 that refused the input still has `hosts[].reachability = reachable`; the refusal code
@@ -324,11 +317,6 @@ host answers.
   answers its runtime kinds depends on the destination session's capability: a destination
   session holding only `agent` reports task-level kinds and a `degraded` entry
   (`capability`) for the runtime kinds it may not read.
-- `wait_grant: true` is host-local. A fan-out (any `all`, `host` or `workspace`, or a session not
-  bound to one host-qualified workspace) refuses it with `wait_grant_not_permitted` before any
-  hop, so no destination is read or marked unhealthy for it; a `wait_grant: false` is no grant
-  and is never sent to a hop. A session bound to one host-qualified workspace routes like any
-  other call, and that host's own session decides.
 - The CLI (`orbit attention`) on an operator's shell runs with local Operator capability and
   reaches remote destinations over the same SSH sessions the federated mux uses, with the
   capability that session holds.

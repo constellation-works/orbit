@@ -1,11 +1,9 @@
-use orbit_common::OrbitError;
-use orbit_exec::ExecRequest;
-use serde_json::Value;
-
 use super::super::LogSelection;
 use super::super::log_cache::LogCache;
 use crate::TIMEOUT_LONG_MS;
-
+use orbit_common::OrbitError;
+use orbit_exec::ExecRequest;
+use serde_json::Value;
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
 /// job; a much larger match set means the pattern caught noise, not evidence.
 pub const MAX_EVIDENCE_LINES: usize = 40;
@@ -18,7 +16,7 @@ const DEFAULT_MAX_FALLBACK_JOBS: usize = 3;
 /// The bytes came from the run-scoped `gh run view --log*` read.
 pub const SOURCE_RUN_LOG: &str = "run_log";
 /// The bytes came from one job's log API, because the run-scoped read had the
-/// known empty, readiness or invalid-zip blind spot.
+/// known empty/readiness blind spot.
 pub const SOURCE_JOB_API_LOG: &str = "job_api_log";
 
 /// How the excerpt budget is divided between the head and the tail of a
@@ -97,9 +95,8 @@ pub struct RunLogRequests {
     /// `gh run view <run> [--job <job>] --log-failed|--log`.
     pub run_log: ExecRequest,
     /// `gh run view <run> --json …`, run only when `run_log` produced no
-    /// output or hit a narrowly classified fallback response (the in-progress
-    /// readiness response or the invalid run-log zip), to learn which completed
-    /// jobs may stand in for it.
+    /// output or hit the narrowly classified in-progress readiness response,
+    /// to learn which completed jobs may stand in for it.
     pub run_view: ExecRequest,
     pub run_id: String,
     /// A single job the caller narrowed the read to, if any.
@@ -112,76 +109,6 @@ pub struct RunLogRequests {
     pub selection: Option<LogSelection>,
     /// Where completed logs are kept between reads. `None` reads every time.
     pub(super) cache: Option<LogCache>,
-}
-
-impl RunLogRequests {
-    pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
-        let job = match input.get("job") {
-            Some(_) => Some(super::super::require_numeric_id(input, "job")?),
-            None => None,
-        };
-        Ok(Self {
-            run_log: run_log_request(input)?,
-            run_view: super::super::run::view::build_exec_request(input)?,
-            run_id: super::super::require_numeric_id(input, "run")?,
-            job,
-            scope: LogScope::from_input(input)?,
-            repository: super::super::repository_path(input)?,
-            selection: log_selection_from_input(input)?,
-            cache: None,
-        })
-    }
-
-    /// Serve repeat reads of a completed job or run from `cache`.
-    pub(crate) fn with_log_cache(mut self, cache: Option<LogCache>) -> Self {
-        self.cache = cache;
-        self
-    }
-
-    /// Serve repeat reads of a completed job or run from a test cache under `dir`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_test_log_cache(self, dir: &std::path::Path) -> Self {
-        self.with_log_cache(Some(LogCache::in_root(dir)))
-    }
-
-    /// Run every request from `dir`, the checkout the query is about.
-    pub fn in_directory(mut self, dir: &str) -> Self {
-        self.run_log.current_dir = Some(dir.to_string());
-        self.run_view.current_dir = Some(dir.to_string());
-        self
-    }
-
-    /// One job's own log, as the log API serves it.
-    ///
-    /// Derived from the run-log request so the fallback keeps the same CLI,
-    /// checkout, timeout, and environment as the read it stands in for; only
-    /// the argv differs. `job_id` is a `u64` by construction, so nothing a
-    /// caller supplied is interpolated into the endpoint path.
-    pub(super) fn job_log_request(&self, job_id: u64) -> ExecRequest {
-        ExecRequest {
-            args: vec![
-                "api".to_string(),
-                "--method".to_string(),
-                "GET".to_string(),
-                format!("repos/{}/actions/jobs/{job_id}/logs", self.repository),
-            ],
-            ..self.run_log.clone()
-        }
-    }
-
-    /// One `gh api` metadata read, shaped like [`Self::job_log_request`]: it
-    /// keeps the run-log request's CLI, checkout, timeout and environment.
-    pub(super) fn api_request(&self, endpoint: String) -> ExecRequest {
-        ExecRequest {
-            args: vec![
-                "api".to_string(),
-                "--method".to_string(),
-                "GET".to_string(),
-                endpoint,
-            ],
-            ..self.run_log.clone()
-        }
-    }
 }
 
 fn optional_usize(input: &Value, key: &str) -> Result<Option<usize>, OrbitError> {
@@ -274,6 +201,76 @@ pub fn log_selection_from_input(input: &Value) -> Result<Option<LogSelection>, O
         byte_window,
         line_window,
     }))
+}
+
+impl RunLogRequests {
+    pub fn from_input(input: &Value) -> Result<Self, OrbitError> {
+        let job = match input.get("job") {
+            Some(_) => Some(super::super::require_numeric_id(input, "job")?),
+            None => None,
+        };
+        Ok(Self {
+            run_log: run_log_request(input)?,
+            run_view: super::super::run::view::build_exec_request(input)?,
+            run_id: super::super::require_numeric_id(input, "run")?,
+            job,
+            scope: LogScope::from_input(input)?,
+            repository: super::super::repository_path(input)?,
+            selection: log_selection_from_input(input)?,
+            cache: None,
+        })
+    }
+
+    /// Serve repeat reads of a completed job or run from `cache`.
+    pub(crate) fn with_log_cache(mut self, cache: Option<LogCache>) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// Serve repeat reads of a completed job or run from a test cache under `dir`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_log_cache(self, dir: &std::path::Path) -> Self {
+        self.with_log_cache(Some(LogCache::in_root(dir)))
+    }
+
+    /// Run every request from `dir`, the checkout the query is about.
+    pub fn in_directory(mut self, dir: &str) -> Self {
+        self.run_log.current_dir = Some(dir.to_string());
+        self.run_view.current_dir = Some(dir.to_string());
+        self
+    }
+
+    /// One job's own log, as the log API serves it.
+    ///
+    /// Derived from the run-log request so the fallback keeps the same CLI,
+    /// checkout, timeout, and environment as the read it stands in for; only
+    /// the argv differs. `job_id` is a `u64` by construction, so nothing a
+    /// caller supplied is interpolated into the endpoint path.
+    pub(super) fn job_log_request(&self, job_id: u64) -> ExecRequest {
+        ExecRequest {
+            args: vec![
+                "api".to_string(),
+                "--method".to_string(),
+                "GET".to_string(),
+                format!("repos/{}/actions/jobs/{job_id}/logs", self.repository),
+            ],
+            ..self.run_log.clone()
+        }
+    }
+
+    /// One `gh api` metadata read, shaped like [`Self::job_log_request`]: it
+    /// keeps the run-log request's CLI, checkout, timeout and environment.
+    pub(super) fn api_request(&self, endpoint: String) -> ExecRequest {
+        ExecRequest {
+            args: vec![
+                "api".to_string(),
+                "--method".to_string(),
+                "GET".to_string(),
+                endpoint,
+            ],
+            ..self.run_log.clone()
+        }
+    }
 }
 
 /// Build the run-scoped `gh run view --log*` request.

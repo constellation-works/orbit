@@ -21,34 +21,26 @@ pub enum ResidentRight {
     Promote,
     /// Land a reviewed pull request.
     Merge,
-    /// Recognized, but no cycle tool installs or upgrades a workspace plugin.
+    /// Install or upgrade a workspace plugin.
     PluginUpgrade,
     /// Bring a held or review delivery pull request up to its base branch and re-run checks.
     Refresh,
     /// Start a bounded recovery of a stopped delivery's preserved candidate.
     Recover,
-    /// Approve an eligible `no-auto-approve` proposal with a current clean pilot.
-    PromoteHeld,
-    /// Answer a final-recovery block-triage request with its recommended
-    /// answer, when every answer is low risk and reversible.
-    AnswerTriage,
 }
 
 impl ResidentRight {
     /// Every right, in contract order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 6] = [
         Self::Dispatch,
         Self::Promote,
         Self::Merge,
         Self::PluginUpgrade,
         Self::Refresh,
         Self::Recover,
-        Self::PromoteHeld,
-        Self::AnswerTriage,
     ];
     /// The right names, for refusal messages.
-    pub const NAMES: &'static str =
-        "dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held or answer_triage";
+    pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh or recover";
 
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
@@ -59,8 +51,6 @@ impl ResidentRight {
             Self::PluginUpgrade => "plugin_upgrade",
             Self::Refresh => "refresh",
             Self::Recover => "recover",
-            Self::PromoteHeld => "promote_held",
-            Self::AnswerTriage => "answer_triage",
         }
     }
 

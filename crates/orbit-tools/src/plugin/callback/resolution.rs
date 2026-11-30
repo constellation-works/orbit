@@ -1,5 +1,56 @@
 use super::*;
 
+/// Identify a plugin callback from the inherited host-issued descriptor.
+/// `None` is an ordinary caller. Token-only callers, live backend descendants
+/// without the descriptor, and unidentified confined children are refused.
+pub fn resolve_plugin_callback(
+    global_root: &Path,
+) -> Result<Option<PluginCallbackIdentity>, OrbitError> {
+    match resolve_plugin_callback_session(global_root)? {
+        CallbackResolution::None => Ok(None),
+        CallbackResolution::Identified(identity) => Ok(Some(identity)),
+        CallbackResolution::RetiredCredential(identity) => Err(retired_callback_credential(
+            identity.as_ref().map(|id| id.provenance.name.as_str()),
+        )),
+        CallbackResolution::UnidentifiedPluginChild => Err(unidentified_plugin_child()),
+    }
+}
+
+/// Full resolution used by dispatch so a missing descriptor can still stamp
+/// plugin identity on the audit row when live ancestry names the backend.
+pub fn resolve_plugin_callback_session(
+    global_root: &Path,
+) -> Result<CallbackResolution, OrbitError> {
+    // The host answering a routed call resolves the session it minted for
+    // the child that made it, never the process's own descriptor.
+    if let Some(record) = super::host_route::routed_callback_record() {
+        return Ok(CallbackResolution::Identified(identity_from(&record)));
+    }
+    let dir = callback_dir(global_root);
+    // Only the host-issued descriptor authorizes a callback. It survives
+    // `setsid` and a cleared environment without relying on process ancestry.
+    if let Some(record) = credential_from_descriptor(&dir) {
+        return Ok(CallbackResolution::Identified(identity_from(&record)));
+    }
+    let has_retired_token = std::env::var(ORBIT_PLUGIN_CALLBACK_ENV)
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty());
+    let ancestry = scan_ancestry_session(global_root, &CallerProcess::current());
+    // Retain the default refusal for a backend that shed its descriptor,
+    // including unsandboxed callers with a readable session directory.
+    // The retired environment token is only evidence to refuse, never a
+    // credential to load or authorize.
+    if has_retired_token || ancestry.session().is_some() {
+        return Ok(CallbackResolution::RetiredCredential(
+            ancestry.session().map(identity_from),
+        ));
+    }
+    Ok(match ancestry {
+        AncestryScan::Unreadable => CallbackResolution::UnidentifiedPluginChild,
+        AncestryScan::None | AncestryScan::Session(_) => CallbackResolution::None,
+    })
+}
+
 /// Outcome of looking up a live plugin-callback session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallbackResolution {
@@ -65,60 +116,6 @@ impl CallerProcess {
     }
 }
 
-/// Identify a plugin callback from the inherited host-issued descriptor.
-/// `None` is an ordinary caller. Token-only callers, live backend descendants
-/// without the descriptor, and unidentified confined children are refused.
-pub fn resolve_plugin_callback(
-    env: &orbit_common::Env,
-    global_root: &Path,
-) -> Result<Option<PluginCallbackIdentity>, OrbitError> {
-    match resolve_plugin_callback_session(env, global_root)? {
-        CallbackResolution::None => Ok(None),
-        CallbackResolution::Identified(identity) => Ok(Some(identity)),
-        CallbackResolution::RetiredCredential(identity) => Err(retired_callback_credential(
-            identity.as_ref().map(|id| id.provenance.name.as_str()),
-        )),
-        CallbackResolution::UnidentifiedPluginChild => Err(unidentified_plugin_child()),
-    }
-}
-
-/// Full resolution used by dispatch so a missing descriptor can still stamp
-/// plugin identity on the audit row when live ancestry names the backend.
-pub fn resolve_plugin_callback_session(
-    env: &orbit_common::Env,
-    global_root: &Path,
-) -> Result<CallbackResolution, OrbitError> {
-    // The host answering a routed call resolves the session it minted for
-    // the child that made it, never the process's own descriptor.
-    if let Some(record) = super::host_route::routed_callback_record() {
-        return Ok(CallbackResolution::Identified(identity_from(&record)));
-    }
-    let dir = callback_dir(global_root);
-    // Only the host-issued descriptor authorizes a callback. It survives
-    // `setsid` and a cleared environment without relying on process ancestry.
-    if let Some(record) = credential_from_descriptor(env, &dir) {
-        return Ok(CallbackResolution::Identified(identity_from(&record)));
-    }
-    let has_retired_token = env
-        .orbit_plugin_callback()
-        .and_then(std::ffi::OsStr::to_str)
-        .is_some_and(|value| !value.trim().is_empty());
-    let ancestry = scan_ancestry_session(global_root, &CallerProcess::current());
-    // Retain the default refusal for a backend that shed its descriptor,
-    // including unsandboxed callers with a readable session directory.
-    // The retired environment token is only evidence to refuse, never a
-    // credential to load or authorize.
-    if has_retired_token || ancestry.session().is_some() {
-        return Ok(CallbackResolution::RetiredCredential(
-            ancestry.session().map(identity_from),
-        ));
-    }
-    Ok(match ancestry {
-        AncestryScan::Unreadable => CallbackResolution::UnidentifiedPluginChild,
-        AncestryScan::None | AncestryScan::Session(_) => CallbackResolution::None,
-    })
-}
-
 /// Open the host's own read handle on a freshly written record.
 ///
 /// The handle is deliberately kept clear of [`PLUGIN_CALLBACK_FD`] itself. A
@@ -166,9 +163,9 @@ pub(super) fn open_credential(path: &Path) -> Result<File, OrbitError> {
 /// The number the credential is expected on: [`PLUGIN_CALLBACK_FD`], or what
 /// [`ORBIT_PLUGIN_CALLBACK_FD_ENV`] names. The standard streams are never
 /// accepted — a caller with a redirected stdin is not presenting a credential.
-fn callback_descriptor(env: &orbit_common::Env) -> i32 {
-    env.orbit_plugin_callback_fd()
-        .and_then(std::ffi::OsStr::to_str)
+fn callback_descriptor() -> i32 {
+    std::env::var(ORBIT_PLUGIN_CALLBACK_FD_ENV)
+        .ok()
         .and_then(|value| value.trim().parse::<i32>().ok())
         .filter(|fd| *fd >= PLUGIN_CALLBACK_FD)
         .unwrap_or(PLUGIN_CALLBACK_FD)
@@ -182,14 +179,11 @@ fn callback_descriptor(env: &orbit_common::Env) -> i32 {
 /// is refused separately when its marker, live ancestry, or sandbox identifies
 /// it as a plugin child.
 #[cfg(unix)]
-pub(super) fn credential_from_descriptor(
-    env: &orbit_common::Env,
-    dir: &Path,
-) -> Option<SessionRecord> {
+pub(super) fn credential_from_descriptor(dir: &Path) -> Option<SessionRecord> {
     use std::os::fd::FromRawFd;
     use std::os::unix::fs::{FileExt, MetadataExt};
 
-    let fd = callback_descriptor(env);
+    let fd = callback_descriptor();
     // SAFETY: the descriptor is only borrowed. `ManuallyDrop` keeps the
     // wrapper from closing a number this process does not own, and a number
     // that is closed or was never opened fails every call below with `EBADF`,
@@ -217,10 +211,7 @@ pub(super) fn credential_from_descriptor(
 /// Descriptor inheritance is a Unix contract, and so is every sandbox Orbit
 /// runs a plugin under.
 #[cfg(not(unix))]
-pub(super) fn credential_from_descriptor(
-    _env: &orbit_common::Env,
-    _dir: &Path,
-) -> Option<SessionRecord> {
+pub(super) fn credential_from_descriptor(_dir: &Path) -> Option<SessionRecord> {
     None
 }
 
@@ -246,18 +237,6 @@ fn validated_callback_session_entries(global_root: &Path) -> std::io::Result<fs:
 fn identity_from(record: &SessionRecord) -> PluginCallbackIdentity {
     PluginCallbackIdentity {
         workspace_root: record.workspace_root.clone(),
-        workspace_id: record
-            .spawning_caller
-            .as_ref()
-            .and_then(|caller| caller.workspace_id.clone()),
-        requested_by: record
-            .spawning_caller
-            .as_ref()
-            .and_then(|caller| caller.requested_by.clone()),
-        decision: record
-            .spawning_caller
-            .as_ref()
-            .and_then(|caller| caller.decision.clone()),
         unconfined: record.unconfined,
         application: record.application.clone(),
         provenance: PluginProvenance {

@@ -1,9 +1,8 @@
-//! `PolicyEngine` facade and symlink-resolved filesystem policy checks (`FsPolicyEvaluation`); imports `evaluator`, `orbit-common`, and `orbit-types`.
+use std::path::Path;
 
 use orbit_common::OrbitError;
 use orbit_common::fs::physical::resolve_symlinks;
 use orbit_types::policy::{FsOperation, PolicyDef};
-use std::path::Path;
 
 use crate::evaluator;
 

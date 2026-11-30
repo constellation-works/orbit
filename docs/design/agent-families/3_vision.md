@@ -3,8 +3,7 @@ summary: "Agent Families — Vision"
 type: design
 title: "Agent Families — Vision"
 owner: human
-created_date: 2026-05-15
-updated_date: 2026-11-16
+last_updated: 2026-11-16
 last_validated: 2026-10-29
 status: Draft
 feature: agent-families
@@ -46,7 +45,7 @@ The distinction between family and crew also lets future workflows ask two diffe
 
 - Orbit internal: [1_overview.md](./1_overview.md), [2_design.md](./2_design.md), [4_decisions.md](./4_decisions.md)
 - Orbit internal: `crates/orbit-types/src/identity/agent_pair.rs`
-- Orbit internal: `crates/orbit-runtime/src/run/engine/crew/resolution.rs`
+- Orbit internal: `crates/orbit-runtime/src/engine/crew/resolution.rs`
 
 ## Task References
 

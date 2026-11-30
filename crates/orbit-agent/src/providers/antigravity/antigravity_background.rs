@@ -2,9 +2,10 @@
 //!
 //! It explains incomplete turns but never decides run success.
 
+use std::time::Duration;
+
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
-use std::time::Duration;
 
 use super::antigravity_output::antigravity_terminal_response;
 
@@ -168,7 +169,7 @@ fn task_statuses(lowercase: &str) -> Vec<(String, bool)> {
         }
         let suffix: String = lowercase[after..]
             .chars()
-            .take_while(|ch| ch.is_alphanumeric() || *ch == '_' || *ch == '-')
+            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
             .collect();
         let suffix = suffix.trim_end_matches(['-', '_']);
         if suffix.is_empty() {
@@ -218,7 +219,7 @@ fn status_words(segment: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
         segment.match_indices(word).filter_map(move |(at, _)| {
             let before = segment[..at].chars().next_back();
             let after = segment[at + word.len()..].chars().next();
-            let edge = |neighbor: Option<char>| neighbor.is_none_or(|ch| !ch.is_alphanumeric());
+            let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
             (edge(before) && edge(after)).then_some((at, is_running))
         })
     })

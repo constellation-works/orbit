@@ -19,7 +19,7 @@
 
 use chrono::Utc;
 use orbit_common::governance::friction::normalize_title;
-use orbit_store::contract::FrictionAddParams;
+use orbit_store::contracts::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -43,6 +43,35 @@ const BASE_RED_EVENTS: [&str; 2] = [PR_AUTO_FIX_BASE_RED_EVENT, CI_BASE_SUSPECT_
 
 /// Tags whose tasks only an operator requeues.
 const OPERATOR_ONLY_TAGS: [&str; 2] = ["security", "security-review"];
+
+/// Why only an operator may requeue `task`, when only one may: a security
+/// tag, or a run another machine executed whose evidence this owner cannot
+/// read.
+pub(in crate::application::task) fn operator_only_requeue(
+    runtime: &OrbitRuntime,
+    task: &Task,
+) -> Option<String> {
+    if let Some(tag) = task
+        .tags
+        .iter()
+        .find(|tag| OPERATOR_ONLY_TAGS.contains(&tag.as_str()))
+    {
+        return Some(format!(
+            "requeue refused: the task is tagged `{tag}`, which only an operator requeues"
+        ));
+    }
+    if !runtime.task_run_is_local(task) {
+        let machine = task
+            .job_run_machine
+            .as_ref()
+            .map_or("another machine", |location| location.machine_id.as_str());
+        return Some(format!(
+            "requeue refused: the blocking run executed on `{machine}`, not this host, so its \
+             evidence cannot be read here"
+        ));
+    }
+    None
+}
 
 /// What a step produced: its plan, or why it did not run.
 type Step = Result<Plan, String>;
@@ -309,7 +338,7 @@ impl OrbitRuntime {
     ) -> Plan {
         let attempt = || -> Step {
             const STEP: &str = "friction_reported";
-            let store = crate::runtime::stored::friction::store_for(self)
+            let store = crate::runtime::friction::store_for(self)
                 .map_err(|error| format!("{STEP} refused: {error}"))?;
             let (record, filed) = match friction {
                 FrictionRef::Existing(id) => (
@@ -375,35 +404,6 @@ pub(super) enum FrictionRef<'a> {
     File { title: &'a str, body: &'a str },
 }
 
-/// Why only an operator may requeue `task`, when only one may: a security
-/// tag, or a run another machine executed whose evidence this owner cannot
-/// read.
-pub(in crate::application::task) fn operator_only_requeue(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Option<String> {
-    if let Some(tag) = task
-        .tags
-        .iter()
-        .find(|tag| OPERATOR_ONLY_TAGS.contains(&tag.as_str()))
-    {
-        return Some(format!(
-            "requeue refused: the task is tagged `{tag}`, which only an operator requeues"
-        ));
-    }
-    if !runtime.task_run_is_local(task) {
-        let machine = task
-            .job_run_machine
-            .as_ref()
-            .map_or("another machine", |location| location.machine_id.as_str());
-        return Some(format!(
-            "requeue refused: the blocking run executed on `{machine}`, not this host, so its \
-             evidence cannot be read here"
-        ));
-    }
-    None
-}
-
 /// The escalation a refused step records: nothing else changed.
 fn refused_step(request: &FinalRecoveryRequest, header: &str, step: &str, refusal: String) -> Plan {
     let human_action = format!(
@@ -436,8 +436,6 @@ fn system_entry(event: &str, note: String) -> TaskHistoryEntry {
         to_status: None,
         operation_id: None,
         decision: None,
-        surface: None,
-        caller: None,
     }
 }
 

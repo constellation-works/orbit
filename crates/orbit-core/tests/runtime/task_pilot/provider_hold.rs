@@ -7,17 +7,17 @@
 //! the backoff ends or a later success or auth probe clears the hold.
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use orbit_core::app::automation::evaluate_routine;
+use orbit_core::application::automation::evaluate_routine;
 use orbit_core::application::contracts::PULL_DRAIN_JOB;
 use orbit_core::application::job::JobRunListParams;
-use orbit_engine::Recovery;
+use orbit_core::{JobRun, JobRunState, JobRunStep, JobTargetType};
+use orbit_engine::RuntimeHost;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::automation::AutomationDiagnostic;
 use orbit_types::workflow::{
     ActivityCrewDraw, PipelineState, ProviderFailureClass, PullAuthExclusion, PullAuthRecovery,
     provider_failure_text,
 };
-use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, JobTargetType};
 use serde_json::json;
 
 use super::{Workspace, pilot_routine, runtime_at};
@@ -29,7 +29,7 @@ fn workspace_with(config: &str) -> Workspace {
     std::fs::write(workspace.repo.join(".orbit/config.toml"), config).unwrap();
     let global = workspace.runtime.global_root();
     workspace.runtime = runtime_at(&global, &workspace.repo.join(".orbit"));
-    workspace.jobs = orbit_core::runtime::JobRuns::shared(
+    workspace.jobs = orbit_store::compose::workspace_job_run_store(
         workspace.runtime.sqlite_store().unwrap(),
         workspace.runtime.workspace_id().unwrap(),
     );
@@ -55,10 +55,7 @@ fn save_run(workspace: &Workspace, run: &JobRun, state: Option<&PipelineState>) 
         .runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&workspace.runtime.workspace_id().unwrap(), run, state)
-        })
+        .upsert_job_run_for_workspace(&workspace.runtime.workspace_id().unwrap(), run, state)
         .unwrap();
 }
 
@@ -88,10 +85,11 @@ fn save_step(
         .runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
-        })
+        .upsert_job_run_step_for_workspace(
+            &workspace.runtime.workspace_id().unwrap(),
+            run_id,
+            &step,
+        )
         .unwrap();
 }
 
@@ -375,7 +373,8 @@ fn low_draw(workspace: &Workspace) -> (String, ActivityCrewDraw) {
         .unwrap();
     let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     workspace.jobs.write_run_state(&run.run_id, &state).unwrap();
-    let model = orbit_core::test_support::EngineHost::new(&workspace.runtime)
+    let model = workspace
+        .runtime
         .agent_crew_config_for_input(&json!({
             "job_run_id": run.run_id,
             "crew_config_key": LOW,
@@ -466,10 +465,11 @@ fn an_old_pipeline_repair_failure_holds_until_its_finish_backoff() {
             .runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put_step(&workspace.runtime.workspace_id().unwrap(), run_id, &step)
-            })
+            .upsert_job_run_step_for_workspace(
+                &workspace.runtime.workspace_id().unwrap(),
+                run_id,
+                &step,
+            )
             .unwrap();
 
         let expires_at = finished_at + Duration::minutes(backoff_minutes);

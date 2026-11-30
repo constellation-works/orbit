@@ -5,15 +5,16 @@ use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
 use clap::Args;
-use orbit_common::OrbitError;
-use orbit_core::Core;
-use orbit_core::app::run::{AccuracySelection, ErrorSummary, ForecastAccuracy};
-use orbit_core::app::run::{BUILD_LIKE_CORES, BUILD_LIKE_MINUTES, ResourceProfile};
-use orbit_core::app::run::{Command, exec};
+use orbit_core::OrbitRuntime;
+use orbit_core::runtime::host_resource::accuracy::{
+    AccuracySelection, ErrorSummary, ForecastAccuracy,
+};
+use orbit_core::runtime::host_resource::profile::{
+    BUILD_LIKE_CORES, BUILD_LIKE_MINUTES, ResourceProfile,
+};
 use serde_json::json;
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
-use crate::output::common::timestamp::short_utc;
+use crate::command::{Block, CommandOut, Execute, Payload};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -43,8 +44,8 @@ pub struct RunProfilesArgs {
     pub wide: bool,
 }
 
-impl ExecuteCore for RunProfilesArgs {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for RunProfilesArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         if self.accuracy {
             let report_at = Utc::now();
             // A time bound alone selects every forecast since then, as it
@@ -63,9 +64,9 @@ impl ExecuteCore for RunProfilesArgs {
             };
             selection.drain = self.drain;
             selection.mode = self.mode;
-            return accuracy(core, selection, report_at, self.wide);
+            return accuracy(runtime, selection, report_at, self.wide);
         }
-        let profiles = exec(core, Command::profiles())?.value;
+        let profiles = runtime.resource_profiles()?;
         let doc = json!({
             "built_at": profiles.built_at,
             "profiles": profiles
@@ -74,11 +75,11 @@ impl ExecuteCore for RunProfilesArgs {
                 .map(|profile| serde_json::to_value(profile.as_ref()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| {
-                    OrbitError::Execution(format!("encode resource profiles: {error}"))
+                    orbit_core::OrbitError::Execution(format!("encode resource profiles: {error}"))
                 })?,
         });
 
-        use crate::output::common::table::{Column, Table};
+        use crate::output::table::{Column, Table};
         use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("WORKSPACE").fixed(),
@@ -192,18 +193,19 @@ fn build_flags(profiles: &[std::sync::Arc<ResourceProfile>]) -> Option<String> {
 /// `--accuracy`: per-offset forecast error (a summary, or every column when
 /// `wide`), then per-drain shadow and enforce decisions.
 fn accuracy(
-    core: &Core,
+    runtime: &OrbitRuntime,
     selection: AccuracySelection,
     report_at: DateTime<Utc>,
     wide: bool,
 ) -> CommandOut {
-    use crate::output::common::table::{Column, Table};
+    use crate::output::table::{Column, Table};
     use comfy_table::Cell;
     use orbit_types::workflow::DrainPassOutcome;
 
-    let report = exec(core, Command::accuracy(selection, report_at))?.value;
-    let doc = serde_json::to_value(&report)
-        .map_err(|error| OrbitError::Execution(format!("encode forecast accuracy: {error}")))?;
+    let report = runtime.forecast_accuracy_selected(selection, report_at)?;
+    let doc = serde_json::to_value(&report).map_err(|error| {
+        orbit_core::OrbitError::Execution(format!("encode forecast accuracy: {error}"))
+    })?;
     let offsets = if wide {
         wide_offsets(&report)
     } else {
@@ -288,8 +290,8 @@ fn accuracy(
 
 /// Every per-offset column: maturity counts, raw and attributed errors with
 /// their worst misses (`--accuracy --wide`).
-fn wide_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Table {
-    use crate::output::common::table::{Column, Table};
+fn wide_offsets(report: &ForecastAccuracy) -> crate::output::table::Table {
+    use crate::output::table::{Column, Table};
     use comfy_table::Cell;
 
     let mut offsets = Table::new(vec![
@@ -353,8 +355,8 @@ fn wide_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Tabl
 /// The per-offset summary `--accuracy` prints by default: pairs and the raw
 /// CPU and memory errors an operator reads first, with each unit named once
 /// in its header.
-fn summary_offsets(report: &ForecastAccuracy) -> crate::output::common::table::Table {
-    use crate::output::common::table::{Column, Table};
+fn summary_offsets(report: &ForecastAccuracy) -> crate::output::table::Table {
+    use crate::output::table::{Column, Table};
     use comfy_table::Cell;
 
     let mut offsets = Table::new(vec![
@@ -392,8 +394,8 @@ fn summary(report: &ForecastAccuracy) -> String {
     format!(
         "{} admission forecasts since {} through {}; drain={}; mode={}; error is forecast minus measured.",
         report.forecasts,
-        short_utc(report.since),
-        short_utc(report.report_at),
+        report.since.to_rfc3339(),
+        report.report_at.to_rfc3339(),
         report.selection.drain.as_deref().unwrap_or("all"),
         report.selection.mode.as_deref().unwrap_or("all"),
     )
@@ -417,7 +419,7 @@ fn error_cells(summary: &ErrorSummary, value: impl Fn(f64) -> String) -> Vec<com
         Cell::new(format!(
             "{} at {}",
             value(worst.error),
-            short_utc(worst.minute_at)
+            worst.minute_at.format("%m-%d %H:%MZ")
         )),
     ]
 }

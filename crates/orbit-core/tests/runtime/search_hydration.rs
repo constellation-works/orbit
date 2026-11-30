@@ -1,18 +1,16 @@
-//! A cold lexical search succeeds with corrupted artifact payloads that
-//! canonical task reads reject. Friction search reads
+//! Lexical search hydrates its hits from the task documents alone: a cold
+//! search over a workspace whose matching bundles carry megabytes of
+//! artifacts neither reads nor verifies those payloads. Friction search reads
 //! bounded pages and stops after its matching truncation lookahead.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use orbit_common::OrbitError;
 use orbit_common::test_env::{self, FixtureProgress};
-use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
-use orbit_store::contract::FrictionAddParams;
+use orbit_core::{GlobalSearchKind, GlobalSearchParams, OrbitError, OrbitRuntime};
+use orbit_store::friction_store::{FrictionAddParams, FrictionStore};
 use serde_json::json;
 use tempfile::TempDir;
 use tracing_subscriber::{Layer, layer::Context};
@@ -86,16 +84,14 @@ fn friction_search_and_listing_bound_store_reads() {
     );
     for query in [None, Some(TERM.to_string())] {
         let listing = query.is_none();
-        let response = orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
+        let response = runtime
+            .global_search(GlobalSearchParams {
                 query: query.clone(),
                 kind: GlobalSearchKind::Friction,
                 limit: 2,
                 ..Default::default()
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         let found: Vec<_> = response
             .results
             .iter()
@@ -115,16 +111,14 @@ fn friction_search_and_listing_bound_store_reads() {
             assert_eq!(hit.record.is_some(), listing);
         }
         assert!(
-            orbit_core::app::search::global_search(
-                &runtime,
-                GlobalSearchParams {
+            runtime
+                .global_search(GlobalSearchParams {
                     query,
                     kind: GlobalSearchKind::Friction,
                     limit: 3,
                     ..Default::default()
-                },
-            )
-            .is_err(),
+                })
+                .is_err(),
             "widening the page reaches the corrupt lookahead"
         );
     }
@@ -143,15 +137,12 @@ fn friction_tag_pages_fill_limit_and_check_matching_lookahead() {
     }
     let (store, ids) = seed_frictions(&runtime, &tags);
     let search = |limit, tags| {
-        orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
-                kind: GlobalSearchKind::Friction,
-                tags,
-                limit,
-                ..Default::default()
-            },
-        )
+        runtime.global_search(GlobalSearchParams {
+            kind: GlobalSearchKind::Friction,
+            tags,
+            limit,
+            ..Default::default()
+        })
     };
     let both_tags = vec!["TOOLING".into(), "OTHER".into()];
     for limit in [2, 3, 4] {
@@ -260,16 +251,14 @@ fn cold_search_hits_skip_artifact_payloads() {
 
     progress.phase("search", 1);
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let response = orbit_core::app::search::global_search(
-        &runtime,
-        GlobalSearchParams {
+    let response = runtime
+        .global_search(GlobalSearchParams {
             query: Some(TERM.into()),
             kind: GlobalSearchKind::Task,
             limit: 10,
             ..Default::default()
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     progress.advance();
     progress.finish();
     let titles: Vec<_> = response
@@ -338,24 +327,22 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
         })
         .unwrap();
     let found = |query: &str| {
-        orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
+        runtime
+            .global_search(GlobalSearchParams {
                 query: Some(query.into()),
                 kind: GlobalSearchKind::Task,
                 limit: 10,
                 ..Default::default()
-            },
-        )
-        .unwrap()
-        .results
-        .iter()
-        .filter_map(|hit| hit.id.clone())
-        .collect::<Vec<_>>()
+            })
+            .unwrap()
+            .results
+            .iter()
+            .filter_map(|hit| hit.id.clone())
+            .collect::<Vec<_>>()
     };
     for phase in ["indexed", "reindexed"] {
         if phase == "reindexed" {
-            orbit_core::app::search::search_reindex(&runtime).unwrap();
+            runtime.search_reindex().unwrap();
         }
         assert!(
             found("ÉN").contains(&unicode.id),
@@ -409,16 +396,14 @@ fn full_search_page_skips_any_term_scan() {
     let queries = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
     tracing::subscriber::with_default(subscriber, || {
-        let response = orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
+        let response = runtime
+            .global_search(GlobalSearchParams {
                 query: Some("generation participant mcp serve pinned deploy".into()),
                 kind: GlobalSearchKind::Task,
                 limit: 1,
                 ..Default::default()
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(response.results.len(), 1);
         assert!(response.results[0].matched_by.is_none());
         assert_eq!(
@@ -427,16 +412,14 @@ fn full_search_page_skips_any_term_scan() {
             "a full page executes exactly one FTS query"
         );
 
-        let response = orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
+        let response = runtime
+            .global_search(GlobalSearchParams {
                 query: Some("generation participant mcp serve pinned deploy".into()),
                 kind: GlobalSearchKind::Task,
                 limit: 2,
                 ..Default::default()
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         assert_eq!(response.results.len(), 2);
         assert_eq!(
             response.results[1].matched_by.as_ref().unwrap(),
@@ -483,17 +466,15 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
     tracing::subscriber::with_default(subscriber, || {
         let search = |statuses: Vec<String>| {
-            orbit_core::app::search::global_search(
-                &runtime,
-                GlobalSearchParams {
+            runtime
+                .global_search(GlobalSearchParams {
                     query: Some("alphaterm betaterm".into()),
                     kind: GlobalSearchKind::Task,
                     status: statuses,
                     limit: 1,
                     ..Default::default()
-                },
-            )
-            .unwrap()
+                })
+                .unwrap()
         };
         let rejected = search(vec!["task:done".into()]);
         assert!(rejected.results.is_empty(), "no task is done");
@@ -548,11 +529,8 @@ fn one_search_takes_the_task_commit_lock_once() {
     let global = root.path().join("global");
     let workspace = root.path().join("repo/.orbit");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    for (index, status) in std::iter::repeat_n(orbit_types::task::TaskStatus::Done, 8)
-        .chain(std::iter::repeat_n(
-            orbit_types::task::TaskStatus::Backlog,
-            6,
-        ))
+    for (index, status) in std::iter::repeat_n(orbit_core::TaskStatus::Done, 8)
+        .chain(std::iter::repeat_n(orbit_core::TaskStatus::Backlog, 6))
         .enumerate()
     {
         runtime
@@ -571,16 +549,14 @@ fn one_search_takes_the_task_commit_lock_once() {
     let subscriber =
         tracing_subscriber::registry().with(CommitLockAcquisitions(Arc::clone(&acquisitions)));
     let response = tracing::subscriber::with_default(subscriber, || {
-        orbit_core::app::search::global_search(
-            &runtime,
-            GlobalSearchParams {
+        runtime
+            .global_search(GlobalSearchParams {
                 query: Some(TERM.into()),
                 kind: GlobalSearchKind::Task,
                 limit: 10,
                 ..Default::default()
-            },
-        )
-        .unwrap()
+            })
+            .unwrap()
     });
     assert_eq!(
         response.results.len(),

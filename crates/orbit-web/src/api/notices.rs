@@ -1,26 +1,28 @@
 //! Fleet notices for the dashboard: the banner read, the Notices dock tab and
 //! the operator post/close forms.
 //!
-//! Reads go through the notice app's effective-state read, the one
-//! `orbit.notice.list` answers from; writes go through the same core post/close
+//! Reads go through the same core effective-state read as `orbit.notice.list`
+//! (`OrbitRuntime::list_notices`); writes go through the same core post/close
 //! the tool uses, with the poster resolved as the operator when this server
 //! holds an operator session. Notice title and body are plain text on the
 //! wire; the dashboard renders them as text nodes.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::Core;
-use orbit_core::app::notice::{
-    self, Command, NoticeCaller, NoticeListFilter, NoticePostRawFields, NoticeStatusFilter, Outcome,
+use orbit_core::OrbitRuntime;
+use orbit_core::application::notice::{
+    NoticeCaller, NoticeListFilter, NoticePostRawFields, NoticePostRequest, NoticeSelector,
+    NoticeStatusFilter,
 };
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use super::{bad_request, blocking};
 use crate::state::DashboardState;
@@ -62,11 +64,6 @@ pub(super) struct NoticeCloseBody {
     reason: Option<String>,
 }
 
-struct ResolvedNoticeWorkspaces {
-    cores: Vec<Arc<Core>>,
-    degraded: Vec<String>,
-}
-
 fn ended_at(notice: &Notice) -> Option<DateTime<Utc>> {
     match notice.status {
         EffectiveStatus::Closed => notice.closed.as_ref().map(|closed| closed.at),
@@ -84,9 +81,6 @@ fn ended_label(notice: &Notice) -> Option<String> {
             match closed.cause {
                 orbit_types::record::NoticeCloseCause::LinkedTaskDone => {
                     Some("linked task done".to_string())
-                }
-                orbit_types::record::NoticeCloseCause::ResidentMandateEnded => {
-                    Some("resident mandate ended".to_string())
                 }
                 orbit_types::record::NoticeCloseCause::Manual => {
                     let mut by = closed.by.class.as_str().to_string();
@@ -117,14 +111,19 @@ fn notice_json(notice: &Notice) -> Value {
     value
 }
 
-fn notice_cores(
+struct ResolvedNoticeRuntimes {
+    runtimes: Vec<Arc<OrbitRuntime>>,
+    degraded: Vec<String>,
+}
+
+fn resolve_runtimes(
     state: &DashboardState,
     workspace: Option<&str>,
-) -> Result<ResolvedNoticeWorkspaces, Box<Response>> {
+) -> Result<ResolvedNoticeRuntimes, Box<Response>> {
     let pinned = state.pin();
     match workspace {
         Some("all") => {
-            let mut cores = Vec::new();
+            let mut runtimes = Vec::new();
             let mut degraded = Vec::new();
             // The cache is only an optimization: cold and config-invalidated
             // homes still belong to this aggregate's pinned workspace set.
@@ -133,15 +132,15 @@ fn notice_cores(
                     degraded.push(format!("workspace '{}' is unavailable", entry.id));
                     continue;
                 }
-                match pinned.core_for(&entry.id) {
-                    Ok(core) => cores.push(core),
+                match pinned.runtime_for(&entry.id) {
+                    Ok(runtime) => runtimes.push(runtime),
                     Err(_) => {
                         tracing::warn!(workspace = %entry.id, "notice list could not open workspace");
                         degraded.push(format!("failed to open workspace '{}'", entry.id));
                     }
                 }
             }
-            Ok(ResolvedNoticeWorkspaces { cores, degraded })
+            Ok(ResolvedNoticeRuntimes { runtimes, degraded })
         }
         other => {
             let id = match other.filter(|value| !value.is_empty()) {
@@ -156,29 +155,29 @@ fn notice_cores(
                         ))
                     })?,
             };
-            let core = pinned
-                .core_for(&id)
+            let runtime = pinned
+                .runtime_for(&id)
                 .map_err(|error| Box::new(error.into_response()))?;
-            Ok(ResolvedNoticeWorkspaces {
-                cores: vec![core],
+            Ok(ResolvedNoticeRuntimes {
+                runtimes: vec![runtime],
                 degraded: Vec::new(),
             })
         }
     }
 }
 
-fn notice_core(
+fn resolve_runtime(
     state: &DashboardState,
     workspace: Option<&str>,
-) -> Result<Arc<Core>, Box<Response>> {
+) -> Result<Arc<OrbitRuntime>, Box<Response>> {
     if workspace == Some("all") {
         return Err(Box::new(bad_request(
             "select one workspace to write a notice".to_string(),
         )));
     }
-    let mut resolved = notice_cores(state, workspace)?;
+    let mut resolved = resolve_runtimes(state, workspace)?;
     resolved
-        .cores
+        .runtimes
         .pop()
         .ok_or_else(|| Box::new(bad_request("no workspace selected".to_string())))
 }
@@ -204,19 +203,10 @@ fn operator_caller(state: &DashboardState) -> Result<NoticeCaller, Box<Response>
     Ok(NoticeCaller {
         session,
         scope_task_id: None,
-        activity: None,
         scope_run_id: None,
         orchestrator: None,
         model: None,
     })
-}
-
-/// The notice app's answer to a dashboard command, which is always the record
-/// that command asked for.
-fn mismatched(command: &str) -> orbit_common::OrbitError {
-    orbit_common::OrbitError::Execution(format!(
-        "the notice {command} answered with another record"
-    ))
 }
 
 /// `GET /api/notices` — open notices plus the last 24h of closed/expired.
@@ -228,12 +218,12 @@ pub(super) async fn list_notices(
     // Registry refresh and cold/config-invalidated runtime construction do
     // filesystem and store I/O, so keep resolution on the blocking pool.
     let resolved = blocking("resolve notice workspaces", move || {
-        Ok(notice_cores(&state, query.workspace.as_deref()))
+        Ok(resolve_runtimes(&state, query.workspace.as_deref()))
     })
     .await
     .and_then(|resolved| resolved);
-    let ResolvedNoticeWorkspaces {
-        cores,
+    let ResolvedNoticeRuntimes {
+        runtimes,
         mut degraded,
     } = match resolved {
         Ok(resolved) => resolved,
@@ -245,7 +235,7 @@ pub(super) async fn list_notices(
     let recent_cutoff = Utc::now() - Duration::hours(24);
     match blocking("list notices", move || {
         let mut by_id: BTreeMap<String, Notice> = BTreeMap::new();
-        for core in &cores {
+        for runtime in &runtimes {
             // Read open plus recently ended effective states before
             // choosing what to show: the core listing sorts by kind and
             // truncates at `limit`, so a bounded `All` read lets retained
@@ -254,24 +244,18 @@ pub(super) async fn list_notices(
             // returns every open notice and every notice that ended in
             // the window; the open/recent selection below is the only
             // other bounding this endpoint applies.
-            let filter = NoticeListFilter {
+            let listing = runtime.list_notices(&NoticeListFilter {
                 status: NoticeStatusFilter::All,
                 limit: None,
                 ended_since: Some(recent_cutoff),
                 ..Default::default()
-            };
-            let listing = match notice::exec(core, Command::List(filter))? {
-                Outcome::Listed(listing) => listing,
-                Outcome::Value(_) | Outcome::Posted(_) | Outcome::Closed(_) => {
-                    return Err(mismatched("list"));
-                }
-            };
+            })?;
             degraded.extend(listing.degraded);
             for notice in listing.notices {
                 by_id.entry(notice.id.clone()).or_insert(notice);
             }
         }
-        Ok::<_, orbit_common::OrbitError>((by_id.into_values().collect::<Vec<_>>(), degraded))
+        Ok::<_, orbit_core::OrbitError>((by_id.into_values().collect::<Vec<_>>(), degraded))
     })
     .await
     {
@@ -331,12 +315,12 @@ pub(super) async fn post_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match notice_core(&state, query.workspace.as_deref()) {
-        Ok(core) => core,
+    let runtime = match resolve_runtime(&state, query.workspace.as_deref()) {
+        Ok(runtime) => runtime,
         Err(response) => return *response,
     };
     match blocking("post notice", move || {
-        let fields = NoticePostRawFields {
+        let request = NoticePostRequest::parse_raw(NoticePostRawFields {
             kind: body.kind,
             title: body.title.unwrap_or_default(),
             body: body.body,
@@ -349,11 +333,8 @@ pub(super) async fn post_notice(
             expires_in_hours: body.expires_in_hours,
             expires_at: body.expires_at,
             blank_means_absent: true,
-        };
-        match notice::exec(&core, Command::Post { caller, fields })? {
-            Outcome::Posted(result) => Ok(result),
-            Outcome::Value(_) | Outcome::Listed(_) | Outcome::Closed(_) => Err(mismatched("post")),
-        }
+        })?;
+        runtime.post_notice(&caller, request)
     })
     .await
     {
@@ -377,16 +358,13 @@ pub(super) async fn close_notice(
         Ok(caller) => caller,
         Err(response) => return *response,
     };
-    let core = match notice_core(&state, query.workspace.as_deref()) {
-        Ok(core) => core,
+    let runtime = match resolve_runtime(&state, query.workspace.as_deref()) {
+        Ok(runtime) => runtime,
         Err(response) => return *response,
     };
     let reason = body.reason.unwrap_or_default();
     match blocking("close notice", move || {
-        match notice::exec(&core, Command::Close { caller, id, reason })? {
-            Outcome::Closed(result) => Ok(result),
-            Outcome::Value(_) | Outcome::Listed(_) | Outcome::Posted(_) => Err(mismatched("close")),
-        }
+        runtime.close_notice(&caller, NoticeSelector::Id(id), &reason)
     })
     .await
     {

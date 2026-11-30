@@ -14,12 +14,13 @@
 //! the one model request that just finished, which prompt-size price tiers
 //! need; stdout's `turn.completed` only totals the turn.
 
-use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
-use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource, TokenUsage};
-use serde_json::{Map, Value};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource, TokenUsage};
+use serde_json::{Map, Value};
 
 use super::super::usage_window::{percent, top_level_frames};
 use crate::types::request_usage;

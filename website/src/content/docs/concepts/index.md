@@ -50,9 +50,8 @@ day; drains, auto-tasks and plugins switch on when you want them.
 - **Friction.** When work is harder than it should be, the agent records it with
   `orbit friction add` instead of working around it. See
   [Report and triage friction](/how-to/friction/).
-- **Search.** `orbit search` runs lexical search over tasks, frictions and
-  decision requests. Decision requests default to answered ones; `--all`
-  includes every status. It needs no model download.
+- **Search.** `orbit search` runs lexical search over tasks and frictions. It
+  needs no model download.
 
 ### Execute safely in parallel
 

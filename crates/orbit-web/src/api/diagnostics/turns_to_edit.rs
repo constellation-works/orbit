@@ -13,13 +13,13 @@
 //! suffix of the invocation's calls, so it has no first-edit score either: it
 //! is counted as an incomplete trace, never as a measurement.
 
+use std::collections::{BTreeMap, HashMap};
+
 use axum::extract::{Query, State};
 use axum::response::Response;
-use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::OrbitRuntime;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
 
 use super::super::map_runtime_error;
 use super::metrics::DiagnosticsRange;
@@ -27,7 +27,6 @@ use super::trend::{
     CohortCell, CohortFilters, CohortSeriesMap, CohortWindowData, MIN_TASKS, available_tags_json,
     average, memoized_trend_response, trimmed_non_empty,
 };
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 #[derive(Deserialize, Default)]
@@ -53,6 +52,48 @@ pub(in crate::api) struct TurnsToEditQuery {
 struct Filters {
     cohort: CohortFilters,
     provider: Option<String>,
+}
+
+fn parse_filters(q: &TurnsToEditQuery) -> Result<Filters, orbit_core::OrbitError> {
+    let cohort = CohortFilters::parse(
+        q.outcome.as_deref(),
+        q.complexity.as_deref(),
+        q.tags.as_deref(),
+    )?;
+    let provider = trimmed_non_empty(q.provider.as_deref());
+    Ok(Filters { cohort, provider })
+}
+
+/// `GET /api/diagnostics/turns_to_edit` — turns and result bytes before the
+/// first file edit of each task's first implement invocation.
+pub(in crate::api) async fn diagnostics_turns_to_edit(
+    State(state): State<DashboardState>,
+    Ws(runtime): Ws,
+    Query(q): Query<TurnsToEditQuery>,
+) -> Response {
+    let filters = match parse_filters(&q) {
+        Ok(filters) => filters,
+        Err(error) => return map_runtime_error(error),
+    };
+    memoized_trend_response(
+        &state,
+        runtime,
+        "turns_to_edit",
+        (q.since, q.month),
+        filters,
+        |range, filters| {
+            let complexities = filters.cohort.complexities_key();
+            serde_json::to_string(&(
+                &range.key,
+                filters.cohort.outcome_label(),
+                &complexities,
+                &filters.cohort.tags,
+                &filters.provider,
+            ))
+        },
+        turns_to_edit_trend,
+    )
+    .await
 }
 
 /// What one task adds to the points it falls in.
@@ -158,61 +199,16 @@ impl CohortCell for Cell {
     }
 }
 
-fn parse_filters(q: &TurnsToEditQuery) -> Result<Filters, orbit_common::OrbitError> {
-    let cohort = CohortFilters::parse(
-        q.outcome.as_deref(),
-        q.complexity.as_deref(),
-        q.tags.as_deref(),
-    )?;
-    let provider = trimmed_non_empty(q.provider.as_deref());
-    Ok(Filters { cohort, provider })
-}
-
-/// `GET /api/diagnostics/turns_to_edit` — turns and result bytes before the
-/// first file edit of each task's first implement invocation.
-pub(in crate::api) async fn diagnostics_turns_to_edit(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
-    Query(q): Query<TurnsToEditQuery>,
-) -> Response {
-    let filters = match parse_filters(&q) {
-        Ok(filters) => filters,
-        Err(error) => return map_runtime_error(error),
-    };
-    memoized_trend_response(
-        &state,
-        runtime,
-        "turns_to_edit",
-        (q.since, q.month),
-        filters,
-        |range, filters| {
-            let complexities = filters.cohort.complexities_key();
-            serde_json::to_string(&(
-                &range.key,
-                filters.cohort.outcome_label(),
-                &complexities,
-                &filters.cohort.tags,
-                &filters.provider,
-            ))
-        },
-        turns_to_edit_trend,
-    )
-    .await
-}
-
 fn turns_to_edit_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     filters: &Filters,
-) -> Result<Value, orbit_common::OrbitError> {
+) -> Result<Value, orbit_core::OrbitError> {
     let cohort_window = CohortWindowData::load(runtime, range, &filters.cohort, false)?;
     let (first_by_task, truncated) = if cohort_window.in_window.is_empty() {
         (HashMap::new(), false)
     } else {
-        let edits = run_read(
-            runtime,
-            RunCommand::first_implement_edits(cohort_window.invocation_read_since()),
-        )?;
+        let edits = runtime.first_implement_edits(cohort_window.invocation_read_since())?;
         (edits.by_task, edits.truncated)
     };
 

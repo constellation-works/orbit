@@ -6,13 +6,12 @@
 //! the federated module, and a [`crate::federated::DestinationProbe`] cannot
 //! attach that bounded reader to a caller-supplied child.
 
+use super::super::session::DestinationSession;
+use crate::federated::config::Destination;
 use orbit_common::OrbitError;
 use serde_json::json;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-
-use super::super::session::DestinationSession;
-use crate::federated::config::Destination;
 
 const OWNER_MACHINE: &str = "hm_owner";
 

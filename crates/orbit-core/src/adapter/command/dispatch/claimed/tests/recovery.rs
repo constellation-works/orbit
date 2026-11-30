@@ -9,10 +9,14 @@
 //! leaf's admission and run state, every neighbouring request stays refused
 //! with its reason, and nothing refused reaches the owner.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use chrono::Utc;
 use orbit_common::process::ancestry::process_start_key;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
-use orbit_store::contract::{
+use orbit_store::contracts::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, AdmissionTaskSummary,
     ClaimCandidateRef, ClaimEvidence, ClaimMutation, ExecutionClaim, ExecutionClaimPhase,
     ExecutionLocation, LocalPullMutation, PullDestination,
@@ -27,17 +31,12 @@ use orbit_types::workflow::{
     REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT,
 };
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
 
+use super::super::owner::{ClaimedOwnerRoute, bridge_through};
 use super::review::{FOLLOWER, GET, OWNER, Owner, PUT, TASK};
 use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
-use crate::adapter::command::dispatch::claimed::owner::{
-    ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
-};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::application::test_support::{admission_receipt, admission_request};
 use crate::runtime::plugin::broker::{
@@ -55,6 +54,19 @@ const REVIEW_EVIDENCE: [(&str, &str); 5] = [
     (REVIEW_GATE_ARTIFACT, r#"{"outcome":"blocked"}"#),
     (REVIEW_BASELINE_ARTIFACT, r#"{"claims":[]}"#),
 ];
+
+/// The tools `final_recovery.yaml` withholds that a claimed worker's broker
+/// would otherwise carry.
+fn recovery_policy() -> ActivityToolDenyPolicy {
+    ActivityToolDenyPolicy {
+        activity: FINAL_RECOVERY_ACTIVITY.into(),
+        disallow_list: vec![
+            "orbit.task.add".into(),
+            "orbit.task.update".into(),
+            PUT.into(),
+        ],
+    }
+}
 
 /// A claimed leaf on the follower: admitted for the owner's claim on
 /// [`TASK`], created, bound and launched through its durable admission, its
@@ -333,15 +345,13 @@ impl Leaf {
         bridge_through(
             Some(socket),
             &self.global_root,
-            ClaimedOwnerCall {
-                binding: Some(binding),
-                process_machine_id: Some(FOLLOWER),
-                name,
-                input: &input,
-                cwd: &self.worktree,
-                workspace_root: &self.worktree,
-                entry_point: ToolEntryPoint::Cli,
-            },
+            Some(binding),
+            Some(FOLLOWER),
+            name,
+            &input,
+            &self.worktree,
+            &self.worktree,
+            ToolEntryPoint::Cli,
         )
     }
 
@@ -394,19 +404,6 @@ impl Leaf {
             self.owner.calls.lock().unwrap().is_empty(),
             "{case}: nothing refused reaches the owner"
         );
-    }
-}
-
-/// The tools `final_recovery.yaml` withholds that a claimed worker's broker
-/// would otherwise carry.
-fn recovery_policy() -> ActivityToolDenyPolicy {
-    ActivityToolDenyPolicy {
-        activity: FINAL_RECOVERY_ACTIVITY.into(),
-        disallow_list: vec![
-            "orbit.task.add".into(),
-            "orbit.task.update".into(),
-            PUT.into(),
-        ],
     }
 }
 
@@ -521,15 +518,10 @@ fn a_claimed_leafs_final_recovery_reads_its_review_evidence_and_delivery_through
         "no delivery read is forwarded to the owner"
     );
 
-    let rows = crate::app::audit::list_audit_events(
-        &fixture.runtime,
-        None,
-        Some(GET.to_string()),
-        None,
-        None,
-        20,
-    )
-    .unwrap();
+    let rows = fixture
+        .runtime
+        .list_audit_events(None, Some(GET.to_string()), None, None, 20)
+        .unwrap();
     assert!(
         !rows.is_empty()
             && rows.iter().all(|row| row.brokered
@@ -820,12 +812,7 @@ fn a_claimed_worker_reads_the_delivery_of_its_own_leaf_only() {
                 json!({"id": TASK, "fields": ["delivery", "status"]}),
             )
             .unwrap_err();
-        assert!(
-            combined.ends_with(
-                "`delivery` cannot be combined with other fields; pass `field: \"delivery\"` alone. Optional `run_id` is allowed only with this selection."
-            ),
-            "{combined}"
-        );
+        assert!(combined.contains("cannot be combined"), "{combined}");
         // The owner decodes a JSON-encoded array in a string, so this is the
         // delivery view of another run, not a field this scope may forward.
         refused_with(

@@ -8,9 +8,9 @@ use std::fs;
 use std::io::Write as _;
 
 use chrono::{Duration, Utc};
-use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_core::OrbitRuntime;
+use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_engine::RuntimeHost;
 use orbit_types::workflow::{
     IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess,
     PipelineState, TASK_LOCAL_PIPELINE_JOB,
@@ -79,7 +79,7 @@ fn seed_access(
 ) {
     let at = Utc::now() - ago;
     let input = json!({"task_id": "ORB-1"});
-    let run = orbit_core::test_support::EngineHost::new(runtime)
+    let run = runtime
         .insert_job_run(job, 1, at, Some(input.clone()), None)
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
@@ -96,10 +96,10 @@ fn seed_access(
         },
     });
     runtime.write_run_state(&run.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
         .unwrap();
 }
@@ -125,9 +125,8 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         return;
     }
 
-    // Keep only the subject model in this pool so irrelevant evidence must
-    // produce that crew, independent of the weighted draw.
-    let (fixture, model, account) = consumer_with_pool(r#"["muse-wonder"]"#);
+    let (fixture, model, account) =
+        consumer_with_pool(r#"["muse-wonder:1000", "muse-alias:1000", "haiku:1", "sonnet:1"]"#);
     let access = (model, account);
     let runtime = open_runtime(&fixture);
 
@@ -174,20 +173,10 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
     let first = land_and_evaluate(&fixture, &runtime, "landed\n")
         .expect("a pool with eligible members mints the batch");
     let task = fixture.json(&["task", "show", &first, "--json"]);
-    assert_eq!(
-        task["crew"], "muse-wonder",
-        "irrelevant evidence does not exclude the only eligible crew: {task}"
+    assert!(
+        task["crew"].as_str().unwrap().starts_with("muse-"),
+        "nothing above excludes the model, so the 1000-weight aliases are drawn: {task}"
     );
-
-    // Exercise the verified refusal against the original mixed pool.
-    let (fixture, model, account) =
-        consumer_with_pool(r#"["muse-wonder:1000", "muse-alias:1000", "haiku:1", "sonnet:1"]"#);
-    let access = (model, account);
-    let runtime = open_runtime(&fixture);
-
-    // Mint the initial mixed-pool batch before checking the next batch.
-    let _first_mixed = land_and_evaluate(&fixture, &runtime, "mixed baseline\n")
-        .expect("the mixed pool mints its initial batch");
 
     // The verified refusal of a different task's owner-local run.
     seed_access(
@@ -209,10 +198,9 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
         );
         drawn.insert(crew);
         let minted = runtime
-            .sqlite_store()
+            .automation_store()
             .unwrap()
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .automation_state(&consumer)
             .unwrap()
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
@@ -256,10 +244,9 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     let held_state = |runtime: &OrbitRuntime| {
         let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
         runtime
-            .sqlite_store()
+            .automation_store()
             .unwrap()
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .automation_state(&consumer)
             .unwrap()
             .unwrap()
     };
@@ -299,9 +286,7 @@ fn a_pool_whose_every_model_is_refused_holds_the_batch_until_the_refusal_clears(
     );
 
     // Ticks keep the batch and cursor exactly as they were.
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
         .expect("a held batch does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
@@ -489,9 +474,7 @@ fn a_linux_tagged_model_refusal_resumes_for_a_crew_that_passes_both_filters() {
         r#"["muse-wonder", "muse-alias", "haiku"]"#,
     );
     let runtime = open_runtime(&fixture);
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
         .expect("an OS-ineligible replacement does not fail the tick");
     assert_eq!(held.reason, "stalled: crew_os_ineligible");

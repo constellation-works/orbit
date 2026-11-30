@@ -6,7 +6,7 @@ use orbit_types::task::{NO_DIFF_EXPECTED_TAG, refuses_implementer_writes};
 use orbit_types::workflow::handoff::{ALREADY_RESOLVED_FIELD, AlreadyResolved};
 use serde_json::Value;
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::git::git_output;
 use super::scope::{NewPathPolicy, task_candidate_paths};
@@ -20,9 +20,7 @@ use super::scope::{NewPathPolicy, task_candidate_paths};
 /// [ORB-15747] An already-resolved outcome is a claimed leaf's, whose claim
 /// host replays its tests; its selectors are admitted here, before commit,
 /// and again where they run.
-pub(crate) fn require_implementer_no_diff_artifacts<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(crate) fn require_implementer_no_diff_artifacts<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     output: &Value,
@@ -52,8 +50,8 @@ pub(crate) fn require_implementer_no_diff_artifacts<
     };
     let workspace = std::path::Path::new(required("workspace_path")?);
     let base = required("base_sha")?;
-    if git_output(&host.process_env(), workspace, &["rev-parse", "HEAD"])? != base
-        || !task_candidate_paths(&host.process_env(), workspace, NewPathPolicy::Claimed)?.is_empty()
+    if git_output(workspace, &["rev-parse", "HEAD"])? != base
+        || !task_candidate_paths(workspace, NewPathPolicy::Claimed)?.is_empty()
     {
         return Ok(());
     }

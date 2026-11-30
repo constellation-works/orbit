@@ -23,7 +23,7 @@ cap; a stalled or flooding command is killed with its group and refuses the
 run. A parity command that hits a bound is that arm's failed observation, so
 parity.json still names the arm and bound. SIGTERM, SIGHUP or SIGINT stops
 every child, `web serve` included.
-See docs/runbooks/RB-13-perf-timing-protocol.md.
+See docs/runbooks/perf-timing-protocol.md.
 """
 
 from __future__ import annotations
@@ -559,30 +559,10 @@ class RowMask:
 
     @classmethod
     def parse(cls, text: str) -> RowMask:
-        """Split and validate `KEY=VALUE:FIELD[,FIELD...]`; raise `ValueError` if malformed."""
-        key, separator, rest = text.partition("=")
+        key, _separator, rest = text.partition("=")
         field_at = rest.rfind(":")
-        value = rest[:field_at] if field_at >= 0 else ""
-        fields = tuple(rest[field_at + 1:].split(",")) if field_at >= 0 else ()
-
-        def spaced(item: str) -> bool:
-            return any(char.isspace() for char in item)
-
-        if (
-            not separator
-            or field_at <= 0
-            or not key
-            or spaced(key)
-            or not value
-            or spaced(value)
-            or not fields
-            or any(not field or spaced(field) for field in fields)
-        ):
-            raise ValueError(
-                "expected KEY=VALUE:FIELD, for example check=disk-space:message "
-                "(a colon inside VALUE is kept; FIELD is the text after the last colon)"
-            )
-        return cls(key, value, fields, text)
+        fields = tuple(rest[field_at + 1:].split(","))
+        return cls(key, rest[:field_at], fields, text)
 
 
 def _drop_masked_fields(row: dict, row_masks: list[RowMask], hits: set[int]) -> dict:
@@ -1034,28 +1014,8 @@ def positive(value: str) -> int:
 
 def positive_float(value: str) -> float:
     number = float(value)
-    if not math.isfinite(number) or number <= 0:
+    if not number > 0 or math.isinf(number):
         raise argparse.ArgumentTypeError("must be a finite number above 0")
-    return number
-
-
-def non_negative(value: str) -> int:
-    try:
-        number = int(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("must be a non-negative integer") from None
-    if number < 0:
-        raise argparse.ArgumentTypeError("must be a non-negative integer")
-    return number
-
-
-def non_negative_finite_float(value: str) -> float:
-    try:
-        number = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("must be a finite number at least 0") from None
-    if not math.isfinite(number) or number < 0:
-        raise argparse.ArgumentTypeError("must be a finite number at least 0")
     return number
 
 
@@ -1079,29 +1039,29 @@ def row_mask_value(value: str) -> str:
     selector that matches no row is refused later, once each arm's output
     has been read; this check only rejects a value that is not a selector.
     """
-    try:
-        RowMask.parse(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(str(error)) from None
-    return value
+    key, separator, rest = value.partition("=")
+    field_at = rest.rfind(":")
+    fields = rest[field_at + 1:].split(",") if field_at >= 0 else []
+    value_text = rest[:field_at] if field_at >= 0 else ""
 
+    def spaced(text: str) -> bool:
+        return any(char.isspace() for char in text)
 
-def shell_command_value(value: str, empty_message: str) -> str:
-    """Validate a shell-quoted Orbit command without changing its spelling."""
-    try:
-        words = shlex.split(value)
-    except ValueError as error:
+    if (
+        not separator
+        or field_at <= 0
+        or not key
+        or spaced(key)
+        or not value_text
+        or spaced(value_text)
+        or not fields
+        or any(not field or spaced(field) for field in fields)
+    ):
         raise argparse.ArgumentTypeError(
-            f"not a valid shell-quoted orbit command ({error}); check the quotes, "
-            "e.g. 'doctor --json'") from None
-    if not words:
-        raise argparse.ArgumentTypeError(empty_message)
+            "expected KEY=VALUE:FIELD, for example check=disk-space:message "
+            "(a colon inside VALUE is kept; FIELD is the text after the last colon)"
+        )
     return value
-
-
-def cli_command_value(value: str) -> str:
-    """A --cli value must be one non-empty shell-quoted Orbit command."""
-    return shell_command_value(value, "takes an orbit command")
 
 
 def parity_command_value(value: str) -> str:
@@ -1110,8 +1070,16 @@ def parity_command_value(value: str) -> str:
     An omitted flag never reaches this check (argparse leaves it None), so an explicit
     value that splits to no words is refused rather than standing in for no command.
     """
-    return shell_command_value(
-        value, "takes an orbit command; leave it out to skip the parity command")
+    try:
+        words = shlex.split(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            f"not a valid shell-quoted orbit command ({error}); check the quotes, "
+            "e.g. 'doctor --json'") from None
+    if not words:
+        raise argparse.ArgumentTypeError(
+            "takes an orbit command; leave it out to skip the parity command")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1120,8 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot", required=True, help="fixture.py snapshot directory")
     parser.add_argument("--out", required=True, help="new results directory")
     surface = parser.add_mutually_exclusive_group(required=True)
-    surface.add_argument("--cli", type=cli_command_value,
-                         help="orbit arguments to time, e.g. 'doctor --json'")
+    surface.add_argument("--cli", help="orbit arguments to time, e.g. 'doctor --json'")
     surface.add_argument("--http", help="GET path to time on each arm's own web serve")
     parser.add_argument(
         "--parity", type=parity_command_value,
@@ -1140,13 +1107,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--rounds", type=positive, default=3)
     parser.add_argument("--samples", type=positive, default=10)
-    parser.add_argument("--warmup", type=non_negative, default=1)
-    parser.add_argument("--gap-ms", type=non_negative, default=250)
-    parser.add_argument("--bound-ms", type=positive_float)
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--gap-ms", type=int, default=250)
+    parser.add_argument("--bound-ms", type=float)
     parser.add_argument("--qualifying-task-count", action="append", type=named_count,
                         default=[], metavar="NAME=COUNT",
                         help="record one checked fixture qualifying-task count; repeat as needed")
-    parser.add_argument("--lane-wait", type=non_negative_finite_float)
+    parser.add_argument("--lane-wait", type=float,
+                        default=float(os.environ.get("ORBIT_PERF_LANE_WAIT_SECONDS",
+                                                     common.DEFAULT_LANE_WAIT_SECONDS)))
     parser.add_argument("--command-timeout", type=positive_float,
                         default=DEFAULT_COMMAND_TIMEOUT_SECONDS,
                         help="seconds one parity or CLI sample command may run before its "
@@ -1156,15 +1125,6 @@ def main(argv: list[str] | None = None) -> int:
                              "its process group is killed and the run refused")
     parser.add_argument("--keep", action="store_true", help="keep restored roots and work dirs")
     args = parser.parse_args(argv)
-    if args.lane_wait is None:
-        lane_wait = os.environ.get("ORBIT_PERF_LANE_WAIT_SECONDS")
-        if lane_wait is None:
-            args.lane_wait = float(common.DEFAULT_LANE_WAIT_SECONDS)
-        else:
-            try:
-                args.lane_wait = non_negative_finite_float(lane_wait)
-            except argparse.ArgumentTypeError as error:
-                parser.error(f"environment variable ORBIT_PERF_LANE_WAIT_SECONDS: {error}")
     count_names = [name for name, _count in args.qualifying_task_count]
     if len(count_names) != len(set(count_names)):
         parser.error("--qualifying-task-count names must be unique")

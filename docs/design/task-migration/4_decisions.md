@@ -1,8 +1,7 @@
 ---
 title: Task Migration — Decisions
 owner: claude
-created_date: 2026-09-10
-updated_date: 2026-10-28
+last_updated: 2026-10-28
 last_validated: 2026-10-10
 status: Draft
 feature: task-migration
@@ -57,7 +56,7 @@ mirror sync rather than a collision.
 ## Execute where you mint (superseded for claimed execution)
 
 **Recorded:** 2026-09 · [ORB-12126]
-**Status:** Superseded for execution placement by the [distributed-drain pull-claim procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup). An admitted follower may execute the owner's task under its original ID and return the candidate and evidence through a fenced claim. The owner remains the sole task authority; mirrors remain read-only.
+**Status:** Superseded for execution placement by the [distributed-drain pull-claim procedure](../../runbooks/distributed-drain.md#procedure-owner-and-follower-setup). An admitted follower may execute the owner's task under its original ID and return the candidate and evidence through a fenced claim. The owner remains the sole task authority; mirrors remain read-only.
 
 ### Context
 
@@ -87,7 +86,7 @@ unreachable; it never falls back to the local prefix.
 ## Disjoint id ranges (superseded by prefixes)
 
 **Recorded:** 2026-07 · [ORB-00034] · superseded 2026-08 by [ORB-10721]
-**Code anchors:** `crates/orbit-config/src/raw.rs` (`[tasks] id_start`), `crates/orbit-store/src/repository/task_index/allocator.rs`
+**Code anchors:** `crates/orbit-config/src/raw.rs` (`[tasks] id_start`), `crates/orbit-store/src/driver/sqlite/task_registry/allocator.rs`
 
 ### Context
 

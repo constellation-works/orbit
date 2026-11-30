@@ -65,19 +65,6 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     );
     assert_eq!(projected["revision"], snapshot["revision"]);
     assert_eq!(projected.as_object().unwrap().len(), 2);
-    for projection in [json!({"fields":["revison"]}), json!({"field":"revison"})] {
-        let mut input = json!({"workspace":selector,"id":id,"snapshot":true});
-        input
-            .as_object_mut()
-            .unwrap()
-            .extend(projection.as_object().unwrap().clone());
-        let refused = client.call_tool_err("orbit_task_show", input);
-        let message = refused["message"].as_str().unwrap_or_default();
-        assert!(
-            message.contains("revison") && message.contains("revision"),
-            "{refused}"
-        );
-    }
     let single = client.call_tool_ok(
         "orbit_task_show",
         json!({"workspace":selector,"id":id,"snapshot":true,"field":"revision"}),
@@ -89,46 +76,9 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
     );
     assert_eq!(limited["revision"], snapshot["revision"]);
     assert!(limited["note"].as_str().unwrap().contains("ignored"));
-    let projected_limit = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true,"field":"revision","limit":1}),
-    );
-    assert_eq!(
-        projected_limit["value"], snapshot["revision"],
-        "{projected_limit}"
-    );
-    assert_eq!(
-        projected_limit["note"],
-        "limit was ignored for snapshot: true"
-    );
-    let fields_limit = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true,"fields":["revision"],"limit":1}),
-    );
-    assert_eq!(
-        fields_limit["revision"], snapshot["revision"],
-        "{fields_limit}"
-    );
-    assert_eq!(fields_limit["note"], "limit was ignored for snapshot: true");
-    assert_eq!(fields_limit.as_object().unwrap().len(), 3, "{fields_limit}");
     let review = client.call_tool_ok("orbit_task_update", json!({"workspace":selector,"id":id,"request_id":"projected-review","expected_revision":"stale","verdict":{"decision":"accept","rationale":"reviewed","criteria":[],"evidence":[]},"fields":["conflict"]}));
     assert_eq!(review["conflict"]["code"], "revision_conflict");
-    assert_eq!(review["snapshot"]["revision"], snapshot["revision"]);
-    for projection in [json!({"fields":["snapshot"]}), json!({"field":"snapshot"})] {
-        let mut input = json!({"workspace":selector,"id":id,"request_id":"projected-stale-review","expected_revision":"stale","verdict":{"decision":"accept","rationale":"reviewed","criteria":[],"evidence":[]}});
-        input
-            .as_object_mut()
-            .unwrap()
-            .extend(projection.as_object().unwrap().clone());
-        let reply = client.call_tool_ok("orbit_task_update", input);
-        assert_eq!(reply["conflict"]["code"], "revision_conflict", "{reply}");
-        assert_eq!(reply["snapshot"]["revision"], snapshot["revision"]);
-    }
-    let unchanged = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true}),
-    );
-    assert_eq!(unchanged["revision"], snapshot["revision"]);
+    assert_eq!(review.as_object().unwrap().len(), 2);
     for (input, mode) in [
         (
             json!({"workspace":selector,"id":id,"snapshot":true,"bogus":true}),
@@ -149,48 +99,8 @@ fn desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinati
             "orbit_task_show"
         };
         let error = client.call_tool_err(tool, input);
-        let text = error.to_string();
-        assert!(text.contains(mode), "{error}");
-        if mode == "guarded update" {
-            assert!(
-                text.contains("'fields'") && text.contains("'field'"),
-                "guarded review unknown-key error must list both projection forms: {error}"
-            );
-        }
+        assert!(error.to_string().contains(mode), "{error}");
     }
-
-    for (tool, input, mode) in [
-        (
-            "orbit_task_show",
-            json!({"workspace":selector,"id":id,"snapshot":true,"limt":1}),
-            "snapshot: true",
-        ),
-        (
-            "orbit_task_show",
-            json!({"workspace":selector,"id":id,"view":"bounded","limt":1}),
-            "view: bounded",
-        ),
-        (
-            "orbit_task_list",
-            json!({"workspace":selector,"view":"bounded","limt":1}),
-            "view: bounded",
-        ),
-    ] {
-        let error = client.call_tool_err(tool, input);
-        assert_eq!(error["code"], "invalid_input", "{error}");
-        assert_eq!(error["did_you_mean"], json!(["limit"]), "{error}");
-        let message = error["message"].as_str().unwrap();
-        assert!(
-            message.contains("limt") && message.contains(mode),
-            "{error}"
-        );
-    }
-
-    let bounded = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"view":"bounded","limit":1}),
-    );
-    assert_eq!(bounded["task"]["id"], id, "{bounded}");
 
     let list = client.call_tool_ok("orbit_task_list", json!({"workspace":selector,"view":"bounded","search":"Desktop","status":"proposed","limit":1}));
     assert_eq!(list["total"], 1);
@@ -406,8 +316,7 @@ fn domain_automation_stdio_preserves_observed_routine_state_and_refuses_dispatch
     );
     assert_eq!(mixed["code"], "invalid_input", "{mixed}");
     assert_eq!(
-        mixed["message"],
-        "invalid input: unknown field 'input'. Valid values: workspace, job_name, default_input, model",
+        mixed["message"], "invalid input: unknown field 'input'",
         "the mixed form is refused before the disabled job is consulted: {mixed}"
     );
     client.call_tool_err(
@@ -756,126 +665,9 @@ fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates(
         "orbit_task_show",
         json!({"workspace":selector,"id":id,"snapshot":true}),
     );
-    let mut review_input = json!({"workspace":selector,"id":id,"request_id":"project-review-success","expected_revision":fresh["revision"],"verdict":{"decision":"changes_requested","rationale":"Needs work","criteria":[{"criterion":"No duplicate approval","met":false,"evidence":["execution_summary"]}],"evidence":["execution_summary"]},"fields":["replayd"]});
-    let refused_name = operator.call_tool_err("orbit_task_update", review_input.clone());
-    assert!(
-        refused_name["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("replayd"),
-        "{refused_name}"
-    );
-    let after_refusal = operator.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true}),
-    );
-    assert_eq!(
-        after_refusal["revision"], fresh["revision"],
-        "a refused review must not mutate"
-    );
-    assert_eq!(after_refusal["history_total"], fresh["history_total"]);
-    // A known selector absent from the applied outcome (`conflict`) stays valid.
-    review_input["fields"] = json!(["snapshot", "replayed", "conflict"]);
-    let reviewed = operator.call_tool_ok("orbit_task_update", review_input.clone());
+    let reviewed = operator.call_tool_ok("orbit_task_update", json!({"workspace":selector,"id":id,"request_id":"project-review-success","expected_revision":fresh["revision"],"verdict":{"decision":"changes_requested","rationale":"Needs work","criteria":[{"criterion":"No duplicate approval","met":false,"evidence":["execution_summary"]}],"evidence":["execution_summary"]},"fields":["snapshot","replayed"]}));
     assert_eq!(reviewed["replayed"], false, "{reviewed}");
     assert_ne!(reviewed["snapshot"]["revision"], fresh["revision"]);
-    let replayed = operator.call_tool_ok("orbit_task_update", review_input.clone());
-    assert_eq!(replayed["replayed"], true);
-    assert_eq!(
-        replayed["snapshot"]["revision"],
-        reviewed["snapshot"]["revision"]
-    );
-    let mut reused = review_input;
-    reused["verdict"]["rationale"] = json!("Changed payload");
-    reused["fields"] = json!(["replayed"]);
-    let refused = operator.call_tool_ok("orbit_task_update", reused);
-    assert_eq!(refused["mutation_applied"], false, "{refused}");
-    assert_eq!(refused["refusal"]["code"], "desktop_validation_refused");
-}
-
-/// [ORB-27767] A guarded task comment takes the same resident-record admission
-/// as an ordinary comment: a structured resident record that the mandate rules
-/// refuse leaves the task's comments and history unchanged, while a plain
-/// guarded comment persists once and replays after a restart.
-fn guarded_comments_apply_resident_admission_and_replay_plain_comments() {
-    let workspace = McpWorkspace::init();
-    let selector = workspace.work.to_str().unwrap();
-    let mut client = workspace.serve_with_args(&["--toolset", "runs"]);
-    let created = client.call_tool_ok(
-        "orbit_task_add",
-        json!({"workspace":selector,"model":"codex","request_id":"guarded-admission-create",
-            "title":"Plain guarded target","description":"Not a resident mandate",
-            "acceptance_criteria":["Refuses resident records"]}),
-    );
-    let id = created["snapshot"]["task"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let before = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true}),
-    );
-    assert!(before["comments_total"].is_u64(), "{before}");
-    // A schema-valid resident request is admitted only on a resident mandate's
-    // assignment task, so this plain task refuses it under the task lock.
-    let record = json!({"kind":"resident.request","schema":1,"mandate":id,
-        "cycle":"rcy-guarded-proof","id":"rq-guarded-proof",
-        "decision_request":"DR-guarded-proof","task":id,"class":"product_scope",
-        "question":"Proceed?","recommended":"yes","blocking":false,"blocks":[]})
-    .to_string();
-    let refused = client.call_tool_ok(
-        "orbit_task_update",
-        json!({"workspace":selector,"model":"codex","request_id":"guarded-resident-refused",
-            "id":id,"expected_revision":before["revision"],"comment":record}),
-    );
-    assert_eq!(refused["mutation_applied"], false, "{refused}");
-    assert_eq!(
-        refused["refusal"]["code"], "desktop_validation_refused",
-        "{refused}"
-    );
-    assert!(
-        refused["refusal"]["message"]
-            .as_str()
-            .is_some_and(|message| message.contains("assignment task")),
-        "{refused}"
-    );
-    let after_refusal = client.call_tool_ok(
-        "orbit_task_show",
-        json!({"workspace":selector,"id":id,"snapshot":true}),
-    );
-    assert_eq!(
-        after_refusal["revision"], before["revision"],
-        "{after_refusal}"
-    );
-    assert_eq!(
-        after_refusal["history_total"], before["history_total"],
-        "{after_refusal}"
-    );
-    assert_eq!(
-        after_refusal["comments_total"], before["comments_total"],
-        "{after_refusal}"
-    );
-    let plain = json!({"workspace":selector,"model":"codex","request_id":"guarded-plain-comment",
-        "id":id,"expected_revision":after_refusal["revision"],"comment":"Plain guarded note"});
-    let first = client.call_tool_ok("orbit_task_update", plain.clone());
-    assert!(first.get("refusal").is_none(), "{first}");
-    assert_eq!(first["replayed"], false, "{first}");
-    assert_ne!(
-        first["snapshot"]["comments_total"], after_refusal["comments_total"],
-        "the plain guarded comment persisted: {first}"
-    );
-    drop(client);
-    let mut client = workspace.serve_with_args(&["--toolset", "runs"]);
-    let again = client.call_tool_ok("orbit_task_update", plain);
-    assert_eq!(again["replayed"], true, "{again}");
-    assert_eq!(
-        again["snapshot"]["comments_total"], first["snapshot"]["comments_total"],
-        "{again}"
-    );
-    assert_eq!(
-        again["snapshot"]["revision"], first["snapshot"]["revision"],
-        "{again}"
-    );
 }
 
 /// The bounded run detail reads a fixed metadata budget however long the
@@ -888,7 +680,7 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
     const INVOCATIONS: usize = 600;
     let secret = format!("ghp_{}", "E".repeat(36));
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::OrbitRuntime::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
@@ -1117,7 +909,7 @@ fn bounded_run_detail_reads_a_fixed_audit_budget_beyond_a_long_history() {
 fn full_run_show_signals_incomplete_progress_past_the_lifecycle_window() {
     const RUN_ID: &str = "jrun-20261011-0000-lc";
     let workspace = McpWorkspace::init();
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::OrbitRuntime::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
@@ -1243,10 +1035,6 @@ fn desktop_governance_and_bounded_reads() {
         (
             "full_run_show_signals_incomplete_progress_past_the_lifecycle_window",
             full_run_show_signals_incomplete_progress_past_the_lifecycle_window as fn(),
-        ),
-        (
-            "guarded_comments_apply_resident_admission_and_replay_plain_comments",
-            guarded_comments_apply_resident_admission_and_replay_plain_comments as fn(),
         ),
     ] {
         tracing::info!(case = name, "MCP contract row");

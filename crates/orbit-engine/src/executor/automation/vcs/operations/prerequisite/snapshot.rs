@@ -8,6 +8,25 @@ use super::super::super::completion_deadline::Deadline;
 use super::super::input::{number, same, text};
 use super::support::{api, complete_list, encoded, unreadable};
 
+pub(in super::super) struct Snapshot {
+    pub(in super::super) repository: String,
+    pub(in super::super) repository_id: u64,
+    pub(in super::super) pr: Value,
+    pub(in super::super) required: Vec<RequiredGate>,
+    pub(in super::super) policy: Value,
+    pub(in super::super) checks: Value,
+    pub(in super::super) statuses: Value,
+    pub(in super::super) runs: Value,
+}
+
+/// The pull request and the head, branch and base a snapshot must still show.
+pub(in super::super) struct PullRequestSelector<'a> {
+    pub(in super::super) pr: &'a str,
+    pub(in super::super) head: &'a str,
+    pub(in super::super) branch: &'a str,
+    pub(in super::super) base: &'a str,
+}
+
 /// First wait between reads of unreadable-but-possibly-transient evidence.
 const FIRST_RETRY_WAIT_MS: u64 = 5_000;
 
@@ -88,25 +107,6 @@ const NON_TRANSIENT_CAUSES: &[(&str, &str)] = &[
     ),
 ];
 
-pub(in super::super) struct Snapshot {
-    pub(in super::super) repository: String,
-    pub(in super::super) repository_id: u64,
-    pub(in super::super) pr: Value,
-    pub(in super::super) required: Vec<RequiredGate>,
-    pub(in super::super) policy: Value,
-    pub(in super::super) checks: Value,
-    pub(in super::super) statuses: Value,
-    pub(in super::super) runs: Value,
-}
-
-/// The pull request and the head, branch and base a snapshot must still show.
-pub(in super::super) struct PullRequestSelector<'a> {
-    pub(in super::super) pr: &'a str,
-    pub(in super::super) head: &'a str,
-    pub(in super::super) branch: &'a str,
-    pub(in super::super) base: &'a str,
-}
-
 /// Why `error` is an unreadable cause no retry can clear, or `None` when it is
 /// transient (or not an unreadable-evidence error at all).
 fn non_transient_reason(error: &OrbitError) -> Option<&'static str> {
@@ -136,7 +136,6 @@ pub(in super::super) fn poll_interval_ms(input: &Value) -> u64 {
 /// wait that starts at 5 s and doubles up to `poll_interval_ms`, until the
 /// deadline ends the wait with the last unreadable cause.
 pub(in super::super) fn snapshot(
-    process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
     selector: PullRequestSelector<'_>,
@@ -160,14 +159,13 @@ pub(in super::super) fn snapshot(
     let wait_cap = poll_interval_ms.max(1);
     let mut next_wait = FIRST_RETRY_WAIT_MS.min(wait_cap);
     loop {
-        let error = match snapshot_once(process_env, deadline, workspace, pr, head, branch, base) {
+        let error = match snapshot_once(deadline, workspace, pr, head, branch, base) {
             Ok(snapshot) => return Ok(snapshot),
             Err(error) => error,
         };
         // [ORB-25864] A rate-limited read waits for the provider's reset
         // within the deadline and reads the whole snapshot again.
         if super::super::read_reset::wait_for_reset(
-            process_env,
             deadline,
             workspace,
             &error,
@@ -220,7 +218,6 @@ pub(in super::super) fn snapshot(
 }
 
 pub(in super::super) fn snapshot_once(
-    process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
     pr: &str,
@@ -228,11 +225,10 @@ pub(in super::super) fn snapshot_once(
     branch: &str,
     base: &str,
 ) -> Result<Snapshot, OrbitError> {
-    let repo = super::super::read_cache::repository_identity(process_env, deadline, workspace)?;
+    let repo = super::super::read_cache::repository_identity(deadline, workspace)?;
     let repository = text(&repo, "full_name", unreadable)?.to_string();
     let repository_id = number(&repo, "id", unreadable)?;
     let pull = api(
-        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/pulls/{pr}"),
@@ -266,7 +262,6 @@ pub(in super::super) fn snapshot_once(
     // active branch-rules endpoint adds organization/repository rulesets.
     let query = "query($pr:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid baseRefName reviewDecision baseRef{branchProtectionRule{id requiredStatusChecks{context app{databaseId slug}}}}}}}";
     let response = deadline.execute(
-        process_env,
         "gh",
         vec![
             "api".into(),
@@ -332,7 +327,6 @@ pub(in super::super) fn snapshot_once(
         }
     }
     let rules = api(
-        process_env,
         deadline,
         workspace,
         &format!(
@@ -393,7 +387,6 @@ pub(in super::super) fn snapshot_once(
     // A successfully read empty policy is valid for current-gate observation.
     // Recovery callers must still prove an actual missing workflow context.
     let checks = api(
-        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/commits/{head}/check-runs?per_page=100&filter=latest"),
@@ -407,7 +400,6 @@ pub(in super::super) fn snapshot_once(
     // Combined status pins the latest legacy contexts to this repository and
     // commit. A context has no app identity and cannot satisfy an app-bound gate.
     let statuses = api(
-        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/commits/{head}/status?per_page=100"),
@@ -440,7 +432,6 @@ pub(in super::super) fn snapshot_once(
         )?;
     }
     let runs = api(
-        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head}&per_page=100"),
@@ -459,7 +450,6 @@ pub(in super::super) fn snapshot_once(
 }
 
 pub(in super::super) fn checked_run(
-    process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
     snapshot: &Snapshot,
@@ -471,7 +461,6 @@ pub(in super::super) fn checked_run(
     let base = text(&snapshot.pr["base"], "ref", unreadable)?;
     let run_id = number(run, "id", unreadable)?;
     let current = api(
-        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/actions/runs/{run_id}"),

@@ -3,7 +3,12 @@
 use orbit_config::{
     ConfigRoots, ResolvedConfig, load_workspace_plugin_enablement, workspace_config_sets_policy,
 };
+
 use tempfile::tempdir;
+
+fn write_config(root: &std::path::Path, body: &str) {
+    std::fs::write(root.join("config.toml"), body).expect("write config");
+}
 
 const PERMISSIVE_GLOBAL: &str = r#"
 [execution.codex]
@@ -12,10 +17,6 @@ sandbox = "danger-full-access"
 [execution.env]
 pass = ["GLOBAL_TOKEN"]
 "#;
-
-fn write_config(root: &std::path::Path, body: &str) {
-    std::fs::write(root.join("config.toml"), body).expect("write config");
-}
 
 #[test]
 fn global_plugin_enablement_is_refused_at_load() {
@@ -26,11 +27,8 @@ fn global_plugin_enablement_is_refused_at_load() {
         "[machine]\nname = \"owner-host\"\n\n[plugin_enablement]\ngraph = false\n",
     );
 
-    let error = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect_err("a global toggle table is refused");
+    let error = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect_err("a global toggle table is refused");
     // [ORB-20766] The refusal is a typed host-configuration error naming the
     // host and file, not the caller's invalid_input: a follower whose remote
     // call the owner serves did nothing wrong.
@@ -146,11 +144,8 @@ fn a_toggle_only_workspace_file_keeps_the_security_keys_inherited() {
     write_config(global.path(), PERMISSIVE_GLOBAL);
     write_config(workspace.path(), "[plugin_enablement]\ngraph = false\n");
 
-    let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("load");
+    let config =
+        ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())).expect("load");
     assert_eq!(config.codex_execution.sandbox(), "danger-full-access");
     assert!(
         config
@@ -169,11 +164,8 @@ fn a_toggle_only_workspace_file_keeps_the_security_keys_inherited() {
         "# operator notes\n",
     ] {
         write_config(workspace.path(), body);
-        let config = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
-            &ConfigRoots::new(global.path(), workspace.path()),
-        )
-        .expect("load");
+        let config =
+            ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())).expect("load");
         assert_eq!(
             config.codex_execution.sandbox(),
             "workspace-write",
@@ -184,22 +176,4 @@ fn a_toggle_only_workspace_file_keeps_the_security_keys_inherited() {
             "{body}"
         );
     }
-}
-
-/// `orbit` passes the character rule and is refused only as the reserved
-/// first-party prefix, so the toggle refusal must name that reason [ORB-28536].
-#[test]
-fn reserved_orbit_toggle_is_refused_by_reason() {
-    let global = tempdir().expect("global tempdir");
-    let workspace = tempdir().expect("workspace tempdir");
-    write_config(workspace.path(), "[plugin_enablement]\norbit = true\n");
-
-    let error =
-        load_workspace_plugin_enablement(&ConfigRoots::new(global.path(), workspace.path()))
-            .expect_err("a toggle under the reserved orbit key is refused");
-    let message = error.to_string();
-    assert!(
-        message.contains("reserved"),
-        "[plugin_enablement] orbit must be refused as the reserved namespace [ORB-28536]: {message}"
-    );
 }

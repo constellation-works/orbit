@@ -1,9 +1,56 @@
 //! Authenticate the host commit, review, synchronization and publication chain.
-
-use super::proof::PublicationReads;
 use super::*;
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
+
+/// Whether a source-repair identity is a full SHA-1 object name.
+pub(super) fn is_exact_sha(sha: &str) -> bool {
+    is_sha1_commit_id(sha)
+}
+
+/// Read Git output with the deadline and refusal appropriate to the observation.
+pub(super) fn read_git_observation(
+    repo: &std::path::Path,
+    args: &[&str],
+    completion: bool,
+) -> Result<String, OrbitError> {
+    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
+    let timeout = if args.first() == Some(&"ls-remote") {
+        GIT_REMOTE_TIMEOUT
+    } else {
+        GIT_LOCAL_TIMEOUT
+    };
+    let output = run_git_within(repo, args, timeout)?;
+    if !output.success {
+        return Err(if completion {
+            refuse("completion Git observation failed")
+        } else {
+            refuse(format!("Git observation failed: {}", output.stderr))
+        });
+    }
+    Ok(output.stdout.trim().to_string())
+}
+
+/// Non-success Git exits, including errors, never establish ancestry.
+pub(super) fn is_git_ancestor(
+    repo: &std::path::Path,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<bool, OrbitError> {
+    Ok(matches!(
+        orbit_common::fs::git::git_ancestry(repo, ancestor, descendant)?,
+        orbit_common::fs::git::GitAncestry::Ancestor
+    ))
+}
+
+/// Verify that the supplied name resolves exactly to the same commit.
+pub(super) fn resolves_to_commit(repo: &std::path::Path, sha: &str) -> Result<bool, OrbitError> {
+    Ok(read_git_observation(
+        repo,
+        &["rev-parse", "--verify", &format!("{sha}^{{commit}}")],
+        false,
+    )? == sha)
+}
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
 
@@ -31,24 +78,12 @@ impl OrbitRuntime {
     /// authenticates the run's completion-failure receipt first and records
     /// the `requeued` decision that supersedes the escalation, so the next
     /// run's adoption passes the guard this skips.
-    pub(super) fn observe_escalated_publication_with(
+    pub(super) fn observe_escalated_publication(
         &self,
         source: JobRun,
         task: Task,
-        history: Option<&[TaskHistoryEntry]>,
-        observational: bool,
     ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-        self.observe_publication_checkpoints_with(
-            source,
-            task,
-            true,
-            PublicationReads {
-                explicit: false,
-                held_retry_lineage: None,
-                history,
-                observational,
-            },
-        )
+        self.observe_publication_checkpoints(source, task, false, true, None)
     }
 
     /// The stopped owner-local completion-retry chain `[owner, ..., source]`
@@ -200,32 +235,6 @@ impl OrbitRuntime {
         escalation_requeue: bool,
         held_retry_lineage: Option<&[String]>,
     ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-        self.observe_publication_checkpoints_with(
-            source,
-            task,
-            escalation_requeue,
-            PublicationReads {
-                explicit,
-                held_retry_lineage,
-                history: None,
-                observational: false,
-            },
-        )
-    }
-
-    fn observe_publication_checkpoints_with(
-        &self,
-        source: JobRun,
-        task: Task,
-        escalation_requeue: bool,
-        reads: PublicationReads<'_>,
-    ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-        let PublicationReads {
-            explicit,
-            history,
-            observational,
-            ..
-        } = reads;
         let source_id = source.run_id.as_str();
         let task_id = task.id.as_str();
         let state = self
@@ -246,21 +255,14 @@ impl OrbitRuntime {
             if inline {
                 inline_publication::authenticate_kept_inline_receipt(&source, &task, &state, job)?;
             } else {
-                return self.observe_handoff_publication_with(
-                    source,
-                    task,
-                    state,
-                    definition,
-                    history,
-                    observational,
-                );
+                return self.observe_handoff_publication(source, task, state, definition);
             }
         }
         if !escalation_requeue
             && !inline
             && source.state == JobRunState::Failed
             && matches!(
-                self.recorded_final_recovery_with(task_id, source_id, history)?,
+                self.recorded_final_recovery(task_id, source_id)?,
                 Some(crate::application::task::FinalRecoveryOutcome::Escalated { .. })
             )
             && source
@@ -272,8 +274,15 @@ impl OrbitRuntime {
                 "stopped escalated publication requires original operator admission or authenticated failure-handoff evidence",
             ));
         }
-        let proof = self.authenticate_publication_chain_with(&source, &task, &state, job, reads)?;
-        let binding = self.bind_source_publication_with(
+        let proof = self.authenticate_publication_chain(
+            &source,
+            &task,
+            &state,
+            job,
+            explicit,
+            held_retry_lineage,
+        )?;
+        let binding = self.bind_source_publication(
             source.clone(),
             task.clone(),
             state.clone(),
@@ -288,7 +297,6 @@ impl OrbitRuntime {
                 certified_tip: proof.certified_tip.as_ref(),
                 preserved_review_tip: proof.preserved_review_tip.as_ref(),
             },
-            observational,
         )?;
         if proof
             .url
@@ -316,60 +324,6 @@ impl OrbitRuntime {
         }
         Ok(binding)
     }
-}
-
-/// Whether a source-repair identity is a full SHA-1 object name.
-pub(super) fn is_exact_sha(sha: &str) -> bool {
-    is_sha1_commit_id(sha)
-}
-
-/// Read Git output with the deadline and refusal appropriate to the observation.
-pub(super) fn read_git_observation(
-    repo: &std::path::Path,
-    args: &[&str],
-    completion: bool,
-) -> Result<String, OrbitError> {
-    use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
-    let timeout = if args.first() == Some(&"ls-remote") {
-        GIT_REMOTE_TIMEOUT
-    } else {
-        GIT_LOCAL_TIMEOUT
-    };
-    let output = run_git_within(&orbit_common::Env::capture(), repo, args, timeout)?;
-    if !output.success {
-        return Err(if completion {
-            refuse("completion Git observation failed")
-        } else {
-            refuse(format!("Git observation failed: {}", output.stderr))
-        });
-    }
-    Ok(output.stdout.trim().to_string())
-}
-
-/// Non-success Git exits, including errors, never establish ancestry.
-pub(super) fn is_git_ancestor(
-    repo: &std::path::Path,
-    ancestor: &str,
-    descendant: &str,
-) -> Result<bool, OrbitError> {
-    Ok(matches!(
-        orbit_common::fs::git::git_ancestry(
-            &orbit_common::Env::capture(),
-            repo,
-            ancestor,
-            descendant
-        )?,
-        orbit_common::fs::git::GitAncestry::Ancestor
-    ))
-}
-
-/// Verify that the supplied name resolves exactly to the same commit.
-pub(super) fn resolves_to_commit(repo: &std::path::Path, sha: &str) -> Result<bool, OrbitError> {
-    Ok(read_git_observation(
-        repo,
-        &["rev-parse", "--verify", &format!("{sha}^{{commit}}")],
-        false,
-    )? == sha)
 }
 
 /// The head `published` reaches through the repaired heads any run in `lineage`

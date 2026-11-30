@@ -4,15 +4,10 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::ReviewGate;
-use orbit_engine::ReviewLandingRequest;
-use orbit_engine::ReviewerInvocationRequest;
-use orbit_engine::RunLifecycle;
+use orbit_core::{OrbitRuntime, TaskStatus};
+use orbit_engine::{ReviewLandingRequest, ReviewerInvocationRequest, RuntimeHost};
+use orbit_store::contracts::{FailureClass, classify};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_types::task::TaskStatus;
-use orbit_types::telemetry::incident::{FailureClass, classify};
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use orbit_types::workflow::{
     REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, REVIEW_REPORT_ARTIFACT, ReviewAdmission,
@@ -35,7 +30,6 @@ pub(super) struct Fixture {
 struct FixtureSettings<'a> {
     workflow: &'a str,
     review_setting: Option<&'a str>,
-    omit_reviewer: bool,
 }
 
 impl Fixture {
@@ -57,22 +51,6 @@ impl Fixture {
             None,
             &[],
             Default::default(),
-        )
-    }
-
-    pub(super) fn security_review(timing: ReviewTiming, reviewer_available: bool) -> Self {
-        Self::build(
-            &[],
-            "",
-            timing,
-            10,
-            None,
-            &[],
-            FixtureSettings {
-                workflow: "light_delivery_paths = [\"candidate.txt\"]",
-                omit_reviewer: !reviewer_available,
-                ..Default::default()
-            },
         )
     }
 
@@ -98,14 +76,8 @@ impl Fixture {
     /// [`Self::before_landing`] with `review` appended to its `[review]`
     /// table.
     pub(super) fn before_landing_with_config(review: &str) -> Self {
-        Self::before_landing_with_required_commands(&[], review)
-    }
-
-    /// The before-landing fixture whose admitted host contract captures
-    /// `required` as `workflow.required_validation_commands`.
-    pub(super) fn before_landing_with_required_commands(required: &[&str], review: &str) -> Self {
         Self::build(
-            required,
+            &[],
             review,
             ReviewTiming::BeforeLanding,
             10,
@@ -149,18 +121,16 @@ impl Fixture {
         let FixtureSettings {
             workflow,
             review_setting,
-            omit_reviewer,
         } = settings;
         let pool = selection.is_some();
         let selection = selection.unwrap_or_default();
         let switch = match timing {
-            ReviewTiming::BeforeLanding => "before_landing = true",
-            ReviewTiming::BeforePr => "before_pr = true",
-            _ => "timing = \"off\"",
+            ReviewTiming::BeforeLanding => "before_landing",
+            _ => "before_pr",
         };
         let workspace_review = review_setting
             .map(str::to_string)
-            .unwrap_or_else(|| switch.to_string());
+            .unwrap_or_else(|| format!("{switch} = true"));
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let global = root.path().join("global");
         let repo = root.path().join("repo");
@@ -240,7 +210,7 @@ impl Fixture {
                     _ => policy.review_before_pr.source.label().into(),
                 }
             },
-            crew: (!pool && !omit_reviewer).then(|| policy.review_crew.value[0].clone()),
+            crew: (!pool).then(|| policy.review_crew.value[0].clone()),
             crew_pool: if pool {
                 policy
                     .review_crew
@@ -273,17 +243,12 @@ impl Fixture {
             captured_at: Utc::now(),
             host_evidence: Vec::new(),
         };
-        let run = orbit_core::test_support::EngineHost::new(&runtime)
+        let run = runtime
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
                 Utc::now(),
-                Some(json!({
-                    "review": admission,
-                    "task_ids": [task.id],
-                    "task_id": task.id,
-                    "base_branch": "main"
-                })),
+                Some(json!({"review": admission, "task_ids": [task.id], "task_id": task.id})),
                 None,
             )
             .unwrap();
@@ -314,7 +279,8 @@ impl Fixture {
     }
 
     pub(super) fn admit(&mut self) {
-        self.input["admission"] = orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.input["admission"] = self
+            .runtime
             .run_deterministic(
                 "review_gate_admit",
                 &json!({}),
@@ -354,7 +320,7 @@ impl Fixture {
 
     /// Run the deterministic settlement for the admitted attempt.
     pub(super) fn settle(&self) -> Result<Value, orbit_engine::DispatchError> {
-        orbit_core::test_support::EngineHost::new(&self.runtime).run_deterministic(
+        self.runtime.run_deterministic(
             "review_gate_settle",
             &json!({}),
             &self.input,
@@ -363,15 +329,9 @@ impl Fixture {
     }
 
     fn rows(&self) -> Vec<AuditEvent> {
-        orbit_core::app::audit::list_audit_events(
-            &self.runtime,
-            None,
-            Some("review.gate".into()),
-            None,
-            None,
-            100,
-        )
-        .unwrap()
+        self.runtime
+            .list_audit_events(None, Some("review.gate".into()), None, None, 100)
+            .unwrap()
     }
 
     fn latest(&self, phase: &str) -> (AuditEvent, Value) {
@@ -503,13 +463,12 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
         let mut fixture = Fixture::new();
         fixture.admit();
         fixture.report(report);
-        let settled = orbit_core::test_support::EngineHost::new(&fixture.runtime)
-            .run_deterministic(
-                "review_gate_settle",
-                &json!({}),
-                &fixture.input,
-                Default::default(),
-            );
+        let settled = fixture.runtime.run_deterministic(
+            "review_gate_settle",
+            &json!({}),
+            &fixture.input,
+            Default::default(),
+        );
         assert!(
             settled.is_err(),
             "a negative verdict must still stop delivery"
@@ -590,12 +549,10 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
         malformed[0].message =
             "before-PR review settled attempt `legacy`: verdict **unknown**".into();
         assert!(orbit_types::task::recorded_review_settlements(&[], &malformed).is_empty());
-        let stats = orbit_core::app::audit::audit_event_stats(
-            &fixture.runtime,
-            None,
-            Some("review.gate".into()),
-        )
-        .unwrap();
+        let stats = fixture
+            .runtime
+            .audit_event_stats(None, Some("review.gate".into()))
+            .unwrap();
         assert_eq!(
             (stats.total, stats.success_count, stats.failure_count),
             (2, 2, 0)
@@ -614,8 +571,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
             runtime_seconds: 601,
         },
     ] {
-        ReviewGate::record_reviewer_invocation(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        RuntimeHost::record_reviewer_invocation(
+            &fixture.runtime,
             &ReviewerInvocationRequest {
                 run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
                 lineage_key: fixture.input["admission"]["lineage_key"]
@@ -635,7 +592,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         let mut input = fixture.input.clone();
         input["preflight"] = json!(preflight);
         assert!(
-            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            fixture
+                .runtime
                 .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
                 .is_err()
         );
@@ -656,7 +614,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         assert_eq!(detail["outcome"], "refused");
     }
     fixture.report("accept");
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .run_deterministic(
             "review_gate_settle",
             &json!({}),
@@ -736,17 +695,17 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         history
     );
 
-    let query = orbit_core::app::agent::AgentQuery::parse(Some("all"), Some(1)).unwrap();
-    let typed_scorecard = orbit_core::app::agent::agent_role_scorecard(
-        &fixture.runtime,
-        orbit_core::app::agent::AgentRole::Reviewers,
-        &query,
-    )
-    .unwrap();
-    let typed_hands = orbit_core::app::agent::task_handled_by(
-        &fixture.runtime,
-        &fixture.runtime.get_task_row(&fixture.task_id).unwrap(),
-    );
+    let query = orbit_core::application::agents::AgentQuery::parse(Some("all"), Some(1)).unwrap();
+    let typed_scorecard = fixture
+        .runtime
+        .agent_role_scorecard(
+            orbit_core::application::agents::AgentRole::Reviewers,
+            &query,
+        )
+        .unwrap();
+    let typed_hands = fixture
+        .runtime
+        .task_handled_by(&fixture.runtime.get_task_row(&fixture.task_id).unwrap());
     assert_eq!(
         typed_hands
             .iter()
@@ -769,21 +728,21 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
         fixture.runtime.get_task_comments(&fixture.task_id).unwrap(),
         comments
     );
-    let legacy_scorecard = orbit_core::app::agent::agent_role_scorecard(
-        &fixture.runtime,
-        orbit_core::app::agent::AgentRole::Reviewers,
-        &query,
-    )
-    .unwrap();
+    let legacy_scorecard = fixture
+        .runtime
+        .agent_role_scorecard(
+            orbit_core::application::agents::AgentRole::Reviewers,
+            &query,
+        )
+        .unwrap();
     assert_eq!(
         typed_scorecard["rows"], legacy_scorecard["rows"],
         "typed and legacy facts preserve reviewer scoring and runtime"
     );
     assert_eq!(
-        orbit_core::app::agent::task_handled_by(
-            &fixture.runtime,
-            &fixture.runtime.get_task_row(&fixture.task_id).unwrap(),
-        ),
+        fixture
+            .runtime
+            .task_handled_by(&fixture.runtime.get_task_row(&fixture.task_id).unwrap()),
         typed_hands
     );
     for (landed_commit, reason) in [
@@ -793,7 +752,8 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
             "external_landing_race",
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        fixture
+            .runtime
             .record_review_landing(&ReviewLandingRequest {
                 run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
                 task_ids: vec![fixture.task_id.clone()],
@@ -814,10 +774,9 @@ fn uncovered_landings_succeed_and_exhausted_admissions_are_denied() {
     assert_eq!(
         fixture
             .runtime
-            .sqlite_store()
+            .review_store()
             .unwrap()
-            .read()
-            .and_then(|snapshot| snapshot.review().landings(&certificate.attempt_id))
+            .review_landings(&certificate.attempt_id)
             .unwrap()
             .len(),
         2
@@ -829,7 +788,8 @@ fn execution_failures_have_messages_and_remain_unexpected() {
     let mut input = fixture.input.clone();
     input["base_sha"] = json!("missing-git-object");
     assert!(
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        fixture
+            .runtime
             .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
             .is_err()
     );
@@ -837,7 +797,8 @@ fn execution_failures_have_messages_and_remain_unexpected() {
     input = fixture.input.clone();
     input["admission"]["attempt_id"] = json!("missing-attempt");
     assert!(
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        fixture
+            .runtime
             .run_deterministic("review_gate_settle", &json!({}), &input, Default::default())
             .is_err()
     );

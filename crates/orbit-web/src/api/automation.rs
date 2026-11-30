@@ -1,22 +1,14 @@
 //! Compact automation diagnostics and on-demand state and coverage evidence.
 
+use super::{bad_request, blocking, not_found, routines::OperationsQuery};
+use crate::state::DashboardState;
 use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
 };
-use orbit_core::app::automation::{Command, Consumer, Outcome, exec};
 use serde_json::json;
 
-use super::{bad_request, blocking, not_found, routines::OperationsQuery};
-use crate::state::DashboardState;
-
-pub(super) use orbit_core::app::automation::automation_summary as summary;
-
-enum EvidenceLookup {
-    Body(Vec<u8>),
-    Missing,
-    UnknownWorkspace(String),
-}
+pub(super) use orbit_core::application::automation::projection::automation_summary as summary;
 
 /// Full persisted membership is a read-only, explicitly requested resource.
 pub(super) async fn full_state(
@@ -34,16 +26,14 @@ pub(super) async fn full_state(
         return not_found("automation state not found".into());
     }
     match blocking("automation state", move || {
-        let core = match super::auto_tasks::resolve_workspace(&state, &workspace) {
-            Ok((_, core)) => core,
+        let runtime = match super::auto_tasks::resolve_workspace(&state, &workspace) {
+            Ok((_, runtime)) => runtime,
             Err(reason) => return Ok(Err(reason)),
         };
-        Ok(Ok(
-            match exec(&core, Command::State(Consumer { kind, name }))? {
-                Outcome::State(state) => state,
-                Outcome::Value(_) | Outcome::Evidence(_) => None,
-            },
-        ))
+        let consumer = orbit_core::application::automation::consumer_key(&runtime, &kind, &name)?;
+        Ok(Ok(runtime
+            .automation_store()?
+            .automation_state(&consumer)?))
     })
     .await
     {
@@ -67,17 +57,21 @@ pub(super) async fn accepted_evidence(
     }
     let workspace = workspace.to_string();
     match blocking("coverage evidence", move || {
-        let core = match super::auto_tasks::resolve_workspace(&state, &workspace) {
-            Ok((_, core)) => core,
+        let runtime = match super::auto_tasks::resolve_workspace(&state, &workspace) {
+            Ok((_, runtime)) => runtime,
             Err(reason) => return Ok(EvidenceLookup::UnknownWorkspace(reason)),
         };
-        let consumer = Consumer { kind, name };
-        Ok(match exec(&core, Command::Evidence { consumer, batch })? {
-            Outcome::Evidence(Some(evidence)) => EvidenceLookup::Body(evidence),
-            Outcome::Evidence(None) | Outcome::Value(_) | Outcome::State(_) => {
-                EvidenceLookup::Missing
-            }
-        })
+        match (|| {
+            let consumer =
+                orbit_core::application::automation::consumer_key(&runtime, &kind, &name)?;
+            runtime
+                .automation_store()?
+                .automation_receipt(&consumer, &batch)
+        })() {
+            Ok(Some(receipt)) => Ok(EvidenceLookup::Body(receipt.evidence)),
+            Ok(None) => Ok(EvidenceLookup::Missing),
+            Err(error) => Err(error),
+        }
     })
     .await
     {
@@ -90,4 +84,10 @@ pub(super) async fn accepted_evidence(
         Ok(EvidenceLookup::UnknownWorkspace(reason)) => not_found(reason),
         Err(response) => *response,
     }
+}
+
+enum EvidenceLookup {
+    Body(Vec<u8>),
+    Missing,
+    UnknownWorkspace(String),
 }

@@ -1,16 +1,10 @@
 use std::path::Path;
 
 use orbit_common::OrbitError;
-use orbit_types::task::{
-    GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
-    requires_security_state_review,
-};
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{RuntimeHost, TaskAutomationUpdate};
 
 use super::super::super::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
@@ -53,7 +47,7 @@ impl MergeStrategy {
     }
 }
 
-pub(super) fn resolve_merge_strategy<H: HostEnvironment + ?Sized>(
+pub(super) fn resolve_merge_strategy<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &str,
     pr_number: &str,
@@ -61,7 +55,7 @@ pub(super) fn resolve_merge_strategy<H: HostEnvironment + ?Sized>(
     Ok(resolve_permitted_merge(host, workspace_path, pr_number)?.strategy)
 }
 
-pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &str,
     pr_number: &str,
@@ -115,9 +109,7 @@ pub(in crate::executor::automation::vcs) fn resolve_permitted_merge<H: HostEnvir
     )))
 }
 
-pub(in crate::executor::automation) fn git_merge<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
->(
+pub(in crate::executor::automation) fn git_merge<H: RuntimeHost + Sync + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -141,18 +133,7 @@ pub(in crate::executor::automation) fn git_merge<
             if let Some(held) = local_completion_hold(host, input, batch_id, &batch_tasks)? {
                 return Ok(held);
             }
-            crate::executor::automation::vcs::worktree::merge_batch_worktree_into_base(
-                host,
-                input,
-                &batch_tasks,
-            )
-        }
-        "pr_merge"
-            if batch_tasks
-                .iter()
-                .any(|task| requires_security_state_review(&task.tags)) =>
-        {
-            Err(tagged_candidate_requires_pr_review())
+            super::super::worktree::merge_batch_worktree_into_base(host, input)
         }
         "pr_merge" => merge_batch_pr(host, input),
         other => Err(OrbitError::InvalidInput(format!(
@@ -161,22 +142,11 @@ pub(in crate::executor::automation) fn git_merge<
     }
 }
 
-pub(in crate::executor::automation::vcs) fn tagged_candidate_requires_pr_review() -> OrbitError {
-    OrbitError::DeliveryRefused {
-        refusal: DeliveryRefusal::RequirementsUnsatisfied,
-        message: format!(
-            "`{SECURITY_STATE_REVIEW_TAG}` requires review before landing; use the reviewed PR delivery route"
-        ),
-    }
-}
-
 /// The held `git_merge` outcome of a completion-authorized local delivery
 /// whose candidate diff or tasks match a `completion.hold` rule, or `None`
 /// when the merge may proceed. Only a run whose input carries
 /// `completion: done` is held; a run without it already ends in review.
-fn local_completion_hold<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn local_completion_hold<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -185,7 +155,7 @@ fn local_completion_hold<
     if input.get("completion").and_then(Value::as_str) != Some("done") {
         return Ok(None);
     }
-    let rules = &host.run_settings().completion_hold_rules;
+    let rules = host.completion_hold_rules();
     if rules.is_empty() {
         return Ok(None);
     }
@@ -201,15 +171,14 @@ fn local_completion_hold<
         return Ok(None);
     }
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
-    let head = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let head = git_output(&workspace_path, &["rev-parse", "HEAD"])?;
     let changed = pull_request_changed_paths(
-        &host.process_env(),
         &workspace_path,
         input_string_field(input, "base").as_deref(),
         input_string_field(input, "base_sync").as_deref() == Some("local"),
         Some(head.trim()),
     );
-    let Some(hold) = evaluate_completion_hold(rules, &completable, &changed, batch_id)? else {
+    let Some(hold) = evaluate_completion_hold(&rules, &completable, &changed, batch_id)? else {
         return Ok(None);
     };
     let task_ids = completable
@@ -226,9 +195,7 @@ fn local_completion_hold<
     })))
 }
 
-pub(super) fn merge_batch_pr<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn merge_batch_pr<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -263,16 +230,11 @@ pub(super) fn merge_batch_pr<
     let workspace_path = resolve_batch_workspace_path(host, input, batch_id)?;
 
     // Get the current branch from the workspace
-    let head = git_output(
-        &host.process_env(),
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
+    let head = git_output(&workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
     let head = head.trim().to_string();
     // The full commit the checks below judge. The provider merges only this
     // head, so a push that lands before the merge request is refused.
-    let reviewed_head_sha =
-        git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
+    let reviewed_head_sha = git_output(&workspace_path, &["rev-parse", "HEAD"])?;
     let reviewed_head_sha = reviewed_head_sha.trim().to_string();
     let base = input_string_field(input, "base").unwrap_or_else(|| "main".to_string());
     let base_sync_mode = base_sync_mode_from_input(input)?;
@@ -299,13 +261,7 @@ pub(super) fn merge_batch_pr<
         }
     }
 
-    ensure_branch_fresh_against_base(
-        &host.process_env(),
-        &workspace_path,
-        &head,
-        &base,
-        base_sync_mode,
-    )?;
+    ensure_branch_fresh_against_base(&workspace_path, &head, &base, base_sync_mode)?;
 
     let merge_strategy =
         resolve_merge_strategy(host, &workspace_path.to_string_lossy(), &pr_number)?;
@@ -331,11 +287,7 @@ pub(super) fn merge_batch_pr<
     // Best-effort remote branch cleanup.  Some repos have GitHub's
     // "Automatically delete head branches" enabled, so the remote ref may
     // already be gone — ignore errors.
-    let _ = git_command_success(
-        &host.process_env(),
-        &workspace_path,
-        &["push", "origin", "--delete", &head],
-    );
+    let _ = git_command_success(&workspace_path, &["push", "origin", "--delete", &head]);
 
     // Preserve ship attribution per task across the Review -> Done transition.
     // The source of truth is task.implemented_by -> task.created_by -> system
@@ -361,7 +313,7 @@ pub(super) fn merge_batch_pr<
     }))
 }
 
-fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn resolve_batch_workspace_path<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -369,12 +321,8 @@ fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironme
     match input_string_field(input, "workspace_path") {
         Some(path) => canonicalize_existing_dir(&path, "workspace_path"),
         None => {
-            let repo_root = host.run_settings().repo_root()?.to_owned();
-            super::super::worktree::resolve_shared_worktree_path(
-                &host.process_env(),
-                Path::new(&repo_root),
-                batch_id,
-            )
+            let repo_root = host.repo_root()?;
+            super::super::worktree::resolve_shared_worktree_path(Path::new(&repo_root), batch_id)
         }
     }
 }

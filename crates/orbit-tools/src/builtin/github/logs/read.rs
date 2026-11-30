@@ -1,9 +1,8 @@
+use super::super::{StreamedLog, StreamedLogCollector};
+use super::{fallback::*, selection::*, stream::*};
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle};
 use orbit_exec::ExecRequest;
 use serde_json::Value;
-
-use super::super::{StreamedLog, StreamedLogCollector};
-use super::{fallback::*, selection::*, stream::*};
 /// One bounded log read, and where its bytes came from.
 pub struct RunLogRead {
     pub log: StreamedLog,
@@ -41,25 +40,23 @@ impl RunLogRead {
 }
 
 /// Read one bounded log excerpt, recovering from per-job logs when the
-/// run-scoped read succeeds with no output, reports the known parent-run
-/// readiness error for this exact run, or reports the malformed run-level log
-/// archive.
+/// run-scoped read succeeds with no output or reports the known parent-run
+/// readiness error for this exact run.
 ///
 /// Other failures stay errors: auth, network, source-limit, and retired-run
 /// failures must remain visible to the caller rather than being mistaken for
-/// the GitHub gaps this fallback can safely answer.
+/// the one GitHub readiness gap this fallback can safely answer.
 ///
 /// `cached_run_view` lets a caller that already holds a verified, freshly
 /// fetched `gh run view` payload for this exact run (projected the same way
 /// `fallback_jobs` would project its own) hand it in so the fallback never
 /// re-queries GitHub for metadata the caller already has.
 pub fn read_run_log(
-    env: &orbit_common::Env,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     cached_run_view: Option<&Value>,
 ) -> Result<RunLogRead, OrbitError> {
-    read_run_log_guarded(env, requests, bounds, cached_run_view, &|request| {
+    read_run_log_guarded(requests, bounds, cached_run_view, &|request| {
         Ok(request.clone())
     })
 }
@@ -68,15 +65,14 @@ pub fn read_run_log(
 /// including metadata and per-job fallback reads. The guard may clamp the
 /// request timeout or refuse an exhausted absolute budget.
 pub fn read_run_log_guarded(
-    env: &orbit_common::Env,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Result<RunLogRead, OrbitError> {
-    let log = match run_scoped_log(env, requests, bounds, guard) {
+    let log = match run_scoped_log(requests, bounds, guard) {
         Ok(log) => log,
-        Err(error) if is_recoverable_run_log_error(&error, &requests.run_id) => {
+        Err(error) if is_parent_run_log_readiness_error(&error, &requests.run_id) => {
             let empty = match &requests.selection {
                 Some(selection) => StreamedLogCollector::scoped(
                     bounds.max_bytes,
@@ -89,7 +85,6 @@ pub fn read_run_log_guarded(
                 }
             };
             let read = recover_from_job_logs(
-                env,
                 requests,
                 bounds,
                 empty,
@@ -122,7 +117,7 @@ pub fn read_run_log_guarded(
         }
         // An empty run-scoped read is the known blind spot: the scoped
         // selection may still be present in a verified job log.
-        let read = recover_from_job_logs(env, requests, bounds, log, None, cached_run_view, guard);
+        let read = recover_from_job_logs(requests, bounds, log, None, cached_run_view, guard);
         return ensure_selection_found(requests, read);
     }
     if !log.text.trim().is_empty() {
@@ -136,7 +131,6 @@ pub fn read_run_log_guarded(
         });
     }
     Ok(recover_from_job_logs(
-        env,
         requests,
         bounds,
         log,
@@ -217,21 +211,6 @@ fn selection_not_found_error(
         None => detail,
     };
     OrbitError::InvalidInput(format!("{detail}; no log bytes returned"))
-}
-
-/// Whether a failed run-scoped read may be answered from per-job logs: the
-/// parent-run readiness response for this exact run, or the malformed run-level
-/// archive. Per-job metadata is still identity-checked by `fallback_jobs`.
-fn is_recoverable_run_log_error(error: &OrbitError, run_id: &str) -> bool {
-    is_parent_run_log_readiness_error(error, run_id) || is_invalid_run_log_archive_error(error)
-}
-
-/// GitHub served the run-level log archive as a corrupt zip. The per-job log
-/// endpoint serves each job's log as plain text, so the archive is not needed.
-fn is_invalid_run_log_archive_error(error: &OrbitError) -> bool {
-    let message = error.to_string();
-    message.strip_prefix("execution failed: gh run view --log failed: ")
-        == Some("failed to get run log: zip: not a valid zip file")
 }
 
 /// GitHub CLI's exact readiness response for a parent workflow that has not

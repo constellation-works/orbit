@@ -13,17 +13,7 @@ use serde_json::Value;
 use crate::context::CrewConfig;
 
 use super::dispatcher::DispatchError;
-use crate::context::Recovery;
-
-/// A run-scoped restriction on the crews this run may launch [ORB-11242]. The
-/// key travels on the *run* input, so the restriction survives whichever input
-/// selects the crew for a given activity.
-const ALLOWED_CREWS_KEY: &str = "allowed_crews";
-
-/// Activity input naming the configuration the host resolves the crew from
-/// (a `workflow.purpose_crews.<purpose>` or `workflow.<tier>_complexity_crews`
-/// pool, or the final-recovery binding `workflow.final_recovery_crews`).
-const CREW_CONFIG_KEY: &str = "crew_config_key";
+use crate::context::RuntimeHost;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedAgentSettings {
@@ -40,12 +30,21 @@ pub struct ResolvedAgentSettings {
     pub vision_disabled: bool,
 }
 
+/// A run-scoped restriction on the crews this run may launch [ORB-11242]. The
+/// key travels on the *run* input, so the restriction survives whichever input
+/// selects the crew for a given activity.
+const ALLOWED_CREWS_KEY: &str = "allowed_crews";
+/// Activity input naming the configuration the host resolves the crew from
+/// (a `workflow.purpose_crews.<purpose>` or `workflow.<tier>_complexity_crews`
+/// pool, or the final-recovery binding `workflow.final_recovery_crews`).
+const CREW_CONFIG_KEY: &str = "crew_config_key";
+
 /// Resolve one crew assignment for an activity. Explicit activity input wins —
 /// a named `crew`, which the host uses as it is, else a `crew_config_key` the
 /// host resolves from configuration; absent both, the run input preserves the
 /// run's resolved crew selection.
 pub fn resolve_crew_settings(
-    host: &(impl Recovery + ?Sized),
+    host: &dyn RuntimeHost,
     inline: &AgentLoopSpec,
     activity_input: &Value,
     run_input: &Value,

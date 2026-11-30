@@ -1,9 +1,7 @@
-use crate::command::ExecuteCore;
 use clap::{Args, Subcommand};
-use orbit_common::Env;
-use orbit_core::Core;
+use orbit_core::OrbitRuntime;
 
-use crate::command::CommandOut;
+use crate::command::{CommandOut, Execute};
 
 use super::auto;
 use super::cancel::RunCancelArgs;
@@ -49,9 +47,9 @@ pub struct RunCommand {
     pub command: RunSubcommand,
 }
 
-impl RunCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
-        self.command.execute_with_env(core, env)
+impl Execute for RunCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        self.command.execute(runtime)
     }
 }
 
@@ -93,27 +91,25 @@ pub enum RunSubcommand {
     Job(JobRunArgs),
 }
 
-impl RunSubcommand {
-    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+impl Execute for RunSubcommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         match self {
-            RunSubcommand::Auto(command) => command.execute(core),
-            RunSubcommand::Ship(command) => command.execute(core),
-            RunSubcommand::TaskPilot(command) => command.execute(core),
-            RunSubcommand::Readiness(command) => command.execute(core),
-            RunSubcommand::Profiles(command) => command.execute(core),
-            RunSubcommand::History(command) => command.execute(core),
-            RunSubcommand::Show(command) => command.execute(core),
-            RunSubcommand::Logs(command) => command.execute_with_env(core, env),
-            RunSubcommand::Events(command) => command.execute(core),
-            RunSubcommand::Trace(command) => command.execute(core),
-            RunSubcommand::Settlements(command) => command.execute(core),
-            RunSubcommand::SettlementsHydrate(command) => command.execute(core),
-            RunSubcommand::Cancel(command) => command.execute(core),
-            RunSubcommand::Concurrency(command) => command.execute(core),
-            RunSubcommand::Extend(command) => command.execute(core),
-            RunSubcommand::Job(command) => {
-                command.submit(core, orbit_core::app::run::JobEntry::RunJob)
-            }
+            RunSubcommand::Auto(command) => command.execute(runtime),
+            RunSubcommand::Ship(command) => command.execute(runtime),
+            RunSubcommand::TaskPilot(command) => command.execute(runtime),
+            RunSubcommand::Readiness(command) => command.execute(runtime),
+            RunSubcommand::Profiles(command) => command.execute(runtime),
+            RunSubcommand::History(command) => command.execute(runtime),
+            RunSubcommand::Show(command) => command.execute(runtime),
+            RunSubcommand::Logs(command) => command.execute(runtime),
+            RunSubcommand::Events(command) => command.execute(runtime),
+            RunSubcommand::Trace(command) => command.execute(runtime),
+            RunSubcommand::Settlements(command) => command.execute(runtime),
+            RunSubcommand::SettlementsHydrate(command) => command.execute(runtime),
+            RunSubcommand::Cancel(command) => command.execute(runtime),
+            RunSubcommand::Concurrency(command) => command.execute(runtime),
+            RunSubcommand::Extend(command) => command.execute(runtime),
+            RunSubcommand::Job(command) => command.execute(runtime),
         }
     }
 }

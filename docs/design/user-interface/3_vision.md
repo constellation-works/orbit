@@ -3,8 +3,7 @@ summary: "User Interface — Vision"
 type: design
 title: "User Interface — Vision"
 owner: gemini
-created_date: 2026-04-26
-updated_date: 2026-04-30
+last_updated: 2026-04-30
 last_validated: 2026-10-19
 status: Draft
 feature: user-interface

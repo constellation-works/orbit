@@ -1,11 +1,21 @@
 use serde_json::Value;
 
-#[cfg(doc)]
-use super::OperationSpec;
 use crate::OrbitError;
 use crate::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string, required_string,
 };
+
+#[cfg(doc)]
+use super::OperationSpec;
+
+/// An integer parameter's value: a JSON number or a numeric string.
+pub(super) fn non_negative_integer(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(raw) => raw.trim().parse().ok(),
+        _ => None,
+    }
+}
 
 /// A call's input after [`OperationSpec::parse_input`]: a JSON object keyed by
 /// canonical parameter names, whose present values match their declared types.
@@ -79,14 +89,5 @@ impl OperationInput {
                 "`{name}` must be a boolean"
             ))),
         }
-    }
-}
-
-/// An integer parameter's value: a JSON number or a numeric string.
-pub(super) fn non_negative_integer(value: &Value) -> Option<u64> {
-    match value {
-        Value::Number(number) => number.as_u64(),
-        Value::String(raw) => raw.trim().parse().ok(),
-        _ => None,
     }
 }

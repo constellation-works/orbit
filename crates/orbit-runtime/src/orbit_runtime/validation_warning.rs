@@ -1,10 +1,11 @@
 //! Short-lived, advisory-only cache shared by readiness readers across processes.
 
-use orbit_common::fs::io::{atomic_write_text_volatile, open_read_only_no_follow};
-use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
+
+use orbit_common::fs::io::{atomic_write_text_volatile, open_read_only_no_follow};
+use serde::{Deserialize, Serialize};
 
 use super::RuntimeKernel;
 
@@ -47,13 +48,8 @@ impl RuntimeKernel {
         if let Some(cached) = read_warning(&path, &key) {
             return cached.warning;
         }
-        let warning = orbit_exec::ValidationEnvironment::resolve(
-            self.execution_env_policy().process_env(),
-            base,
-            policy,
-            &shell,
-        )
-        .preflight_warning();
+        let warning =
+            orbit_exec::ValidationEnvironment::resolve(base, policy, &shell).preflight_warning();
         let cached = CachedWarning {
             key,
             warning: warning.clone(),

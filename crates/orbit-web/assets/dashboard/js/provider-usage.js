@@ -5,7 +5,7 @@
 // or the Pin button keeps it open. The readings ride the host resource poll
 // (`provider_limits` and `provider_pressures` in its payload), so they follow
 // the selected host and pause with it in a hidden tab.
-import { resourcePillTone, el, escCloseButton, formatDateTime, pinnedInfoHint } from './common.js';
+import { resourcePillTone, el, escCloseButton, formatDateTime } from './common.js';
 
 const DIALOG_ID = 'provider-usage-dialog';
 // One dialog lists every provider; it opens from the `+N more` chip and, on
@@ -82,16 +82,13 @@ function spanText(seconds) {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/// "in 6h" on the dashboard clock; "" for no time. The absolute time stays in
-/// the node's title, never inline (STD-07: show each thing once). The direction
-/// follows the millisecond delta (not the rounded seconds), so the `in`/`ago`
-/// suffix always agrees with the `resets`/`reset` verb callers print with it.
-function relativeWhen(iso, now) {
+/// "2026-10-25 18:00 UTC · in 6h" on the dashboard clock; "" for no time.
+function whenText(iso, now) {
   const at = validDate(iso);
   if (!at) return '';
-  const ms = at.getTime() - now;
-  const span = spanText(Math.abs(Math.round(ms / 1000)));
-  return ms >= 0 ? `in ${span}` : `${span} ago`;
+  const seconds = Math.round((at.getTime() - now) / 1000);
+  const relative = seconds >= 0 ? `in ${spanText(seconds)}` : `${spanText(-seconds)} ago`;
+  return `${formatDateTime(iso)} · ${relative}`;
 }
 
 /// How one reading reads in the bar and its dialog. `severity` is `critical`
@@ -219,42 +216,29 @@ function pillFor(group) {
   };
 }
 
-/// "observed 5m ago"; the absolute time stays in the node's title. "" (with
-/// no title) when the group holds no readings.
 function observedText(group, now) {
   const times = group.items.map(item => item.observedAt).filter(validDate).sort();
-  if (!times.length) return group.items.length ? { text: 'observed at an unknown time', title: '' } : { text: '', title: '' };
-  const latest = times.at(-1);
-  const at = new Date(latest);
-  return {
-    text: `observed ${spanText(Math.max(0, (now - at.getTime()) / 1000))} ago`,
-    title: formatDateTime(latest),
-  };
+  if (!times.length) return group.items.length ? 'observed at an unknown time' : '';
+  const at = new Date(times.at(-1));
+  return `observed ${formatDateTime(times.at(-1))} · ${spanText(Math.max(0, (now - at.getTime()) / 1000))} ago`;
 }
 
 function pressureModel(pressure, now) {
   if (!pressure) return null;
   const window = pressure.pressure_window;
-  const resetsAt = validDate(window?.resets_at);
-  const resets = resetsAt ? relativeWhen(window.resets_at, now) : '';
-  const verb = resetsAt && resetsAt.getTime() < now ? 'reset' : 'resets';
   const basis = window
     ? [`${windowName(window.window || 'weekly', window.scope || '')}${window.scope ? ` · ${window.scope}` : ''}`,
       Number.isFinite(window.used_percent) ? `${Math.round(window.used_percent)}% used` : '',
-      resets ? `${verb} ${resets}` : ''].filter(Boolean).join(' · ')
+      window.resets_at ? `resets ${whenText(window.resets_at, now)}` : ''].filter(Boolean).join(' · ')
     : 'No live weekly usage, so this reads neutral.';
-  return { value: pressureValue(pressure), basis, basisTitle: resetsAt ? formatDateTime(window.resets_at) : '' };
+  return { value: pressureValue(pressure), basis };
 }
 
 function rowModel(item, now) {
-  const at = validDate(item.resetsAt);
-  const relative = at ? relativeWhen(item.resetsAt, now) : '';
-  // The verb uses the same millisecond delta as `relativeWhen`, so a reset a
-  // fraction of a second in the past reads `reset … ago`, never `reset in …`.
+  const resets = whenText(item.resetsAt, now);
   return {
     name: item.name, sub: item.sub, value: item.value, fill: item.fill, gate: item.gate, severity: item.severity,
-    reset: relative ? `${at.getTime() < now ? 'reset' : 'resets'} ${relative}` : '',
-    resetTitle: at ? formatDateTime(item.resetsAt) : '',
+    reset: resets ? `${validDate(item.resetsAt).getTime() < now ? 'reset' : 'resets'} ${resets}` : '',
     gateText: item.noGate ? 'no gate' : `gate at ${item.limit}%`,
     flags: [item.stale ? 'old' : '', item.gated ? 'gated' : '', item.partial ? 'partial' : ''].filter(Boolean),
     stale: item.stale,
@@ -313,7 +297,7 @@ const chipClasses = (chip, kind) => `host-resource provider-usage ${kind} ${chip
 const ui = {
   key: null, pinned: false, anchor: null, host: null, signature: '', views: new Map(), chips: new Map(),
   pointerInside: false, openTimer: null, closeTimer: null, suppressFocus: false, bound: false, closeButton: null, pinButton: null,
-  pressureHint: null, focusedChip: null,
+  focusedChip: null,
 };
 
 function dialogNode() {
@@ -371,7 +355,7 @@ function windowRow(row) {
     ]),
     meter(row.fill, row.gate),
     el('div', { class: 'usage-row-foot' }, [
-      el('span', { class: 'usage-row-reset', text: row.reset, title: row.resetTitle || null }),
+      el('span', { class: 'usage-row-reset', text: row.reset }),
       el('span', { class: 'usage-row-gate', text: row.gateText }),
     ]),
   ]);
@@ -404,29 +388,20 @@ function pinButton() {
   return button;
 }
 
-// The weekly-pressure explainer as hover help on the section heading: the
-// dialog scrolls and clips, so this is a viewport-pinned hint (not an inline
-// paragraph), focusable like every info hint. `preserveAction` keeps the
-// dialog's own Escape handling while the hint has focus.
-function pressureExplainer() {
-  const hint = pinnedInfoHint(PRESSURE_EXPLAINED, { preserveAction: true });
-  hint.classList.add('usage-pressure-hint');
-  return hint;
-}
-
 function providerDialog(view) {
   return [
     el('div', { class: 'usage-head dialog-header' }, [
       el('h2', { text: view.title }),
       el('span', { class: 'pill', 'data-tone': resourcePillTone(view.pill.tone), text: view.pill.text }),
-      ...(view.observed.text ? [el('span', { class: 'usage-observed', text: view.observed.text, title: view.observed.title || null })] : []),
+      ...(view.observed ? [el('span', { class: 'usage-observed', text: view.observed })] : []),
     ]),
     ...(view.pressure ? [el('section', { class: 'usage-section usage-pressure' }, [
       el('div', { class: 'usage-section-head' }, [
-        el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }, [pressureExplainer()]),
+        el('h3', { class: 'usage-section-title', text: 'Weekly pressure' }),
         el('span', { class: 'usage-pressure-value', text: view.pressure.value }),
       ]),
-      el('p', { class: 'usage-note usage-basis', text: view.pressure.basis, title: view.pressure.basisTitle || null }),
+      el('p', { class: 'usage-note', text: PRESSURE_EXPLAINED }),
+      el('p', { class: 'usage-note usage-basis', text: view.pressure.basis }),
     ])] : []),
     el('section', { class: 'usage-section' }, [
       el('h3', { class: 'usage-section-title', text: 'Windows' }),
@@ -500,7 +475,6 @@ function fillDialog() {
   ui.closeButton = escCloseButton('Close usage (Esc)', { onClick: () => closeUsage({ restoreFocus: true }) });
   header.append(ui.closeButton);
   dialog.replaceChildren(header, el('div', { class: 'dialog-body' }, rest), actions);
-  ui.pressureHint = dialog.querySelector('.usage-pressure-hint');
 }
 
 function closeUsage({ restoreFocus = false } = {}) {
@@ -510,7 +484,6 @@ function closeUsage({ restoreFocus = false } = {}) {
   ui.key = null;
   ui.pinned = false;
   ui.anchor = null;
-  ui.pressureHint = null;
   setHidden(dialogNode(), true);
   syncExpanded();
   if (restoreFocus && hadFocus) focusQuietly(anchor);
@@ -607,23 +580,17 @@ function bindOnce() {
   on(dialog, 'keydown', event => {
     if (event.key !== 'Tab' || !ui.anchor) return;
     const active = document.activeElement;
-    // The pressure explainer hint sits between Close and Pin in DOM order, so
-    // the cycle runs chip → Close → hint → Pin → chip. Tab on the hint itself
-    // moves on naturally (Pin is next), as does Shift+Tab (Close is previous).
-    const hint = ui.pressureHint?.isConnected ? ui.pressureHint : null;
     if (event.shiftKey) {
       if (active === ui.closeButton) {
         event.preventDefault?.();
         focusQuietly(ui.anchor);
       } else if (active === ui.pinButton) {
         event.preventDefault?.();
-        if (hint) hint.focus?.();
-        else ui.closeButton?.focus?.();
+        ui.closeButton?.focus?.();
       }
     } else if (active === ui.closeButton) {
       event.preventDefault?.();
-      if (hint) hint.focus?.();
-      else ui.pinButton?.focus?.();
+      ui.pinButton?.focus?.();
     } else if (active === ui.pinButton) {
       event.preventDefault?.();
       focusQuietly(ui.anchor);
@@ -701,8 +668,7 @@ export function renderProviderUsage(payload, host = document.getElementById('pro
   const refocus = document.activeElement?.dataset?.usageKey;
   // Changed readings rebuild the open dialog, and with it the focused control.
   const focusedDialogControl = document.activeElement === ui.closeButton ? 'close'
-    : document.activeElement === ui.pinButton ? 'pin'
-    : document.activeElement === ui.pressureHint ? 'hint' : null;
+    : document.activeElement === ui.pinButton ? 'pin' : null;
   // The rebuilt chips are under the same pointer, but the removed ones never
   // report it leaving.
   ui.pointerInside = !!(ui.key && (ui.anchor?.matches?.(':hover') || dialogNode().matches?.(':hover')));
@@ -732,7 +698,6 @@ export function renderProviderUsage(payload, host = document.getElementById('pro
       syncExpanded();
       if (focusedDialogControl === 'close') ui.closeButton?.focus?.();
       else if (focusedDialogControl === 'pin') ui.pinButton?.focus?.();
-      else if (focusedDialogControl === 'hint') ui.pressureHint?.focus?.();
     } else closeUsage();
   } else if (ui.key) closeUsage();
   if (refocus && ui.chips.has(refocus)) focusQuietly(ui.chips.get(refocus).find(node => node === visibleChip(refocus)));

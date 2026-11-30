@@ -166,7 +166,7 @@ template:
     > use it only when it exists and the repository's workspace guide permits
     > it, keeping the installation under `.orbit/tmp/` and unpacking missing
     > Linux libraries without root (in a repository that ships one, for
-    > example `docs/runbooks/RB-22-website-validation.md` when that file is
+    > example `docs/runbooks/website-validation.md` when that file is
     > present). Do not install host packages or bypass the worker sandbox.
     > When no usable kit and no applicable permitted repository recipe exists,
     > keep the capability probe and mark the scenario `NOT_RUN`; never invent
@@ -181,12 +181,12 @@ template:
     > colon-separated library search path as one quoted argument. Retain
     > the launched Chromium version and screenshots with
     > `--browser-evidence-dir .orbit/tmp/qa-full-sweep/browser`. When
-    > `docs/runbooks/RB-14-qa-full-sweep.md` is present, follow it for the full
+    > `docs/runbooks/qa-full-sweep.md` is present, follow it for the full
     > invocation and disposable fallback paths. Include
     > `--website-build --run-commands`: the website leg prepares dependencies
     > with `npm ci` and a private npm cache in a scratch source copy through the
     > repository's own isolated procedure (in a repository that ships it,
-    > the isolated procedure in `docs/runbooks/RB-22-website-validation.md` when
+    > the isolated procedure in `docs/runbooks/website-validation.md` when
     > that file is present), then builds and records `PASS`
     > or `FAIL`. It never deploys. For other repositories, use their own
     > isolated dependency preparation and build commands.

@@ -1,9 +1,5 @@
 use super::*;
 
-/// Prints `<path>=<contents or denied>` for each argument, joined by `|`.
-#[cfg(unix)]
-const STORE_PROBE_BACKEND: &str = "#!/bin/sh\ncat >/dev/null\nseen=\nfor path in \"$@\"; do\n  body=$(cat \"$path\" 2>/dev/null) || body=denied\n  seen=\"$seen${seen:+|}$body\"\ndone\nprintf '{\"ok\":true,\"output\":{\"seen\":\"%s\"}}\\n' \"$seen\"\n";
-
 #[test]
 fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -18,9 +14,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     let mut covering_spec = (*spec(root.join("bin"), &root, covering, &[PluginGrant::Fs])).clone();
     covering_spec.global_root.clone_from(&global_root);
     covering_spec.state_dir.clone_from(&state_dir);
-    let error = covering_spec
-        .sandbox_profile(&orbit_common::Env::capture(), None)
-        .unwrap_err();
+    let error = covering_spec.sandbox_profile(None).unwrap_err();
     // The sandbox boundary refusing a covering write is a policy refusal —
     // it must reach a caller as `PolicyDenied`, not `InvalidInput`, so an
     // agent can tell "your call was refused by policy" from "you sent
@@ -53,10 +47,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
             (*spec(root.join("bin"), &root, permissions, &[PluginGrant::Fs])).clone();
         protected.global_root.clone_from(&global_root);
         protected.state_dir.clone_from(&state_dir);
-        let error = protected
-            .sandbox_profile(&orbit_common::Env::capture(), None)
-            .unwrap_err()
-            .to_string();
+        let error = protected.sandbox_profile(None).unwrap_err().to_string();
         assert!(
             error.contains("spec.permissions.fs.write[0]")
                 && error.contains("protected path beneath Orbit global root"),
@@ -76,7 +67,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     deferred.global_root.clone_from(&global_root);
     deferred.state_dir.clone_from(&state_dir);
     let error = deferred
-        .sandbox_profile(&orbit_common::Env::capture(), Some(&global_root))
+        .sandbox_profile(Some(&global_root))
         .expect_err("a deferred workspace path into the global root must be refused")
         .to_string();
     assert!(
@@ -95,7 +86,7 @@ fn call_time_fs_write_refuses_protected_global_paths_but_allows_plugin_state() {
     allowed.global_root = global_root;
     allowed.state_dir.clone_from(&state_dir);
     let profile = allowed
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(None)
         .expect("the current plugin_state tree remains writable");
     assert_eq!(profile.write, vec![state_dir]);
 }
@@ -127,7 +118,7 @@ fn a_call_time_write_tail_below_a_state_symlink_is_refused_before_creation() {
     aliased.state_dir.clone_from(&state_dir);
 
     let error = aliased
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(None)
         .expect_err("an alias into the install namespace must be refused")
         .to_string();
     assert!(
@@ -153,7 +144,7 @@ fn a_call_time_write_tail_below_a_state_symlink_is_refused_before_creation() {
     allowed.global_root.clone_from(&global_root);
     allowed.state_dir.clone_from(&state_dir);
     let profile = allowed
-        .sandbox_profile(&orbit_common::Env::capture(), None)
+        .sandbox_profile(None)
         .expect("an absent directory inside plugin state stays writable");
     assert_eq!(profile.write, vec![state_dir.join("cache/runs")]);
 }
@@ -205,6 +196,10 @@ fn env_pass_cannot_forward_a_privilege_bearing_orbit_name_even_if_requested() {
     );
 }
 
+/// Prints `<path>=<contents or denied>` for each argument, joined by `|`.
+#[cfg(unix)]
+const STORE_PROBE_BACKEND: &str = "#!/bin/sh\ncat >/dev/null\nseen=\nfor path in \"$@\"; do\n  body=$(cat \"$path\" 2>/dev/null) || body=denied\n  seen=\"$seen${seen:+|}$body\"\ndone\nprintf '{\"ok\":true,\"output\":{\"seen\":\"%s\"}}\\n' \"$seen\"\n";
+
 /// Assert that a profile built on `launch`'s path (`direct` or `brokered`)
 /// grants the whole `global_root` yet denies `store` on the read boundary,
 /// with nothing inside it granted back. The macOS read boundary is compiled
@@ -237,12 +232,8 @@ fn assert_store_carved_out(
         "{launch}: nothing inside {what} is granted back"
     );
 
-    let mut sbpl = orbit_exec::compile_macos_sandbox_profile(
-        &orbit_common::Env::capture(),
-        &profile.macos_fs_rules(),
-        "plugin",
-    )
-    .expect("compile SBPL");
+    let mut sbpl = orbit_exec::compile_macos_sandbox_profile(&profile.macos_fs_rules(), "plugin")
+        .expect("compile SBPL");
     orbit_exec::append_macos_read_boundary(
         &mut sbpl,
         &profile.read_denies,
@@ -344,14 +335,8 @@ fn an_orbit_tools_plugin_cannot_read_the_decision_channel_key_store() {
     };
 
     for (launch, profile) in [
-        (
-            "direct",
-            unrelated.sandbox_profile(&orbit_common::Env::capture(), None),
-        ),
-        (
-            "brokered",
-            unrelated.brokered_sandbox_profile(&orbit_common::Env::capture(), &caller),
-        ),
+        ("direct", unrelated.sandbox_profile(None)),
+        ("brokered", unrelated.brokered_sandbox_profile(&caller)),
     ] {
         let profile = profile.unwrap_or_else(|error| panic!("{launch} profile: {error}"));
         assert_store_carved_out(
@@ -470,14 +455,8 @@ fn an_orbit_tools_plugin_cannot_read_the_github_run_log_cache() {
     };
 
     for (launch, profile) in [
-        (
-            "direct",
-            unrelated.sandbox_profile(&orbit_common::Env::capture(), None),
-        ),
-        (
-            "brokered",
-            unrelated.brokered_sandbox_profile(&orbit_common::Env::capture(), &caller),
-        ),
+        ("direct", unrelated.sandbox_profile(None)),
+        ("brokered", unrelated.brokered_sandbox_profile(&caller)),
     ] {
         let profile = profile.unwrap_or_else(|error| panic!("{launch} profile: {error}"));
         assert_store_carved_out(

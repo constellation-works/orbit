@@ -1090,15 +1090,6 @@ export function setBadgeDescription(node, text) {
   else host.removeAttribute("aria-description");
 }
 
-// The phone bar has room for the figure. Keep its full wording in the
-// accessible name and on the labelled rail.
-export function setRailCountText(node, full, compact) {
-  node.replaceChildren(
-    el("span", { class: "rail-count-full", text: full }),
-    el("span", { class: "rail-count-compact", text: compact, "aria-hidden": "true" }),
-  );
-}
-
 // A focusable "i" that shows an explanation on hover or keyboard focus, so a
 // fact reads as a short value and its caveat is one gesture away. The text
 // stays in the DOM (visually hidden until shown), so a screen reader reads it
@@ -1538,9 +1529,6 @@ export function reviewLayerText(layer) {
   const origin = source === "run-option" ? "run option --review"
     : source === "claim" ? "the owner's claim"
     : `${source} policy`;
-  if (layer.scope === "supervisor_local") {
-    return `${layer.timing} (${origin}; owner decides per claim)`;
-  }
   return `${layer.timing} (${origin})`;
 }
 

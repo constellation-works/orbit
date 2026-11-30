@@ -1,38 +1,26 @@
 //! The audit-store dispatch core: builds the audit row for one tool call,
 //! persists it, and hands the outcome to success finalization.
 
+use std::time::Instant;
+
 use orbit_common::security::redaction::redact_all_json_with_keys;
-use orbit_common::{Env, NotFoundKind, OrbitError};
-use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
+use orbit_common::{NotFoundKind, OrbitError};
+use orbit_store::contracts::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_tools::ToolExecutionKind;
 use orbit_tools::plugin::{take_delivered_plugin_secret_names, take_plugin_secret_updates};
 use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
-use std::cell::Cell;
-use std::ffi::OsStr;
-use std::time::Instant;
 
-use super::super::audit::{
-    AuditContext, audit_role_label_for_entry_point_with_env, mcp_audit_session_model,
-    resolve_audit_context,
-};
-use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
-use super::finalize::finalize_successful_dispatch;
-use crate::adapter::command::dispatch::callback::{
-    current_decision_apply_attribution, take_callback_plugin_provenance,
-};
 use crate::redact_sensitive_env_text;
 
-/// Largest serialized redacted argument payload an invalid-input refusal row
-/// stores. Past it the row keeps only the top-level key names that fit (see
-/// [`refused_key_names_json`]).
-const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
-
-thread_local! {
-    static DENIAL_LIVENESS: Cell<Option<bool>> = const { Cell::new(None) };
-}
+use super::super::audit::{
+    AuditContext, audit_role_label_for_entry_point, mcp_audit_session_model, resolve_audit_context,
+};
+use super::super::callback::take_callback_plugin_provenance;
+use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
+use super::finalize::finalize_successful_dispatch;
 
 /// Outcome of [`crate::OrbitRuntime::execute_tool_command_dispatch`]: the tool's JSON
 /// return value plus a flag indicating whether the runtime persisted an audit
@@ -55,7 +43,7 @@ pub(super) struct ToolDispatchAuditContext {
 }
 
 /// What a call a run's plugin broker executes is recorded under (design
-/// `docs/design/plugins/specs/agent-call-broker.md` §4.4). Every field comes from
+/// `docs/design/plugins/2_agent_call_broker.md` §4.4). Every field comes from
 /// the run's dispatch record or the authenticated connection, never from this
 /// process's environment or the tool input, which describe the host rather
 /// than the agent the call is made for.
@@ -70,68 +58,11 @@ pub(in crate::adapter::command::dispatch) struct BrokeredAudit {
     pub(in crate::adapter::command::dispatch) session_model: Option<String>,
 }
 
-/// This dispatch's audit execution id, pushed before the tool runs and popped
-/// when the dispatch ends so a nested callback sees it as the entry id.
-struct DispatchAuditFrame {
-    id: String,
-}
-
-impl DispatchAuditFrame {
-    fn enter() -> Self {
-        Self {
-            id: orbit_common::observability::audit_id::push_dispatch_execution_id(),
-        }
-    }
-
-    fn id(&self) -> &str {
-        &self.id
-    }
-}
-
-impl Drop for DispatchAuditFrame {
-    fn drop(&mut self) {
-        orbit_common::observability::audit_id::pop_dispatch_execution_id();
-    }
-}
-
-/// The tool call an audited dispatch runs: its name and input, how the
-/// registry classifies it, and the plugin behind it, if any.
-pub(super) struct AuditedToolCall<'a> {
-    pub(super) name: &'a str,
-    pub(super) input: Value,
-    pub(super) execution_kind: ToolExecutionKind,
-    pub(super) plugin: Option<PluginProvenance>,
-}
-
-/// Record whether the resident-cycle liveness check passed for the denial
-/// the enclosing audited dispatch is about to write. A later stamp replaces
-/// an earlier one: the registered-tool path knows the host's run id, which
-/// is the check admission actually runs.
-pub(crate) fn stamp_registered_tool_denial_liveness(live: bool) {
-    DENIAL_LIVENESS.with(|slot| slot.set(Some(live)));
-}
-
-/// Same as [`stamp_registered_tool_denial_liveness`], but only when the
-/// registered-tool path did not already record its answer.
-pub(crate) fn stamp_registered_tool_denial_liveness_if_absent(live: bool) {
-    DENIAL_LIVENESS.with(|slot| {
-        if slot.get().is_none() {
-            slot.set(Some(live));
-        }
-    });
-}
-
-fn clear_registered_tool_denial_liveness() {
-    DENIAL_LIVENESS.with(|slot| slot.set(None));
-}
-
-fn take_registered_tool_denial_liveness() -> Option<bool> {
-    DENIAL_LIVENESS.with(Cell::take)
-}
-
 pub(super) fn execute_tool_dispatch_with_audit_store<F, S>(
-    env: &Env,
-    call: AuditedToolCall<'_>,
+    name: &str,
+    input: Value,
+    execution_kind: ToolExecutionKind,
+    plugin: Option<PluginProvenance>,
     audit: ToolDispatchAuditContext,
     mut persist_audit: S,
     dispatch: F,
@@ -140,12 +71,6 @@ where
     F: FnOnce(Value) -> Result<Value, OrbitError>,
     S: FnMut(&AuditEventInsertParams, AuditInvocationFields<'_>) -> Result<(), OrbitError>,
 {
-    let AuditedToolCall {
-        name,
-        input,
-        execution_kind,
-        plugin,
-    } = call;
     let ToolDispatchAuditContext {
         agent_override,
         model_override,
@@ -166,8 +91,7 @@ where
             Some(brokered.peer_pid),
         ),
         None => (
-            audit_role_label_for_entry_point_with_env(
-                env,
+            audit_role_label_for_entry_point(
                 &input,
                 agent_override.as_deref(),
                 model_override.as_deref(),
@@ -176,7 +100,7 @@ where
             std::env::current_dir()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_else(|_| ".".to_string()),
-            resolve_audit_context(env, &input, entry_point, session_context.as_ref()),
+            resolve_audit_context(&input, entry_point, session_context.as_ref()),
             None,
         ),
     };
@@ -190,7 +114,7 @@ where
     // backend did with `secret_updates`: names and applied/refused only.
     let _ = take_delivered_plugin_secret_names();
     let _ = take_plugin_secret_updates();
-    let _ = crate::runtime::host::application_consent::take_application_audit();
+    let _ = crate::runtime::application_authority::take_application_audit();
     // Minted before the tool runs so a callback it binds can record this
     // row's id as `entry_execution_id`. The frame pops when this dispatch
     // ends, including when the tool fails.
@@ -198,20 +122,12 @@ where
     // `dispatch` consumes the input, and only a refusal records it, so the
     // copy is kept for the refusal row alone.
     let refused_input = input.clone();
-    // A stamp from a panicked earlier call must not land on this row.
-    clear_registered_tool_denial_liveness();
     let result = dispatch(input);
-    let resident_cycle_liveness = take_registered_tool_denial_liveness();
-    let application = crate::runtime::host::application_consent::take_application_audit();
-    crate::runtime::host::application_consent::finish_application_dispatch();
+    let application = crate::runtime::application_authority::take_application_audit();
+    crate::runtime::application_authority::finish_application_dispatch();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
-    let callback = take_callback_plugin_provenance();
-    let decision = match &callback {
-        Some(callback) => callback.decision.clone(),
-        None => current_decision_apply_attribution(),
-    };
-    let plugin = callback.map(|callback| callback.plugin).or(plugin);
+    let plugin = take_callback_plugin_provenance().or(plugin);
     let duration_ms = (start.elapsed().as_millis() as i64).max(1);
 
     let (status, exit_code, error_message) = match &result {
@@ -263,14 +179,6 @@ where
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::UnknownWorkspaceSelector(_),
         ) => Some(refused_arguments_json(refused_input)),
-        // A denial records the family action and mode the caller sent, and
-        // whether the resident cycle was live. Every other argument stays
-        // out: a secret or free-text field must not reach the row.
-        _ if status == AuditEventStatus::Denied => Some(denied_registered_tool_arguments(
-            name,
-            &refused_input,
-            resident_cycle_liveness.unwrap_or(false),
-        )),
         _ => None,
     };
 
@@ -292,10 +200,7 @@ where
         stdout_truncated: None,
         stderr_truncated: None,
         error_message,
-        host: env
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(ToOwned::to_owned),
+        host: std::env::var("HOSTNAME").ok(),
         pid: std::process::id(),
         session_id: audit_context.session_id,
         workspace_id: session_context
@@ -340,7 +245,6 @@ where
     // own trust label off `unverified`. `session_model` is the same kind of
     // attribution: it is recorded beside the role, and it never becomes one.
     let session_model = mcp_audit_session_model(
-        env,
         entry_point,
         brokered_session_model.as_deref(),
         orchestrator_model.as_deref(),
@@ -366,7 +270,6 @@ where
         plugin_secret_updates: Some(&plugin_secret_updates),
         brokered_peer_pid,
         session_model: session_model.as_deref(),
-        decision: decision.as_ref(),
     };
     let mut audit_write = persist_audit(&params, invocation());
     // The tool's store and the global audit database are different files, so
@@ -404,47 +307,10 @@ where
     finalize_successful_dispatch(name, execution_kind, value, audit_write)
 }
 
-/// The `arguments_json` of a denied registered-tool call: the family action
-/// the operation is, the mode (kept only when it is the drain `status`
-/// selector; every other mode is recorded as `null`), and whether the
-/// resident-cycle liveness check passed. No other field of `input` is copied.
-fn denied_registered_tool_arguments(
-    name: &str,
-    input: &Value,
-    resident_cycle_liveness: bool,
-) -> String {
-    let (action, mode) = requested_family_action_and_mode(name, input);
-    serde_json::json!({
-        "action": action,
-        "mode": mode,
-        "resident_cycle_liveness": resident_cycle_liveness,
-    })
-    .to_string()
-}
-
-/// Family action from the registry, and the caller's mode when this
-/// operation carries one. A family operation's own `action` travels as
-/// `mode` on the call and is put back into `action` before the audit sees
-/// the input. Only the drain status selector is retained; arbitrary mode
-/// values may contain secrets even when they look like identifiers.
-fn requested_family_action_and_mode(
-    name: &str,
-    input: &Value,
-) -> (Option<&'static str>, Option<String>) {
-    let Some((_, action)) = orbit_types::tool::tool_family_of_operation(name) else {
-        return (None, None);
-    };
-    let mode_value = if action.takes_mode {
-        input.get(orbit_types::tool::TOOL_ACTION_FIELD)
-    } else {
-        input.get(orbit_types::tool::TOOL_MODE_FIELD)
-    };
-    let mode = match (name, mode_value.and_then(Value::as_str)) {
-        ("orbit.workflow.auto", Some("status")) => Some("status".to_string()),
-        _ => None,
-    };
-    (Some(action.action), mode)
-}
+/// Largest serialized redacted argument payload an invalid-input refusal row
+/// stores. Past it the row keeps only the top-level key names that fit (see
+/// [`refused_key_names_json`]).
+const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
 
 /// The `arguments_json` of an invalid-input refusal: the refused call's
 /// arguments after secret redaction (property names included, since the
@@ -496,4 +362,28 @@ fn refused_key_names_json(keys: &[String]) -> String {
 /// Serialized length of `text` as a JSON string, quotes and escapes included.
 fn json_string_len(text: &str) -> usize {
     Value::String(text.to_owned()).to_string().len()
+}
+
+/// This dispatch's audit execution id, pushed before the tool runs and popped
+/// when the dispatch ends so a nested callback sees it as the entry id.
+struct DispatchAuditFrame {
+    id: String,
+}
+
+impl DispatchAuditFrame {
+    fn enter() -> Self {
+        Self {
+            id: orbit_common::observability::audit_id::push_dispatch_execution_id(),
+        }
+    }
+
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Drop for DispatchAuditFrame {
+    fn drop(&mut self) {
+        orbit_common::observability::audit_id::pop_dispatch_execution_id();
+    }
 }

@@ -8,8 +8,6 @@
 //! line to a side-effect file only when it is not asked for a correction (as
 //! an agent filing tasks would), and prints the scripted envelope.
 
-use orbit_engine::Dispatch;
-use orbit_engine::test_support::impl_test_host;
 use std::sync::Mutex;
 
 use orbit_types::workflow::activity_job::V2AuditEventKind;
@@ -29,65 +27,44 @@ struct CorrectionHost {
     traces: Mutex<Vec<bool>>,
 }
 
-impl_test_host! {
-    impl Dispatch for CorrectionHost {
-        fn resolve_cli_executor(
-            &self,
-            provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            Dispatch::resolve_cli_executor(&self.cli, provider)
-        }
+impl orbit_engine::test_support::NullRuntimeHost for CorrectionHost {
+    fn persist_invocation_trace(
+        &self,
+        _job_run_id: &str,
+        _activity_id: &str,
+        input: &Value,
+        _invocation: &orbit_engine::DispatchInvocationTrace,
+    ) -> Result<(), DispatchError> {
+        self.traces
+            .lock()
+            .unwrap()
+            .push(input.get("contract_correction").is_some());
+        Ok(())
+    }
 
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _: &Value,
-            _: &Value,
-            _: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            match action {
-                "delivery_sentinel" => {
-                    *self.delivered.lock().unwrap() += 1;
-                    Ok(json!({}))
-                }
-                "contract_recovery" => Ok(json!({})),
-                _ => Err(DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: "unexpected deterministic action".to_string(),
-                }),
+    fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        RuntimeHost::resolve_cli_executor(&self.cli, provider)
+    }
+
+    fn run_deterministic(
+        &self,
+        action: &str,
+        _: &Value,
+        _: &Value,
+        _: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        match action {
+            "delivery_sentinel" => {
+                *self.delivered.lock().unwrap() += 1;
+                Ok(json!({}))
             }
+            "contract_recovery" => Ok(json!({})),
+            _ => Err(DispatchError::DeterministicActionFailed {
+                action: action.to_string(),
+                message: "unexpected deterministic action".to_string(),
+            }),
         }
     }
-}
-
-impl_test_host! { impl HostEnvironment for CorrectionHost {} }
-
-impl_test_host! { impl RuntimeHostRunSettings for CorrectionHost {} }
-
-impl_test_host! { impl RunLifecycle for CorrectionHost {} }
-
-impl_test_host! {
-    impl Recovery for CorrectionHost {
-        fn persist_invocation_trace(
-            &self,
-            _job_run_id: &str,
-            _activity_id: &str,
-            input: &Value,
-            _invocation: &orbit_engine::DispatchInvocationTrace,
-        ) -> Result<(), DispatchError> {
-            self.traces
-                .lock()
-                .unwrap()
-                .push(input.get("contract_correction").is_some());
-            Ok(())
-        }
-    }
-}
-
-impl_test_host! { impl ReviewGate for CorrectionHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CorrectionHost {}
 }
 
 struct Run {
@@ -230,10 +207,9 @@ fn run_implementer_envelopes_with_recovery(
         });
     let delivered = *host.delivered.lock().unwrap();
     let traces = host.traces.lock().unwrap().clone();
-    let events = writer.events_snapshot().unwrap();
     Run {
+        events: writer.events_snapshot().unwrap(),
         outcome,
-        events,
         invocations,
         side_effects,
         correction_envelope,

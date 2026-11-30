@@ -5,9 +5,8 @@
 //! Production dispatch returns `DeterministicActionFailed` and must not
 //! report `Ok` for a red head.
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::DispatchError;
+use orbit_core::OrbitRuntime;
+use orbit_engine::{DispatchError, RuntimeHost};
 use orbit_tools::ToolContext;
 use serde_json::json;
 
@@ -26,7 +25,7 @@ fn revert_on_red_fails_instead_of_reporting_success() {
     std::fs::create_dir_all(&workspace).expect("workspace orbit dir");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
 
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
+    let error = runtime
         .run_deterministic(
             "revert_on_red",
             &json!({}),

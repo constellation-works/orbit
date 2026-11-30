@@ -43,9 +43,8 @@ use serde_json::{Map, Value};
 use super::validation_gates::HostValidationGates;
 use crate::workflow::host_evidence::{
     BUBBLEWRAP_DEFERRAL_PREFIX, BUBBLEWRAP_NAMESPACE_REFUSALS, EvidenceHostOs,
-    LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, PS_EXEC_REFUSAL,
-    SEATBELT_APPLY_REFUSAL, SEATBELT_APPLY_REFUSAL_EXIT, SEATBELT_DEFERRAL_PREFIX,
-    is_bubblewrap_deferral_notice, is_bubblewrap_namespace_refusal,
+    PS_DENIED_DEFERRAL_PREFIX, PS_EXEC_REFUSAL, SEATBELT_APPLY_REFUSAL,
+    SEATBELT_APPLY_REFUSAL_EXIT, SEATBELT_DEFERRAL_PREFIX, is_bubblewrap_namespace_refusal,
 };
 
 /// The task artifact an owner run keeps an accepted record in.
@@ -120,6 +119,11 @@ impl DeferredSandboxValidation {
     }
 }
 
+fn names_gate(command: &str, gates: &[String]) -> bool {
+    let command = command.trim();
+    !command.is_empty() && gates.iter().any(|gate| gate.trim() == command)
+}
+
 /// A probe Orbit runs for a deferral: its canonical spelling, recorded as
 /// [`NamespaceProbe::command`], and the argv that spawns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,10 +162,7 @@ impl DeferringSandbox {
     fn of_notice(notice: &str) -> Option<Self> {
         [Self::Bubblewrap, Self::Seatbelt, Self::PsDenied]
             .into_iter()
-            .find(|sandbox| match sandbox {
-                Self::Bubblewrap => is_bubblewrap_deferral_notice(notice),
-                Self::Seatbelt | Self::PsDenied => notice.starts_with(sandbox.prefix()),
-            })
+            .find(|sandbox| notice.starts_with(sandbox.prefix()))
     }
 
     fn prefix(self) -> &'static str {
@@ -275,6 +276,30 @@ pub struct DeferralHandoff {
     handed: Map<String, Value>,
 }
 
+/// The implementer's `deferred_sandbox_validation` handoff. `Ok(None)` when
+/// it is absent or `null`; `Err` says why it names no summary.
+pub fn deferral_handoff(output: &Value) -> Result<Option<DeferralHandoff>, String> {
+    let Some(value) = output
+        .get("deferred_sandbox_validation")
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let mut handed = value.as_object().cloned().unwrap_or_default();
+    match handed.remove("summary") {
+        Some(Value::String(summary)) if !summary.trim().is_empty() => Ok(Some(DeferralHandoff {
+            summary: summary.trim().to_string(),
+            handed,
+        })),
+        _ => Err(
+            "names no gate summary: hand off `{\"summary\": \"<path>\"}`, the checkout-relative \
+             file the gate wrote through `ORBIT_VALIDATION_SUMMARY`, and Orbit derives the \
+             record from it"
+                .to_string(),
+        ),
+    }
+}
+
 /// What a gate reports about its own run in its validation summary. The
 /// selection a base rerun reads is not needed here.
 #[derive(Deserialize)]
@@ -364,7 +389,6 @@ impl DeferralHandoff {
                 return Err(format!(
                     "lists `{notice}`, which is not a Bubblewrap, Seatbelt or ps-denied \
                      deferral; only `{BUBBLEWRAP_DEFERRAL_PREFIX}`, \
-                     `{LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX}`, \
                      `{SEATBELT_DEFERRAL_PREFIX}` or `{PS_DENIED_DEFERRAL_PREFIX}` notices are \
                      deferrable"
                 ));
@@ -482,34 +506,5 @@ impl PendingDeferral {
             }
         }
         Ok(record)
-    }
-}
-
-fn names_gate(command: &str, gates: &[String]) -> bool {
-    let command = command.trim();
-    !command.is_empty() && gates.iter().any(|gate| gate.trim() == command)
-}
-
-/// The implementer's `deferred_sandbox_validation` handoff. `Ok(None)` when
-/// it is absent or `null`; `Err` says why it names no summary.
-pub fn deferral_handoff(output: &Value) -> Result<Option<DeferralHandoff>, String> {
-    let Some(value) = output
-        .get("deferred_sandbox_validation")
-        .filter(|value| !value.is_null())
-    else {
-        return Ok(None);
-    };
-    let mut handed = value.as_object().cloned().unwrap_or_default();
-    match handed.remove("summary") {
-        Some(Value::String(summary)) if !summary.trim().is_empty() => Ok(Some(DeferralHandoff {
-            summary: summary.trim().to_string(),
-            handed,
-        })),
-        _ => Err(
-            "names no gate summary: hand off `{\"summary\": \"<path>\"}`, the checkout-relative \
-             file the gate wrote through `ORBIT_VALIDATION_SUMMARY`, and Orbit derives the \
-             record from it"
-                .to_string(),
-        ),
     }
 }

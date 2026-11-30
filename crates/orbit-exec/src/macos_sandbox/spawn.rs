@@ -1,6 +1,7 @@
-use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+
+use orbit_common::OrbitError;
 
 const TRUSTED_SANDBOX_EXEC_PATHS: &[&str] = &["/usr/bin/sandbox-exec"];
 

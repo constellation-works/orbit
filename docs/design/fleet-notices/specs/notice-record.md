@@ -9,7 +9,7 @@ feature: fleet-notices
 tags: [fleet-notices, spec]
 related_features: [fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21207]
-last_updated: 2026-11-28
+last_updated: 2026-11-15
 ---
 
 # Spec: Notice record and lifecycle
@@ -49,7 +49,7 @@ unattended, and dedupe keeps forty agents hitting one bug from producing forty n
 | `updated_at` | RFC 3339, required | Last post that changed content or expiry. A [repeat](#retries) changes neither, so it never moves `updated_at`. |
 | `revision` | integer, required | Starts at 1; each post that changes a content field (`title`, `body`, `kind`, `evidence`, `hosts`, `scope`) increments it. An expiry change alone does not. The brief records `id@revision` ([notice-delivery](./notice-delivery.md#delivery-record)). |
 | `reports` | object, required | `{count, last_at}`: matching posts on this open notice, including the first, except [repeats](#retries). Each bumping post increments `count` and sets `last_at`. A corroborating post bumps it without changing content. |
-| `closed` | object | Present once closed: `{at, by, cause}` plus `reason` for manual closes. `cause` is `manual`, `linked_task_done` or `resident_mandate_ended`. For `cause: manual`, `by` has the `author` shape and `reason` is required, 1–240 characters (supplied to `orbit.notice.close`). For either system cause, `by` is exactly `{class: "system"}` — not an `author` value, carrying none of the author fields (`crew`, `model`, `task_id`, `run_id`, `machine_id`) and never valid as a poster class — and `reason` is absent; readers render the cause as written. |
+| `closed` | object | Present once closed: `{at, by, cause}` plus `reason` for manual closes. `cause` is `manual` or `linked_task_done`. For `cause: manual`, `by` has the `author` shape and `reason` is required, 1–240 characters (supplied to `orbit.notice.close`). For `cause: linked_task_done`, `by` is exactly `{class: "system"}` — not an `author` value, carrying none of the author fields (`crew`, `model`, `task_id`, `run_id`, `machine_id`) and never valid as a poster class — and `reason` is absent; readers render `linked task done` from `cause`. |
 | `status` | enum, required in output | The effective state, below. Never stored as `expired`. |
 
 The owner store keeps the stored fields in a new table added by a store migration in slice 1
@@ -79,23 +79,15 @@ and reports `linked_task.status: unknown`.
 ### Materializing closure
 
 Effective closure on read is the correctness boundary; materialization only keeps the store
-honest for consumers that read rows. For linked notices, two writers persist
-`linked_task_done` closure:
+honest for consumers that read rows. Two writers persist `linked_task_done` closure:
 
 - the owner's task-status transition to `done`, in the same store transaction, for notices whose
   linked task is in that store; and
 - the existing scheduler sweep, for anything the transition missed (a linked task in another
   workspace on the same owner).
 
-Resident mandate endings close the notice whose dedupe key is that mandate's status key. The
-control path closes it when stopping, including a deadline stop; task transitions close it on
-handoff to review or terminal completion. This exact-key close leaves the resident's
-task-specific warn notices open.
-
-The resident-specific close is stored on the notice record, with cause
-`resident_mandate_ended`. The task status line itself is identified by its resident status key;
-task-specific warning notices are not closed. All closure writers, and `orbit.notice.close`, use
-one store write. That write keeps
+Neither writer changes what a reader sees, so a missed or late materialization is never visible.
+Both writers, and `orbit.notice.close`, close through one store write. That write keeps
 `reports.count` and `reports.last_at` from the notice as stored when the write begins, so a
 corroboration that committed after the closer first read the notice is not discarded. Close does
 not bump `revision`. A post that changed a content field still makes that write miss.

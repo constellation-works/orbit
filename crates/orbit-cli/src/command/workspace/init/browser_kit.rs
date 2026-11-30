@@ -5,12 +5,11 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use orbit_common::Env;
-use orbit_core::app::host::browser_kit::{self, InstallOptions};
-use orbit_core::app::host::{KitInspection, KitLayout};
+use orbit_cmd::browser_kit::{self, InstallOptions};
+use orbit_core::bootstrap::browser_kit::{KitInspection, KitLayout};
 use serde_json::{Value, json};
 
-use crate::output::common::sink::{stderr_is_terminal, stdin_is_terminal};
+use crate::output::sink::{stderr_is_terminal, stdin_is_terminal};
 
 const INSTALL: &str = "orbit config browser-kit install";
 
@@ -36,15 +35,11 @@ impl BrowserKitOutcome {
     }
 }
 
-pub(super) fn offer_browser_kit(
-    root: &Path,
-    install_requested: bool,
-    env: &Env,
-) -> BrowserKitOutcome {
+pub(super) fn offer_browser_kit(root: &Path, install_requested: bool) -> BrowserKitOutcome {
     let Some(marker) = browser_kit::web_ui_marker(root) else {
         return BrowserKitOutcome::NoWebUi;
     };
-    let layout = match KitLayout::current_user(env) {
+    let layout = match KitLayout::current_user() {
         Ok(layout) => layout,
         Err(error) if install_requested => {
             return BrowserKitOutcome::Installed {
@@ -70,7 +65,7 @@ pub(super) fn offer_browser_kit(
             marker,
         };
     }
-    match browser_kit::install(&layout, InstallOptions::default(), env, &mut |step| {
+    match browser_kit::install(&layout, InstallOptions::default(), &mut |step| {
         eprintln!("{step}...");
     }) {
         Ok(report) => BrowserKitOutcome::Installed {
@@ -94,7 +89,7 @@ fn interactive() -> bool {
 }
 
 fn operator_accepts(marker: &str) -> bool {
-    let mut stderr = crate::output::common::sink::stderr();
+    let mut stderr = std::io::stderr();
     let asked = write!(
         stderr,
         "This repository has a web UI ({marker}). Install the headless browser kit workers \

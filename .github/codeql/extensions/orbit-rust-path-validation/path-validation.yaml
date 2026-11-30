@@ -20,13 +20,13 @@ extensions:
           "manual",
         ]
       - [
-          "orbit_runtime::base::config::path::validated_existing_config_root",
+          "orbit_runtime::config_path::validated_existing_config_root",
           "ReturnValue",
           "path-injection",
           "manual",
         ]
       - [
-          "orbit_runtime::base::config::path::validated_runtime_config_path",
+          "orbit_runtime::config_path::validated_runtime_config_path",
           "ReturnValue",
           "path-injection",
           "manual",
@@ -75,12 +75,6 @@ extensions:
         ]
       - [
           "orbit_common::fs::io::private::validated_private_file_path",
-          "ReturnValue",
-          "path-injection",
-          "manual",
-        ]
-      - [
-          "orbit_common::fs::io::lock::validated_existing_lock_parent",
           "ReturnValue",
           "path-injection",
           "manual",
@@ -184,7 +178,7 @@ extensions:
           "manual",
         ]
       - [
-          "orbit_runtime::stored::recovery_authority::root::validated_authority_global_root",
+          "orbit_runtime::recovery_authority::root::validated_authority_global_root",
           "ReturnValue",
           "path-injection",
           "manual",
@@ -202,19 +196,7 @@ extensions:
           "manual",
         ]
       - [
-          "orbit_common::fs::file_lock::holders::validated_lock_holder_parent",
-          "ReturnValue",
-          "path-injection",
-          "manual",
-        ]
-      - [
-          "orbit_common::fs::file_lock::holders::validated_lock_holder_path",
-          "ReturnValue",
-          "path-injection",
-          "manual",
-        ]
-      - [
-          "orbit_common::fs::file_lock::holders::validated_shared_holder_record_path",
+          "orbit_common::fs::file_lock::validated_lock_holder_parent",
           "ReturnValue",
           "path-injection",
           "manual",
@@ -261,14 +243,6 @@ extensions:
       # components, whose existing store components are real directories.
       - [
           "orbit_engine::executor::automation::vcs::worktree::rescue::validated_rescue_store",
-          "ReturnValue",
-          "path-injection",
-          "manual",
-        ]
-      # Task bundle files: ancestors may be symlinked (e.g. macOS /var), while
-      # the bundle directory itself and the leaf file must not be symlinks.
-      - [
-          "orbit_store::driver::file::task_bundle::bundle_io::validated_bundle_file_path",
           "ReturnValue",
           "path-injection",
           "manual",

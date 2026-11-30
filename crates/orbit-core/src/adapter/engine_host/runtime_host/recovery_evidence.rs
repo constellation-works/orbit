@@ -1,13 +1,14 @@
 //! Import a recovery's evidence under the host's admitted task authority.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
+use orbit_engine::RuntimeHost;
 use orbit_types::task::{TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{JobRunState, is_reserved_review_artifact};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
-use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::application::task::{TaskUpdateParams, admit_agent_artifact};
@@ -41,7 +42,7 @@ pub(super) fn persist_final_recovery_evidence(
     workspace: &Path,
     evidence: &Value,
 ) -> Result<(), OrbitError> {
-    let run = super::EngineHost::new(runtime)
+    let run = runtime
         .get_job_run(run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
@@ -58,7 +59,7 @@ pub(super) fn persist_final_recovery_evidence(
             "the run has no undecided final recovery for this task",
         ));
     }
-    if runtime.role().is_worker() {
+    if runtime.worker_invocation().is_some() {
         let leaf = runtime.claimed_leaf_in_final_recovery(run_id)?;
         if leaf.claim.task_id != task_id {
             return Err(refused("the task is not the claimed task"));
@@ -119,11 +120,11 @@ pub(super) fn persist_final_recovery_evidence(
         admit_agent_artifact(&mut artifact)?;
         artifacts.push(artifact);
     }
-    if let Some(owner) = runtime.run().claim_owner() {
+    if runtime.worker_invocation().is_some() {
         // Only the trusted host path can carry a worker update. It sends bytes,
         // never executor-local paths; the owner's claim fence rechecks task ID.
         if !artifacts.is_empty() {
-            owner.call(
+            runtime.route_worker_tool(
                 "orbit.task.artifact.put",
                 json!({
                     "id": task_id, "artifacts": artifacts,
@@ -131,12 +132,12 @@ pub(super) fn persist_final_recovery_evidence(
                 Default::default(),
             )?;
         }
-        owner.host_call(
+        runtime.route_worker_host_tool(
             "orbit.task.update",
             json!({
                 "id": task_id,
-                "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
-                    evidence: orbit_store::contract::ClaimEvidence {
+                "_worker_update": orbit_store::contracts::ClaimWorkerUpdate {
+                    evidence: orbit_store::contracts::ClaimEvidence {
                         summary: Some(evidence.execution_summary), ..Default::default()
                     },
                     ..Default::default()

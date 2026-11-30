@@ -22,19 +22,14 @@
 
 mod account;
 mod admission;
-
-mod consumer;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;
 mod guard;
 mod request;
 mod store;
 
-use admission::remaining_millis;
-
 pub use account::{
-    SharedReset, bind_core_hold_credential, core_capacity_restored, inherited_account_key,
-    request_account_key, shared_exhausted_reset,
+    SharedReset, inherited_account_key, request_account_key, shared_exhausted_reset,
 };
 pub use admission::{
     admit_gh_request, admit_gh_request_within_budget, gh_request_deadline,
@@ -48,12 +43,14 @@ pub use guard::{configure_host_policy, enable_host_guard, host_quota_status};
 #[cfg(any(test, feature = "test-support"))]
 pub use request::with_simulated_clipped_probe;
 pub use store::{
-    CallCounts, ConsumerCalls, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
+    CallCounts, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
     DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
-    GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
-    RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
+    GithubResourceStatus, ObservedQuota, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
+    RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use store::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
 };
+
+use admission::remaining_millis;

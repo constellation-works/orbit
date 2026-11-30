@@ -1,18 +1,38 @@
 // A Health › Incidents › Errors refresh bounds matches to its requested window.
-use chrono::{DateTime, Duration, Utc};
-use orbit_cmd::log_format::{Filters, LevelFilter};
-use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{Value, json};
+
 use super::super::scan::{
     VALUE_PARSES, parse_matching_event, read_recent_matching_events_across_segments_with,
 };
+use orbit_cmd::log_format::{Filters, LevelFilter};
 
 const BLOCK: usize = 64 * 1024;
+
+fn record(ts: DateTime<Utc>, level: &str, id: &str, message: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"timestamp": ts.to_rfc3339(), "level": level, "target": "backend",
+            "fields": {"event_id": id, "message": message}})
+    )
+}
+
+fn error_filters(since: DateTime<Utc>) -> Filters {
+    Filters::new(None, Some(LevelFilter::Error), Some(since))
+}
+
+fn event_ids(events: &[Value]) -> Vec<&str> {
+    events
+        .iter()
+        .map(|event| event["fields"]["event_id"].as_str().unwrap())
+        .collect()
+}
 
 /// An in-memory segment that counts the bytes read from it.
 struct Counting<'a> {
@@ -32,25 +52,6 @@ impl Seek for Counting<'_> {
     fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
         self.inner.seek(pos)
     }
-}
-
-fn record(ts: DateTime<Utc>, level: &str, id: &str, message: &str) -> String {
-    format!(
-        "{}\n",
-        json!({"timestamp": ts.to_rfc3339(), "level": level, "target": "backend",
-            "fields": {"event_id": id, "message": message}})
-    )
-}
-
-fn error_filters(since: DateTime<Utc>) -> Filters {
-    Filters::new(None, Some(LevelFilter::Error), Some(since))
-}
-
-fn event_ids(events: &[Value]) -> Vec<&str> {
-    events
-        .iter()
-        .map(|event| event["fields"]["event_id"].as_str().unwrap())
-        .collect()
 }
 
 fn rotated_name(active: &str, rotated_at: DateTime<Utc>) -> String {

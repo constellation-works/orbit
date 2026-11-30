@@ -47,8 +47,6 @@ fn task(status: TaskStatus, with_pr: bool) -> Task {
         rule_fingerprint: None,
         created_at: Utc::now(),
         updated_at: Utc::now(),
-        context_creation_sealed_at: None,
-        hold: None,
         not_before: None,
     }
 }
@@ -90,8 +88,6 @@ fn attempt_history(blocker: &str) -> Vec<TaskHistoryEntry> {
         to_status: None,
         operation_id: None,
         decision: None,
-        surface: None,
-        caller: None,
     }]
 }
 

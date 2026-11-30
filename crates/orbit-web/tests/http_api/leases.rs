@@ -1,56 +1,8 @@
-use orbit_core::runtime::stored::locks::lease;
-use orbit_core::runtime::stored::locks::lease::install_test_lease_policy;
+use orbit_core::runtime::task::locks::lease;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated, json_ok, leases_enabled};
-
-macro_rules! probe_lease_verb {
-    ($verb:ident) => {
-        fn $verb(
-            &self,
-            caller: &orbit_web::LeaseCaller,
-            input: Value,
-        ) -> orbit_web::LeaseBackendResult {
-            Ok(json!({
-                "verb": stringify!($verb),
-                "principal": caller.principal,
-                "workspace": caller.workspace,
-                "input": input,
-            }))
-        }
-    };
-}
-
-// A transport probe, not a second runtime adapter: checks the exported API a
-// listener can use without depending on dashboard state or localhost headers.
-struct ProbeBackend;
-
-impl orbit_web::LeaseBackend for ProbeBackend {
-    probe_lease_verb!(request);
-    probe_lease_verb!(renew);
-    probe_lease_verb!(expand);
-    probe_lease_verb!(release);
-    probe_lease_verb!(show);
-    probe_lease_verb!(check);
-    probe_lease_verb!(notices);
-
-    fn list(&self, caller: &orbit_web::LeaseCaller) -> orbit_web::LeaseBackendResult {
-        Ok(json!({"verb": "list", "principal": caller.principal, "workspace": caller.workspace}))
-    }
-
-    fn notice_stream(
-        &self,
-        caller: &orbit_web::LeaseCaller,
-        input: Value,
-    ) -> Result<orbit_web::LeaseNoticePages, Box<axum::response::Response>> {
-        let (pages, receiver) = tokio::sync::mpsc::channel(1);
-        let notice = json!({"seq": 7, "workspace": caller.workspace, "input": input});
-        pages
-            .try_send(Ok(json!({"notices": [notice], "cursor": 7})))
-            .unwrap();
-        Ok(receiver)
-    }
-}
+use orbit_core::runtime::task::locks::lease::install_test_lease_policy;
 
 #[test]
 fn notice_poll_and_sse_resume_share_durable_sequence() {
@@ -164,8 +116,7 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             std::fs::write(fixture.work.parent().unwrap().join("held.txt"), "held\n").unwrap();
             std::fs::write(fixture.work.parent().unwrap().join("other.txt"), "other\n").unwrap();
             let runtime =
-                orbit_core::runtime::OrbitRuntime::from_roots(&fixture.global, &fixture.work)
-                    .unwrap();
+                orbit_core::OrbitRuntime::from_roots(&fixture.global, &fixture.work).unwrap();
             let operator = fixture.server_with_leases(true);
             let read_only = fixture.server_with_leases(false);
             let request = json!({"principal": "alice", "selectors": ["file:held.txt"], "mode": "hard", "ttl_seconds": 600});
@@ -197,7 +148,9 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(refused["queued"], false);
             assert_eq!(
                 refused,
-                runtime.request_lease(json!({"principal": "bob", "selectors": ["file:held.txt"], "mode": "hard", "wait": false}),
+                lease::request(
+                    &runtime,
+                    json!({"principal": "bob", "selectors": ["file:held.txt"], "mode": "hard", "wait": false}),
                     None,
                     None
                 )
@@ -227,64 +180,6 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
                     "authorization_denied",
                 );
             }
-            // A session without the grant is refused before the selected
-            // workspace is opened: the answer is the same 403 for a workspace
-            // that does not exist, and the refusal writes no audit row.
-            let denied_rows = || {
-                orbit_core::app::audit::list_audit_events_with_kind(
-                    &runtime, None, None, None, None, None, 200,
-                )
-                .unwrap()
-                .len()
-            };
-            let rows_before = denied_rows();
-            let denial = error_code(
-                read_only.send("POST", "/api/leases", request.clone()),
-                403,
-                "authorization_denied",
-            );
-            let decided = orbit_core::app::dashboard_authorize(
-                &orbit_common::governance::authorization::DASHBOARD_LEASE_WRITE,
-                false,
-            )
-            .unwrap_err();
-            assert_eq!(
-                denial,
-                json!({
-                    "error": decided.to_string(),
-                    "code": "authorization_denied",
-                    "operation": "lease.write",
-                    "provenance": decided.provenance.to_string(),
-                })
-            );
-            for (method, path) in [
-                ("POST", "/api/leases?workspace=missing".to_string()),
-                ("POST", format!("/api/leases/{id}/renew?workspace=missing")),
-                ("POST", format!("/api/leases/{id}/expand?workspace=missing")),
-                ("DELETE", format!("/api/leases/{id}?workspace=missing")),
-            ] {
-                assert_eq!(
-                    error_code(
-                        read_only.send(method, &path, request.clone()),
-                        403,
-                        "authorization_denied",
-                    ),
-                    denial,
-                    "{method} {path}"
-                );
-            }
-            assert_eq!(
-                denied_rows(),
-                rows_before,
-                "an early refusal records no row"
-            );
-            assert_eq!(
-                operator
-                    .send("POST", "/api/leases?workspace=missing", request.clone())
-                    .status(),
-                404,
-                "an admitted write then selects its workspace"
-            );
             assert_eq!(
                 operator
                     .request("POST", "/api/leases")
@@ -382,6 +277,54 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             check_standalone_routes();
         },
     );
+}
+
+// A transport probe, not a second runtime adapter: checks the exported API a
+// listener can use without depending on dashboard state or localhost headers.
+struct ProbeBackend;
+
+macro_rules! probe_lease_verb {
+    ($verb:ident) => {
+        fn $verb(
+            &self,
+            caller: &orbit_web::LeaseCaller,
+            input: Value,
+        ) -> orbit_web::LeaseBackendResult {
+            Ok(json!({
+                "verb": stringify!($verb),
+                "principal": caller.principal,
+                "workspace": caller.workspace,
+                "input": input,
+            }))
+        }
+    };
+}
+
+impl orbit_web::LeaseBackend for ProbeBackend {
+    probe_lease_verb!(request);
+    probe_lease_verb!(renew);
+    probe_lease_verb!(expand);
+    probe_lease_verb!(release);
+    probe_lease_verb!(show);
+    probe_lease_verb!(check);
+    probe_lease_verb!(notices);
+
+    fn list(&self, caller: &orbit_web::LeaseCaller) -> orbit_web::LeaseBackendResult {
+        Ok(json!({"verb": "list", "principal": caller.principal, "workspace": caller.workspace}))
+    }
+
+    fn notice_stream(
+        &self,
+        caller: &orbit_web::LeaseCaller,
+        input: Value,
+    ) -> Result<orbit_web::LeaseNoticePages, Box<axum::response::Response>> {
+        let (pages, receiver) = tokio::sync::mpsc::channel(1);
+        let notice = json!({"seq": 7, "workspace": caller.workspace, "input": input});
+        pages
+            .try_send(Ok(json!({"notices": [notice], "cursor": 7})))
+            .unwrap();
+        Ok(receiver)
+    }
 }
 
 fn check_standalone_routes() {

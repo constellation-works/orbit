@@ -1,11 +1,26 @@
 //! Evolution is a capability-gap ledger, separate from friction repairs.
-
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, operation_registry, required,
 };
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+operation_registry! {
+    noun: EVOLUTION;
+    /// Evolution ledger verbs.
+    pub enum EvolutionVerb;
+    /// Evolution operations in CLI order.
+    pub const EVOLUTION_OPERATIONS;
+    {
+        /// Record a cost outside a checkpoint.
+        Add => ADD,
+        /// List signature aggregates.
+        List => LIST,
+        /// Inspect a signature and its occurrences.
+        Show => SHOW,
+        /// Suppress proposals for a signature (operator only).
+        Decline => DECLINE,
+    }
+}
 /// Shared evolution surface declaration.
 pub const EVOLUTION: NounSpec<EvolutionVerb> = NounSpec {
     cli_name: "evolution",
@@ -82,7 +97,7 @@ const LIST: OperationSpec<EvolutionVerb> = OperationSpec {
     verb: EvolutionVerb::List,
     cli_path: &["list"],
     tool_name: "orbit.evolution.list",
-    tool_description: "List evolution signatures in the bound workspace, ranked by summed minutes plus slot_minutes. Fields and eligibility: the orbit skill's tool-surface-evolution.md reference, section `Evolution records`.",
+    tool_description: "List evolution signatures in the bound workspace, sorted by summed minutes plus slot_minutes. Returns {count, records}; each includes occurrence_count, distinct_cycles, distinct_mandates, cycle_count, mandate_count, minutes, retries and slot_minutes derived over the requested window. Friction is excluded. Declined signatures become eligible when suppression expires or window cost doubles.",
     cli_about: "List evolution signatures and summed costs",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -125,7 +140,7 @@ const DECLINE: OperationSpec<EvolutionVerb> = OperationSpec {
             ParamType::Integer,
             "Suppression days, 1-3650; defaults to 30.",
             CliArgKind::flag("days"),
-            "Suppression days for this decline (default: 30)",
+            "Suppression days (default: configured suppression, initially 30)",
         ),
     ]],
     at_least_one_of: &[],
@@ -136,21 +151,3 @@ const DECLINE: OperationSpec<EvolutionVerb> = OperationSpec {
         "an evolution record id is workspace-local and carries no host prefix",
     ),
 };
-
-operation_registry! {
-    noun: EVOLUTION;
-    /// Evolution ledger verbs.
-    pub enum EvolutionVerb;
-    /// Evolution operations in CLI order.
-    pub const EVOLUTION_OPERATIONS;
-    {
-        /// Record a cost outside a checkpoint.
-        Add => ADD,
-        /// List signature aggregates.
-        List => LIST,
-        /// Inspect a signature and its occurrences.
-        Show => SHOW,
-        /// Suppress proposals for a signature (operator only).
-        Decline => DECLINE,
-    }
-}

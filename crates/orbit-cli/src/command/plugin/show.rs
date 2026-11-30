@@ -1,8 +1,7 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::plugin::{Command, Outcome, exec};
+use orbit_core::OrbitRuntime;
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::command::{Block, CommandOut, Execute, Payload};
 
 use super::support::{host_state, plugin_record, state_reason};
 
@@ -12,17 +11,11 @@ pub struct PluginShowArgs {
     pub name: String,
 }
 
-impl ExecuteCore for PluginShowArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Shown {
-            plugin,
-            state_visible,
-        } = exec(core, Command::Show(self.name))?
-        else {
-            unreachable!("plugin command returned an unrelated outcome");
-        };
+impl Execute for PluginShowArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        let plugin = runtime.show_plugin(&self.name)?;
 
-        use crate::output::common::color::{Domain, bold, text};
+        use crate::output::color::{Domain, bold, text};
         let mut header = format!(
             "{} {}\n{} {}\n{} {}\n{} {}\n{} {}",
             bold("Name:"),
@@ -115,6 +108,7 @@ impl ExecuteCore for PluginShowArgs {
         if let Some(diagnostic) = &plugin.diagnostic {
             header.push_str(&format!("\n{} {diagnostic}", bold("Diagnostic:")));
         }
+        let state_visible = runtime.ensure_plugin_state_visible().is_ok();
         if !state_visible {
             header.push_str(&format!(
                 "\n{} not visible from an agent sandbox",
@@ -131,7 +125,7 @@ impl ExecuteCore for PluginShowArgs {
         if !plugin.permissions.is_empty() {
             blocks.push(Block::text(bold("Permissions:")));
             let mut permissions =
-                crate::output::common::table::build_table(&["GRANT", "REQUESTED", "GRANTED"])
+                crate::output::table::build_table(&["GRANT", "REQUESTED", "GRANTED"])
                     .keep_all_columns();
             for permission in &plugin.permissions {
                 permissions.add_row(vec![
@@ -158,7 +152,7 @@ impl ExecuteCore for PluginShowArgs {
         if !plugin.programs.is_empty() {
             blocks.push(Block::text(bold("Programs:")));
             let mut programs =
-                crate::output::common::table::build_table(&["PROGRAM", "RESOLVED PATH", "GRANTED"])
+                crate::output::table::build_table(&["PROGRAM", "RESOLVED PATH", "GRANTED"])
                     .keep_all_columns();
             for program in &plugin.programs {
                 programs.add_row(vec![
@@ -185,8 +179,7 @@ impl ExecuteCore for PluginShowArgs {
         if !plugin.panels.is_empty() || !plugin.links.is_empty() {
             blocks.push(Block::text(bold("Dashboard:")));
             let mut dashboard =
-                crate::output::common::table::build_table(&["KIND", "NAME", "SOURCE"])
-                    .keep_all_columns();
+                crate::output::table::build_table(&["KIND", "NAME", "SOURCE"]).keep_all_columns();
             for panel in &plugin.panels {
                 dashboard.add_row(vec![
                     format!("panel ({})", panel.render.as_str()),
@@ -204,52 +197,14 @@ impl ExecuteCore for PluginShowArgs {
             blocks.push(Block::table(dashboard));
         }
 
-        if !plugin.pages.is_empty() {
-            blocks.push(Block::text(bold("Pages:")));
-            let mut pages = crate::output::common::table::build_table(&[
-                "ID", "TITLE", "KIT", "TOOLS", "ACTIONS", "STATE",
-            ])
-            .keep_all_columns();
-            for page in &plugin.pages {
-                pages.add_row(vec![
-                    page.id.clone(),
-                    page.title.clone(),
-                    page.kit
-                        .map_or_else(|| "-".to_string(), |kit| kit.to_string()),
-                    page.tools.join(", "),
-                    page.actions
-                        .iter()
-                        .map(|action| {
-                            if action.consented {
-                                action.tool.clone()
-                            } else {
-                                format!("{} (not consented)", action.tool)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    match &page.diagnostic {
-                        Some(diagnostic) => format!("inactive ({diagnostic})"),
-                        None => "active".to_string(),
-                    },
-                ]);
-            }
-            blocks.push(Block::table(pages));
-        }
-
         if plugin.tools.is_empty() {
             blocks.push(Block::text(format!("{} (none)", bold("Tools:"))));
             return Ok(Payload::blocks(doc, blocks).into());
         }
         blocks.push(Block::text(bold("Tools:")));
-        let mut table = crate::output::common::table::build_table(&[
-            "NAME",
-            "MCP",
-            "KIND",
-            "AGENT CALLABLE",
-            "STATUS",
-        ])
-        .keep_all_columns();
+        let mut table =
+            crate::output::table::build_table(&["NAME", "MCP", "KIND", "AGENT CALLABLE", "STATUS"])
+                .keep_all_columns();
         for tool in &plugin.tools {
             table.add_row(vec![
                 tool.name.clone(),

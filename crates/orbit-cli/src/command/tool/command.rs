@@ -1,8 +1,7 @@
 use clap::{Args, Subcommand};
-use orbit_common::Env;
-use orbit_core::Core;
+use orbit_core::OrbitRuntime;
 
-use crate::command::{CommandOut, ExecuteCore};
+use crate::command::{CommandOut, Execute};
 
 use super::add::ToolAddArgs;
 use super::disable::ToolDisableArgs;
@@ -30,9 +29,9 @@ pub struct ToolCommand {
     pub command: ToolSubcommand,
 }
 
-impl ToolCommand {
-    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
-        self.command.execute_with_env(core, env)
+impl Execute for ToolCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        self.command.execute(runtime)
     }
 }
 
@@ -56,17 +55,19 @@ pub enum ToolSubcommand {
     Doctor(ToolDoctorArgs),
 }
 
-impl ToolSubcommand {
-    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+impl Execute for ToolSubcommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         match self {
-            ToolSubcommand::List(args) => args.execute(core),
-            ToolSubcommand::Show(args) => args.execute(core),
-            ToolSubcommand::Run(args) => args.execute_with_env(core, env),
-            ToolSubcommand::Add(args) => args.execute(core),
-            ToolSubcommand::Remove(args) => args.execute(core),
-            ToolSubcommand::Enable(args) => args.execute(core),
-            ToolSubcommand::Disable(args) => args.execute(core),
-            ToolSubcommand::Doctor(args) => doctor::execute_tool_doctor(core, args.name.as_deref()),
+            ToolSubcommand::List(args) => args.execute(runtime),
+            ToolSubcommand::Show(args) => args.execute(runtime),
+            ToolSubcommand::Run(args) => args.execute(runtime),
+            ToolSubcommand::Add(args) => args.execute(runtime),
+            ToolSubcommand::Remove(args) => args.execute(runtime),
+            ToolSubcommand::Enable(args) => args.execute(runtime),
+            ToolSubcommand::Disable(args) => args.execute(runtime),
+            ToolSubcommand::Doctor(args) => {
+                doctor::execute_tool_doctor(runtime, args.name.as_deref())
+            }
         }
     }
 }

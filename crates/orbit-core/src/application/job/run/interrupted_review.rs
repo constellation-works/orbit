@@ -16,18 +16,16 @@ use std::path::Path;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
 use orbit_engine::review_gate::{
     INTERRUPTED_REVIEW_KEY, carry_interrupted_review, preserve_interrupted_review, review_in_flight,
 };
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::{self, JobRun};
 use serde_json::{Value, json};
 
 use super::projection::job_run_task_ids;
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
 
 impl OrbitRuntime {
     /// Keep the uncommitted repair of the review `run` stopped inside, if
@@ -90,20 +88,13 @@ impl OrbitRuntime {
             .get_task(task_id)
             .map(|task| workflow::CommitType::for_task_type(task.task_type))
             .unwrap_or(workflow::CommitType::Chore);
-        match preserve_interrupted_review(
-            self.env(),
-            workspace,
-            task_id,
-            commit_type,
-            &run.run_id,
-            &review,
-        ) {
+        match preserve_interrupted_review(workspace, task_id, commit_type, &run.run_id, &review) {
             Ok(kept) => {
                 if let Some(commit) = &kept.commit {
                     record["repair_ref"] = json!(kept.repair_ref);
                     record["repair_commit"] = json!(commit);
                     if carry {
-                        match carry_interrupted_review(&self.engine_host(), workspace, &kept) {
+                        match carry_interrupted_review(self, workspace, &kept) {
                             Ok(()) => record["carried"] = json!(true),
                             Err(why) => record["carry_failure"] = json!(why),
                         }
@@ -130,8 +121,8 @@ impl OrbitRuntime {
             } else {
                 "in this repository only"
             };
-            RunLifecycle::apply_task_automation_update(
-                &self.engine_host(),
+            RuntimeHost::apply_task_automation_update(
+                self,
                 task_id,
                 TaskAutomationUpdate {
                     append_comments: vec![TaskComment {

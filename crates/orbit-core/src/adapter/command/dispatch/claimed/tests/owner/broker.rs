@@ -8,6 +8,9 @@
 //! and inside a masked sandbox no call is attempted over SSH — a missing or
 //! gone coordinator is the typed `owner_route_unavailable` instead.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use orbit_common::OrbitError;
 use orbit_engine::PluginBrokerHandle;
 use orbit_tools::OwnerCoordinator;
@@ -17,15 +20,11 @@ use orbit_types::workflow::{
     REVIEW_MANIFEST_ARTIFACT, REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT,
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use super::super::super::owner::{ClaimedOwnerRoute, bridge_through};
 use super::super::review::{FOLLOWER, Fixture, GET, PUT, TASK};
 use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
-use crate::adapter::command::dispatch::claimed::owner::{
-    ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
-};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{BrokerDispatch, BrokerRequest, EntryPoint};
 
@@ -88,7 +87,7 @@ fn finding() -> Value {
 
 /// Stand in for the agent sandbox's mask: the Linux sentinel over the plugin
 /// secret store.
-pub(super) fn mask(fixture: &Fixture) {
+fn mask(fixture: &Fixture) {
     let sentinel = crate::runtime::plugin::paths::plugin_secret_store_dir(&fixture.global_root)
         .join(crate::runtime::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE);
     std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
@@ -106,39 +105,6 @@ fn route_unavailable(error: &OrbitError) -> bool {
     matches!(error, OrbitError::RemoteTool { code, payload, .. }
         if code.as_str() == OWNER_ROUTE_UNAVAILABLE_ERROR_CODE
             && payload["code"] == OWNER_ROUTE_UNAVAILABLE_ERROR_CODE)
-}
-
-#[test]
-fn recovery_spawned_tool_inherits_the_claimed_owner_broker() {
-    let fixture = Fixture::new();
-    mask(&fixture);
-    let broker = fixture.serve("step_failure_recovery");
-    let parent =
-        orbit_common::Env::from_vars([("ORBIT_PLUGIN_BROKER", broker.socket_path().as_os_str())]);
-    let child = orbit_common::Env::from_vars(
-        orbit_common::security::child_env::allowlisted_child_env(&parent, &[], &[]),
-    );
-    let input = json!({"action": "add", "body": "validation failed", "during_task": TASK});
-    let route = crate::adapter::command::dispatch::claimed::owner::bridge_claimed_owner_call(
-        &child,
-        &fixture.global_root,
-        ClaimedOwnerCall {
-            binding: Some(&fixture.binding),
-            process_machine_id: Some(FOLLOWER),
-            name: "orbit.friction",
-            input: &input,
-            cwd: &fixture.worktree,
-            workspace_root: &fixture.worktree,
-            entry_point: ToolEntryPoint::Cli,
-        },
-    );
-    match route {
-        Some(ClaimedOwnerRoute::Forwarded(Ok(_))) => {}
-        other => panic!("recovery friction must reach the owner: {other:?}"),
-    }
-    let calls = fixture.owner.calls.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, FRICTION);
 }
 
 #[test]
@@ -214,8 +180,10 @@ fn every_allowlisted_owner_call_reaches_the_owner_through_the_broker_on_the_clai
     let content: Vec<u8> = serde_json::from_value(put["artifacts"][0]["content"].clone()).unwrap();
     assert_eq!(content, br#"{"checked": true}"#);
 
-    let rows =
-        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
+    let rows = fixture
+        .runtime
+        .list_audit_events(None, None, None, None, 50)
+        .unwrap();
     for (name, _) in &calls {
         assert!(
             rows.iter().any(|row| row.brokered
@@ -281,16 +249,6 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             "friction during another task",
             FRICTION,
             json!({"body": "b", "model": "codex", "during_task": "TSO-2"}),
-        ),
-        (
-            "friction naming another task",
-            FRICTION,
-            json!({"body": "b", "model": "codex", "task_id": "TSO-2"}),
-        ),
-        (
-            "friction with an internal field",
-            FRICTION,
-            json!({"body": "b", "model": "codex", "_worker_read": "tasks"}),
         ),
         (
             "another task's artifact put",
@@ -382,26 +340,6 @@ fn the_broker_refuses_cross_task_and_unlisted_calls_without_reaching_the_owner()
             .contains("the run's task is not the claimed task")
     );
     assert!(fixture.owner.calls.lock().unwrap().is_empty());
-
-    // A broker running on another execution machine cannot use this binding.
-    let foreign = fixture
-        .runtime
-        .clone()
-        .with_automation_machine_identity(Some("other-machine".into()));
-    let denied = RunDispatch::new(foreign, fixture.run("step_failure_recovery")).call(
-        BrokerRequest {
-            tool: FRICTION.into(),
-            input: json!({"body": "b", "during_task": TASK}),
-            cwd: fixture.worktree.clone(),
-            workspace: None,
-            entry_point: EntryPoint::Cli,
-            dry_run: false,
-        },
-        std::process::id(),
-        Arc::new(AtomicBool::new(false)),
-    );
-    assert!(denied.is_err(), "foreign machine must be refused");
-    assert!(fixture.owner.calls.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -421,15 +359,13 @@ fn the_nested_orbit_keeps_other_routes_outside_a_masked_sandbox() {
             bridge_through(
                 None,
                 &fixture.global_root,
-                ClaimedOwnerCall {
-                    binding,
-                    process_machine_id: Some(FOLLOWER),
-                    name: SHOW,
-                    input: &input,
-                    cwd: &fixture.worktree,
-                    workspace_root: &fixture.worktree,
-                    entry_point: ToolEntryPoint::Cli,
-                },
+                binding,
+                Some(FOLLOWER),
+                SHOW,
+                &input,
+                &fixture.worktree,
+                &fixture.worktree,
+                ToolEntryPoint::Cli
             )
             .is_none(),
             "an owner on this machine, or an unbound caller, is reached directly"

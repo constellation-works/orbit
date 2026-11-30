@@ -6,24 +6,46 @@
 //! every bucket and total, and `undated` / `previous_undated` count it instead
 //! when its last write leaves that window possible.
 
+use std::collections::HashMap;
+
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::OrbitRuntime;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Complexities `done` reports on its own; the rest add up to `other`.
 const DONE_SERIES: [&str; 3] = ["low", "medium", "hard"];
+
+pub(in crate::api) async fn diagnostics_completions(
+    State(state): State<DashboardState>,
+    Ws(runtime): Ws,
+    Query(q): Query<DiagnosticsQuery>,
+) -> Response {
+    let range = match trend_range(&q) {
+        Ok(range) => range,
+        Err(error) => return map_runtime_error(error),
+    };
+    let key = ("completions".to_string(), range.key.clone());
+    let compute_runtime = Arc::clone(&runtime);
+    match state
+        .metrics_trends_memo()
+        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
+            completion_trend(&compute_runtime, &range)
+        })
+        .await
+    {
+        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
+        Err(error) => map_runtime_error(error),
+    }
+}
 
 #[derive(Clone, Default)]
 struct Counts {
@@ -61,37 +83,11 @@ impl Counts {
     }
 }
 
-pub(in crate::api) async fn diagnostics_completions(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
-    Query(q): Query<DiagnosticsQuery>,
-) -> Response {
-    let range = match trend_range(&q) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
-    let key = ("completions".to_string(), range.key.clone());
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            completion_trend(&compute_runtime, &range)
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
-}
-
 fn completion_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
-) -> Result<Value, orbit_common::OrbitError> {
-    let dates = run_read(
-        runtime,
-        RunCommand::task_terminal_dates(TrendWindow::read_since_with_day_lead(range)),
-    )?;
+) -> Result<Value, orbit_core::OrbitError> {
+    let dates = runtime.task_terminal_dates(TrendWindow::read_since_with_day_lead(range))?;
     let window = TrendWindow::with_day_lead(range, dates.dated.first().map(|row| row.terminal_at));
     let mut buckets = vec![Counts::default(); window.bucket_count()];
     let mut lead = vec![Counts::default(); window.lead_count()];

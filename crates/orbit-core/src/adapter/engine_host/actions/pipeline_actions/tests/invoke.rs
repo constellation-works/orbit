@@ -7,16 +7,16 @@
 //! [ORB-15643]. The wait runs on an injected clock, so its 4 h deadline
 //! passes at once and the child can be settled between two of its polls.
 
-use chrono::Utc;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_engine::{Recovery, RunLifecycle};
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
-use orbit_types::workflow::{ChildDispatchPhase, JobRunState, PipelineState};
-use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
+
+use chrono::Utc;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::workflow::{ChildDispatchPhase, JobRunState, PipelineState};
+use serde_json::{Value, json};
 
 use super::super::invoke::invoke_and_wait_with;
 use crate::OrbitRuntime;
@@ -33,29 +33,6 @@ use crate::application::test_support::runtime_with_workspace_config;
 /// every content string replaced by filler; structure and duplication are the
 /// recorded run's.
 const RECORDED_SWEEP: &str = include_str!("fixtures/ci_sweep_four_pilots_state.json");
-
-/// The gate's dispatch timeout and poll interval, as `task_gate_pipeline`
-/// passes them.
-const GATE_TIMEOUT_SECONDS: u64 = 14_400;
-
-const GATE_POLL_SECONDS: u64 = 3_600;
-
-/// A wait clock whose sleeps pass instantly, running `on_sleep` first.
-struct FakeClock<'a> {
-    elapsed: Cell<Duration>,
-    on_sleep: &'a dyn Fn(Duration),
-}
-
-impl PipelineWaitClock for FakeClock<'_> {
-    fn elapsed(&self) -> Duration {
-        self.elapsed.get()
-    }
-
-    fn sleep(&self, duration: Duration, _exits_seen: u64) {
-        (self.on_sleep)(self.elapsed.get());
-        self.elapsed.set(self.elapsed.get() + duration);
-    }
-}
 
 #[test]
 fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
@@ -122,7 +99,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
 
     // The fan-in checkpoint and the terminal write, as the engine makes them.
     let collected = Value::Array(summaries);
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    runtime
         .checkpoint_step(
             &parent.run_id,
             2,
@@ -178,6 +155,28 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         lineage(&recorded),
         "child lineage survives"
     );
+}
+
+/// The gate's dispatch timeout and poll interval, as `task_gate_pipeline`
+/// passes them.
+const GATE_TIMEOUT_SECONDS: u64 = 14_400;
+const GATE_POLL_SECONDS: u64 = 3_600;
+
+/// A wait clock whose sleeps pass instantly, running `on_sleep` first.
+struct FakeClock<'a> {
+    elapsed: Cell<Duration>,
+    on_sleep: &'a dyn Fn(Duration),
+}
+
+impl PipelineWaitClock for FakeClock<'_> {
+    fn elapsed(&self) -> Duration {
+        self.elapsed.get()
+    }
+
+    fn sleep(&self, duration: Duration, _exits_seen: u64) {
+        (self.on_sleep)(self.elapsed.get());
+        self.elapsed.set(self.elapsed.get() + duration);
+    }
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -356,12 +355,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &child_run, None)
-        })
+        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &child_run, None)
         .unwrap();
-    crate::adapter::engine_host::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {

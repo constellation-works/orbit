@@ -1,5 +1,6 @@
 //! Optional guarded modes of existing task verbs, sharing the transactional write path.
-
+use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
+use crate::{OrbitBuiltinAction, ToolContext};
 use orbit_common::governance::operation::{OperationVerb, ParamType};
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::{
@@ -7,18 +8,6 @@ use orbit_common::{
     protocol::tool_input::{reject_unknown_tool_fields, required_string},
 };
 use serde_json::{Value, json};
-
-use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
-use crate::{OrbitBuiltinAction, ToolContext};
-
-const CREATE_ENVELOPE_KEYS: &[&str] = &["workspace", "request_id", "model"];
-const UPDATE_ENVELOPE_KEYS: &[&str] = &[
-    "workspace",
-    "request_id",
-    "id",
-    "expected_revision",
-    "model",
-];
 
 pub(crate) fn is_guarded(input: &Value) -> bool {
     GUARDED_SELECTOR_KEYS
@@ -114,6 +103,15 @@ fn validate_guarded_write_fields(
     spec.parse_input_fields(Value::Object(fields))?;
     Ok(())
 }
+
+const CREATE_ENVELOPE_KEYS: &[&str] = &["workspace", "request_id", "model"];
+const UPDATE_ENVELOPE_KEYS: &[&str] = &[
+    "workspace",
+    "request_id",
+    "id",
+    "expected_revision",
+    "model",
+];
 
 fn guarded_selectors_present(input: &Value) -> Vec<&str> {
     GUARDED_SELECTOR_KEYS
@@ -307,24 +305,19 @@ pub(super) fn write(
         operation.insert("kind".into(), json!(kind));
     };
     let projection = if !create && mode == "review" {
-        super::operation::response_projection(
-            &input,
-            super::operation::GUARDED_REVIEW_RESPONSE_FIELDS,
-        )?
+        super::operation::response_projection(&input)?
     } else {
         None
     };
     let mut keys = vec!["workspace", "request_id", "model"];
-    let mut accepted = allowed.to_vec();
     if !create && mode == "review" {
         keys.extend(["fields", "field"]);
-        accepted.extend(["fields", "field"]);
     }
     if !create {
         keys.extend(["id", "expected_revision"]);
     }
     keys.extend(allowed);
-    reject_guarded_unknown_fields(&input, &keys, create, mode, &accepted)?;
+    reject_guarded_unknown_fields(&input, &keys, create, mode, allowed)?;
     let values = allowed
         .iter()
         .filter_map(|key| input.get(*key).map(|value| ((*key).into(), value.clone())))
@@ -341,15 +334,6 @@ pub(super) fn write(
     }
     let result =
         super::super::execute_host_action(ctx, request, OrbitBuiltinAction::DesktopTaskWrite)?;
-    // Outcome receipts must remain distinguishable even when a caller selects
-    // only a payload field (including the unkeyed `field` form). Keep their
-    // accompanying diagnostics and recovery information together as well.
-    if result.get("conflict").is_some()
-        || result.get("mutation_applied") == Some(&Value::Bool(false))
-        || result.get("accepted") == Some(&Value::Bool(true))
-    {
-        return Ok(result);
-    }
     Ok(super::operation::project_response(result, projection))
 }
 
@@ -359,7 +343,6 @@ pub(super) fn write(
 /// Relation types and `regression_from` attribution are not repeated on the
 /// wire schema; they live in the installed Orbit skill `references/task-fields-*.md` references.
 pub(super) fn extend_create_schema(value: &mut Value) {
-    add_hold_schema(value);
     value["allOf"] = json!([{
         "if":{"required":["request_id"]},
         "then":{"required":["workspace","description","acceptance_criteria"],"propertyNames":{"enum":["workspace","request_id","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}},"crew":{"type":["string","null"]}}},
@@ -375,7 +358,6 @@ pub(super) fn extend_create_schema(value: &mut Value) {
 /// in the installed Orbit skill `references/task-fields-*.md` references; the host still
 /// validates the object.
 pub(super) fn extend_update_schema(value: &mut Value) {
-    add_hold_schema(value);
     value["properties"]["verdict"] = json!({
         "type": "object",
         "description": "Review verdict."
@@ -388,14 +370,4 @@ pub(super) fn extend_update_schema(value: &mut Value) {
             {"propertyNames":{"enum":["workspace","request_id","id","expected_revision","status","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}
         ]}
     }]);
-}
-
-/// The wire schema names only the hold object. The host checks its fields
-/// (`TaskHoldText` rejects unknown fields and validates length and text) and
-/// reads `{}` as a release, so the operator `tools/list` stays within its byte
-/// budget. The fields are documented in the installed Orbit skill references.
-fn add_hold_schema(value: &mut Value) {
-    let hold = &mut value["properties"]["hold"];
-    let description = hold["description"].take();
-    *hold = json!({"type": "object", "description": description});
 }

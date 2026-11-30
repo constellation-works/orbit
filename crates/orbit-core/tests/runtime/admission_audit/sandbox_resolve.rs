@@ -1,5 +1,4 @@
-use orbit_core::adapter::engine_host::EngineHost;
-use orbit_engine::Dispatch;
+use orbit_engine::RuntimeHost;
 #[cfg(target_os = "linux")]
 use orbit_exec::{
     compile_linux_bwrap_argv, linux_bwrap_write_grant_diagnostic, prepare_linux_bwrap_write_grants,
@@ -34,7 +33,7 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
     };
     for provider in ["claude", "codex"] {
         seed_executor(&runtime, provider, Some(sandbox));
-        let resolved = EngineHost::new(&runtime)
+        let resolved = runtime
             .resolve_executor_sandbox(provider, None, Some(&repo_root))
             .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
             .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"));
@@ -50,16 +49,12 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
         std::fs::create_dir_all(worktree.join(".orbit/resources")).expect("worktree resources");
         std::fs::write(worktree.join(".orbit/config.toml"), "versioned = true")
             .expect("worktree config");
-        let resolved = EngineHost::new(&runtime)
+        let resolved = runtime
             .resolve_executor_sandbox("claude", None, Some(&worktree))
             .expect("resolve worktree sandbox")
             .expect("sandbox");
-        let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
-            &resolved.fs_profile,
-            "claude",
-        )
-        .expect("compile worktree profile");
+        let sbpl = orbit_exec::compile_macos_sandbox_profile(&resolved.fs_profile, "claude")
+            .expect("compile worktree profile");
         let orbit = worktree.join(".orbit");
         for relative in [
             "auto_tasks/child-write.yaml",
@@ -78,7 +73,7 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_registered_host_stores_denied(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::OrbitRuntime,
     resolved: &orbit_engine::ResolvedSandbox,
     provider: &str,
 ) {
@@ -120,12 +115,8 @@ fn assert_registered_host_stores_denied(
 
     #[cfg(target_os = "macos")]
     {
-        let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
-            &resolved.fs_profile,
-            provider,
-        )
-        .unwrap_or_else(|error| panic!("compile {provider} profile: {error}"));
+        let sbpl = orbit_exec::compile_macos_sandbox_profile(&resolved.fs_profile, provider)
+            .unwrap_or_else(|error| panic!("compile {provider} profile: {error}"));
         for path in &protected {
             let physical = orbit_exec::physical_with_missing_tail(path);
             assert!(
@@ -141,7 +132,7 @@ fn assert_registered_host_stores_denied(
 /// resolution that denies the registered host-clock stores.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_registered_checkout_boundaries_unchanged(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::OrbitRuntime,
     resolved: &orbit_engine::ResolvedSandbox,
     repo_root: &std::path::Path,
 ) {
@@ -195,12 +186,8 @@ fn assert_registered_checkout_boundaries_unchanged(
     }
     #[cfg(target_os = "macos")]
     {
-        let sbpl = orbit_exec::compile_macos_sandbox_profile(
-            &orbit_common::Env::capture(),
-            &resolved.fs_profile,
-            "claude",
-        )
-        .expect("compile registered checkout profile");
+        let sbpl = orbit_exec::compile_macos_sandbox_profile(&resolved.fs_profile, "claude")
+            .expect("compile registered checkout profile");
         let authority = orbit_exec::physical_with_missing_tail(
             &runtime
                 .paths()
@@ -337,7 +324,7 @@ fn macos_reviewer_profile_grants_no_source_or_workspace_writes() {
             Some(orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec),
         );
         for cwd in [&inspection_root, &worktree] {
-            let sandbox = EngineHost::new(&runtime)
+            let sandbox = runtime
                 .resolve_executor_sandbox(provider, Some("reviewer"), Some(cwd))
                 .expect("resolve reviewer sandbox")
                 .expect("macOS sandbox");
@@ -426,16 +413,12 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
             Some(orbit_types::workflow::ExecutorSandboxKind::MacosSandboxExec),
         );
         for (profile, writable, denied, not_granted) in &cases {
-            let sandbox = EngineHost::new(&runtime)
+            let sandbox = runtime
                 .resolve_executor_sandbox(provider, Some(profile), Some(&worktree))
                 .expect("resolve writer sandbox")
                 .expect("macOS sandbox");
-            let sbpl = orbit_exec::compile_macos_sandbox_profile(
-                &orbit_common::Env::capture(),
-                &sandbox.fs_profile,
-                provider,
-            )
-            .expect("compile writer profile");
+            let sbpl = orbit_exec::compile_macos_sandbox_profile(&sandbox.fs_profile, provider)
+                .expect("compile writer profile");
             for path in writable {
                 assert!(
                     last_compiled_file_write_allows_under(&sbpl, path, &repo),
@@ -459,7 +442,6 @@ fn macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree() {
                 );
             }
             if orbit_exec::macos_sandbox_test_guard(
-                &orbit_common::Env::capture(),
                 "macos_writer_from_a_managed_worktree_keeps_its_policy_inside_the_worktree",
             ) {
                 for path in writable {
@@ -510,7 +492,7 @@ fn linux_leaf_keeps_run_store_grants_but_never_reaches_the_recovery_authority() 
         Some(orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap),
     );
 
-    let resolved = EngineHost::new(&runtime)
+    let resolved = runtime
         .resolve_executor_sandbox("claude", None, Some(&repo_root))
         .expect("resolve Linux sandbox")
         .expect("descriptor");
@@ -598,7 +580,7 @@ fn resolved_sandbox_never_materializes_checkout_identity_as_a_write_anchor() {
     std::fs::write(worktree.join(".orbit/config.toml"), "versioned = true")
         .expect("create versioned config fixture");
 
-    let resolved = EngineHost::new(&runtime)
+    let resolved = runtime
         .resolve_executor_sandbox("claude", None, Some(&worktree))
         .expect("resolve")
         .expect("descriptor");
@@ -684,7 +666,7 @@ fn a_failed_linux_resolution_still_writes_nothing_at_a_redirect_target() {
         "claude",
         Some(orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap),
     );
-    EngineHost::new(&runtime)
+    runtime
         .resolve_executor_sandbox("claude", None, Some(&repo_root))
         .expect_err("a symlinked global state root must not resolve a sandbox");
 
@@ -720,7 +702,7 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
     let worktree = repo.join(".orbit/state/worktrees/resident-jrun-fixture");
     std::fs::create_dir_all(worktree.join("src")).expect("cycle worktree layout");
 
-    let direct = EngineHost::new(&runtime)
+    let direct = runtime
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&repo))
         .expect("resolve direct reviewer sandbox")
         .expect("sandbox");
@@ -729,7 +711,7 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
         "a reviewer launch in the registered checkout stays direct"
     );
 
-    let resident = EngineHost::new(&runtime)
+    let resident = runtime
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&worktree))
         .expect("resolve resident reviewer sandbox")
         .expect("sandbox");
@@ -738,7 +720,6 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
         "the resident cycle's worktree launch is managed"
     );
     compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
         &resident.fs_profile,
         "/bin/true",
         &[],
@@ -756,28 +737,14 @@ fn resident_cycle_worktree_launch_is_enforceable_while_direct_reviewer_refuses()
     profile
         .modify
         .push(format!("{}/src/**", worktree.display()));
-    let error = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &profile,
-        "/bin/true",
-        &[],
-        Some(&worktree),
-        false,
-    )
-    .expect_err("a direct reviewer invocation must still refuse");
+    let error = compile_linux_bwrap_argv(&profile, "/bin/true", &[], Some(&worktree), false)
+        .expect_err("a direct reviewer invocation must still refuse");
     assert!(
         error.to_string().contains("non-subtree denyModify") && error.to_string().contains(".env"),
         "{error}"
     );
-    compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &profile,
-        "/bin/true",
-        &[],
-        Some(&worktree),
-        true,
-    )
-    .expect("the managed resident launch is enforceable");
+    compile_linux_bwrap_argv(&profile, "/bin/true", &[], Some(&worktree), true)
+        .expect("the managed resident launch is enforceable");
 }
 
 #[cfg(target_os = "linux")]

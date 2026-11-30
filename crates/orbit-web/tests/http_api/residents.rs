@@ -1,19 +1,16 @@
 //! The Automation › Residents view: an operator sets up a resident mandate
-//! from the dashboard alone. Control actions dispatch through their resident
-//! tool, and create calls the shared runtime method from the audited dashboard
-//! wrapper. Each dashboard write leaves a dashboard audit row beside the history
-//! entry core writes.
+//! from the dashboard alone, and every write goes through the resident tools
+//! with a dashboard audit row beside the history entry core writes.
+
+use std::fs;
 
 use chrono::{DateTime, Utc};
-use orbit_core::app::resident;
-use orbit_core::test_support::fixture_store;
-use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
+use orbit_store::contracts::TaskHistoryUpdateParams;
 use orbit_types::task::TaskComment;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
-use std::fs;
 
-use super::support::{Fixture, add_workspace, error_code, isolated, json_ok};
+use super::support::{Fixture, error_code, isolated, json_ok};
 
 const WS: &str = "?workspace=ws_http_fixture";
 
@@ -60,19 +57,13 @@ fn resident_tasks(fixture: &Fixture) -> usize {
 }
 
 fn audits(fixture: &Fixture, operation: &str, status: AuditEventStatus) -> usize {
-    orbit_core::app::audit::list_audit_events_with_kind(
-        &fixture.runtime,
-        None,
-        None,
-        Some(operation.into()),
-        Some(status),
-        None,
-        50,
-    )
-    .unwrap()
-    .iter()
-    .filter(|event| event.command == "dashboard.operations")
-    .count()
+    fixture
+        .runtime
+        .list_audit_events_with_kind(None, None, Some(operation.into()), Some(status), None, 50)
+        .unwrap()
+        .iter()
+        .filter(|event| event.command == "dashboard.operations")
+        .count()
 }
 
 fn create(server: &super::support::Server, goal: &str) -> String {
@@ -131,13 +122,13 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                 "error": null,
                 "conversation_ref": null,
             });
-            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
-                &fixture_store::maintenance::task_registry::task_registry_path(
+            let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+                &orbit_store::maintenance::task_registry::task_registry_path(
                     &fixture.runtime.global_root(),
                 ),
             )
             .unwrap();
-            let history = fixture_store::compose::workspace_coordinated_backends(
+            let history = orbit_store::compose::workspace_coordinated_backends(
                 registry,
                 fixture.runtime.workspace_id().unwrap(),
                 fixture.runtime.sqlite_store().unwrap(),
@@ -229,19 +220,6 @@ fn dashboard_assignment_preserves_mandate_fields() {
                 json!({"mandate": mandate(goal)}),
             ));
             let id = created["task_id"].as_str().unwrap();
-            assert_eq!(created["status"], "in_progress", "{created}");
-            assert_eq!(created["cycle_routine_disabled"], true, "{created}");
-            assert_eq!(
-                created["cycle_routine_name"], "resident-cycle-fixture",
-                "{created}"
-            );
-            assert!(
-                created["warning"].as_str().is_some_and(|warning| {
-                    warning.starts_with(&format!("Created mandate {id}, but "))
-                        && warning.contains("`resident-cycle-fixture` is disabled")
-                }),
-                "{created}"
-            );
             let task = fixture.runtime.get_task(id).unwrap();
             assert_eq!(task.crew.as_deref(), Some("sol"));
             assert_eq!(
@@ -292,7 +270,7 @@ fn operator_sets_up_an_active_mandate_from_the_dashboard_alone() {
                 "a widening needs your words authorizing it; they are recorded verbatim on the grant request",
                 "{unquoted}"
             );
-            let untouched = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+            let untouched = fixture.runtime.show_resident_mandate(&id).unwrap();
             assert_eq!(untouched["authority"]["revision"], 0, "{untouched}");
             assert_eq!(untouched["open_requests"], json!([]), "{untouched}");
             assert_eq!(
@@ -330,7 +308,7 @@ fn operator_sets_up_an_active_mandate_from_the_dashboard_alone() {
             assert_eq!(toggled["changed"], true, "{toggled}");
 
             // `orbit resident show` reads the same tool.
-            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+            let shown = fixture.runtime.show_resident_mandate(&id).unwrap();
             assert_eq!(shown["state"], "active", "{shown}");
             assert_eq!(
                 shown["effective_authority"],
@@ -472,7 +450,7 @@ fn dashboard_grant_with_add_and_deadline_records_two_changes() {
             ));
             assert_eq!(granted["outcome"], "granted_and_narrowed", "{granted}");
 
-            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+            let shown = fixture.runtime.show_resident_mandate(&id).unwrap();
             assert_eq!(
                 shown["effective_authority"],
                 json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
@@ -538,7 +516,7 @@ fn dashboard_mixed_grant_reports_applied_widening_when_deadline_is_refused() {
                     json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
                     "{result}"
                 );
-                let shown = resident::show_resident_mandate(&fixture.runtime, id).unwrap();
+                let shown = fixture.runtime.show_resident_mandate(id).unwrap();
                 assert_eq!(shown["effective_authority"], result["effective_authority"]);
                 assert_eq!(shown["mandate"]["deadline"], "2030-01-01T00:00:00Z");
                 assert_eq!(shown["authority"]["granted"].as_array().unwrap().len(), 1);
@@ -548,16 +526,17 @@ fn dashboard_mixed_grant_reports_applied_widening_when_deadline_is_refused() {
                         .unwrap()
                         .is_empty()
                 );
-                let events = orbit_core::app::audit::list_audit_events_with_kind(
-                    &fixture.runtime,
-                    None,
-                    None,
-                    Some("resident.grant".into()),
-                    Some(AuditEventStatus::Failure),
-                    None,
-                    50,
-                )
-                .unwrap();
+                let events = fixture
+                    .runtime
+                    .list_audit_events_with_kind(
+                        None,
+                        None,
+                        Some("resident.grant".into()),
+                        Some(AuditEventStatus::Failure),
+                        None,
+                        50,
+                    )
+                    .unwrap();
                 let event = events
                     .iter()
                     .find(|event| {
@@ -600,7 +579,7 @@ fn dashboard_mixed_grant_with_already_held_widening_reports_unchanged_when_deadl
                        "quote": "Dispatch in fixture."}),
             ));
             assert_eq!(granted["outcome"], "granted", "{granted}");
-            let before = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+            let before = fixture.runtime.show_resident_mandate(&id).unwrap();
             assert_eq!(before["authority"]["revision"], 1, "{before}");
             assert_eq!(before["mandate"]["deadline"], "2030-01-01T00:00:00Z");
 
@@ -628,21 +607,22 @@ fn dashboard_mixed_grant_with_already_held_widening_reports_unchanged_when_deadl
                     json!({"rights": ["dispatch"], "workspaces": ["fixture"]}),
                     "{result}"
                 );
-                let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+                let shown = fixture.runtime.show_resident_mandate(&id).unwrap();
                 assert_eq!(shown["authority"], before["authority"], "{shown}");
                 assert_eq!(shown["mandate"]["deadline"], "2030-01-01T00:00:00Z");
             }
 
-            let events = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
-                None,
-                None,
-                Some("resident.grant".into()),
-                Some(AuditEventStatus::Failure),
-                None,
-                50,
-            )
-            .unwrap();
+            let events = fixture
+                .runtime
+                .list_audit_events_with_kind(
+                    None,
+                    None,
+                    Some("resident.grant".into()),
+                    Some(AuditEventStatus::Failure),
+                    None,
+                    50,
+                )
+                .unwrap();
             let messages: Vec<&str> = events
                 .iter()
                 .filter(|event| {
@@ -728,9 +708,9 @@ fn invalid_mandate_forms_are_refused_with_the_server_message_and_write_nothing()
 }
 
 #[test]
-fn every_resident_action_is_audited_at_the_dashboard_boundary() {
+fn every_resident_action_runs_through_its_tool_and_is_audited() {
     isolated(
-        "residents::every_resident_action_is_audited_at_the_dashboard_boundary",
+        "residents::every_resident_action_runs_through_its_tool_and_is_audited",
         || {
             let fixture = Fixture::new();
             resident_fixture(&fixture);
@@ -803,7 +783,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
             ));
             assert_eq!(control("stop", json!({}))["state"], "ended");
 
-            let shown = resident::show_resident_mandate(&fixture.runtime, &id).unwrap();
+            let shown = fixture.runtime.show_resident_mandate(&id).unwrap();
             assert_eq!(shown["state"], "ended", "{shown}");
             assert_eq!(shown["status"], "review", "{shown}");
             assert_eq!(
@@ -881,323 +861,6 @@ fn ended_resident_reads_use_the_ending_event() {
                     .find(|row| row["task_id"] == *id)
                     .unwrap();
                 assert_eq!(row["ended_at"], expected, "{row}");
-            }
-        },
-    );
-}
-
-/// The resident list ignores unrelated registered workspaces that do not
-/// introduce a loadable same-name collision: a distinct valid routine, a
-/// malformed or unresolvable definition (even declaring the same name), and an
-/// unreadable routines directory neither change nor erase the selected `routine`
-/// row.
-#[test]
-fn resident_list_routine_ignores_unrelated_registered_workspaces() {
-    isolated(
-        "residents::resident_list_routine_ignores_unrelated_registered_workspaces",
-        || {
-            let fixture = Fixture::new();
-            resident_fixture(&fixture);
-            let server = fixture.server(true);
-            let alone_all =
-                json_ok(server.get("/api/residents?all=true&workspace=ws_http_fixture"));
-            let alone = json_ok(server.get(&format!("/api/residents{WS}")));
-            assert!(alone_all["routine"].is_object(), "{alone_all}");
-
-            let template =
-                fs::read_to_string(fixture.work.join("routines/resident_cycle.yaml")).unwrap();
-
-            // One workspace holds a distinct valid resident-cycle routine.
-            let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
-            fs::create_dir_all(&twin_routines).unwrap();
-            fs::write(
-                twin_routines.join("resident_cycle.yaml"),
-                template.replace("name: resident-cycle-fixture", "name: resident-cycle-twin"),
-            )
-            .unwrap();
-            // Another holds a malformed YAML file and an unresolvable definition
-            // even declaring the same name; neither loads into the host
-            // scheduler, so neither may collide with the selected routine.
-            let malformed = add_workspace(&fixture, "ws_malformed", "malformed");
-            let malformed_routines = malformed.paths().orbit_dir.join("routines");
-            fs::create_dir_all(&malformed_routines).unwrap();
-            fs::write(malformed_routines.join("broken.yaml"), "not: [valid: yaml").unwrap();
-            fs::write(
-                malformed_routines.join("unloadable_same_name.yaml"),
-                template.replace(
-                    "target: job:resident_cycle_pipeline",
-                    "target: job:missing_resident_pipeline",
-                ),
-            )
-            .unwrap();
-            // Another has a routines directory that cannot be read.
-            let broken = add_workspace(&fixture, "ws_broken", "broken");
-            fs::write(broken.paths().orbit_dir.join("routines"), "not a directory").unwrap();
-
-            let with_others_all =
-                json_ok(server.get("/api/residents?all=true&workspace=ws_http_fixture"));
-            let with_others = json_ok(server.get(&format!("/api/residents{WS}")));
-            assert_eq!(with_others_all, alone_all);
-            assert_eq!(with_others, alone);
-        },
-    );
-}
-
-/// Two active local workspaces defining loadable routines with the same
-/// resident-cycle routine name collide host-wide: the scheduler and `GET
-/// /api/routines` drop both, `POST /api/routines/toggle` responds 404, and
-/// `GET /api/residents` reflects that rejection by omitting `routine` rather
-/// than advertising an un-toggleable row.
-#[test]
-fn resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle() {
-    isolated(
-        "residents::resident_list_drops_colliding_routine_in_sync_with_routines_and_toggle",
-        || {
-            let fixture = Fixture::new();
-            resident_fixture(&fixture);
-            let server = fixture.server(true);
-
-            // Enable the fixture's cycle routine first: a collision must drop
-            // even an enabled definition, matching the host scheduler.
-            let before = json_ok(server.get(&format!("/api/residents{WS}")));
-            let initial = &before["routine"];
-            assert_eq!(initial["enabled"], false, "{before}");
-            json_ok(server.send(
-                "POST",
-                &format!("/api/routines/toggle{WS}"),
-                json!({
-                    "name": initial["name"],
-                    "source": initial["source"],
-                    "target": initial["target"],
-                    "machine_name": initial["machine_name"],
-                    "expected_enabled": false,
-                    "enabled": true,
-                }),
-            ));
-
-            let enabled_residents = json_ok(server.get(&format!("/api/residents{WS}")));
-            let enabled_routine = enabled_residents["routine"].clone();
-            assert_eq!(enabled_routine["enabled"], true, "{enabled_residents}");
-            let routines_before = json_ok(server.get(&format!("/api/routines{WS}")));
-            assert!(
-                routines_before["routines"]
-                    .as_array()
-                    .is_some_and(|rows| rows
-                        .iter()
-                        .any(|row| row["name"] == "resident-cycle-fixture")),
-                "{routines_before}"
-            );
-
-            // Register a second active local workspace defining a loadable
-            // routine with the exact same name and job (even while disabled).
-            let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
-            fs::create_dir_all(&twin_routines).unwrap();
-            fs::copy(
-                fixture.work.join("routines/resident_cycle.yaml"),
-                twin_routines.join("resident_cycle.yaml"),
-            )
-            .unwrap();
-
-            let routines_after = json_ok(server.get(&format!("/api/routines{WS}")));
-            assert!(
-                routines_after["routines"]
-                    .as_array()
-                    .is_some_and(|rows| rows.is_empty()),
-                "Routines should drop the colliding routine: {routines_after}"
-            );
-            assert!(
-                routines_after["load_errors"]
-                    .as_array()
-                    .is_some_and(|errors| errors.iter().any(|error| {
-                        error["message"]
-                            .as_str()
-                            .is_some_and(|msg| msg.contains("resident-cycle-fixture"))
-                    })),
-                "Routines should explain the collision in load_errors: {routines_after}"
-            );
-
-            error_code(
-                server.send(
-                    "POST",
-                    &format!("/api/routines/toggle{WS}"),
-                    json!({
-                        "name": enabled_routine["name"],
-                        "source": enabled_routine["source"],
-                        "target": enabled_routine["target"],
-                        "machine_name": enabled_routine["machine_name"],
-                        "expected_enabled": true,
-                        "enabled": false,
-                    }),
-                ),
-                404,
-                "routine_not_found",
-            );
-
-            for path in [
-                format!("/api/residents{WS}"),
-                format!("/api/residents{WS}&all=true"),
-            ] {
-                let listed = json_ok(server.get(&path));
-                assert!(
-                    listed["routine"].is_null(),
-                    "Residents must omit the dropped colliding routine ({path}): {listed}"
-                );
-            }
-
-            let scoped = orbit_cmd::registry_routines::routine_statuses_for_workspace(
-                &fixture.global,
-                "ws_http_fixture",
-            )
-            .unwrap();
-            assert!(
-                scoped.statuses.is_empty(),
-                "scoped status must omit the colliding routine: {scoped:?}"
-            );
-            assert!(
-                scoped
-                    .load_errors
-                    .iter()
-                    .any(|error| error.message.contains("resident-cycle-fixture")),
-                "scoped status must report the collision load error: {scoped:?}"
-            );
-        },
-    );
-}
-
-#[test]
-fn resident_panel_excludes_resident_tagged_tasks_without_valid_mandate() {
-    isolated(
-        "residents::resident_panel_excludes_resident_tagged_tasks_without_valid_mandate",
-        || {
-            let fixture = Fixture::new();
-            resident_fixture(&fixture);
-            let server = fixture.server(true);
-
-            let real_id = create(&server, "Monitor real resident work.");
-
-            let feature = json_ok(server.send(
-                "POST",
-                &format!("/api/tasks{WS}"),
-                json!({
-                    "title": "Feature about residents",
-                    "description": "Topic-labelled resident without a mandate.",
-                    "complexity": "low",
-                    "task_type": "feature",
-                    "tags": ["resident"],
-                }),
-            ));
-            let feature_id = feature["id"].as_str().unwrap().to_string();
-            assert!(
-                feature["warnings"]
-                    .as_array()
-                    .is_some_and(|warnings| warnings.iter().any(|w| {
-                        w.as_str()
-                            .is_some_and(|text| text.contains("resident/mandate.json"))
-                    })),
-                "POST /api/tasks should warn about missing mandate: {feature}"
-            );
-
-            let plain = json_ok(server.send(
-                "POST",
-                &format!("/api/tasks{WS}"),
-                json!({
-                    "title": "Feature tagged later",
-                    "description": "Updated to add the resident tag without a mandate.",
-                    "complexity": "low",
-                    "task_type": "feature",
-                }),
-            ));
-            let plain_id = plain["id"].as_str().unwrap().to_string();
-            let patched = json_ok(server.send(
-                "PATCH",
-                &format!("/api/tasks/{plain_id}{WS}"),
-                json!({"tags": ["resident"]}),
-            ));
-            assert!(
-                patched["warnings"]
-                    .as_array()
-                    .is_some_and(|warnings| warnings.iter().any(|w| {
-                        w.as_str()
-                            .is_some_and(|text| text.contains("resident/mandate.json"))
-                    })),
-                "PATCH /api/tasks/:id should warn about missing mandate: {patched}"
-            );
-
-            for path in [
-                format!("/api/residents{WS}"),
-                format!("/api/residents{WS}&all=true"),
-            ] {
-                let listed = json_ok(server.get(&path));
-                assert_eq!(listed["count"], 1, "{path}: {listed}");
-                let mandates = listed["mandates"].as_array().unwrap();
-                assert_eq!(mandates.len(), 1, "{path}: {listed}");
-                assert_eq!(mandates[0]["task_id"], real_id);
-                assert!(
-                    !mandates
-                        .iter()
-                        .any(|m| m["task_id"] == feature_id || m["task_id"] == plain_id),
-                    "feature tasks without mandates must not appear in Residents panel: {listed}"
-                );
-            }
-        },
-    );
-}
-
-/// Rewrites the fixture checkout so its catalog record and the partition ID
-/// its `.orbit/config.yaml` persists differ, as an ordinary checkout bound
-/// under a different catalog ID does.
-fn split_catalog_and_partition_ids(fixture: &Fixture, catalog_id: &str, partition_id: &str) {
-    fs::write(
-        fixture.work.join("config.yaml"),
-        format!("schema_version: 1\nworkspace_id: {partition_id}\n"),
-    )
-    .unwrap();
-    let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
-    let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
-    registry.workspaces[0].id = catalog_id.into();
-    registry.checkouts[0].workspace_id = catalog_id.into();
-    orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
-}
-
-/// The Residents routine row is selected by the catalog ID the dashboard
-/// addresses, not by the partition ID the checkout persists. A twin checkout
-/// holding its own resident-cycle routine must not supply the row.
-#[test]
-fn resident_routine_resolves_catalog_id_when_partition_id_differs() {
-    isolated(
-        "residents::resident_routine_resolves_catalog_id_when_partition_id_differs",
-        || {
-            let fixture = Fixture::new();
-            resident_fixture(&fixture);
-            split_catalog_and_partition_ids(&fixture, "ws_legacy", "ws_storage");
-            let server = fixture.server(true);
-
-            let twin = add_workspace(&fixture, "ws_twin", "twin");
-            let twin_routines = twin.paths().orbit_dir.join("routines");
-            fs::create_dir_all(&twin_routines).unwrap();
-            let template =
-                fs::read_to_string(fixture.work.join("routines/resident_cycle.yaml")).unwrap();
-            fs::write(
-                twin_routines.join("resident_cycle.yaml"),
-                template.replace("name: resident-cycle-fixture", "name: resident-cycle-twin"),
-            )
-            .unwrap();
-
-            for path in [
-                "/api/residents?workspace=ws_legacy",
-                "/api/residents?all=true&workspace=ws_legacy",
-            ] {
-                let listed = json_ok(server.get(path));
-                let routine = &listed["routine"];
-                assert!(routine.is_object(), "{path}: {listed}");
-                assert_eq!(
-                    routine["name"], "resident-cycle-fixture",
-                    "{path}: {listed}"
-                );
-                assert_eq!(routine["source"], "fixture", "{path}: {listed}");
-                assert!(routine["machine_name"].is_string(), "{path}: {listed}");
             }
         },
     );

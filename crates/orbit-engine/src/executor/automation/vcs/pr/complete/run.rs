@@ -1,14 +1,9 @@
 //! Completing a pull request delivery: input pins, completion and task updates.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
-use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use crate::context::{ReviewLandingRequest, RuntimeHost};
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::super::task_update::{authorization_note, complete_tasks};
@@ -18,18 +13,14 @@ use super::super::super::completion_hold::{
 };
 use super::super::super::handoff::load_handoff_context;
 use super::super::auto_fix::AutoFix;
-use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
-use super::merge_quota::check_merge_quota_resume;
+use super::drive::{Delivery, drive_pr_to_merged};
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
 use super::reviewed::reviewed_head_sha;
 
-pub(in crate::executor::automation) fn pr_complete<H>(
+pub(in crate::executor::automation) fn pr_complete<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
-) -> Result<Value, OrbitError>
-where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
-{
+) -> Result<Value, OrbitError> {
     let pinned = landing_review_pins(input);
     let input = pinned.as_ref().unwrap_or(input);
     // Resolve the bundle exactly as `pr_promote` does: the shared handoff
@@ -54,7 +45,7 @@ where
     // [ORB-23322] `completion.hold` only ever lowers a granted `done`; a
     // watch-only auto-fix run has no completion to hold.
     let hold_rules = if input.get("completion").and_then(Value::as_str) == Some("done") {
-        host.run_settings().completion_hold_rules.clone()
+        host.completion_hold_rules()
     } else {
         Vec::new()
     };
@@ -84,45 +75,12 @@ where
             json!({ "merged": false, "reason": "no_diff_expected" })
         }
     } else {
-        let security_tasks = context
-            .tasks
-            .iter()
-            .filter(|task| requires_security_state_review(&task.tags));
-        let exact_review_required = security_tasks.clone().next().is_some();
-        // A resumed delivery may already have an authenticated approval for
-        // its published head, even if its checkpoint carries no review pin.
-        let from_publication = (exact_review_required && reviewed_head_sha(input).is_none())
-            .then(|| input_string_field(input, "published_head_sha"))
-            .flatten()
-            .map(|head| {
-                let mut pinned = input.clone();
-                pinned["reviewed_head_sha"] = json!(head);
-                pinned
-            });
-        let input = from_publication.as_ref().unwrap_or(input);
-        let reviewed = reviewed_head_sha(input);
-        for task in security_tasks {
-            let ready = match &reviewed {
-                Some(head) => host.security_state_review_ready(task, head)?,
-                None => false,
-            };
-            if !ready {
-                return Err(OrbitError::DeliveryRefused {
-                    refusal: DeliveryRefusal::RequirementsUnsatisfied,
-                    message: format!(
-                        "`{SECURITY_STATE_REVIEW_TAG}` requires a passing review of this exact candidate before landing"
-                    ),
-                });
-            }
-        }
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
-        let process_env = host.process_env();
         // [ORB-23322] Decide a hold on the files the pull request changes
         // before anything merges, so a held change waits for a person.
         if !hold_rules.is_empty() {
             let changed = pull_request_changed_paths(
-                &process_env,
                 &context.workspace_path,
                 input_string_field(input, "base").as_deref(),
                 input_string_field(input, "base_sync").as_deref() == Some("local"),
@@ -144,8 +102,6 @@ where
             }
         }
         let auto_fix = AutoFix::from_input(host, input, &task_ids, &context.batch_id)?;
-        let resuming_unsent_merge = !auto_fix.as_ref().is_some_and(AutoFix::watch_only)
-            && check_merge_quota_resume(host, &process_env, &context, &pr_number)?;
         // [ORB-23445] The driver may adopt or publish a repaired head, or
         // refresh the candidate, after the check above evaluated the
         // originally published head. Carry the policy in so every actual
@@ -157,15 +113,12 @@ where
         });
         let delivered = match drive_pr_to_merged(
             host,
-            CompletionDrive {
-                input,
-                workspace_path: &workspace_path,
-                pr_number: &pr_number,
-                task_ids: &task_ids,
-                auto_fix: auto_fix.as_ref(),
-                hold_check: hold_check.as_ref(),
-                exact_review_required: exact_review_required || resuming_unsent_merge,
-            },
+            input,
+            &workspace_path,
+            &pr_number,
+            &task_ids,
+            auto_fix.as_ref(),
+            hold_check.as_ref(),
         )? {
             Delivery::Held(hold) => {
                 record_completion_hold(host, &task_ids, &hold)?;
@@ -281,7 +234,7 @@ where
 /// tasks stay in review, exactly as a run without completion authority leaves
 /// them. An auto-fix run still watches and repairs the PR, as it does without
 /// `--complete`.
-fn held_without_merge<H>(
+fn held_without_merge<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     batch_id: &str,
@@ -289,10 +242,7 @@ fn held_without_merge<H>(
     workspace_path: &str,
     pr_number: &str,
     hold: &orbit_types::workflow::CompletionHold,
-) -> Result<Value, OrbitError>
-where
-    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
-{
+) -> Result<Value, OrbitError> {
     let unmerged = json!({
         "merged": false,
         "reason": "completion_held",
@@ -307,15 +257,12 @@ where
     Ok(
         match drive_pr_to_merged(
             host,
-            CompletionDrive {
-                input: &watch_input,
-                workspace_path,
-                pr_number,
-                task_ids,
-                auto_fix: Some(&auto_fix),
-                hold_check: None,
-                exact_review_required: false,
-            },
+            &watch_input,
+            workspace_path,
+            pr_number,
+            task_ids,
+            Some(&auto_fix),
+            None,
         )? {
             Delivery::Watched(outcome) => held_output(false, outcome, task_ids, hold, false, None),
             // A watch carries no hold check, so this arm is unreachable;

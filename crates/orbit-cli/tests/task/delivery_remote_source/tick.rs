@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 const SECOND: &str = "tick-other-consumer";
 
-fn consumers(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
+fn consumers(fixture: &Fixture) -> orbit_core::OrbitRuntime {
     let runtime = baselined_remote_consumer(fixture);
     fixture.json(&[
         "auto-task",
@@ -24,9 +24,7 @@ fn consumers(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     fixture.json(&["auto-task", "toggle", SECOND, "on", "--json"]);
     evaluate_auto_task(
         &runtime,
-        &orbit_core::app::auto_task::auto_task_show(&runtime, SECOND)
-            .unwrap()
-            .unwrap(),
+        &runtime.auto_task_show(SECOND).unwrap().unwrap(),
         false,
         Utc::now(),
     )
@@ -123,14 +121,11 @@ fn clock_tick_expired_source_preserves_debt_without_running_commands() {
     let runtime = consumers(&fixture);
     land(&fixture, 1);
     let path = recording_runner(&fixture);
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.automation_store().unwrap();
     let before = [CONSUMER, SECOND].map(|name| {
-        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
-        store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&key))
-            .unwrap()
-            .unwrap()
+        let key =
+            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        store.automation_state(&key).unwrap().unwrap()
     });
 
     // Expire before any command starts, without sleeping or host load. The
@@ -159,11 +154,7 @@ fn clock_tick_expired_source_preserves_debt_without_running_commands() {
     assert!(recorded_commands(&fixture).is_empty());
     for state in before {
         assert_eq!(
-            store
-                .read()
-                .and_then(|snapshot| snapshot.automation().state(&state.consumer))
-                .unwrap()
-                .as_ref(),
+            store.automation_state(&state.consumer).unwrap().as_ref(),
             Some(&state),
             "expired source must preserve the consumer's debt and coverage"
         );
@@ -208,14 +199,11 @@ fn clock_tick_shares_fetch_and_each_lookup_across_consumers() {
         commands.len() - 1,
         "each commit is queried once across both consumers"
     );
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.automation_store().unwrap();
     for name in [CONSUMER, SECOND] {
-        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
-        let state = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&key))
-            .unwrap()
-            .unwrap();
+        let key =
+            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        let state = store.automation_state(&key).unwrap().unwrap();
         assert_eq!(state.pending_commits.len(), 24);
         assert_eq!(
             state.associations.len(),
@@ -253,18 +241,15 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
         commit: commits.last().unwrap().clone(),
         tree: git_at(&publisher, &fixture.home, &["rev-parse", "HEAD^{tree}"]),
     };
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.automation_store().unwrap();
     let mut originals = vec![];
     for (name, parked) in [
         (CONSUMER, BatchState::Exhausted),
         (SECOND, BatchState::Failed),
     ] {
-        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
-        let mut state = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&key))
-            .unwrap()
-            .unwrap();
+        let key =
+            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        let mut state = store.automation_state(&key).unwrap().unwrap();
         state.observed = after.clone();
         state.pending_commits = commits.clone();
         state.unresolved = commits
@@ -319,7 +304,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
                         "UPDATE automation_consumers SET state_json=?1 WHERE consumer=?2",
                         [raw.as_str(), key.as_str()],
                     )
-                    .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+                    .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
                 Ok(())
             })
             .unwrap();
@@ -353,11 +338,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
         );
         for state in &originals {
             assert_eq!(
-                store
-                    .read()
-                    .and_then(|snapshot| snapshot.automation().state(&state.consumer))
-                    .unwrap()
-                    .as_ref(),
+                store.automation_state(&state.consumer).unwrap().as_ref(),
                 Some(state),
                 "parked debt and coverage remain unchanged"
             );

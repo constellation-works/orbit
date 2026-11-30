@@ -1,10 +1,12 @@
+use std::sync::OnceLock;
+
 use chrono::{DateTime, Utc};
+use serde::Deserialize;
+
 use orbit_types::telemetry::{
     LONG_PROMPT_CAPTURE_FLOOR_TOKENS, PriceRow, PromptTierRow, TokenUsage, cost_from_rows,
     normalize_token_usage_from_rows,
 };
-use serde::Deserialize;
-use std::sync::OnceLock;
 
 const MODEL_PRICES_YAML: &str = include_str!("../../assets/model_prices.yaml");
 
@@ -61,8 +63,6 @@ pub fn derive_cost_usd(
     )
 }
 
-/// Convert reported input to cache-exclusive tokens using the price row active at `at`. Return
-/// `None` when no row matches or the reported counts cannot be reconciled.
 pub fn normalize_token_usage(
     model: &str,
     at: DateTime<Utc>,

@@ -1,5 +1,6 @@
-use orbit_common::OrbitError;
 use std::collections::HashMap;
+
+use orbit_common::OrbitError;
 
 use crate::agent::{AgentConfig, ProviderOptions};
 use crate::runtime::{AgentRuntime, ProviderRegistry};

@@ -8,20 +8,21 @@ use orbit_types::tool::{
 };
 use serde_json::Value;
 
-use super::callback::{
-    enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
-    take_callback_plugin_provenance,
-};
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, check_activity_tool_policy, populate_filesystem_policy_context,
 };
 use crate::{NotFoundKind, OrbitError, OrbitRuntime};
 
+use super::callback::{
+    enforce_plugin_callback_allowlist, read_activity_tool_policy_from_env,
+    take_callback_plugin_provenance,
+};
+
 impl OrbitRuntime {
     /// Preview the same capability, activity, active-tool and plugin-callback
     /// checks as CLI dispatch. Tool bodies and their input-specific validation
     /// are never invoked; capability decisions retain their ordinary audit.
-    pub(crate) fn run_tool_dry_run_with_session_context(
+    pub fn run_tool_dry_run_with_session_context(
         &self,
         name: &str,
         input: &Value,
@@ -39,9 +40,8 @@ impl OrbitRuntime {
         let name = operation;
         let admission = (|| {
             let callback = enforce_plugin_callback_allowlist(
-                self.env(),
                 &self.global_root(),
-                self.stores().host_store(),
+                self.stores().plugins(),
                 name,
             );
             // Dispatch consumes this attribution when it writes its audit row.
@@ -51,14 +51,12 @@ impl OrbitRuntime {
             self.ensure_tool_agent_facing_with_context(
                 call_name,
                 &super::execute::tool_suggestion_context(
-                    self.execution_env_policy().process_env(),
                     super::execute::ToolEntryPoint::Cli,
                     session_context.clone(),
                 ),
             )?;
 
-            let env = self.execution_env_policy().process_env();
-            let activity_policy = read_activity_tool_policy_from_env(env);
+            let activity_policy = read_activity_tool_policy_from_env();
             let mut context = ToolContext {
                 cwd: std::env::current_dir()
                     .ok()

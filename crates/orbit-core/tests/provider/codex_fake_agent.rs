@@ -21,8 +21,9 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::ExecutorDef;
@@ -164,7 +165,7 @@ fn dispatch_as(harness: &Harness, activity_name: &str) -> DispatchOutcome {
     let audit_dir = tempfile::tempdir().expect("audit tempdir");
     let audit = V2AuditWriter::with_disk_sinks(
         audit_dir.path(),
-        orbit_store::Store::open_in_memory().expect("audit store"),
+        Arc::new(orbit_store::Store::open_in_memory().expect("audit store")),
         "ws_test",
         "codex-fake",
         "codex:test".to_string(),
@@ -186,7 +187,7 @@ fn dispatch_as(harness: &Harness, activity_name: &str) -> DispatchOutcome {
         input: serde_json::json!({"prompt": "Run python3 --version."}),
         audit,
         run_id: "codex-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
+        host: Some(&harness.runtime),
     })
     .expect("dispatch Codex CLI backend");
     assert!(outcome.success, "dispatch failed: {:?}", outcome.message);

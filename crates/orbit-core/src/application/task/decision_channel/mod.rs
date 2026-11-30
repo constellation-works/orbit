@@ -18,10 +18,6 @@
 //! caller the tool boundary derives from the callback session or the
 //! operator's resolved capability, never from tool input.
 //!
-//! The same directory holds the operator's apply-tool allowlist
-//! (`apply-tools.json`, §12.5): the plugin tools a plugin decision request
-//! may name, each pinned to its plugin's manifest digest at allow time.
-//!
 //! Tokens are `base32(HMAC-SHA256(channel_key, request_id | task_id |
 //! epoch | expires_at_unix_seconds))` truncated to 26 chars, where the key
 //! is the hex-decoded `channel_key` secret. A token is single-use: a
@@ -33,8 +29,6 @@
 //! sender, bad token, unknown request or channel) consume nothing and
 //! write nothing.
 
-mod apply_tool;
-
 mod digest;
 mod model;
 mod registration;
@@ -42,11 +36,8 @@ mod store;
 mod submission;
 mod token;
 
-pub(super) mod dkim;
-
-pub(crate) use apply_tool::ApplyToolAllowlist;
-pub use apply_tool::{DecisionApplyTool, DecisionApplyToolState};
-pub use model::DecisionChannelInfo;
 pub use model::DecisionDigest;
 pub use model::DecisionSubmitCaller;
 pub use model::DecisionSubmitParams;
+
+pub(super) mod dkim;

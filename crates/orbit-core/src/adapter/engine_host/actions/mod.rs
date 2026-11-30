@@ -3,9 +3,9 @@
 //! `dispatch` maps each `CoreDeterministicAction` the engine runs onto Core:
 //! sweep filing, task-pilot, blocked-task recovery, backlog admission,
 //! workspace auto-drain, pull drain and pipeline actions call
-//! `unit::sweep_filing`, `application::task::pilot`,
-//! `application::task::blocked_recovery::steps`, `unit::admission`,
-//! `unit::workspace_auto`, `unit::pull_drain` and
+//! `application::sweep_filing`, `application::task::pilot`,
+//! `application::task::blocked_recovery::steps`, `application::admission`,
+//! `application::workspace_auto`, `application::pull_drain` and
 //! `application::job::pipeline_actions`. What stays here is engine transport:
 //! `pipeline_actions` dispatches child Jobs and waits on them through
 //! `child_dispatch`, and `pull` keeps the pull drain's owner transport and
@@ -18,7 +18,6 @@ pub(super) mod child_dispatch;
 pub(super) mod cli_executor;
 pub(super) mod dispatch;
 pub(super) mod pipeline_actions;
-mod plugin_worktree;
 pub(crate) mod pull;
 pub(super) mod sandbox;
 pub(super) mod task_context;

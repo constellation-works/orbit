@@ -5,8 +5,10 @@
 //! federated client the pull drains already use for their owner, opened with
 //! the caller's own authority and never more.
 
+use std::path::Path;
+use std::sync::Arc;
+
 use orbit_common::{HostRegistryCode, OrbitError};
-use orbit_core::app::host::require_local;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
     self, DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT, FederatedMcpHost,
@@ -16,8 +18,8 @@ use orbit_registry::hosts::{
     HostEntry, HostRegistry, ResolvedHost, TaskPrefixRoute, load_host_registry,
 };
 use orbit_registry::workspace_registry::{load_registry_from_read_only, registry_path_for};
-use std::path::Path;
-use std::sync::Arc;
+
+use super::require_local;
 
 /// Where a call that addresses one task by id goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,15 +28,6 @@ pub enum TaskIdRoute {
     Local,
     /// A registered remote host writes this id.
     Remote(HostEntry),
-}
-
-/// What `--host <host>` with a workspace value resolved to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HostWorkspaceRoute {
-    /// This host: the workspace's own `ws_*` id, resolved locally.
-    Local { workspace_id: String },
-    /// A registered host: the selector it lists, and the entry.
-    Remote { selector: String, holder: HostEntry },
 }
 
 /// Route `task_id` by its prefix, or refuse a prefix no host claims.
@@ -87,11 +80,8 @@ pub fn remote_task_holder(
 /// The federated client a CLI call or a replica GC lookup routes through.
 ///
 /// Only remote destinations are delivered over it: a local id runs
-/// in-process before this is ever composed, and the SSH probe cannot open
-/// the implicit local destination (it has no SSH target). Keeping it would
-/// make every federated `orbit.attention` read report this host as
-/// unreachable [ORB-28012]. `authority` is the caller's own; the SSH argv
-/// downgrades an operator request from an agent process again.
+/// in-process before this is ever composed. `authority` is the caller's own;
+/// the SSH argv downgrades an operator request from an agent process again.
 pub fn routed_client(
     global_root: &Path,
     caller_machine_id: &str,
@@ -102,10 +92,7 @@ pub fn routed_client(
         caller_machine_id,
         caller_machine_id,
         registry.hosts().routes(),
-    )
-    .into_iter()
-    .filter(|destination| !destination.is_local())
-    .collect::<Vec<_>>();
+    );
     let probe = SshDestinationProbe::new(
         caller_machine_id.to_string(),
         DEFAULT_PROBE_TIMEOUT,
@@ -126,6 +113,15 @@ pub fn local_mirror_workspace(global_root: &Path, task_id: &str) -> Option<Strin
     crate::task_owner::resolve_task_owner(global_root, task_id)
         .ok()
         .map(|selected| selected.workspace.name)
+}
+
+/// What `--host <host>` with a workspace value resolved to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostWorkspaceRoute {
+    /// This host: the workspace's own `ws_*` id, resolved locally.
+    Local { workspace_id: String },
+    /// A registered host: the selector it lists, and the entry.
+    Remote { selector: String, holder: HostEntry },
 }
 
 /// Resolve `--host <host> --workspace <workspace>` (or `--pull`).

@@ -2,7 +2,7 @@
 use super::published_owner::{checkpoint, next, publication, requeue, save_run};
 use super::*;
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
+use orbit_store::contracts::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{
     CrewAssignmentState, RecordedCrewAssignment, TaskComplexity, TaskDecision, TaskEnvelopeV2,
@@ -66,8 +66,6 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
                             ),
                         )),
                     },
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -78,7 +76,7 @@ fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
 fn resume(f: &Fixture) -> (orbit_types::workflow::JobRun, Value, Result<Value, String>) {
     let (run, setup) = next(f);
     let resumed = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &f.runtime,
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":run.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]}),

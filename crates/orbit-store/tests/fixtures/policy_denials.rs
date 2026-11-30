@@ -1,9 +1,8 @@
 //! Shared behavioral fixture for the real dashboard and CLI audit surfaces.
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::test_support::V2AuditEventInsertParams;
-use orbit_core::test_support::fixture_store::AuditEventInsertParams;
-use orbit_types::telemetry::AuditEventStatus;
+use orbit_core::{
+    AuditEventInsertParams, AuditEventStatus, OrbitRuntime, V2AuditEventInsertParams,
+};
 use serde_json::json;
 
 pub const SQL_POLICY_COUNT: i64 = 7;
@@ -80,9 +79,8 @@ pub fn seed(runtime: &OrbitRuntime) {
         } else {
             None
         };
-        orbit_core::app::audit::record_audit_event(
-            runtime,
-            &AuditEventInsertParams {
+        runtime
+            .record_audit_event(&AuditEventInsertParams {
                 execution_id: id.to_string(),
                 command: command.to_string(),
                 subcommand: Some("run-mcp".to_string()),
@@ -128,9 +126,8 @@ pub fn seed(runtime: &OrbitRuntime) {
                 job_run_id: None,
                 activity_id: None,
                 step_index: None,
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
     }
     runtime
         .insert_v2_audit_event(&V2AuditEventInsertParams {

@@ -3,8 +3,8 @@
 //! does not end failed while the task stays in progress. Real failures still
 //! fail the guard.
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
+use orbit_core::OrbitRuntime;
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -20,7 +20,7 @@ fn open() -> (TempDir, OrbitRuntime) {
 }
 
 fn guard(runtime: &OrbitRuntime, input: Value) -> Result<Value, String> {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(
             "pipeline_success_guard",
             &json!({}),

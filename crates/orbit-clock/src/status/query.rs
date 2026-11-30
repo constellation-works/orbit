@@ -1,11 +1,13 @@
 //! Native manager query entry points and command builders.
 
-use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::{ClockStatus, SystemdClockDetails, launchd, manager_error, systemd};
+use orbit_common::OrbitError;
+
 use crate::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, NativeClockCommandRunner};
 use crate::settings::{ClockSettings, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings};
+
+use super::{ClockStatus, SystemdClockDetails, launchd, manager_error, systemd};
 
 pub(crate) fn manager_status_command(platform: ClockPlatform) -> ManagerCommand {
     match platform {

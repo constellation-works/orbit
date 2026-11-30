@@ -7,8 +7,7 @@
 use std::process::Command;
 
 use chrono::Utc;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
@@ -182,7 +181,7 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
     .unwrap();
 
     let task = fx.task(&[]);
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
@@ -202,8 +201,8 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
         .unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fx.runtime),
+    RuntimeHost::apply_task_automation_update(
+        &fx.runtime,
         &task,
         TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress),

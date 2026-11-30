@@ -7,14 +7,12 @@ import json
 import os
 from pathlib import Path
 import select
-import socket
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
-import time
 import unittest
 from unittest import mock
 
@@ -22,80 +20,20 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parent
 
 
-# The anchor is the owned child's session leader. A private socket lets the
-# independent watchdog ask that still-live leader to kill its own group; no
-# numeric PID or group ID is signalled after the identity can be recycled.
-ANCHOR = r"""
-import json, os, signal, subprocess, sys, threading
-control = int(sys.argv[1])
-fds = json.loads(sys.argv[2])
-command = json.loads(sys.argv[3])
-signal.signal(signal.SIGTERM, signal.SIG_IGN)
-def cancel():
-    if os.read(control, 1):
-        os.killpg(os.getpgrp(), signal.SIGKILL)
-threading.Thread(target=cancel, daemon=True).start()
-def reset():
-    signal.signal(signal.SIGTERM, signal.SIG_DFL)
-child = subprocess.Popen(command, pass_fds=tuple(fds), preexec_fn=reset)
-code = child.wait()
-if code < 0:
-    os.kill(os.getpid(), -code)
-else:
-    sys.exit(code)
-"""
-
-
-def spawn_fixture_helper(command, pass_fds=()):
-    watcher, child_socket = socket.socketpair()
-    env = dict(os.environ, ORBIT_FIXTURE_WATCHDOG_FD=str(child_socket.fileno()),
-               ORBIT_FIXTURE_ANCHOR=ANCHOR)
+def stop_owned_helper(proc):
+    """Ask the helper to clean its own children, then reap the helper."""
+    if proc.returncode is not None:
+        return
+    # SIGTERM lets run_observed clean up its own unreaped child.
+    with contextlib.suppress(ProcessLookupError):
+        proc.send_signal(signal.SIGTERM)
     try:
-        proc = subprocess.Popen(command, start_new_session=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, env=env,
-                                pass_fds=(child_socket.fileno(), *pass_fds))
-    finally:
-        child_socket.close()
-    proc.fixture_watchdog = watcher
-    return proc
-
-
-def stop_owned_helper(proc, *, sigterm_timeout=5, watchdog_timeout=5):
-    """Cancel owned descendants through their live anchor and reap the helper."""
-    if proc.returncode is None:
-        with contextlib.suppress(ProcessLookupError):
-            proc.send_signal(signal.SIGTERM)
-        try:
-            proc.communicate(timeout=sigterm_timeout)
-        except subprocess.TimeoutExpired:
+        proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        if proc.returncode is None:
             with contextlib.suppress(OSError):
-                proc.fixture_watchdog.sendall(b"x")
-            try:
-                proc.communicate(timeout=watchdog_timeout)
-            except subprocess.TimeoutExpired:
                 proc.kill()
-                proc.communicate()
-    # If a broken supervisor already exited, any surviving anchor still owns
-    # the socket. It alone decides whether it can signal its group safely.
-    with contextlib.suppress(OSError):
-        proc.fixture_watchdog.sendall(b"x")
-    proc.fixture_watchdog.close()
-
-
-def reap_adopted_descendant(pid, *, timeout=5, poll_interval=0.01,
-                            waitpid=os.waitpid, monotonic=time.monotonic, sleep=time.sleep):
-    """Wait boundedly for an adopted descendant PID to be reparented and reaped."""
-    deadline = monotonic() + timeout
-    while True:
-        try:
-            reaped, status = waitpid(pid, os.WNOHANG)
-        except (ChildProcessError, InterruptedError):
-            reaped = 0
-        if reaped == pid:
-            return os.waitstatus_to_exitcode(status)
-        if monotonic() >= deadline:
-            raise TimeoutError("watchdog descendant was not adopted and reaped")
-        sleep(poll_interval)
+            proc.communicate()
 
 
 def assert_phase_sums(testcase, summary):
@@ -405,17 +343,8 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
     def test_untracked_and_deleted_crate_paths_are_selected(self):
         (self.root / "crates/orbit-core/src/new.rs").write_text("// new\n")
         self.assertEqual(self.selected(), self.core_dependents)
-        (self.root / "crates/orbit-core/src/new.rs").unlink()
-        self.assertEqual(self.selected(), [])
         (self.root / "crates/orbit-core/src/lib.rs").unlink()
         self.assertEqual(self.selected(), self.core_dependents)
-        script = self.root / "scripts/ci-test-affected.py"
-        source = script.read_text()
-        original = 'if path}'
-        self.assertIn(original, source)
-        script.write_text(source.replace(original, 'if path and os.fsdecode(path) not in {"crates/orbit-core/src/lib.rs", "scripts/ci-test-affected.py"}}'))
-        self.assertNotEqual(self.selected(), self.core_dependents,
-                            "suppressing deleted paths must invalidate the selection")
 
     def test_cross_crate_asset_reads_select_the_reading_crate_and_its_dependents(self):
         # orbit-engine's tests read orbit-core's assets, though core depends on engine.
@@ -450,9 +379,8 @@ exit "${GUARD_TEST_MACOS_EXIT:-0}"
             ".github/workflows/website-check.yml": sorted({*self.core_dependents, "orbit-engine"}),
             ".github/workflows/codeql.yml": sorted({*self.core_dependents, "orbit-engine"}),
             "scripts/release-readiness-adapter.py": sorted({*self.core_dependents, "orbit-engine"}),
-            "docs/development/examples/release-readiness/scripts/release-readiness.yaml": sorted({*self.core_dependents, "orbit-engine"}),
+            "examples/release-readiness/scripts/release-readiness.yaml": sorted({*self.core_dependents, "orbit-engine"}),
             "docs/design/auto-tasks/1_overview.md": self.core_dependents,
-            "docs/development/qa.md": ["orbit-cli"],
             "plugin/skills/orbit-setup/references/auto-tasks-authoring.md": self.core_dependents,
             "crates/orbit-tools/tests/fixtures/plugins/uv-example/plugin.yaml": ["orbit-cli", "orbit-tools"],
         }
@@ -904,38 +832,6 @@ class NextestOutputTransportTests(unittest.TestCase):
                 self.assertEqual(self.notices(output), [self.NOTICE], output)
                 self.assertEqual(self.summary["notices"], [self.NOTICE], output)
 
-    def test_a_passing_child_tests_genuine_skip_notice_is_relayed_and_recorded(self):
-        notice = "SKIP: genuine child host capability gap"
-        body = f"""
-#[test]
-fn parent() {{
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "skipping_child", "--ignored", "--nocapture"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stdout.lines().any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")));
-    for line in stdout.lines().chain(stderr.lines()) {{
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("SKIP:") {{
-            eprintln!("{{}}", line.trim());
-        }}
-    }}
-}}
-
-#[test]
-#[ignore]
-fn skipping_child() {{
-    eprintln!({json.dumps(notice)});
-}}
-"""
-        output = self.run_gate(body)
-        self.assertEqual([line.strip() for line in output.splitlines()].count(notice), 1, output)
-        self.assertEqual(self.summary["notices"], [notice], output)
-        self.assertEqual(self.summary["executed_tests"], ["suite::fixture parent"], output)
-
     def test_passing_noise_is_archived_and_all_host_refusal_markers_are_relayed(self):
         # A bounded fixture reproduces the output-volume incident without load
         # or timing races. Both nextest capture streams must retain notices.
@@ -1025,223 +921,6 @@ class ObservedPipeDrainTests(unittest.TestCase):
 
     DEADLINE_SECONDS = 10
 
-    def test_watchdog_cancels_owned_group_when_supervisor_ignores_sigterm(self):
-        if sys.platform != "linux":
-            self.skipTest("the fixture checks Linux subreaper adoption")
-        scratch = SCRIPTS.parent / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=scratch) as temporary:
-            root = Path(temporary)
-            helper = root / "broken.py"
-            helper.write_text(textwrap.dedent(r'''
-                import ctypes, importlib.util, json, os, signal, subprocess, sys, threading
-                from pathlib import Path
-
-                spec = importlib.util.spec_from_file_location("watchdog_helpers", sys.argv[1])
-                helpers = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(helpers)
-
-                libc = ctypes.CDLL(None, use_errno=True)
-                libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
-                libc.prctl.restype = ctypes.c_int
-                assert libc.prctl(36, 1, 0, 0, 0) == 0
-                signal.signal(signal.SIGTERM, signal.SIG_IGN)
-
-                pid_path, result_path = Path(sys.argv[2]), Path(sys.argv[3])
-                ready_write, ping_read, pong_write = map(int, sys.argv[4:7])
-                fd = int(os.environ["ORBIT_FIXTURE_WATCHDOG_FD"])
-
-                grandchild_code = (
-                    "import os, pathlib, signal, sys; "
-                    "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                    "pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); "
-                    "os.write(int(sys.argv[2]), b'R'); "
-                    "os.close(int(sys.argv[2])); "
-                    "signal.pause()"
-                )
-                child_code = (
-                    "import os, signal, subprocess, sys; "
-                    "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                    "ready_fd = int(sys.argv[2]); "
-                    "subprocess.Popen([sys.executable, '-c', sys.argv[3], sys.argv[1], str(ready_fd)], "
-                    "pass_fds=(ready_fd,)); "
-                    "os.close(ready_fd); "
-                    "signal.pause()"
-                )
-                # Anchor waits only on its direct child, so the unwaited grandchild stays
-                # adopted by this subreaper regardless of SIGKILL exit order in the group.
-                anchor_proc = subprocess.Popen(
-                    [sys.executable, "-c", os.environ["ORBIT_FIXTURE_ANCHOR"],
-                     str(fd), json.dumps([ready_write]),
-                     json.dumps([sys.executable, "-c", child_code, str(pid_path),
-                                 str(ready_write), grandchild_code])],
-                    start_new_session=True, pass_fds=(fd, ready_write))
-                os.close(ready_write)
-
-                def ack_liveness():
-                    if os.read(ping_read, 1) == b"p":
-                        os.write(pong_write, b"P")
-
-                threading.Thread(target=ack_liveness, daemon=True).start()
-                result = anchor_proc.wait()
-                grandchild_pid = int(pid_path.read_text())
-                adopted_status = helpers.reap_adopted_descendant(grandchild_pid, timeout=5)
-                while True:
-                    try:
-                        reaped, _ = os.waitpid(-1, os.WNOHANG)
-                    except ChildProcessError:
-                        break
-                    if reaped == 0:
-                        break
-                result_path.write_text(json.dumps([result, adopted_status]))
-            ''').lstrip("\n"))
-            ready_read, ready_write = os.pipe()
-            ping_read, ping_write = os.pipe()
-            pong_read, pong_write = os.pipe()
-            open_fds = {ready_read, ready_write, ping_read, ping_write, pong_read, pong_write}
-
-            def close_fd(fd):
-                if fd in open_fds:
-                    open_fds.remove(fd)
-                    os.close(fd)
-
-            proc = None
-            try:
-                proc = spawn_fixture_helper(
-                    [sys.executable, str(helper), str(SCRIPTS / "test-ci-test-affected.py"),
-                     str(root / "grandchild.pid"), str(root / "result"),
-                     str(ready_write), str(ping_read), str(pong_write)],
-                    pass_fds=(ready_write, ping_read, pong_write))
-                for child_fd in (ready_write, ping_read, pong_write):
-                    close_fd(child_fd)
-
-                ready, _, _ = select.select([ready_read], [], [], self.DEADLINE_SECONDS)
-                self.assertTrue(ready, "watchdog fixture descendant did not become ready")
-                self.assertEqual(os.read(ready_read, 1), b"R")
-
-                proc.send_signal(signal.SIGTERM)
-                self.assertEqual(os.write(ping_write, b"p"), 1)
-                pong, _, _ = select.select([pong_read], [], [], self.DEADLINE_SECONDS)
-                self.assertTrue(pong, "supervisor did not survive SIGTERM")
-                self.assertEqual(os.read(pong_read, 1), b"P")
-                self.assertIsNone(proc.poll())
-
-                proc.fixture_watchdog.sendall(b"x")
-                stdout, stderr = proc.communicate(timeout=self.DEADLINE_SECONDS)
-                self.assertEqual(proc.returncode, 0, (stdout + stderr).decode(errors="replace"))
-                self.assertEqual(json.loads((root / "result").read_text()), [-signal.SIGKILL, -signal.SIGKILL])
-                grandchild_pid = int((root / "grandchild.pid").read_text())
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(grandchild_pid, 0)
-            finally:
-                for fd in list(open_fds):
-                    close_fd(fd)
-                if proc is not None:
-                    stop_owned_helper(proc)
-
-    def test_watchdog_ordering_separates_cancellation_adoption_and_timeout_budget(self):
-        """Controlled-clock proof of the -9 failure ordering and separated budgets."""
-        class FakeClock:
-            def __init__(self):
-                self.now = 0.0
-
-            def monotonic(self):
-                return self.now
-
-            def sleep(self, seconds):
-                self.now += seconds
-
-        class FakeSocket:
-            def __init__(self, on_send):
-                self.on_send = on_send
-                self.sent = []
-                self.closed = False
-
-            def sendall(self, data):
-                self.sent.append(data)
-                self.on_send(data)
-
-            def close(self):
-                self.closed = True
-
-        class FakeSupervisor:
-            def __init__(self, clock, *, exit_after_watchdog=None):
-                self.clock = clock
-                self.exit_after_watchdog = exit_after_watchdog
-                self.returncode = None
-                self.signals = []
-                self.watchdog_at = None
-                self.fixture_watchdog = FakeSocket(self._on_watchdog)
-
-            def _on_watchdog(self, _data):
-                self.watchdog_at = self.clock.now
-
-            def send_signal(self, sig):
-                self.signals.append((sig, self.clock.now))
-
-            def kill(self):
-                self.signals.append((signal.SIGKILL, self.clock.now))
-                self.returncode = -signal.SIGKILL
-
-            def communicate(self, timeout=None):
-                if self.returncode is not None:
-                    return b"", b""
-                if self.watchdog_at is not None and self.exit_after_watchdog is not None:
-                    elapsed = self.clock.now - self.watchdog_at
-                    if timeout is None or self.exit_after_watchdog <= elapsed + timeout:
-                        self.clock.sleep(max(0.0, self.exit_after_watchdog - elapsed))
-                        self.returncode = 0
-                        return b"", b""
-                if timeout is not None:
-                    self.clock.sleep(timeout)
-                    raise subprocess.TimeoutExpired(["broken.py"], timeout)
-                return b"", b""
-
-        # Case 1: If ANCHOR reaps the tracked child (yielding ECHILD) or adoption exceeds
-        # stop_owned_helper's 5s watchdog_timeout, stop_owned_helper calls proc.kill() -> -9.
-        clock = FakeClock()
-        preempted = FakeSupervisor(clock, exit_after_watchdog=5.1)
-        stop_owned_helper(preempted, sigterm_timeout=5, watchdog_timeout=5)
-        self.assertEqual(preempted.returncode, -signal.SIGKILL)
-        self.assertEqual(preempted.signals, [(signal.SIGTERM, 0.0), (signal.SIGKILL, 10.0)])
-        self.assertEqual(preempted.fixture_watchdog.sent, [b"x", b"x"])
-        self.assertTrue(preempted.fixture_watchdog.closed)
-
-        # Case 2: Transient ECHILD (while intermediate child exits) then WNOHANG=0 then SIGKILL
-        # adoption/reaping succeeds deterministically within budget.
-        adopt_clock = FakeClock()
-        sigkill_status = os.W_EXITCODE(0, signal.SIGKILL) if hasattr(os, "W_EXITCODE") else signal.SIGKILL
-        outcomes = iter([ChildProcessError(10, "No child processes"), (0, 0), (4321, sigkill_status)])
-
-        def scripted_waitpid(pid, flags):
-            self.assertEqual((pid, flags), (4321, os.WNOHANG))
-            outcome = next(outcomes)
-            if isinstance(outcome, BaseException):
-                raise outcome
-            return outcome
-
-        exitcode = reap_adopted_descendant(
-            4321, timeout=5, poll_interval=0.01, waitpid=scripted_waitpid,
-            monotonic=adopt_clock.monotonic, sleep=adopt_clock.sleep)
-        self.assertEqual(exitcode, -signal.SIGKILL)
-        self.assertAlmostEqual(adopt_clock.monotonic(), 0.02)
-
-        # Case 3: With helper adoption_timeout (5s) strictly inside outer deadline (10s),
-        # an un-adopted descendant raises TimeoutError at 5s rather than being masked as -9.
-        timeout_clock = FakeClock()
-
-        def never_adopted(_pid, _flags):
-            raise ChildProcessError(10, "No child processes")
-
-        with self.assertRaises(TimeoutError):
-            reap_adopted_descendant(
-                4321, timeout=5, poll_interval=0.5, waitpid=never_adopted,
-                monotonic=timeout_clock.monotonic, sleep=timeout_clock.sleep)
-        self.assertEqual(timeout_clock.monotonic(), 5.0)
-        bounded = FakeSupervisor(FakeClock(), exit_after_watchdog=5.0)
-        stop_owned_helper(bounded, sigterm_timeout=5, watchdog_timeout=10)
-        self.assertEqual(bounded.returncode, 0)
-
     def test_executor_sigterm_stops_the_separate_child_session(self):
         scratch = SCRIPTS.parent / ".orbit" / "tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -1257,15 +936,8 @@ class ObservedPipeDrainTests(unittest.TestCase):
                 root = Path(sys.argv[2])
                 children = []
                 real_popen = subprocess.Popen
-                def owned_popen(*args, **kwargs):
-                    fd = int(os.environ["ORBIT_FIXTURE_WATCHDOG_FD"])
-                    fds = tuple(kwargs.get("pass_fds") or ())
-                    kwargs["pass_fds"] = fds + (fd,)
-                    command = [sys.executable, "-c", os.environ["ORBIT_FIXTURE_ANCHOR"],
-                               str(fd), json.dumps(fds), json.dumps(args[0])]
-                    return real_popen(command, **kwargs)
                 def recording_popen(*args, **kwargs):
-                    child = owned_popen(*args, **kwargs)
+                    child = real_popen(*args, **kwargs)
                     children.append(child)
                     (root / "child.pid").write_text(str(child.pid))
                     return child
@@ -1281,8 +953,9 @@ class ObservedPipeDrainTests(unittest.TestCase):
                         "code": caught.code, "returncode": children[0].poll(),
                         "signal_restored": signal.getsignal(signal.SIGTERM) == previous}))
             ''').lstrip("\n"))
-            proc = spawn_fixture_helper(
-                [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(root)])
+            proc = subprocess.Popen(
+                [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(root)],
+                start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 ready, _, _ = select.select([proc.stdout], [], [], self.DEADLINE_SECONDS)
                 self.assertTrue(ready, "observed child did not become ready")
@@ -1362,16 +1035,9 @@ class ObservedPipeDrainTests(unittest.TestCase):
                 original = BrokenPipeError("injected relay " + operation)
                 children = []
                 real_popen = subprocess.Popen
-                def owned_popen(*args, **kwargs):
-                    fd = int(os.environ["ORBIT_FIXTURE_WATCHDOG_FD"])
-                    fds = tuple(kwargs.get("pass_fds") or ())
-                    kwargs["pass_fds"] = fds + (fd,)
-                    command = [sys.executable, "-c", os.environ["ORBIT_FIXTURE_ANCHOR"],
-                               str(fd), json.dumps(fds), json.dumps(args[0])]
-                    return real_popen(command, **kwargs)
                 def recording_popen(*args, **kwargs):
                     kwargs["pass_fds"] = tuple(kwargs.get("pass_fds") or ()) + (ack_read, ready_write)
-                    child = owned_popen(*args, **kwargs)
+                    child = real_popen(*args, **kwargs)
                     children.append(child)
                     (root / "child.pid").write_text(str(child.pid))
                     return child
@@ -1414,17 +1080,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
                     raise AssertionError("relay error was swallowed")
                 if sys.platform == "linux":
                     grandchild_pid = int((root / "grandchild.pid").read_text())
-                    deadline = time.monotonic() + 5
-                    while True:
-                        try:
-                            reaped, status = os.waitpid(grandchild_pid, os.WNOHANG)
-                        except (ChildProcessError, InterruptedError):
-                            reaped = 0
-                        if reaped == grandchild_pid:
-                            break
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("relay-test descendant was not adopted and reaped")
-                        time.sleep(0.01)
+                    reaped, status = os.waitpid(grandchild_pid, 0)
                     result["grandchild_killed"] = reaped == grandchild_pid and os.waitstatus_to_exitcode(status) == -signal.SIGKILL
                 for name in ("child.pid", "grandchild.pid"):
                     (root / name).unlink(missing_ok=True)
@@ -1436,9 +1092,10 @@ class ObservedPipeDrainTests(unittest.TestCase):
                     ("stdout", "write", "no"), ("stderr", "write", "no"),
                     ("stdout", "flush", "no"), ("stdout", "write", "yes")):
                 with self.subTest(stream=stream, operation=operation, cleanup_error=cleanup_error):
-                    proc = spawn_fixture_helper(
+                    proc = subprocess.Popen(
                         [sys.executable, str(fixture), "helper", str(SCRIPTS / "ci-test-affected.py"),
-                         str(root), stream, operation, cleanup_error])
+                         str(root), stream, operation, cleanup_error],
+                        start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                     try:
                         stdout, stderr = proc.communicate(timeout=self.DEADLINE_SECONDS)
                     except subprocess.TimeoutExpired:
@@ -1525,12 +1182,7 @@ class ObservedPipeDrainTests(unittest.TestCase):
             spec.loader.exec_module(module)
             real_popen = module.subprocess.Popen
             def recording_popen(*args, **kwargs):
-                fd = int(os.environ["ORBIT_FIXTURE_WATCHDOG_FD"])
-                fds = tuple(kwargs.get("pass_fds") or ())
-                kwargs["pass_fds"] = fds + (fd,)
-                command = [sys.executable, "-c", os.environ["ORBIT_FIXTURE_ANCHOR"],
-                           str(fd), json.dumps(fds), json.dumps(args[0])]
-                child = real_popen(command, **kwargs)
+                child = real_popen(*args, **kwargs)
                 Path(sys.argv[3]).with_suffix(".pid").write_text(str(child.pid))
                 return child
             module.subprocess.Popen = recording_popen
@@ -1538,8 +1190,9 @@ class ObservedPipeDrainTests(unittest.TestCase):
             Path(sys.argv[3]).with_suffix(".pid").unlink(missing_ok=True)
             Path(sys.argv[3]).write_text(json.dumps({"exit_code": code, "output": output}))
         ''').lstrip("\n"))
-        proc = spawn_fixture_helper(
-            [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(child), str(result_path)])
+        proc = subprocess.Popen(
+            [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(child), str(result_path)],
+            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             stdout, stderr = proc.communicate(timeout=self.DEADLINE_SECONDS)
         except subprocess.TimeoutExpired:
@@ -1719,164 +1372,6 @@ class ObservedPipeDrainTests(unittest.TestCase):
         self.assertEqual(signals, [(signal.SIGTERM, children[0].pid),
                                    (signal.SIGKILL, children[0].pid)])
         self.assertEqual(children[0].returncode, -signal.SIGKILL)
-
-
-class NextestRelayBoundTests(unittest.TestCase):
-    """Drive run_nextest with a scripted runner stream: no build and no child.
-
-    The stream hands out exactly the scripted chunks, so where a line is split
-    between two reads is fixed, and it refuses a read without a size bound.
-    """
-
-    NOTICE = "DEFERRED: bubblewrap unavailable: fixture: No permissions to create new namespace"
-    PASS = "        PASS [   0.010s] suite::fixture quiet\n"
-    FAIL = "        FAIL [   0.010s] suite::fixture broken\n"
-
-    def relay(self, chunks, exit_code=0):
-        """Returns the exit status, notices, relayed stderr text and archived bytes."""
-        import importlib.util
-        import io
-        from collections import deque
-        from types import SimpleNamespace
-
-        spec = importlib.util.spec_from_file_location("ci_test_affected_relay", SCRIPTS / "ci-test-affected.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        scratch = SCRIPTS.parent / ".orbit/tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        temporary = tempfile.TemporaryDirectory(prefix="nextest-relay-", dir=scratch)
-        self.addCleanup(temporary.cleanup)
-        module.ROOT = Path(temporary.name)
-        testcase = self
-        self.reads, self.writes = [], []
-
-        class Stream:
-            def __init__(self):
-                self.chunks = deque(chunks)
-
-            def read1(self, size=-1):
-                if size is None or size < 0:
-                    raise AssertionError("the relay read without a size bound")
-                testcase.reads.append(size)
-                if not self.chunks:
-                    return b""
-                chunk = self.chunks.popleft()
-                if len(chunk) > size:
-                    self.chunks.appendleft(chunk[size:])
-                    chunk = chunk[:size]
-                return chunk
-
-            def unbounded(self, *args):
-                raise AssertionError("the relay read a whole line or stream without a size bound")
-
-            __iter__ = __next__ = readline = readlines = read = unbounded
-
-        class Process:
-            stdout = Stream()
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-            def wait(self):
-                return exit_code
-
-            def terminate(self):
-                pass
-
-        class Relay(io.StringIO):
-            def write(self, text):
-                testcase.writes.append(len(text))
-                return super().write(text)
-
-        module.subprocess = SimpleNamespace(Popen=lambda *args, **kwargs: Process(),
-                                            PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT)
-        relayed = Relay()
-        environment = {name: value for name, value in os.environ.items()
-                       if not name.startswith("ORBIT_COMMAND_EVIDENCE_")}
-        with mock.patch.dict(os.environ, environment, clear=True), contextlib.redirect_stderr(relayed):
-            code, notices, _ = module.run_nextest(["fixture-runner"], environment)
-        [log] = (module.ROOT / ".orbit/tmp").glob("ci-test-affected-nextest-*.log")
-        self.module = module
-        lines = relayed.getvalue().splitlines(keepends=True)
-        self.assertTrue(lines[0].startswith("ci-test-affected: full nextest output: "), lines[:1])
-        return code, notices, "".join(lines[1:]), log.read_bytes()
-
-    def test_split_reads_relay_and_classify_like_whole_lines(self):
-        stream = (
-            self.PASS + "ordinary passing noise\n"
-            + f"\x1b[31m{self.NOTICE}\x1b[0m\n"
-            + "  skipping: second notice é\n"
-            + "fixture: sandbox_apply: Operation not permitted\n"
-            + self.FAIL + "failure détail ✓\n"
-            + "     Summary [   0.020s] 2 tests run: 1 passed, 1 failed\n"
-            + "unterminated tail").encode()
-        expected = (
-            self.PASS + self.NOTICE + "\n" + "  skipping: second notice é\n"
-            + "fixture: sandbox_apply: Operation not permitted\n"
-            + self.FAIL + "failure détail ✓\n"
-            + "     Summary [   0.020s] 2 tests run: 1 passed, 1 failed\n"
-            + "unterminated tail")
-        for size in (len(stream), 1, 2, 7, 64):
-            with self.subTest(read_size=size):
-                chunks = [stream[index:index + size] for index in range(0, len(stream), size)]
-                code, notices, relayed, archived = self.relay(chunks, exit_code=100)
-                self.assertEqual(code, 100)
-                self.assertEqual(notices, [self.NOTICE, "skipping: second notice é"])
-                self.assertEqual(relayed, expected)
-                self.assertEqual(archived, stream)
-
-    def test_an_endless_line_is_read_relayed_and_archived_in_bounded_pieces(self):
-        megabyte = 1024 * 1024
-        marker = b"No permissions to create a new namespace"
-        stream = (self.PASS.encode() + b"p" * megabyte + marker + b"q" * megabyte + b"\n"
-                  + self.FAIL.encode() + "é".encode() * megabyte + b"\n"
-                  + b"DEFERRED: " + b"n" * megabyte + b"\n"
-                  + self.NOTICE.encode() + b"\n")
-        code, notices, relayed, archived = self.relay([stream])
-        bound = self.module.RELAY_CHUNK_BYTES
-        self.assertEqual(code, 0)
-        self.assertEqual(archived, stream, "the full raw log keeps every byte")
-        self.assertLessEqual(max(self.reads), bound)
-        self.assertLessEqual(max(self.writes), bound)
-        # The failing line and the notice line are relayed whole; of the
-        # passing line only the piece that carries the host marker is.
-        self.assertEqual(relayed.count("é"), megabyte)
-        self.assertNotIn("�", relayed, "a piece boundary must not split a character")
-        self.assertEqual(relayed.count("n" * 1024), megabyte // 1024)
-        self.assertIn(marker.decode(), relayed)
-        self.assertLessEqual(relayed.count("p") + relayed.count("q"), bound)
-        cut = self.module.HOST_NOTICE_CUT
-        self.assertEqual(notices, ["DEFERRED: " + "n" * (self.module.HOST_NOTICE_CHARS - 10) + cut, self.NOTICE])
-
-    def test_notices_over_the_bound_are_counted_in_a_final_entry(self):
-        limit = None
-        for extra in (0, 5):
-            with self.subTest(extra=extra):
-                if limit is None:
-                    self.relay([b""])
-                    limit = self.module.HOST_NOTICE_LIMIT
-                lines = [f"DEFERRED: bubblewrap unavailable: test {index}: refused\n"
-                         for index in range(limit + extra)]
-                stream = (self.PASS + "".join(lines)).encode()
-                code, notices, relayed, archived = self.relay([stream])
-                self.assertEqual(code, 0)
-                self.assertEqual(archived, stream)
-                self.assertEqual(notices[:limit], [line.strip() for line in lines[:limit]])
-                for line in lines:
-                    self.assertIn(line, relayed)
-                if not extra:
-                    self.assertEqual(len(notices), limit)
-                    self.assertNotIn("not listed", relayed)
-                    continue
-                [overflow] = notices[limit:]
-                self.assertTrue(overflow.startswith(f"ci-test-affected: {extra} more host notices are not listed"),
-                                overflow)
-                # Not a deferral: a reader requiring every notice to be one refuses.
-                self.assertFalse(overflow.startswith(("DEFERRED:", "SKIP:", "skipping")))
-                self.assertIn(overflow + "\n", relayed)
 
 
 if __name__ == "__main__":

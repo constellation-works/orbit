@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus, TaskType};
 
-use super::task::{enter_isolated_child, test_runtime};
+use super::{enter_isolated_child, test_runtime};
 use crate::application::task::TaskAddParams;
 use crate::application::task::finding_verification::{
     FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION,
@@ -45,8 +45,6 @@ fn append_verdict(runtime: &crate::OrbitRuntime, task_id: &str, note: String) {
                     to_status: None,
                     operation_id: None,
                     decision: None,
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -68,9 +66,9 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
             title: "A review finding".into(),
             description: "The review claims a defect.".into(),
             acceptance_criteria: vec!["The defect is gone.".into()],
-            tags: vec!["code-review".into()],
-            task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Proposed),
+            task_type: Some(TaskType::Bug),
+            tags: vec!["code-review".into()],
             ..Default::default()
         })
         .expect("add task");

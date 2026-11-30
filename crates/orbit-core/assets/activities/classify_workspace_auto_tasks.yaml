@@ -14,16 +14,10 @@ spec:
     `in-progress` task excludes exactly the leaves that overlap it, except a
     task tagged `no-diff-expected`, which holds no context lock.
     Conflict-free chores keep shipping alongside it. Leaves are capped at the
-    free slots of the shared occupancy budget: `max_active_leaf_runs` minus the
-    slots already occupied, counting a live wrapper as its live leaves, a leaf
-    still holding its slot after its wrapper ended, and admissions no run
-    represents yet. Tasks a live child is already carrying are excluded. A
-    detached leaf stays `backlog` until its child moves it to
-    `in-progress`. Until then the child's run input is the claim record for the
-    task it carries, while the owner-wave row this pass writes before dispatch
-    is a temporary reservation, not a claim: it keeps pull admission off the
-    task and its footprint until the gate's first reservation, and lapses after
-    15 minutes.
+    number of free leaf-run slots (`max_active_leaf_runs` minus the live
+    `task_auto_pipeline` runs), and tasks a live child is already carrying are
+    excluded — a detached leaf stays `backlog` until its child moves it to
+    `in-progress`, so the child's run input is the only claim record until then.
     The leaves that fill those slots are pairwise conflict-free. Candidates are
     taken in priority/age order, but one is admitted only when its effective
     lock footprint is free of every footprint already spoken for: a task lock
@@ -35,11 +29,8 @@ spec:
     skip with the blocking task IDs, the overlapping selectors, and whether the
     blocker holds the lock (`held_lock`), is a live wrapper's claim
     (`live_claim`), or was chosen earlier this iteration (`same_wave`). Final
-    lock acquisition stays with `reserve_locks`, which the gate runs after
-    dispatch; this pass only predicts it. The owner-wave row it writes for each
-    leaf the section admits is a temporary reservation that holds pull admission
-    off that footprint until the gate's first reservation; it is not the context
-    lock. `max_tasks` bounds how much backlog one iteration expands
+    lock acquisition stays with `reserve_locks`; this is a prediction, not a
+    reservation. `max_tasks` bounds how much backlog one iteration expands
     footprints for, and `candidate_pool_truncated` reports the case where that
     bound, not the free slots, ended the wave. Each pass also records what it
     left waiting — admissible tasks it did not start, lock deferrals, and

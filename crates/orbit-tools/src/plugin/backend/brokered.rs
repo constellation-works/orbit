@@ -1,5 +1,5 @@
 //! The profile of a backend the host spawns on an agent's behalf (design
-//! `docs/design/plugins/specs/agent-call-broker.md` §5).
+//! `docs/design/plugins/2_agent_call_broker.md` §5).
 //!
 //! A backend spawned inside the agent sandbox inherits the agent's
 //! restrictions. One the host broker spawns does not, so its profile is
@@ -69,17 +69,13 @@ impl PluginBackendSpec {
     /// widens it.
     pub fn brokered_sandbox_profile(
         &self,
-        process_env: &orbit_common::Env,
         caller: &BrokeredCaller,
     ) -> Result<PluginSandboxProfile, OrbitError> {
-        let mut ctx = ToolContext {
-            env: process_env.clone(),
-            ..ToolContext::default()
-        };
+        let mut ctx = ToolContext::default();
         caller.restrict(&mut ctx);
         self.enforce_programs(&ctx, &self.provenance.name)?;
 
-        let mut profile = self.sandbox_profile(process_env, Some(&caller.worktree))?;
+        let mut profile = self.sandbox_profile(Some(&caller.worktree))?;
         if profile.unsandboxed {
             return Err(OrbitError::PolicyDenied(format!(
                 "plugin '{}' runs unsandboxed (`backend.sandbox: none`), so the host cannot hold \
@@ -93,7 +89,7 @@ impl PluginBackendSpec {
         let state_dir = physical_with_missing_tail(&profile.state_dir);
         let own_state = |path: &Path| physical_with_missing_tail(path).starts_with(&state_dir);
 
-        let credentials = orbit_exec::default_credential_read_denies(process_env);
+        let credentials = orbit_exec::default_credential_read_denies();
         profile.read.retain(|root| {
             if own_state(root) {
                 return true;

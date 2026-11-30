@@ -1,9 +1,10 @@
 //! Repair an installed clock unit that has drifted from the running binary.
 
-use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use orbit_common::OrbitError;
+use orbit_common::fs::io::atomic_write_text;
 
 use super::inspect::{RunningBinary, systemd_unit_safety_issue};
 use super::install::{
@@ -209,7 +210,7 @@ pub fn converge_clock_unit(global_root: &Path) -> Result<ClockUnitConvergence, O
         &running.path,
         ClockPlatform::current(),
         &NativeClockCommandRunner,
-        &orbit_common::fs::path::home_dir(&orbit_common::Env::capture())?,
+        &orbit_common::fs::path::home_dir()?,
     )
 }
 
@@ -382,15 +383,12 @@ pub(super) fn installed_clock_unit_at(
     platform: ClockPlatform,
 ) -> Option<InstalledClockUnit> {
     match discover_clock_unit_program(home, platform)? {
-        Ok((unit_path, program, legacy_invocation)) => {
-            let safety_issue = systemd_unit_safety_issue(&unit_path, platform);
-            Some(InstalledClockUnit {
-                unit_path,
-                program: Some(program),
-                legacy_invocation,
-                safety_issue,
-            })
-        }
+        Ok((unit_path, program, legacy_invocation)) => Some(InstalledClockUnit {
+            safety_issue: systemd_unit_safety_issue(&unit_path, platform),
+            unit_path,
+            program: Some(program),
+            legacy_invocation,
+        }),
         Err((unit_path, _reason)) => Some(InstalledClockUnit {
             unit_path,
             program: None,
@@ -407,7 +405,7 @@ pub(super) fn installed_clock_unit_at(
 /// resolvable executable gets no warning rather than a failed sweep.
 pub fn clock_unit_drift_warning() -> Option<String> {
     let running = RunningBinary::current().ok()?;
-    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).ok()?;
+    let home = orbit_common::fs::path::home_dir().ok()?;
     clock_unit_drift_warning_at(&home, ClockPlatform::current(), &running.path)
 }
 

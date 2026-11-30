@@ -2,12 +2,11 @@
 //! delivered [ORB-13894].
 
 use super::*;
-use orbit_engine::{ReviewGate, RunLifecycle};
 
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, TaskAutomationUpdate};
-use orbit_store::contract::FrictionAddParams;
+use orbit_store::contracts::FrictionAddParams;
+use orbit_store::friction_store::FrictionStore;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, TaskComplexity, TaskStatus};
 use orbit_types::workflow::automation::{DirectLandingRequest, UNATTRIBUTED_NO_LANDING_TASK};
@@ -35,7 +34,7 @@ fn complete_landing(pair: &Pair) -> String {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
-    let claim = &orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0];
+    let claim = &owner.distributed_claim_console().unwrap()["claims"][0];
     let handoff_id = claim["handoff"]["handoff_id"].as_str().unwrap().to_string();
     let context = ClaimInvocation::trusted_operator(
         delivered.task_id.clone(),
@@ -71,9 +70,7 @@ fn complete_landing(pair: &Pair) -> String {
             },
         )
         .unwrap();
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &HandoffLandingUpdate {
+    RuntimeHost::record_handoff_landing(owner, &HandoffLandingUpdate {
             handoff_id,
             step: HandoffLandingStep::Complete,
             observed: Some(delivered.candidate),
@@ -124,7 +121,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
             complete_landing(&pair)
         } else {
             let task = pair.tasks[0].clone();
-            orbit_core::test_support::EngineHost::new(owner)
+            owner
                 .apply_task_automation_update(
                     &task,
                     TaskAutomationUpdate {
@@ -133,8 +130,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
                     },
                 )
                 .unwrap();
-            orbit_core::test_support::EngineHost::new(owner)
-                .apply_task_automation_update(&task, TaskAutomationUpdate {
+            owner.apply_task_automation_update(&task, TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
                 expected_status: Some(TaskStatus::Review),
                 status_note: Some(format!("completion authorized by run fixture; delivered by pull request #42 merged as {}", "e".repeat(40))),
@@ -340,10 +336,8 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
             }),
         )
         .expect("consumer");
-    orbit_core::app::auto_task::auto_task_toggle(owner, CONSUMER, true).unwrap();
-    let definition = orbit_core::app::auto_task::auto_task_show(owner, CONSUMER)
-        .unwrap()
-        .unwrap();
+    owner.auto_task_toggle(CONSUMER, true).unwrap();
+    let definition = owner.auto_task_show(CONSUMER).unwrap().unwrap();
     publish_origin(repo);
     let baseline = evaluate_landing(owner, &definition);
     assert!(baseline.state.is_some(), "{baseline:#?}");
@@ -382,7 +376,7 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     let after = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
     git(repo, &["checkout", "-q", "main"]);
     for run_id in ["jrun-landing", "jrun-landing-retry"] {
-        orbit_core::test_support::EngineHost::new(owner)
+        owner
             .record_direct_landing_intent(&DirectLandingRequest {
                 run_id: run_id.into(),
                 branch: "main".into(),

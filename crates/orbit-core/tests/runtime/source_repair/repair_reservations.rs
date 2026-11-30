@@ -2,7 +2,6 @@
 use super::*;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
-use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_types::task::ContextWideningStep;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,26 +11,19 @@ impl TaskPrForge for OpenPublication {
     fn open_pull_requests(
         &self,
         _: &Path,
-    ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
+    ) -> Result<Vec<ForgePullRequest>, orbit_core::OrbitError> {
         Ok(Vec::new()) // Recorded PRs must also be observed individually.
     }
-
-    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
+    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_core::OrbitError> {
         unreachable!()
     }
-
-    fn close_pull_request(
-        &self,
-        _: &Path,
-        _: u64,
-        _: &str,
-    ) -> Result<(), orbit_common::OrbitError> {
+    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), orbit_core::OrbitError> {
         unreachable!()
     }
 }
 
 fn admission(f: &Fixture) -> Value {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -49,7 +41,7 @@ fn pulled_repair_releases_only_after_verified_drop() {
     published_repair_drop(true);
 }
 
-fn pull_repair(f: &Fixture) -> orbit_core::unit::distributed::TaskPullResponse {
+fn pull_repair(f: &Fixture) -> orbit_core::application::distributed::TaskPullResponse {
     use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
     let session = ToolSessionContext {
         caller_machine_id: Some("hm_follower".into()),
@@ -58,9 +50,10 @@ fn pull_repair(f: &Fixture) -> orbit_core::unit::distributed::TaskPullResponse {
         effective_capabilities: std::collections::BTreeSet::from([McpCapability::Agent]),
         ..Default::default()
     };
-    let probe =
-        orbit_core::unit::distributed::drain_probe(&f.runtime, &session, &Default::default())
-            .unwrap();
+    let probe = f
+        .runtime
+        .drain_probe(&session, &Default::default())
+        .unwrap();
     let request = serde_json::from_value(json!({
         "request_id": "repair-reservations-pull",
         "caller_version": probe.binary_version, "caller_schema": probe.protocol_schema,
@@ -68,7 +61,7 @@ fn pull_repair(f: &Fixture) -> orbit_core::unit::distributed::TaskPullResponse {
         "review_gate": true, "ship": probe.ship,
         "run_context": {"run_id": "repair-reservations-drain", "job_name": "workspace_pull_pipeline"}
     })).unwrap();
-    orbit_core::unit::distributed::serve_task_pull(&f.runtime, &session, &request).unwrap()
+    f.runtime.serve_task_pull(&session, &request).unwrap()
 }
 
 fn published_repair_drop(use_pull: bool) {
@@ -85,7 +78,7 @@ fn published_repair_drop(use_pull: bool) {
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(repaired_head);
     std::fs::write(&f.answer, serde_json::to_vec(&answer).unwrap()).unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .widen_task_context_files(
             &f.task,
             &f.source.run_id,
@@ -102,7 +95,7 @@ fn published_repair_drop(use_pull: bool) {
             acceptance_criteria: vec!["Logging fixed".into()],
             plan: "Repair logging".into(),
             context_files: vec!["file:logging.txt".into()],
-            complexity: orbit_types::task::TaskComplexity::Medium,
+            complexity: orbit_core::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         })
@@ -137,7 +130,8 @@ fn published_repair_drop(use_pull: bool) {
     std::fs::write(&f.answer, serde_json::to_vec(&answer).unwrap()).unwrap();
 
     // Even an observed clean publication cannot release an active repair.
-    let active = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let active = f
+        .runtime
         .insert_job_run(
             "task_pr_pipeline",
             2,
@@ -150,7 +144,7 @@ fn published_repair_drop(use_pull: bool) {
         !selected(&admission(&f)),
         "a pending successor still owns the repair"
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .finalize_job_run(&active.run_id, JobRunState::Cancelled, Utc::now(), Some(0))
         .unwrap();
     // An unreadable provider answer is outcome-unknown, even with no leaf.
@@ -163,7 +157,8 @@ fn published_repair_drop(use_pull: bool) {
 
     // The owner drain may still be running with an explicit task selection;
     // it is not a repair leaf and must be able to admit the remediation.
-    let drain = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let drain = f
+        .runtime
         .insert_job_run(
             "task_auto_pipeline",
             1,
@@ -185,7 +180,8 @@ fn published_repair_drop(use_pull: bool) {
             "a stopped repair absent from the observed PR must release its reservation"
         );
         assert!(selected(&admission(&f)), "cleanup is idempotent");
-        let grant = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let grant = f
+            .runtime
             .run_deterministic(
                 "reserve_locks",
                 &json!({}),
@@ -202,7 +198,7 @@ fn published_repair_drop(use_pull: bool) {
         f.runtime.get_task(&f.task).unwrap().context_files,
         ["file:source.txt"]
     );
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .finalize_job_run(&drain.run_id, JobRunState::Cancelled, Utc::now(), Some(0))
         .unwrap();
 }
@@ -216,10 +212,9 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
             .with_task_pr_forge(Arc::new(OpenPublication));
         // The agent-exit widening precedes scope-record validation. A refused
         // commit has no repair checkpoint or repair publication to clean up.
-        let candidate =
-            orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &f.repo, &f.source)
-                .unwrap()
-                .remove(0);
+        let candidate = orbit_engine::run_worktree_paths(&f.repo, &f.source)
+            .unwrap()
+            .remove(0);
         std::fs::create_dir_all(candidate.parent().unwrap()).unwrap();
         git(
             &f.repo,
@@ -233,7 +228,7 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
         );
         std::fs::write(candidate.join("logging.txt"), "uncommittable CI repair\n").unwrap();
         std::fs::write(f.repo.join("logging.txt"), "shared logging\n").unwrap();
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        f.runtime
             .widen_task_context_files(
                 &f.task,
                 &f.source.run_id,
@@ -250,7 +245,7 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
                 acceptance_criteria: vec!["Logging fixed".into()],
                 plan: "Repair logging".into(),
                 context_files: vec!["file:logging.txt".into()],
-                complexity: orbit_types::task::TaskComplexity::Medium,
+                complexity: orbit_core::TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
             })

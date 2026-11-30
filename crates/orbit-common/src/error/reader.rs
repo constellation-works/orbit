@@ -20,8 +20,7 @@ const CLASS_PREFIXES: [&str; 3] = [
 const WRAPPER_MARKERS: [&str; 2] = [". Nothing was changed", ". The requeue resumes"];
 
 /// Remedy menus inside a cause. The cut keeps what failed and why.
-const MENU_MARKERS: [&str; 7] = [
-    "; resubmit without",
+const MENU_MARKERS: [&str; 6] = [
     "; stop any newer",
     "; inspect explicit",
     ", or discard",
@@ -37,15 +36,6 @@ pub struct SourceRepairReaderText {
     pub line: String,
     /// The text this line was read from, unchanged.
     pub detail: String,
-}
-
-impl OrbitError {
-    /// The one-line source-repair refusal for this error, when it is one.
-    ///
-    /// Other errors return `None`. The error's display text is unchanged.
-    pub fn source_repair_reader_text(&self) -> Option<SourceRepairReaderText> {
-        source_repair_reader_text(&self.to_string())
-    }
 }
 
 /// The one-line form of `stored` when it is a source-repair refusal.
@@ -74,13 +64,22 @@ pub fn source_repair_reader_text(stored: &str) -> Option<SourceRepairReaderText>
     let sentence = if !cut && cause_already_guides(&raw) {
         ensure_period(cause)
     } else {
-        format!("{} {}", ensure_period(cause), next_step(&raw, after))
+        format!("{} {}", ensure_period(cause), next_step(&raw))
     };
     let line = collapse_ws(&format!("{PREFIX}{sentence}"));
     Some(SourceRepairReaderText {
         line,
         detail: original.to_string(),
     })
+}
+
+impl OrbitError {
+    /// The one-line source-repair refusal for this error, when it is one.
+    ///
+    /// Other errors return `None`. The error's display text is unchanged.
+    pub fn source_repair_reader_text(&self) -> Option<SourceRepairReaderText> {
+        source_repair_reader_text(&self.to_string())
+    }
 }
 
 fn wrapper_end(after: &str) -> usize {
@@ -133,7 +132,7 @@ fn cause_already_guides(raw: &str) -> bool {
         || lower.contains("inspect it explicitly")
 }
 
-fn next_step(raw: &str, after: &str) -> &'static str {
+fn next_step(raw: &str) -> &'static str {
     let cause = raw.to_ascii_lowercase();
     if cause.contains("specification changed") || cause.contains("no longer implements") {
         return "Discard the candidate to rerun fresh.";
@@ -162,28 +161,7 @@ fn next_step(raw: &str, after: &str) -> &'static str {
         return "Settle the task if the pull request merged.";
     }
     if cause.contains("conflicts with its base") {
-        // A requeue refuses a conflicting pull request, so waiting for the
-        // conflict to clear never ends. Follow the route the source admits.
-        let full = after.to_ascii_lowercase();
-        if full.contains("explicit source repair") && full.contains("is unavailable") {
-            return concat!(
-                "Explicit source repair is unavailable in this state; ",
-                "discard the candidate to rerun fresh.",
-            );
-        }
-        if full.contains("unmet_acceptance")
-            && full.contains("policy_digest")
-            && !full.contains("unset")
-        {
-            return concat!(
-                "Resolve the conflict with explicit source repair ",
-                "(inspect, then submit with unmet_acceptance and policy_digest).",
-            );
-        }
-        return "Resolve the conflict with explicit source repair (inspect, then submit).";
-    }
-    if cause.contains("rework fields do not authorize") {
-        return "Resubmit without unmet_acceptance and policy_digest.";
+        return "Resolve the pull request conflict, then requeue.";
     }
     if cause.contains("explicit source repair") || cause.contains("stop any newer") {
         return "Inspect the source again before retrying.";

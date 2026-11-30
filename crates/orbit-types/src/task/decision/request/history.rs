@@ -1,7 +1,5 @@
 //! Effective decision-request states folded from task history.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
 
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
@@ -10,11 +8,9 @@ use crate::workflow::resident_authority_revision;
 use super::binding::{self, DecisionBinding};
 use super::gates::DecisionGate;
 use super::model::{
-    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
-    DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
-    DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
-    PRECEDENT_ACTOR,
+    DECISION_ANSWERED_EVENT, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
+    DecisionRequest, DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR,
+    ModelAnswerConfirmation, PRECEDENT_ACTOR,
 };
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
@@ -29,10 +25,9 @@ struct DecisionReopenNote {
 /// answer (or its own resolution records one), `expired` once its expiry
 /// passes, and `superseded` when its binding is no longer current or a newer
 /// request for the same task follows it. At most one request per task reads
-/// as `open` in gates that share a task-wide binding. Plugin requests are
-/// scoped by plugin and subject. A [`DecisionGate::ModelAnswerReview`]
-/// request stays current while the model answer it reviews stands and never
-/// supersedes or is superseded by another request. A [`DECISION_MODEL_CONFIRMED_EVENT`]
+/// as `open`, besides a [`DecisionGate::ModelAnswerReview`] request, which is
+/// current while the model answer it reviews stands and never supersedes or
+/// is superseded by another request. A [`DECISION_MODEL_CONFIRMED_EVENT`]
 /// written by a human sets the reviewed answer's derived `confirmation`. An
 /// approval ([`DecisionBinding::TaskRevision`]) is superseded
 /// for good by a description or criteria edit, status move or, for a review
@@ -56,33 +51,7 @@ pub fn decision_requests_from_history(
     // answer. Anything else leaves the latest of the two in place.
     let mut folded: std::collections::BTreeMap<String, (DecisionResolution, bool)> =
         std::collections::BTreeMap::new();
-    let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
-    let mut withdrawn = BTreeSet::new();
-    let mut superseded = BTreeSet::new();
-    let mut last_close = None;
     for entry in history {
-        if entry.to_status.is_some_and(TaskStatus::is_terminal) {
-            last_close = Some(entry.at);
-        }
-        if entry.event == DECISION_WITHDRAWN_EVENT
-            && let Some(id) = entry.note.as_deref()
-        {
-            withdrawn.insert(id);
-        }
-        // Only the first outcome counts: an apply runs once.
-        if entry.event == DECISION_APPLIED_EVENT
-            && let Some(outcome) = entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<DecisionApplied>(note).ok())
-        {
-            applied.entry(outcome.request_id.clone()).or_insert(outcome);
-        }
-        if entry.event == DECISION_SUPERSEDED_EVENT
-            && let Some(id) = entry.note.as_deref()
-        {
-            superseded.insert(id);
-        }
         if entry.event == DECISION_ANSWERED_EVENT {
             let Some(note) = entry.note.as_deref() else {
                 continue;
@@ -189,10 +158,6 @@ pub fn decision_requests_from_history(
                             TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
                         )
                 }
-                DecisionBinding::PluginObject { .. } => {
-                    !task.status.is_terminal()
-                        && !last_close.is_some_and(|at| at >= request.raised_at)
-                }
                 // Current while the holder task stays open; a newer script
                 // grant request on it supersedes this one (below), and the
                 // answer path checks the script's live digest.
@@ -216,7 +181,6 @@ pub fn decision_requests_from_history(
             DecisionGate::ModelAnswerReview
                 | DecisionGate::ResidentAuthority
                 | DecisionGate::ScriptGrant
-                | DecisionGate::PluginRequest
         )
     };
     // A script grant request is superseded by any later script grant request
@@ -229,53 +193,20 @@ pub fn decision_requests_from_history(
         .iter()
         .map(|request| (!rides_beside(request.gate)).then(|| request.task_id.clone()))
         .collect();
-    // Keep the common binding of later raises for each object, or None if
-    // their revisions or digests differ. An identical re-raise after expiry
-    // leaves the expired request's state intact.
-    let mut plugin_bindings = BTreeMap::new();
-    let mut replaced = BTreeSet::new();
-    for (index, request) in requests.iter().enumerate().rev() {
-        if let DecisionBinding::PluginObject {
-            plugin,
-            subject,
-            revision,
-            manifest_digest,
-        } = &request.binding
-        {
-            let binding = Some((revision, manifest_digest));
-            let later = plugin_bindings.entry((plugin, subject)).or_insert(binding);
-            if *later != binding {
-                replaced.insert(index);
-                *later = None;
-            }
-        }
-    }
     for (index, request) in requests.iter_mut().enumerate() {
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
             } else {
                 request.state = DecisionRequestState::Answered;
-                let mut resolution = resolution.clone();
-                if let Some(apply) = resolution.apply.as_mut() {
-                    derive_apply_state(
-                        apply,
-                        applied.get(&request.id),
-                        resolution.answered_at,
-                        now,
-                    );
-                }
-                request.resolution = Some(resolution);
+                request.resolution = Some(resolution.clone());
                 continue;
             }
         } else if request.resolution.is_some() || request.state == DecisionRequestState::Answered {
             request.state = DecisionRequestState::Answered;
             continue;
         }
-        if withdrawn.contains(request.id.as_str())
-            || superseded.contains(request.id.as_str())
-            || replaced.contains(&index)
-            || !binding_current(request)
+        if !binding_current(request)
             || binding::task_revision_changed_since(request, history)
             || (!rides_beside(request.gate)
                 && task_ids
@@ -298,32 +229,4 @@ pub fn decision_requests_from_history(
         }
     }
     requests
-}
-
-/// Fold a plugin request's apply outcome into its `apply` block: the first
-/// [`DECISION_APPLIED_EVENT`] decides it, and a block still pending past the
-/// tool's timeout plus [`DECISION_APPLY_UNKNOWN_GRACE_SECS`] reads `unknown`.
-fn derive_apply_state(
-    apply: &mut super::model::DecisionApplyRecord,
-    outcome: Option<&DecisionApplied>,
-    answered_at: chrono::DateTime<chrono::Utc>,
-    now: chrono::DateTime<chrono::Utc>,
-) {
-    if let Some(outcome) = outcome {
-        apply.state = outcome.outcome.into();
-        apply.code = outcome.code.clone();
-        apply.summary = outcome.summary.clone();
-        apply.finished_at = Some(outcome.finished_at);
-        return;
-    }
-    apply.state = DecisionApplyState::Pending;
-    let timeout_ms = i64::try_from(apply.timeout_ms.unwrap_or(0)).unwrap_or(i64::MAX);
-    let deadline = answered_at
-        .checked_add_signed(chrono::Duration::milliseconds(timeout_ms))
-        .and_then(|at| {
-            at.checked_add_signed(chrono::Duration::seconds(DECISION_APPLY_UNKNOWN_GRACE_SECS))
-        });
-    if deadline.is_some_and(|deadline| now > deadline) {
-        apply.state = DecisionApplyState::Unknown;
-    }
 }

@@ -5,7 +5,7 @@ use orbit_common::security::{
     release::sha256_hex,
 };
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_store::contracts::TaskArtifactUpdateParams;
 use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactWriter, CommentReceipt, TaskArtifact, TaskComment,
 };
@@ -24,20 +24,6 @@ impl OrbitRuntime {
     ) -> Result<Value, OrbitError> {
         self.task_pilot_audit_with_reader(task_id, receipt, &|path| {
             self.get_task_artifact(task_id, path)
-        })
-    }
-
-    /// Resolve a pilot receipt for an observational caller, using the
-    /// settled artifact read for any referenced audit.
-    pub(crate) fn observe_task_pilot_audit(
-        &self,
-        task_id: &str,
-        receipt: CommentReceipt<'_>,
-    ) -> Result<Value, OrbitError> {
-        self.task_pilot_audit_with_reader(task_id, receipt, &|path| {
-            self.stores()
-                .task_artifacts()
-                .observe_task_artifact(task_id, path)
         })
     }
 
@@ -91,6 +77,30 @@ impl OrbitRuntime {
         })
     }
 
+    fn receipt_artifact(
+        &self,
+        task_id: &str,
+        path: &str,
+        manifest: Option<&[ArtifactManifestFileV2]>,
+    ) -> Result<TaskArtifact, OrbitError> {
+        let Some(files) = manifest else {
+            return self.get_task_artifact(task_id, path)?.ok_or_else(|| {
+                OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
+            });
+        };
+        let canonical = orbit_types::task::canonical_artifact_path(path)
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let file = files
+            .iter()
+            .find(|file| file.path == canonical)
+            .ok_or_else(|| {
+                OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
+            })?;
+        self.stores()
+            .task_artifacts()
+            .read_manifest_artifact(task_id, file)
+    }
+
     /// Resolve pilot audits for readers that also consume ordinary comments.
     /// Raw task/comment projections continue returning the compact messages.
     pub(crate) fn resolve_task_pilot_comments(
@@ -98,19 +108,26 @@ impl OrbitRuntime {
         task_id: &str,
         comments: &[TaskComment],
     ) -> Result<Vec<TaskComment>, OrbitError> {
-        resolve_task_pilot_comments_with(comments, |receipt| {
-            self.task_pilot_audit(task_id, receipt)
-        })
-    }
-
-    pub(crate) fn observe_task_pilot_comments(
-        &self,
-        task_id: &str,
-        comments: &[TaskComment],
-    ) -> Result<Vec<TaskComment>, OrbitError> {
-        resolve_task_pilot_comments_with(comments, |receipt| {
-            self.observe_task_pilot_audit(task_id, receipt)
-        })
+        let mut resolved = comments.to_vec();
+        for comment in &mut resolved {
+            if comment.by != super::PILOT_ACTOR {
+                continue;
+            }
+            let Some(receipt) = comment.receipt() else {
+                continue;
+            };
+            // Leave malformed inline receipts to each reader's existing
+            // failure policy. A declared artifact, however, must resolve.
+            if serde_json::from_str::<Value>(receipt.body)
+                .ok()
+                .is_some_and(|body| body.get("assessment_artifact").is_some())
+            {
+                let operation_id = receipt.operation_id.to_string();
+                comment.message = self.task_pilot_audit(task_id, receipt)?.to_string();
+                comment.operation_id = Some(operation_id);
+            }
+        }
+        Ok(resolved)
     }
 
     pub(crate) fn get_task_pilot_comments(
@@ -118,46 +135,6 @@ impl OrbitRuntime {
         task_id: &str,
     ) -> Result<Vec<TaskComment>, OrbitError> {
         self.resolve_task_pilot_comments(task_id, &self.get_task_comments(task_id)?)
-    }
-
-    /// The notes of `task_id`'s current (latest applied) assessment, one
-    /// `{label, text, instruction_sha256, operation_id, at}` entry per note.
-    ///
-    /// `None` when the task has no assessment. An assessment that cannot be
-    /// read yields no notes, as the pilot readout degrades beside it
-    /// (`pilot_assessment_unavailable`), and never fails the task's read.
-    pub(crate) fn pilot_notes_readout(
-        &self,
-        task_id: &str,
-        comments: &[TaskComment],
-        observational: bool,
-    ) -> Option<Value> {
-        let (comment, receipt) = super::pilot_receipts(comments).next()?;
-        let operation_id = receipt.operation_id;
-        let audit = if observational {
-            self.observe_task_pilot_audit(task_id, receipt)
-        } else {
-            self.task_pilot_audit(task_id, receipt)
-        };
-        let notes = audit
-            .ok()
-            .and_then(|audit| audit.get("assessment")?.get(super::note::NOTES).cloned())
-            .and_then(|notes| notes.as_array().cloned())
-            .unwrap_or_default();
-        Some(Value::Array(
-            notes
-                .iter()
-                .filter_map(|note| {
-                    Some(json!({
-                        "label": note.get("label")?.as_str()?,
-                        "text": note.get("text")?.as_str()?,
-                        "instruction_sha256": note.pointer("/instruction/sha256"),
-                        "operation_id": operation_id,
-                        "at": comment.at,
-                    }))
-                })
-                .collect(),
-        ))
     }
 
     /// Publish evidence before its receipt under the caller's task write lock.
@@ -186,7 +163,6 @@ impl OrbitRuntime {
         self.stores().task_artifacts().upsert_task_artifacts(
             task_id,
             TaskArtifactUpdateParams {
-                write_provenance: None,
                 origin: None,
                 actor: super::PILOT_ACTOR.into(),
                 owner_run_id: None,
@@ -202,54 +178,4 @@ impl OrbitRuntime {
         })
         .to_string())
     }
-
-    fn receipt_artifact(
-        &self,
-        task_id: &str,
-        path: &str,
-        manifest: Option<&[ArtifactManifestFileV2]>,
-    ) -> Result<TaskArtifact, OrbitError> {
-        let Some(files) = manifest else {
-            return self.get_task_artifact(task_id, path)?.ok_or_else(|| {
-                OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
-            });
-        };
-        let canonical = orbit_types::task::canonical_artifact_path(path)
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        let file = files
-            .iter()
-            .find(|file| file.path == canonical)
-            .ok_or_else(|| {
-                OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
-            })?;
-        self.stores()
-            .task_artifacts()
-            .read_manifest_artifact(task_id, file)
-    }
-}
-
-fn resolve_task_pilot_comments_with(
-    comments: &[TaskComment],
-    audit: impl Fn(CommentReceipt<'_>) -> Result<Value, OrbitError>,
-) -> Result<Vec<TaskComment>, OrbitError> {
-    let mut resolved = comments.to_vec();
-    for comment in &mut resolved {
-        if comment.by != super::PILOT_ACTOR {
-            continue;
-        }
-        let Some(receipt) = comment.receipt() else {
-            continue;
-        };
-        // Leave malformed inline receipts to each reader's existing
-        // failure policy. A declared artifact, however, must resolve.
-        if serde_json::from_str::<Value>(receipt.body)
-            .ok()
-            .is_some_and(|body| body.get("assessment_artifact").is_some())
-        {
-            let operation_id = receipt.operation_id.to_string();
-            comment.message = audit(receipt)?.to_string();
-            comment.operation_id = Some(operation_id);
-        }
-    }
-    Ok(resolved)
 }

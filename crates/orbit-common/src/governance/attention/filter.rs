@@ -1,17 +1,15 @@
 //! Shared validation and AND-across / OR-within item filters.
-
+use crate::protocol::tool_input::parse_duration_seconds;
+use crate::{
+    OrbitError,
+    governance::{attention::AttentionVerb, operation::OperationVerb},
+};
 use orbit_types::{
     task::TaskStatus,
     tool::{AttentionItem, AttentionKind, AttentionSeverity},
 };
 use serde_json::Value;
 use std::str::FromStr;
-
-use crate::protocol::tool_input::parse_duration_seconds;
-use crate::{
-    OrbitError,
-    governance::{attention::AttentionVerb, operation::OperationVerb},
-};
 
 /// A validated attention input: selected kinds and the item filters.
 pub struct AttentionFilter {
@@ -28,7 +26,21 @@ pub struct AttentionFilter {
     /// Whether the federated aggregator asked for its candidate read.
     pub candidate_read: bool,
 }
-
+/// One string or an array of strings under `key`; anything else is empty.
+pub fn attention_strings(input: &Value, key: &str) -> Vec<String> {
+    input
+        .get(key)
+        .map(|value| match value {
+            Value::String(value) => vec![value.clone()],
+            Value::Array(values) => values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        })
+        .unwrap_or_default()
+}
 impl AttentionFilter {
     /// Validate an input against the operation spec and the closed vocabularies.
     pub fn parse(input: Value) -> Result<Self, OrbitError> {
@@ -121,27 +133,20 @@ impl AttentionFilter {
         {
             return false;
         }
-        self.matches_task(item.task.as_ref(), item.refs["task_id"].as_str())
-    }
-
-    /// Apply the task filters before reading a task-backed source.
-    pub fn matches_task(
-        &self,
-        task: Option<&orbit_types::tool::AttentionTask>,
-        task_id: Option<&str>,
-    ) -> bool {
         for key in ["status", "tag", "task", "crew", "orchestrator"] {
             let values = attention_strings(&self.input, key);
             if values.is_empty() {
                 continue;
             }
-            let Some(task) = task else {
+            let Some(task) = &item.task else {
                 return false;
             };
             let matches = match key {
                 "status" => values.iter().any(|value| value == &task.status.to_string()),
                 "tag" => values.iter().any(|value| task.tags.contains(value)),
-                "task" => values.iter().any(|value| task_id == Some(value)),
+                "task" => values
+                    .iter()
+                    .any(|value| item.refs["task_id"].as_str() == Some(value)),
                 "crew" => task
                     .crew
                     .as_ref()
@@ -158,20 +163,4 @@ impl AttentionFilter {
         }
         true
     }
-}
-
-/// One string or an array of strings under `key`; anything else is empty.
-pub fn attention_strings(input: &Value, key: &str) -> Vec<String> {
-    input
-        .get(key)
-        .map(|value| match value {
-            Value::String(value) => vec![value.clone()],
-            Value::Array(values) => values
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
-        })
-        .unwrap_or_default()
 }

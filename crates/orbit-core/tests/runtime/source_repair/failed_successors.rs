@@ -7,7 +7,6 @@
 use super::failed_publication::escalate;
 use super::published_owner::{next, publication, requeue, save_run};
 use super::*;
-use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRun;
 
 /// The fixture job's `resume_candidate` (candidate adoption) step and the
@@ -36,7 +35,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
         kind,
     };
     f.runtime
-        .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
+        .insert_v2_audit_event(&orbit_core::V2AuditEventInsertParams {
             workspace_id: f.runtime.workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
@@ -55,7 +54,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
 /// A dispatched run that set up its worktree, failed at candidate adoption
 /// and stopped, with its final recovery settled when `settle` is set.
 fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -101,10 +100,10 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
             .unwrap();
         return;
     };
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .complete_job_run_step(
             &run.run_id,
-            &orbit_store::contract::JobRunStepParams {
+            &orbit_store::contracts::JobRunStepParams {
                 step_index: index,
                 target_type: orbit_types::workflow::JobTargetType::Activity,
                 target_id: target.into(),
@@ -175,7 +174,7 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     first.duration_ms = Some(42);
     save_run(&f, &first);
     let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &f.runtime,
         "candidate_resume",
         &json!({}),
         &resume_input,

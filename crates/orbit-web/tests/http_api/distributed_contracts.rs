@@ -1,13 +1,12 @@
+use super::support::{Fixture, Server, error_code, isolated};
 use axum::http::StatusCode;
 use chrono::Utc;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::test_support::fixture_store::contract::{
+use orbit_core::OrbitRuntime;
+use orbit_store::contracts::{
     AdmissionRunContext, ClaimInspection, ExecutionClaim, ExecutionClaimPhase,
 };
 use orbit_types::task::ExecutionLocation;
 use serde_json::Value;
-
-use super::support::{Fixture, Server, error_code, isolated};
 pub(super) fn owner_state_with_claims(
     runtime: &OrbitRuntime,
     claims: impl IntoIterator<Item = (String, String, ExecutionClaimPhase)>,
@@ -452,16 +451,17 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
                 }
             }
             for operation in operations {
-                let events = orbit_core::app::audit::list_audit_events_with_kind(
-                    &fixture.runtime,
-                    None,
-                    None,
-                    Some(operation.to_string()),
-                    None,
-                    None,
-                    100,
-                )
-                .expect("list audit events");
+                let events = fixture
+                    .runtime
+                    .list_audit_events_with_kind(
+                        None,
+                        None,
+                        Some(operation.to_string()),
+                        None,
+                        None,
+                        100,
+                    )
+                    .expect("list audit events");
                 let rows: Vec<_> = events
                     .iter()
                     .filter(|event| event.command == "dashboard.operations")
@@ -505,16 +505,17 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
                     "{operation} valid audit should hold trimmed reason: {rows:?}"
                 );
             }
-            let retry_rows = orbit_core::app::audit::list_audit_events_with_kind(
-                &fixture.runtime,
-                None,
-                None,
-                Some("handoff.retry".to_string()),
-                None,
-                None,
-                100,
-            )
-            .expect("list retry audit events");
+            let retry_rows = fixture
+                .runtime
+                .list_audit_events_with_kind(
+                    None,
+                    None,
+                    Some("handoff.retry".to_string()),
+                    None,
+                    None,
+                    100,
+                )
+                .expect("list retry audit events");
             assert!(
                 retry_rows.iter().any(|event| {
                     event
@@ -525,237 +526,6 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
                 }),
                 "retry audit should hold trimmed key"
             );
-        },
-    );
-}
-
-#[test]
-fn handoff_approval_respects_open_revision_decisions() {
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
-    use orbit_types::task::{
-        DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskHistoryEntry,
-        TaskStatus,
-    };
-    use serde_json::json;
-
-    isolated(
-        "distributed_contracts::handoff_approval_respects_open_revision_decisions",
-        || {
-            for has_decision in [true, false] {
-                let fixture = Fixture::new();
-                let runtime = &fixture.runtime;
-                let task = runtime
-                    .add_task(TaskAddParams {
-                        title: "Review handoff".into(),
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    })
-                    .unwrap();
-                for status in [TaskStatus::InProgress, TaskStatus::Review] {
-                    runtime
-                        .update_task_as_human(
-                            &task.id,
-                            TaskUpdateParams {
-                                status: Some(status),
-                                execution_summary: Some("Ready for review".into()),
-                                ..Default::default()
-                            },
-                            "fixture".into(),
-                        )
-                        .unwrap();
-                }
-                super::support::bind_task_run_to_host(&fixture, &task.id, "run-fixture");
-                let mut pulled = TaskHistoryEntry::new(Utc::now(), "fixture", "pulled_by");
-                pulled.note = Some(json!({"claim_id":"claim-fixture"}).to_string());
-                orbit_core::test_support::EngineHost::new(runtime)
-                    .apply_task_automation_update(
-                        &task.id,
-                        TaskAutomationUpdate {
-                            append_history: vec![pulled],
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
-                let task = runtime.get_task(&task.id).unwrap();
-                let request = DecisionRequest::new(
-                    task.id.clone(),
-                    DecisionGate::AgentRequest,
-                    vec![DecisionAnswer {
-                        id: "approve".into(),
-                        label: "Approve".into(),
-                        consequence: "Accept".into(),
-                        option: None,
-                        risk_tier: Default::default(),
-                    }],
-                    DecisionBinding::for_task(&task, None),
-                    "agent_request".into(),
-                    Utc::now(),
-                );
-                if has_decision {
-                    orbit_core::test_support::EngineHost::new(runtime)
-                        .apply_task_automation_update(
-                            &task.id,
-                            TaskAutomationUpdate {
-                                append_history: vec![request.history_entry("system")],
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap();
-                }
-                owner_state_with_claims(
-                    runtime,
-                    [(
-                        "claim-fixture".into(),
-                        task.id.clone(),
-                        ExecutionClaimPhase::HandedOff,
-                    )],
-                );
-                let workspace = runtime.workspace_id().unwrap();
-                let candidate = json!({
-                    "repository": "owner/repo", "source_branch": "orbit/task",
-                    "base_branch": "agent-main", "landing_branch": "agent-main",
-                    "candidate": {"commit": "a".repeat(40), "tree": "b".repeat(40)},
-                    "base": {"commit": "c".repeat(40), "tree": "d".repeat(40)},
-                    "delivery": {"kind": "pull_request", "number": 42}
-                });
-                let handoff = json!({
-                    "schema_version": 1, "workspace_id": workspace, "task_id": task.id,
-                    "claim_id": "claim-fixture", "machine_id": "hm_fixture",
-                    "run_id": "run-fixture",
-                    "candidate": candidate,
-                    "review": {"policy": "none", "disposition": "not_required"},
-                    "execution_summary": "Ready", "validation": []
-                });
-                let now = Utc::now().to_rfc3339();
-                let store = runtime.sqlite_store().unwrap();
-                {
-                    let conn = store.connection();
-                    let conn = conn.lock().unwrap();
-                    let claim_row = "SELECT payload_json FROM task_coordination_rows WHERE \
-                        workspace_id=?1 AND kind=?2 AND row_id='claim-fixture'";
-                    let state: String = conn
-                        .query_row(
-                            claim_row,
-                            (&workspace, "distributed-claim-lifecycle-v1"),
-                            |row| row.get(0),
-                        )
-                        .unwrap();
-                    let mut state: Value = serde_json::from_str(&state).unwrap();
-                    state["bound_run"] =
-                        json!({"machine_id":"hm_follower_mini","run_id":"run-fixture"});
-                    conn.execute(
-                        "UPDATE task_coordination_rows SET payload_json=?1 WHERE workspace_id=?2 \
-                         AND kind='distributed-claim-lifecycle-v1' AND row_id='claim-fixture'",
-                        (state.to_string(), &workspace),
-                    )
-                    .unwrap();
-                    let claim: String = conn
-                        .query_row(
-                            claim_row,
-                            (&workspace, "distributed-execution-claim-v1"),
-                            |row| row.get(0),
-                        )
-                        .unwrap();
-                    let claim: Value = serde_json::from_str(&claim).unwrap();
-                    let request = json!({
-                        "request_id": "request-fixture", "caller_version": "fixture",
-                        "caller_schema": 1,
-                        "run_context": {"run_id":"run-fixture", "job_name":"task_claimed_pipeline",
-                            "machine_name":"fixture-host"},
-                        "ship": {"mode":"pr", "base_branch":"agent-main",
-                            "landing_branch":"agent-main",
-                            "completion":"review", "authorization_reference":null}
-                    });
-                    let receipt = json!({"state":"full", "receipt": {
-                        "schema_version":1, "request":request, "machine_id":"hm_fixture",
-                        "claim":claim,
-                        "task":null, "invalid_candidates":[], "deferred_conflicts":[],
-                        "queue_depth":0
-                    }});
-                    let receipt_key = orbit_common::security::release::sha256_hex(
-                        serde_json::to_string(&("hm_fixture", "request-fixture"))
-                            .unwrap()
-                            .as_bytes(),
-                    );
-                    let accepted = json!({"handoff_id":"handoff-fixture", "handoff":handoff,
-                        "required_commands":[], "accepted_at":now});
-                    for (kind, id, payload) in [
-                        (
-                            "distributed-handoff-v1",
-                            "claim-fixture",
-                            accepted.to_string(),
-                        ),
-                        (
-                            "distributed-admission-receipt-v1",
-                            receipt_key.as_str(),
-                            receipt.to_string(),
-                        ),
-                    ] {
-                        conn.execute(
-                            "INSERT INTO task_coordination_rows \
-                             (workspace_id,kind,row_id,payload_json,journal_id,created_at) \
-                             VALUES (?1,?2,?3,?4,'fixture',?5)",
-                            (&workspace, kind, id, payload, &now),
-                        )
-                        .unwrap();
-                    }
-                }
-                let before_task =
-                    serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap();
-                let before_history =
-                    serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap();
-                let before_comments =
-                    serde_json::to_value(runtime.get_task_comments(&task.id).unwrap()).unwrap();
-                let server = fixture.server(true);
-                let uri =
-                    "/api/distributed/handoffs/handoff-fixture/approve?workspace=ws_http_fixture";
-                let body = json!({"expected_candidate_commit":"a".repeat(40),
-                    "expected_base_commit":"c".repeat(40), "request_id":"approve-1"});
-                let count_authorizations = || {
-                    let conn = store.connection();
-                    let conn = conn.lock().unwrap();
-                    conn.query_row(
-                        "SELECT count(*) FROM task_coordination_rows WHERE workspace_id=?1 \
-                         AND kind='distributed-handoff-authorization-v1'",
-                        [&workspace],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .unwrap()
-                };
-                if has_decision {
-                    let response = server.send("POST", uri, body.clone());
-                    assert!(!response.status().is_success());
-                    let refusal: Value = response.json().unwrap();
-                    let error = refusal["error"].as_str().unwrap();
-                    assert!(
-                        error.contains(&request.id) && error.to_lowercase().contains("answer"),
-                        "{refusal}"
-                    );
-                    assert_eq!(
-                        before_task,
-                        serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap()
-                    );
-                    assert_eq!(
-                        before_history,
-                        serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap()
-                    );
-                    assert_eq!(
-                        before_comments,
-                        serde_json::to_value(runtime.get_task_comments(&task.id).unwrap()).unwrap()
-                    );
-                    assert_eq!(count_authorizations(), 0);
-                    continue;
-                }
-                let response = server.send("POST", uri, body.clone());
-                let status = response.status();
-                let approved: Value = response.json().unwrap();
-                assert!(status.is_success(), "{status}: {approved}");
-                assert_eq!(count_authorizations(), 1);
-                let replay = server.send("POST", uri, body);
-                assert!(replay.status().is_success());
-                assert_eq!(count_authorizations(), 1);
-            }
         },
     );
 }

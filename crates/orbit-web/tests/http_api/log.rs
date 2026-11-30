@@ -1,9 +1,10 @@
-use orbit_types::workflow::JobRunState;
-use reqwest::blocking::Response;
-use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+
+use orbit_core::JobRunState;
+use reqwest::blocking::Response;
+use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
 
@@ -486,7 +487,7 @@ fn diagnostics_errors_join_steps_deduplicate_and_keep_windows_separate() {
         || {
             use chrono::{DateTime, Duration, Utc};
             use orbit_common::storage::blob_store::BlobStore;
-            use orbit_core::test_support::V2AuditEventInsertParams;
+            use orbit_core::V2AuditEventInsertParams;
             let fixture = Fixture::new();
             let now = Utc::now();
             let recent = now - Duration::minutes(2);
@@ -636,8 +637,7 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
         "log::diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs",
         || {
             use chrono::{Duration, Utc};
-            use orbit_core::runtime::OrbitRuntime;
-            use orbit_core::test_support::V2AuditEventInsertParams;
+            use orbit_core::{OrbitRuntime, V2AuditEventInsertParams};
             use orbit_types::workspace::WorkspaceCheckout;
             const OTHER: &str = "ws_http_other";
 
@@ -662,13 +662,13 @@ fn diagnostics_errors_scope_process_rows_to_the_selected_workspaces_runs() {
             registry.checkouts.push(checkout.clone());
             orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path)
                 .unwrap();
-            let other = orbit_cmd::test_support::open_registered_checkout(
-                &fixture.global,
-                &workspace,
-                &checkout,
-            )
-            .map(orbit_core::composition::Opening::into_runtime)
-            .unwrap();
+            let other =
+                orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
+                    &fixture.global,
+                    &workspace,
+                    &checkout,
+                )
+                .unwrap();
 
             let recent = Utc::now() - Duration::minutes(2);
             let finish = |runtime: &OrbitRuntime, run: &str, message: &str| {
@@ -871,7 +871,7 @@ fn diagnostics_errors_report_the_stderr_blob_cap_as_the_coverage_start() {
         || {
             use chrono::{DateTime, Duration, Utc};
             use orbit_common::storage::blob_store::BlobStore;
-            use orbit_core::test_support::V2AuditEventInsertParams;
+            use orbit_core::V2AuditEventInsertParams;
             // One past the per-request stderr blob cap in the web crate.
             const INVOCATIONS: i64 = 257;
             let fixture = Fixture::new();

@@ -3,8 +3,7 @@
 //!
 //! The mapping is the rights table of the resident mandate-and-authority
 //! spec: `dispatch` starts or requeues runs and drains, `promote` moves a
-//! task to `backlog`, `merge` lands reviewed work, `answer_triage` answers a
-//! qualifying final-recovery triage request. Filing a `proposed` task,
+//! task to `backlog`, `merge` lands reviewed work. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -16,13 +15,13 @@ use orbit_common::governance::memory::MemoryVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::resident::ResidentVerb;
-use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
+use orbit_common::governance::task::TaskVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_tools::OrbitBuiltinAction;
 use orbit_types::workflow::ResidentRight;
 use serde_json::Value;
 
-use crate::app::resident::ResidentCallClass;
+use crate::application::resident::ResidentCallClass;
 
 /// The tool's canonical name, as the action ledger records it.
 pub(super) fn resident_guard_tool_name(action: OrbitBuiltinAction) -> &'static str {
@@ -69,20 +68,14 @@ fn status(input: &Value) -> Option<&str> {
 fn task_update_class(input: &Value) -> ResidentCallClass {
     // Operator routes and the CLI's status-inferring approval are not a
     // resident's: it names the transition it means.
-    let enabled = |name| {
-        input.get(name).and_then(Value::as_bool) == Some(true)
-            || input
-                .get(TASK_CLI_OPTIONS_PARAM)
-                .and_then(|options| options.get(name))
-                .and_then(Value::as_bool)
-                == Some(true)
-    };
-    if enabled("force") || enabled("approve") {
+    if input.get("force").and_then(Value::as_bool) == Some(true)
+        || input.get("approve").and_then(Value::as_bool) == Some(true)
+    {
         return ResidentCallClass::Refused;
     }
     match status(input) {
         None => ResidentCallClass::Open,
-        Some("backlog") => ResidentCallClass::PromoteTask,
+        Some("backlog") => ResidentCallClass::Gated(ResidentRight::Promote),
         Some("in-progress") => ResidentCallClass::Gated(ResidentRight::Dispatch),
         Some("done") => ResidentCallClass::CompleteTask,
         // Refused with the route that does it: a `handoff` checkpoint.
@@ -94,7 +87,7 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
 /// What a resident cycle's grant must hold for this call.
 pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) -> ResidentCallClass {
     use ResidentCallClass::{Gated, Open, Read, Refused};
-    use ResidentRight::{AnswerTriage, Dispatch, Merge, Promote, Recover, Refresh};
+    use ResidentRight::{Dispatch, Merge, Promote, Recover, Refresh};
     match action {
         OrbitBuiltinAction::PipelineInvoke => Gated(Dispatch),
         OrbitBuiltinAction::PipelineWait
@@ -162,22 +155,15 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,
             DecisionVerb::ChannelList => Read,
             DecisionVerb::Raise => Open,
-            // Core admits only a final-recovery triage request whose every
-            // answer is low risk and reversible, with its recommended answer.
-            DecisionVerb::Answer => Gated(AnswerTriage),
-            // Every other answer, reversals, channel administration and
-            // apply-tool consent are the human's.
-            DecisionVerb::Reverse
+            // Answers, reversals and channel administration are the human's.
+            DecisionVerb::Answer
+            | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Consolidate
             | DecisionVerb::Submit
-            | DecisionVerb::PluginRaise
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke
-            | DecisionVerb::ChannelRotateKey
-            | DecisionVerb::ApplyToolAllow
-            | DecisionVerb::ApplyToolRevoke
-            | DecisionVerb::ApplyToolList => Refused,
+            | DecisionVerb::ChannelRotateKey => Refused,
         },
         OrbitBuiltinAction::Memory(verb) => match verb {
             MemoryVerb::Show => Read,

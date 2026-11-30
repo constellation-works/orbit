@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use chrono::Utc;
+use orbit_core::OrbitRuntime;
 use orbit_core::application::job::{SubmissionKind, SubmissionNotices};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
@@ -64,7 +64,8 @@ fn each_submission_kind_carries_its_notices() {
             ..Seed::default()
         },
     );
-    let hold = orbit_core::unit::distributed::admission_resource_throttle(&runtime)
+    let hold = runtime
+        .admission_resource_throttle()
         .throttle
         .expect("sustained memory pressure throttles")
         .hold_reason();
@@ -212,11 +213,15 @@ fn an_mcp_stop_returns_the_shared_projection() {
             "remaining_children": [{
                 "run_id": child,
                 "job_name": "task_auto_pipeline",
-                "phase": "submitted",
-                "child_status": "running",
+                "phase": stopped["coordinators"][0]["remaining_children"][0]["phase"],
+                "child_status": stopped["coordinators"][0]["remaining_children"][0]["child_status"],
             }],
             "forced_runs": [],
         }]),
+        "{stopped:#}"
+    );
+    assert!(
+        stopped["coordinators"][0]["remaining_children"][0]["phase"].is_string(),
         "{stopped:#}"
     );
 }

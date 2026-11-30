@@ -11,9 +11,7 @@ use orbit_common::{
     },
     security::release::sha256_hex,
 };
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::task::ProposedTaskInput;
-use orbit_core::app::task::{DashboardAction, Outcome};
+use orbit_core::application::task::ProposedTaskInput;
 use orbit_types::{
     tool::{McpCapability, ToolSessionContext},
     workspace::WorkspaceCheckoutRole,
@@ -21,8 +19,7 @@ use orbit_types::{
 use serde_json::{Value, json};
 
 use crate::api::{bad_request, blocking};
-use crate::state::run_read;
-use crate::state::{DashboardState, WsCore, WsEntry};
+use crate::state::{DashboardState, WsEntry};
 
 /// Message and stable code for the environmental refusal when the frozen
 /// destination is not an active registered workspace. This state can change
@@ -66,7 +63,6 @@ fn authorize_creation(state: &DashboardState) -> Result<(), AuthorizationDenial>
 
 pub(in crate::api) async fn create_proposal(
     State(state): State<DashboardState>,
-    headers: axum::http::HeaderMap,
     RawQuery(query): RawQuery,
     body: Result<Json<ProposedTaskInput>, JsonRejection>,
 ) -> Response {
@@ -87,15 +83,8 @@ pub(in crate::api) async fn create_proposal(
     };
     if workspace.trim().is_empty() {
         return bad_request("select exactly one explicit workspace".into());
-    };
+    }
     let workspace = workspace.clone();
-    let meta = super::writes::WebTaskMutationMeta::new(
-        &state,
-        &headers,
-        "create_proposal",
-        None,
-        json!({ "workspace": workspace }),
-    );
     match blocking("create proposed task", move || {
         Ok((|| {
             authorize_creation(&state)
@@ -118,12 +107,14 @@ pub(in crate::api) async fn create_proposal(
                 .binding
                 .as_ref()
                 .ok_or_else(|| OrbitError::PolicyDenied("workspace binding unavailable".into()))?;
-            let automation_machine = run_read(&runtime, RunCommand::task_write_identity())?;
+            if let Some(refusal) = runtime.coordination_task_write_refusal() {
+                return Err(refusal);
+            }
             let machine =
                 orbit_registry::machine_identity::load_machine_identity(state.global_root())?;
             if binding.checkout_role != Some(WorkspaceCheckoutRole::Owner)
                 || binding.owner_machine_id.is_none()
-                || binding.owner_machine_id.as_deref() != automation_machine.as_deref()
+                || binding.owner_machine_id.as_deref() != runtime.automation_machine_identity()
                 || binding.owner_machine_id.as_deref() != Some(machine.id.as_str())
             {
                 return Err(OrbitError::CapabilityRefused(
@@ -140,13 +131,7 @@ pub(in crate::api) async fn create_proposal(
                 ));
             }
             let request_id = body.request_id.clone();
-            let WsCore(core) = WsCore::over(&runtime, state.session());
-            let id = super::writes::run_audited_web_task_mutation(
-                &core,
-                meta,
-                DashboardAction::Propose(Box::new(body)),
-            )
-            .and_then(Outcome::into_created)?;
+            let id = runtime.create_proposed_task(body)?;
             Ok(json!({"id": id, "workspace_id": workspace, "request_id": request_id}))
         })())
     })

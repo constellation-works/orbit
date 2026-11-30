@@ -1,10 +1,9 @@
 //! Grant changes stay frozen while a stopped attempt's worktree survives.
 
 use chrono::Utc;
-use orbit_common::OrbitError;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::{
+use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_store::contracts::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
 use orbit_types::task::{Task, TaskStatus};
@@ -56,7 +55,7 @@ fn git(repo: &Path, args: &[&str]) {
 }
 
 fn recorded_run(runtime: &OrbitRuntime, input: serde_json::Value, state: JobRunState) -> JobRun {
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -148,9 +147,7 @@ fn preserved_worktrees_refuse_grant_changes_until_removed() {
                 json!({"task_ids": [task.id, "bundle-companion"]})
             };
             let run = recorded_run(&runtime, input, JobRunState::Failed);
-            let paths =
-                orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &run)
-                    .unwrap();
+            let paths = orbit_engine::run_worktree_paths(&repo, &run).unwrap();
             let worktree = if fallback {
                 paths.last().unwrap()
             } else {

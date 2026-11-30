@@ -26,7 +26,6 @@
 //! `gh`), and a toolchain whose runtime files live outside the `bin` directory
 //! on `PATH` needs that tree named by an environment variable.
 
-use orbit_common::env_vars;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -99,6 +98,14 @@ pub(crate) const RESOLVER_FILES: &[&str] = &[
 /// Certificate authority stores.
 pub(crate) const TRUST_DIRS: &[&str] = &["/etc/ca-certificates", "/etc/pki", "/etc/ssl"];
 
+/// A tool's state directory: the environment variable that names it, and the
+/// tool's documented default when that variable is absent. A relative default
+/// is resolved against `$HOME`; an absolute one is used as written.
+struct ToolState {
+    variable: &'static str,
+    default_path: Option<&'static str>,
+}
+
 /// Tool state Orbit's own shipped activity allowlists depend on.
 ///
 /// Every entry here is a *specific* directory. Adding one is a security
@@ -112,11 +119,11 @@ pub(crate) const TRUST_DIRS: &[&str] = &["/etc/ca-certificates", "/etc/pki", "/e
 /// the same cache paths the macOS profile allows. [ORB-12469]
 const TOOL_STATE: &[ToolState] = &[
     ToolState {
-        variable: env_vars::CARGO_HOME,
+        variable: "CARGO_HOME",
         default_path: Some(".cargo"),
     },
     ToolState {
-        variable: env_vars::RUSTUP_HOME,
+        variable: "RUSTUP_HOME",
         default_path: Some(".rustup"),
     },
     ToolState {
@@ -128,7 +135,7 @@ const TOOL_STATE: &[ToolState] = &[
         default_path: None,
     },
     ToolState {
-        variable: env_vars::GH_CONFIG_DIR,
+        variable: "GH_CONFIG_DIR",
         default_path: Some(".config/gh"),
     },
     ToolState {
@@ -160,15 +167,15 @@ const TOOL_STATE: &[ToolState] = &[
         default_path: None,
     },
     ToolState {
-        variable: env_vars::ORBIT_ROOT,
+        variable: "ORBIT_ROOT",
         default_path: None,
     },
     ToolState {
-        variable: env_vars::ORBIT_REGISTRY_ROOT,
+        variable: "ORBIT_REGISTRY_ROOT",
         default_path: None,
     },
     ToolState {
-        variable: env_vars::ORBIT_BIN,
+        variable: "ORBIT_BIN",
         default_path: None,
     },
     // A temporary file is opened read-write, so a compiler or patch tool that
@@ -178,7 +185,7 @@ const TOOL_STATE: &[ToolState] = &[
     // staged there. `TMPDIR` is already an admitted baseline variable, so an
     // executor that exports it gets a scratch grant for exactly that path.
     ToolState {
-        variable: env_vars::TMPDIR,
+        variable: "TMPDIR",
         default_path: None,
     },
 ];
@@ -200,14 +207,6 @@ const XDG_TOOL_STATE: &[&str] = &["git"];
 /// cost more than compiling the whole ruleset.
 const CREDENTIAL_FILE_NAMES: &[&str] = &["credentials", "credentials.json", "credentials.toml"];
 
-/// A tool's state directory: the environment variable that names it, and the
-/// tool's documented default when that variable is absent. A relative default
-/// is resolved against `$HOME`; an absolute one is used as written.
-struct ToolState {
-    variable: &'static str,
-    default_path: Option<&'static str>,
-}
-
 /// Compile the host half of the ruleset for a child running with
 /// `environment`.
 pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<LandlockPathGrant> {
@@ -226,7 +225,7 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
     {
         push_existing_file(&mut grants, Path::new(file));
     }
-    let home = lookup(environment, env_vars::HOME).map(PathBuf::from);
+    let home = lookup(environment, "HOME").map(PathBuf::from);
     for dir in path_directories(environment, home.as_deref()) {
         push_existing_dir(&mut grants, &dir);
     }
@@ -242,7 +241,7 @@ pub(super) fn host_read_grants(environment: &[(String, String)]) -> Vec<Landlock
 /// `~/.local/bin` and `cargo` in `~/.cargo/bin`. `PATH` is the operator's own
 /// statement of where those programs are, so it is what the grants follow.
 fn path_directories(environment: &[(String, String)], home: Option<&Path>) -> Vec<PathBuf> {
-    let Some(search_path) = lookup(environment, env_vars::PATH) else {
+    let Some(search_path) = lookup(environment, "PATH") else {
         return Vec::new();
     };
     std::env::split_paths(search_path)
@@ -293,7 +292,7 @@ fn default_path(default: &str, home: Option<&Path>) -> Option<PathBuf> {
 }
 
 fn xdg_config_home(environment: &[(String, String)], home: Option<&Path>) -> Option<PathBuf> {
-    lookup(environment, env_vars::XDG_CONFIG_HOME)
+    lookup(environment, "XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(home?.join(".config")))
 }
@@ -352,7 +351,7 @@ fn resolve_program(program: &str, environment: &[(String, String)]) -> Option<Pa
     if program.contains('/') {
         return Path::new(program).canonicalize().ok();
     }
-    let search_path = lookup(environment, env_vars::PATH)?;
+    let search_path = lookup(environment, "PATH")?;
     std::env::split_paths(search_path).find_map(|dir| {
         let candidate = dir.join(program);
         candidate.is_file().then(|| candidate.canonicalize().ok())?

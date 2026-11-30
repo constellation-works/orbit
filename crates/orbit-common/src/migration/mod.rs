@@ -10,8 +10,9 @@
 //! (read-time migration in memory only), and lossy cross-layout projections
 //! (those belong in one-shot importers, not this framework).
 
-use serde_yaml::Value;
 use std::collections::BTreeMap;
+
+use serde_yaml::Value;
 
 use crate::OrbitError;
 
@@ -58,12 +59,10 @@ impl Plan {
         self
     }
 
-    /// The artifact family used to label plan errors.
     pub fn kind(&self) -> &'static str {
         self.kind
     }
 
-    /// The current schema version this forward-only plan produces.
     pub fn target(&self) -> u32 {
         self.target
     }

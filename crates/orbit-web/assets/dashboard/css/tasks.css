@@ -18,8 +18,6 @@
 /* The Tasks column is frameless: its status chips sit on the canvas, and
    each status group below is its own card. */
 #tasks-panel { background: transparent; border: 0; border-radius: 0; overflow: visible; }
-#tasks-count,
-#task-filter-summary { font-size: var(--text-sm); }
 /* A task opened by ID that the current filter or page would hide: it shows
    in the pane under a note saying it is outside the list. */
 .pinned-external {
@@ -39,15 +37,18 @@
 /* The full page has no list for the task to be outside of. Its crew lives
    in the shared detail lever row, so the entire dock-only note can go. */
 main.tasks-layout.task-page-mode .pinned-external { display: none; }
-/* The filter bar heads the list column. It spans both columns when the
-   extra width makes room for full labels (log-tail.js). */
+/* The filter bar (status pills) heads the list column, with the dock's tab
+   bar level with it in the column beside. Where the pills would wrap there
+   but fit in fewer rows across the list and dock columns together,
+   log-tail.js adds `filter-spans` and the bar takes both columns, the dock
+   starting below it with the list (see the layout below). The list starts
+   12px below the bar. */
 /* --tasks-list-lead (log-tail.js) lowers the list when the dock's tab bar is
    taller than the bar's own room, so the first card and the first task block
    start level. */
 main.tasks-layout > .controls {
   grid-column: 1;
   grid-row: 1;
-  min-width: 0;
   border-bottom: 0;
   padding: 0 0 var(--space-12);
   align-items: flex-start;
@@ -70,7 +71,6 @@ main.tasks-layout > .controls {
    the closed statuses, All and Not ready behind More. Pressed chips read
    raised and bright, unpressed ones transparent and muted. */
 #task-filter {
-  position: relative;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -83,50 +83,6 @@ main.tasks-layout > .controls {
 #task-filter .workspace-filter { display: inline-flex; flex: 0 0 auto; position: relative; }
 #task-filter .workspace-filter[hidden] { display: none; }
 #task-filter .chip-group-quiet:not(.open) .chip:not(.active) { display: none; }
-.task-filter-primary {
-  display: flex;
-  gap: inherit;
-  max-width: 100%;
-}
-.task-filter-primary > .chip { flex: none; max-width: none; }
-/* Only the primary row compacts. Statuses opened from More sit on their own
-   row below it, so they keep their labels and counts. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-label { display: none; }
-#task-filter[data-compact] .task-filter-primary .chip[data-status] { flex: 0 1 auto; }
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-count {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* An unselected or still-loading status has no count from the server. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status] .chip-count:empty::before { content: "–"; }
-/* Native titles handle hover. Keyboard focus and touch press also reveal
-   the full name, within the width of the filter bar. */
-#task-filter[data-compact] .task-filter-primary .chip[data-status]:is(:focus-visible, :active)::after {
-  content: attr(title);
-  position: absolute;
-  inset: 100% auto auto 0;
-  z-index: 2;
-  margin-top: var(--space-4);
-  padding: var(--space-6) var(--space-8);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elev);
-  color: var(--fg);
-  pointer-events: none;
-}
-
-@media (max-width: 760px) {
-  main.tasks-layout { padding: var(--space-8); }
-  #tasks-body > :is(.row, .group-header) {
-    padding-inline: var(--space-12);
-    border-inline-width: 0;
-    box-shadow: inset 1px 0 var(--border), inset -1px 0 var(--border);
-  }
-  #tasks-body > .group-end {
-    box-shadow: inset 1px 0 var(--border), inset -1px 0 var(--border), inset 0 -1px var(--border);
-  }
-}
 
 #tasks-body > .group-header { margin-top: var(--space-16); }
 #tasks-body > :first-child { margin-top: 0; }
@@ -349,14 +305,6 @@ main.tasks-layout > .controls {
    above the workspace base rate. */
 .risk-part { color: var(--fg-mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .risk-part.risk-elevated { color: var(--warn-fg); }
-/* Small-viewport crew text on the metadata line (no crew select in the row). */
-.row-crew {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--fg-mute);
-}
 .status-cell {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr);
@@ -506,11 +454,8 @@ main.tasks-layout > .controls {
   height: 30px;
   padding: 0 var(--space-10);
   border-radius: var(--radius-sm);
-  /* The edge colour is a variable so the phone frame (below) draws each
-     variant's edge the same way the desktop border does. */
-  --task-quick-edge: var(--border-strong);
-  border: 1px solid var(--task-quick-edge);
-  background-color: transparent;
+  border: 1px solid var(--border-strong);
+  background: transparent;
   color: var(--fg);
   font: inherit;
   font-size: var(--text-md);
@@ -518,7 +463,7 @@ main.tasks-layout > .controls {
   cursor: pointer;
   white-space: nowrap;
 }
-.task-quick:hover:not(:disabled) { background-color: var(--bg-selected); --task-quick-edge: var(--fg-disabled); }
+.task-quick:hover:not(:disabled) { background: var(--bg-selected); border-color: var(--fg-disabled); }
 .task-quick.ship::before {
   content: "";
   flex: none;
@@ -528,16 +473,16 @@ main.tasks-layout > .controls {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 /* Ship in the accent when the drain snapshot says nothing holds the task. */
-.task-quick.ship.ready { --task-quick-edge: var(--accent-line); color: var(--accent); }
-.task-quick.ship.ready:hover:not(:disabled) { --task-quick-edge: var(--accent); }
+.task-quick.ship.ready { border-color: var(--accent-line); color: var(--accent); }
+.task-quick.ship.ready:hover:not(:disabled) { border-color: var(--accent); }
 .task-quick.approve {
-  background-color: color-mix(in srgb, var(--state-success) 7%, var(--bg-elev));
-  --task-quick-edge: color-mix(in srgb, var(--state-success) 35%, var(--bg-elev));
+  background: color-mix(in srgb, var(--state-success) 7%, var(--bg-elev));
+  border-color: color-mix(in srgb, var(--state-success) 35%, var(--bg-elev));
   color: var(--state-success);
 }
 .task-quick.approve:hover:not(:disabled) {
-  background-color: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev));
-  --task-quick-edge: var(--state-success);
+  background: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev));
+  border-color: var(--state-success);
 }
 .task-quick:disabled { opacity: 0.6; cursor: not-allowed; }
 /* Pending keeps the idle label and width; the spinner sits in the right
@@ -563,29 +508,6 @@ main.tasks-layout > .controls {
 }
 .task-quick:focus-visible,
 .task-quick-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* Phone width (760px and below): the drawn action is 28px, the row controls'
-   height, inside a 44px tap target. An 8px transparent border band surrounds
-   it on every side, as the phone pickers draw theirs (shell.css). Negative
-   margins give the band no layout, so the row keeps its 28px line and the
-   action keeps its column. The frame is an inset shadow in the variant's edge
-   colour; the focus ring sits 2px outside the drawn edge on every side. */
-@media (max-width: 760px) {
-  .task-quick {
-    --task-quick-band: calc((44px - 28px) / 2);
-    height: 44px;
-    margin: calc(-1 * var(--task-quick-band));
-    border-width: var(--task-quick-band);
-    border-color: transparent;
-    border-radius: calc(var(--radius-sm) + var(--task-quick-band));
-    background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--task-quick-edge);
-    font-size: var(--text-sm);
-  }
-  .task-quick:focus-visible { outline-offset: calc(2px - var(--task-quick-band)); }
-  /* The band's lower edge reaches the error and status note under the row;
-     those stack above it so their own text and controls keep their taps. */
-  #tasks-body > .row > :is(.task-quick-error, .task-status-note) { position: relative; }
-}
 .task-quick-link { display: inline-flex; align-items: center; min-height: 30px; font-size: var(--text-md); font-weight: 500; color: var(--accent); white-space: nowrap; text-decoration: none; }
 .task-quick-link:hover { color: var(--accent-hover); }
 /* A run on a machine the host file does not register: the label stays, dimmed,
@@ -772,82 +694,6 @@ main.tasks-layout > .controls {
   #tasks-body > .row.no-quick .task-quick-cell { display: none; }
 }
 
-/* Small viewports (760px and below): two-line rows. Line 1 is the title with
-   any qualifying badge; line 2 puts ID, wait or run, risk and crew as muted
-   metadata on the left and the row's action in one fixed-width column on the
-   right across rows and groups. No crew select is rendered in the row. Placed
-   after the tasks-panel container queries so widths 621–760px follow it too. */
-@media (max-width: 760px) {
-  #tasks-body { --task-action-width: 73px; }
-  #tasks-body > .row,
-  #tasks-body > .row.no-quick {
-    grid-template-columns: minmax(0, 1fr) var(--task-action-width);
-    grid-template-rows: auto auto;
-    grid-template-areas:
-      "title title"
-      "meta quick";
-  }
-  /* The gap follows the row's own action, not its group's. Every action button
-     (Approve, Ship, Decision) carries the 8px upper tap band, so a row showing
-     one clears it with a 10px title-to-meta gap. A row with no action, View run
-     or a PR link draws no band and keeps 2px, whatever its group carries. */
-  #tasks-body > .row { row-gap: var(--space-2); }
-  #tasks-body > .row:has(> .task-quick-cell > .task-quick) { row-gap: var(--space-10); }
-  #tasks-body > .row.no-quick .task-quick-cell { display: flex; }
-  #tasks-body[data-quick-actions="none"] > .row,
-  #tasks-body[data-quick-actions="none"] > .row.no-quick {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      "title"
-      "meta";
-  }
-  #tasks-body[data-quick-actions="none"] > .row .task-quick-cell { display: none; }
-  #tasks-body > .row > .title-line { grid-area: title; }
-  #tasks-body > .row > .row-meta { grid-area: meta; }
-  #tasks-body > .row > .crew-cell { display: none; }
-  #tasks-body > .row > .task-quick-cell { grid-area: quick; }
-  #tasks-body > .row.has-quick-error {
-    grid-template-areas:
-      "title title"
-      "meta quick"
-      "error error";
-  }
-  #tasks-body > .row.has-status-note {
-    grid-template-areas:
-      "title title"
-      "meta quick"
-      "note note";
-  }
-  #tasks-body > .row.has-quick-error.has-status-note {
-    grid-template-areas:
-      "title title"
-      "meta quick"
-      "error error"
-      "note note";
-  }
-  #tasks-body[data-quick-actions="none"] > .row.has-quick-error {
-    grid-template-areas:
-      "title"
-      "meta"
-      "error";
-  }
-  #tasks-body[data-quick-actions="none"] > .row.has-status-note {
-    grid-template-areas:
-      "title"
-      "meta"
-      "note";
-  }
-  #tasks-body[data-quick-actions="none"] > .row.has-quick-error.has-status-note {
-    grid-template-areas:
-      "title"
-      "meta"
-      "error"
-      "note";
-  }
-  #tasks-body > .row > .task-quick-error { grid-area: error; }
-  #tasks-body > .row > .task-status-note { grid-area: note; }
-}
-
 /* The filter bar, then the list below it; the Drain dock (the Auto-drain
    status card, Start a window, Log, Notices) beside both, its tab bar
    level with the bar. With `filter-spans` the bar takes both columns and the
@@ -869,12 +715,6 @@ main.tasks-layout > .controls {
    one-column breakpoint below and ~1571px the dock narrows and widens with
    the viewport instead of pinning. */
 main.tasks-layout {
-  /* Measured minimums shared with task-shared.js / task-pane.js so CSS and
-     script decide one-column vs side-by-side from one source. */
-  --task-list-min: 380px;
-  --task-pane-min: 370px;
-  --task-pane-gap: 12px;
-  position: relative;
   grid-template-columns: minmax(0, 1fr) clamp(320px, 28%, 440px);
   grid-template-rows: auto minmax(0, 1fr);
   row-gap: 0;
@@ -923,7 +763,7 @@ main.tasks-layout.task-pane-open > .tasks-dock > #side-dock { display: none; }
      a long list still takes the rest of the pane through its own track. The
      dock route keeps the stretch: it bounds the Drain pane for its own
      scroll. The task page keeps it for its single pane. */
-  main.tasks-layout:not(.dock-route):not(.task-page-mode):not(.task-pane-open) { align-content: start; }
+  main.tasks-layout:not(.dock-route):not(.task-page-mode) { align-content: start; }
   .tasks-dock { display: contents; }
   .tasks-dock > #side-dock { display: none; }
   /* An explicit dock route (`dock=` in the hash) shows the
@@ -1072,35 +912,14 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
 
 /* The task pane: the list, a resizer, then the selected task's detail at the
    operator's remembered share of the width (`--task-pane-width`, set from
-   task-pane.js), kept at or above the measured list and pane minimums.
+   task-pane.js), kept wide enough to read and narrow enough to leave a list.
    Important because shell.css stacks every `main` grid below 1000px. */
-main.tasks-layout.task-pane-open:not(.task-pane-covered) {
+main.tasks-layout.task-pane-open {
   grid-template-columns:
-    minmax(var(--task-list-min), 1fr) var(--task-pane-gap)
-    clamp(var(--task-pane-min), var(--task-pane-width, 42%), max(var(--task-pane-min), calc(100% - var(--task-list-min) - var(--task-pane-gap)))) !important;
+    minmax(0, 1fr) 12px
+    clamp(320px, var(--task-pane-width, 42%), max(320px, calc(100% - 380px))) !important;
   grid-template-rows: auto minmax(0, 1fr);
   column-gap: 0;
-}
-/* One-column Tasks view above 760px: content width is below list minimum +
-   resizer gap + pane minimum (synced onto `.task-pane-covered` from these
-   same custom properties by task-shared.js). The task covers the list inside
-   the header and icon rail while keeping the list's scroll intact behind it. */
-@media (min-width: 761px) {
-  main.tasks-layout.task-pane-open.task-pane-covered:not(.task-page-mode) {
-    grid-template-columns: minmax(0, 1fr) !important;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  main.tasks-layout.task-pane-open.task-pane-covered:not(.task-page-mode) > .task-pane-resizer {
-    display: none;
-  }
-  main.tasks-layout.task-pane-open.task-pane-covered:not(.task-page-mode) > :is(.controls, .col-tasks) {
-    visibility: hidden;
-  }
-  main.tasks-layout.task-pane-open.task-pane-covered:not(.task-page-mode) > .task-detail-pane {
-    position: absolute;
-    inset: var(--space-16) var(--space-20);
-    z-index: 20;
-  }
 }
 /* The bar heads the list column; the resizer and the task start at the top,
    level with it. */
@@ -1154,23 +973,15 @@ main.task-pane-resizing { cursor: col-resize; user-select: none; }
    A resized Reject composer scrolls within its bounded footer. */
 .task-detail-body:has(.task-action-footer:not([hidden])) { scroll-padding-bottom: 100px; }
 .task-detail-body:has(.task-action-footer:not([hidden]) .reject-form) { scroll-padding-bottom: 50dvh; }
-/* z 4 keeps the sticky head above the open More menu (3) in task-detail.css,
-   which drops from the tab strip and can reach under the head while scrolled. */
 .task-pane-head {
   position: sticky;
   top: 0;
-  z-index: 4;
+  z-index: 3;
   padding: var(--space-16) var(--space-20);
   /* The head is the top of the detail's darker band; the edge keeps the
      head's height and shows only where the band's colour ends. */
   border-bottom: 1px solid var(--bg);
-  /* Always-on hairline at the head's bottom edge, inset to the horizontal
-     padding so its ends line up with the id and title. It is a background
-     layer, not a border, so the head's height is unchanged; it also works on
-     the comments tab, where the head is static rather than sticky. */
-  background:
-    linear-gradient(var(--hair), var(--hair)) var(--space-20) 100% / calc(100% - 2 * var(--space-20)) 1px no-repeat,
-    var(--bg);
+  background: var(--bg);
 }
 .task-pane-bar { display: flex; align-items: center; gap: var(--space-10); min-height: 32px; }
 .task-pane-bar .id { font-size: var(--text-md); color: var(--fg-dim); }
@@ -1211,13 +1022,10 @@ main.task-pane-resizing { cursor: col-resize; user-select: none; }
   -webkit-mask: var(--icon) center / contain no-repeat;
   mask: var(--icon) center / contain no-repeat;
 }
-.task-pane-prev { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 15l6-6 6 6'/%3E%3C/svg%3E"); }
-.task-pane-next { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
 .task-pane-full { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 5h5v5M19 5l-8 8M18 14v5H5V6h5'/%3E%3C/svg%3E"); }
 /* Level with the 32px open-full-page icon beside it. */
 .task-pane-bar .esc-close { height: 32px; }
-.task-pane-icon:hover:not(:disabled) { color: var(--fg); background: var(--bg-well); }
-.task-pane-icon:disabled { opacity: 0.35; cursor: default; }
+.task-pane-icon:hover { color: var(--fg); background: var(--bg-well); }
 .task-pane-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* `#tasks/<id>`: the pane takes the content width and the list waits hidden
@@ -1227,35 +1035,19 @@ main.tasks-layout.task-page-mode > .controls,
 main.tasks-layout.task-page-mode > .col-tasks,
 main.tasks-layout.task-page-mode > .task-pane-resizer { display: none !important; }
 main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row: 1; justify-self: center; width: 100%; max-width: 1280px; }
-/* At 760px and below an open task fills the entire viewport, covering the
-   header and bottom bar. Lift the Tasks tab-pane stacking context above the
-   chrome (topbar z-index 30, phone-nav z-index 25) while the pane is open. */
+/* On a phone the pane fills the content area below the shared chrome, so
+   global search stays reachable while its head and footer remain in view. */
 @media (max-width: 760px) {
-  .main-col > .tab-pane[data-tab="tasks"].active:has(> main.tasks-layout.task-pane-open) {
-    z-index: 400;
-    animation: none;
-  }
   main.tasks-layout.task-pane-open { grid-template-columns: minmax(0, 1fr) !important; }
   main.tasks-layout.task-pane-open > .task-pane-resizer { display: none; }
   .task-detail-pane {
-    position: fixed;
+    position: absolute;
     inset: 0;
     z-index: 400;
     border: 0;
     border-radius: 0;
-    padding: 0;
+    padding-bottom: env(safe-area-inset-bottom);
   }
-  .task-detail-pane .task-pane-head {
-    padding: max(var(--space-16), env(safe-area-inset-top)) var(--space-16) var(--space-16);
-    background:
-      linear-gradient(var(--hair), var(--hair)) var(--space-16) 100% / calc(100% - 2 * var(--space-16)) 1px no-repeat,
-      var(--bg);
-  }
-  .task-detail-pane .task-pane-bar { gap: var(--space-6); }
-  /* The pane fills the phone screen, so Open full page is hidden. Its slot
-     stays, so Previous, Next and esc keep their places; hidden elements also
-     leave the tab order and the accessibility tree. */
-  .task-pane-full { visibility: hidden; }
   main.tasks-layout.task-page-mode > .task-detail-pane { max-width: none; }
 }
 
@@ -1308,26 +1100,11 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
 #task-create-intro { color: var(--fg-soft); }
 #task-create-feedback { overflow-wrap: anywhere; }
 
-/* Force-override and hold-status confirmations: a modal <dialog> in the top
-   layer, like task creation, so it moves no board layout. */
+/* Force-override confirmation for a guard refusal: a modal <dialog> in the
+   top layer, like task creation, so it moves no board layout. */
 .force-override-dialog { width: min(480px, calc(100vw - var(--space-32))); margin: auto; padding: 0; }
 .force-override-dialog p { margin: 0; color: var(--fg-soft); overflow-wrap: anywhere; }
 .force-override-actions .action { min-height: 36px; }
-.status-hold-note-field { display: grid; gap: var(--space-6); }
-.status-hold-note-label { color: var(--fg-dim); font: 500 var(--text-sm) var(--font-sans); }
-.status-hold-note-input {
-  width: 100%;
-  min-height: 36px;
-  box-sizing: border-box;
-  padding: 0 var(--space-10);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--bg-control);
-  color: var(--fg);
-  font: var(--text-md) var(--font-sans);
-}
-.status-hold-note-input::placeholder { color: var(--fg-mute); }
-.status-hold-note-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 
 .task-active-triage { display: flex; flex-wrap: wrap; gap: var(--space-6); margin: var(--space-8) 0; }
 

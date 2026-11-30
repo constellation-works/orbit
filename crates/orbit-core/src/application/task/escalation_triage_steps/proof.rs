@@ -67,8 +67,7 @@ impl OrbitRuntime {
                     })
             })
             .transpose()?;
-        let holding =
-            crate::app::port::TaskAutomation(self).escalation_triage_checkpoints(task_id)?;
+        let holding = self.escalation_triage_checkpoints(task_id)?;
         let pins = holding
             .iter()
             .filter(|(_, prepared)| inspection_proof_required(prepared))

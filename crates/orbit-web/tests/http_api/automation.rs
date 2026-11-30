@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+use std::fs;
+
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::app::auto_task::AutoTaskAddParams;
-use orbit_core::test_support::fixture_store::contract::{
+use orbit_core::AutoTaskAddParams;
+use orbit_store::contracts::{
     RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState, RoutineFireIntentParams,
-    RoutineFireState,
+    RoutineFireState, RoutineStoreBackend,
 };
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::automation::members::{
@@ -13,8 +16,6 @@ use orbit_types::workflow::{
     AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, JobRunState, JobRunTrigger, PipelineState,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
 
@@ -39,7 +40,8 @@ fn state(fixture: &Fixture, kind: &str, name: &str) -> AutomationState {
         tree: "b".repeat(40),
     };
     AutomationState {
-        consumer: orbit_core::app::automation::consumer_key(&fixture.runtime, kind, name).unwrap(),
+        consumer: orbit_core::application::automation::consumer_key(&fixture.runtime, kind, name)
+            .unwrap(),
         epoch: "retained-definition".into(),
         repository: "fixture".into(),
         branch: "agent-main".into(),
@@ -69,7 +71,7 @@ fn seed(fixture: &Fixture, state: &AutomationState) {
         tx.connection().execute(
             "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
             [state.consumer.as_str(), encoded.as_str()],
-        ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+        ).map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
         Ok(())
     }).unwrap();
 }
@@ -144,9 +146,9 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
             routine.members = Some(members);
             seed(&fixture, &routine);
 
-            orbit_core::app::auto_task::auto_task_add(
-                &fixture.runtime,
-                AutoTaskAddParams {
+            fixture
+                .runtime
+                .auto_task_add(AutoTaskAddParams {
                     name: "review".into(),
                     description: "delivery diagnostic fixture".into(),
                     schedule: serde_json::from_value::<AutoTaskSchedule>(
@@ -170,9 +172,8 @@ fn automation_lists_bound_inventories_and_full_state_is_explicit_and_scoped() {
                         status: TaskStatus::Backlog,
                     },
                     dedupe: DedupePolicy::SkipIfOpen,
-                },
-            )
-            .unwrap();
+                })
+                .unwrap();
             let mut auto_task = state(&fixture, "auto-task", "review");
             for i in 0..1000 {
                 let commit = format!("{i:040x}");
@@ -284,41 +285,22 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
                 "schemaVersion: 1\nname: pilot\nenabled: false\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
                 fixture.runtime.automation_machine_identity().unwrap()
             )).unwrap();
-            let store = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            let store =
+                orbit_store::compose::routine_store(&fixture.global.join("orbit.db")).unwrap();
             let slot = "2026-09-20T23:00:00+00:00";
-            orbit_core::app::routine::record_fire_intent(
-                &store,
-                &RoutineFireIntentParams {
+            store
+                .routine_record_fire_intent(&RoutineFireIntentParams {
                     routine_name: "pilot".into(),
                     slot: slot.into(),
                     attempt: 1,
                     source_workspace: "fixture".into(),
-                },
-                true,
-            )
-            .unwrap();
-            store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("pilot", slot, 1),
-                        RoutineFireState::Dispatched,
-                        Some("jrun-cron-fire"),
-                        None,
-                    )
                 })
                 .unwrap();
             store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("pilot", slot, 1),
-                        RoutineFireState::Succeeded,
-                        None,
-                        None,
-                    )
-                })
+                .routine_mark_fire_dispatched("pilot", slot, 1, "jrun-cron-fire")
+                .unwrap();
+            store
+                .routine_mark_fire_outcome("pilot", slot, 1, RoutineFireState::Succeeded, None)
                 .unwrap();
             let server = fixture.server(false);
             let last_fire = || {
@@ -395,13 +377,11 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &run,
-                        Some(&pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &run,
+                    Some(&pipeline),
+                )
                 .unwrap();
             // An unrelated routine's run in the same job never becomes this routine's fire.
             let other = fixture.seed_run(
@@ -419,13 +399,11 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &other,
-                        Some(&other_pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &other,
+                    Some(&other_pipeline),
+                )
                 .unwrap();
 
             let fire =
@@ -478,13 +456,11 @@ fn routine_last_fire_reports_condition_triggered_runs() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &failed,
-                        Some(&pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &failed,
+                    Some(&pipeline),
+                )
                 .unwrap();
             // Same job, different routine: never this routine's fire.
             let other = fixture.seed_run("jrun-cond-other", "cond_pipeline", JobRunState::Failed);
@@ -499,13 +475,11 @@ fn routine_last_fire_reports_condition_triggered_runs() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &other,
-                        Some(&other_pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &other,
+                    Some(&other_pipeline),
+                )
                 .unwrap();
 
             let server = fixture.server(false);
@@ -559,13 +533,11 @@ fn routine_last_fire_reports_condition_triggered_runs() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &succeeded,
-                        Some(&ok_pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &succeeded,
+                    Some(&ok_pipeline),
+                )
                 .unwrap();
             let row = within_routine_freshness(status, |row| {
                 row["last_fire"]["run_id"] == "jrun-cond-ok"
@@ -585,7 +557,7 @@ fn routine_last_fire_reports_condition_triggered_runs() {
 // Public HTTP projection: a fire is a scheduled slot, not each retry attempt.
 // Timestamps are seeded explicitly so chronology never depends on host timing.
 fn record_fire(
-    store: &orbit_core::test_support::fixture_store::Store,
+    store: &dyn RoutineStoreBackend,
     fixture: &Fixture,
     name: &str,
     at: DateTime<Utc>,
@@ -593,43 +565,33 @@ fn record_fire(
     state: RoutineFireState,
 ) {
     let slot = at.to_rfc3339();
-    orbit_core::app::routine::record_fire_intent(
-        store,
-        &RoutineFireIntentParams {
+    store
+        .routine_record_fire_intent(&RoutineFireIntentParams {
             routine_name: name.into(),
             slot: slot.clone(),
             attempt,
             source_workspace: "fixture".into(),
-        },
-        true,
-    )
-    .unwrap();
+        })
+        .unwrap();
     if state != RoutineFireState::Error {
         store
-            .write(|tx| {
-                tx.routine().update_fire(
-                    (name, &slot, attempt),
-                    RoutineFireState::Dispatched,
-                    Some(&format!("jrun-{name}-{}-{attempt}", at.timestamp())),
-                    None,
-                )
-            })
+            .routine_mark_fire_dispatched(
+                name,
+                &slot,
+                attempt,
+                &format!("jrun-{name}-{}-{attempt}", at.timestamp()),
+            )
             .unwrap();
     }
     store
-        .write(|tx| {
-            tx.routine()
-                .update_fire((name, &slot, attempt), state, None, None)
-        })
+        .routine_mark_fire_outcome(name, &slot, attempt, state, None)
         .unwrap();
-    let global =
-        orbit_core::test_support::fixture_store::Store::open(&fixture.global.join("orbit.db"))
-            .unwrap();
+    let global = orbit_store::Store::open(&fixture.global.join("orbit.db")).unwrap();
     global.with_transaction(|tx| {
         tx.connection().execute(
             "UPDATE routine_fires SET created_at = ?1, updated_at = ?2 WHERE routine_name = ?3 AND slot = ?1 AND attempt = ?4",
             (&slot, (at + Duration::minutes(1)).to_rfc3339(), name, attempt),
-        ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+        ).map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
         Ok(())
     }).unwrap();
 }
@@ -648,10 +610,8 @@ fn routine_fire_history_counts_slots_and_stops_at_non_failures() {
                     "schemaVersion: 1\nname: {name}\nenabled: true\ntarget: job:watch_pipeline\ntrigger: {{cron: '*/20 * * * *'}}\n"
                 )).unwrap();
             }
-            let store = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            let store =
+                orbit_store::compose::routine_store(&fixture.global.join("orbit.db")).unwrap();
             let start = DateTime::parse_from_rfc3339("2026-10-10T06:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc);
@@ -663,7 +623,7 @@ fn routine_fire_history_counts_slots_and_stops_at_non_failures() {
                     _ => RoutineFireState::Failed,
                 };
                 record_fire(
-                    &store,
+                    store.as_ref(),
                     &fixture,
                     "watch",
                     start + Duration::minutes(i * 20),
@@ -709,7 +669,7 @@ fn routine_fire_history_counts_slots_and_stops_at_non_failures() {
 
             // An older slot's successful retry breaks the streak without adding a dot.
             record_fire(
-                &store,
+                store.as_ref(),
                 &fixture,
                 "watch",
                 start + Duration::minutes(200),
@@ -734,7 +694,7 @@ fn routine_fire_history_counts_slots_and_stops_at_non_failures() {
             .enumerate()
             {
                 record_fire(
-                    &store,
+                    store.as_ref(),
                     &fixture,
                     "watch",
                     start + Duration::minutes(260 + i as i64 * 20),
@@ -762,15 +722,13 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
             fs::write(routines.join("review.yaml"),
                 "schemaVersion: 1\nname: review\nenabled: false\ntarget: job:review_pipeline\ntrigger:\n  deliveries_landed: {branch: agent-main, threshold: 1, max_wait_minutes: 10, coverage: landed_code_review_v1, max_items: 20, retries: 0}\n"
             ).unwrap();
-            let store = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            let store =
+                orbit_store::compose::routine_store(&fixture.global.join("orbit.db")).unwrap();
             let start = DateTime::parse_from_rfc3339("2026-10-10T06:00:00Z")
                 .unwrap()
                 .with_timezone(&Utc);
             record_fire(
-                &store,
+                store.as_ref(),
                 &fixture,
                 "review",
                 start,
@@ -778,7 +736,7 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                 RoutineFireState::Failed,
             );
             record_fire(
-                &store,
+                store.as_ref(),
                 &fixture,
                 "review",
                 start,
@@ -801,13 +759,11 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                     .runtime
                     .sqlite_store()
                     .unwrap()
-                    .write(|tx| {
-                        tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
-                            &run,
-                            Some(&pipeline),
-                        )
-                    })
+                    .upsert_job_run_for_workspace(
+                        &fixture.runtime.workspace_id().unwrap(),
+                        &run,
+                        Some(&pipeline),
+                    )
                     .unwrap();
             }
             for i in 1..4 {
@@ -827,13 +783,11 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                     .runtime
                     .sqlite_store()
                     .unwrap()
-                    .write(|tx| {
-                        tx.job_run().put(
-                            &fixture.runtime.workspace_id().unwrap(),
-                            &run,
-                            Some(&pipeline),
-                        )
-                    })
+                    .upsert_job_run_for_workspace(
+                        &fixture.runtime.workspace_id().unwrap(),
+                        &run,
+                        Some(&pipeline),
+                    )
                     .unwrap();
             }
             // Same job, different routine: must never break this routine's streak.
@@ -849,13 +803,11 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .write(|tx| {
-                    tx.job_run().put(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &other,
-                        Some(&pipeline),
-                    )
-                })
+                .upsert_job_run_for_workspace(
+                    &fixture.runtime.workspace_id().unwrap(),
+                    &other,
+                    Some(&pipeline),
+                )
                 .unwrap();
             let server = fixture.server(false);
             let status = || {
@@ -875,7 +827,7 @@ fn routine_streak_merges_automation_history_and_marks_bounded_history() {
             // extending it past unseen cron history with older automation runs.
             for i in 4..105 {
                 record_fire(
-                    &store,
+                    store.as_ref(),
                     &fixture,
                     "review",
                     start + Duration::minutes(i * 20),
@@ -934,31 +886,19 @@ fn routine_health_memo_ignores_unrelated_audit_writes_but_sees_new_fires() {
                 );
             }
 
-            let store = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            let store =
+                orbit_store::compose::routine_store(&fixture.global.join("orbit.db")).unwrap();
             let slot = "2026-10-10T06:00:00+00:00";
-            orbit_core::app::routine::record_fire_intent(
-                &store,
-                &RoutineFireIntentParams {
+            store
+                .routine_record_fire_intent(&RoutineFireIntentParams {
                     routine_name: "watch".into(),
                     slot: slot.into(),
                     attempt: 1,
                     source_workspace: "fixture".into(),
-                },
-                true,
-            )
-            .unwrap();
-            store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("watch", slot, 1),
-                        RoutineFireState::Dispatched,
-                        Some("jrun-new-fire"),
-                        None,
-                    )
                 })
+                .unwrap();
+            store
+                .routine_mark_fire_dispatched("watch", slot, 1, "jrun-new-fire")
                 .unwrap();
             let after = read();
             assert_eq!(
@@ -966,23 +906,14 @@ fn routine_health_memo_ignores_unrelated_audit_writes_but_sees_new_fires() {
                 "a recorded fire invalidates the memo at once"
             );
             store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("watch", slot, 1),
-                        RoutineFireState::Succeeded,
-                        None,
-                        None,
-                    )
-                })
+                .routine_mark_fire_outcome("watch", slot, 1, RoutineFireState::Succeeded, None)
                 .unwrap();
             assert_eq!(
                 read()["routines"][0]["last_fire"]["state"],
                 "succeeded",
                 "a fire outcome invalidates the memo at once"
             );
-            store
-                .write(|tx| tx.routine().insert_pause("watch", "tester"))
-                .unwrap();
+            store.routine_pause("watch", "tester").unwrap();
             assert!(
                 !read()["routines"][0]["paused_at"].is_null(),
                 "a pause invalidates the memo at once"
@@ -1031,31 +962,29 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             )
             .unwrap();
 
-            let store = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            let store =
+                orbit_store::compose::routine_store(&fixture.global.join("orbit.db")).unwrap();
             let now = Utc::now();
             let admitted_at = now - Duration::minutes(2);
             let set_breaker = |record: RoutineBreakerRecord, event: &str| {
                 store
-                    .write(|tx| {
-                        tx.routine().put_breaker(&record)?;
-                        tx.routine().insert_breaker_event(&RoutineBreakerEvent {
+                    .routine_breaker_transition(
+                        &record,
+                        &RoutineBreakerEvent {
                             routine_name: record.routine_name.clone(),
                             event: event.into(),
                             actor: "sweep".into(),
                             detail: record.trial_reason.clone(),
                             run_id: None,
                             at: now.to_rfc3339(),
-                        })
-                    })
+                        },
+                    )
                     .unwrap();
             };
 
             // 1. Armed cron trial with no non-ignored fire after admission.
             record_fire(
-                &store,
+                store.as_ref(),
                 &fixture,
                 "cron_trial",
                 admitted_at - Duration::hours(1),
@@ -1063,7 +992,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                 RoutineFireState::Failed,
             );
             record_fire(
-                &store,
+                store.as_ref(),
                 &fixture,
                 "cron_trial",
                 admitted_at + Duration::seconds(10),
@@ -1120,31 +1049,18 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
 
             // 2. In-flight cron trial once a non-skipped fire is created after admission.
             let trial_slot = (admitted_at + Duration::seconds(30)).to_rfc3339();
-            orbit_core::app::routine::record_fire_intent(
-                &store,
-                &RoutineFireIntentParams {
+            store
+                .routine_record_fire_intent(&RoutineFireIntentParams {
                     routine_name: "cron_trial".into(),
                     slot: trial_slot.clone(),
                     attempt: 1,
                     source_workspace: "fixture".into(),
-                },
-                true,
-            )
-            .unwrap();
-            store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("cron_trial", &trial_slot, 1),
-                        RoutineFireState::Dispatched,
-                        Some("jrun-cron-trial"),
-                        None,
-                    )
                 })
                 .unwrap();
-            let global = orbit_core::test_support::fixture_store::Store::open(
-                &fixture.global.join("orbit.db"),
-            )
-            .unwrap();
+            store
+                .routine_mark_fire_dispatched("cron_trial", &trial_slot, 1, "jrun-cron-trial")
+                .unwrap();
+            let global = orbit_store::Store::open(&fixture.global.join("orbit.db")).unwrap();
             global
                 .with_transaction(|tx| {
                     tx.connection()
@@ -1153,7 +1069,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                              WHERE routine_name = 'cron_trial' AND slot = ?1 AND attempt = 1",
                             [&trial_slot],
                         )
-                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+                        .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -1169,14 +1085,13 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
 
             // 3. Settled trial awaiting sweep and closed breaker report "none".
             store
-                .write(|tx| {
-                    tx.routine().update_fire(
-                        ("cron_trial", &trial_slot, 1),
-                        RoutineFireState::Succeeded,
-                        None,
-                        None,
-                    )
-                })
+                .routine_mark_fire_outcome(
+                    "cron_trial",
+                    &trial_slot,
+                    1,
+                    RoutineFireState::Succeeded,
+                    None,
+                )
                 .unwrap();
             let settled_cron = row("cron_trial");
             assert_eq!(
@@ -1225,12 +1140,9 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
             assert_eq!(backoff_cron["breaker"]["trial_expected_at"], future_trial);
 
             assert!(
-                orbit_core::app::routine::request_breaker_bypass(
-                    &store,
-                    "cron_trial",
-                    "human:test"
-                )
-                .unwrap()
+                store
+                    .routine_breaker_bypass("cron_trial", "human:test")
+                    .unwrap()
             );
             let pending_bypass_cron = row("cron_trial");
             assert_eq!(pending_bypass_cron["breaker"]["trial_phase"], "armed");
@@ -1291,10 +1203,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     },
                     "tripped",
                 );
-                assert!(
-                    orbit_core::app::routine::request_breaker_bypass(&store, name, "human:test")
-                        .unwrap()
-                );
+                assert!(store.routine_breaker_bypass(name, "human:test").unwrap());
                 let pending = row(name);
                 assert_eq!(pending["breaker"]["trial_phase"], "armed", "{pending}");
                 assert!(
@@ -1340,7 +1249,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     .runtime
                     .sqlite_store()
                     .unwrap()
-                    .write(|tx| tx.job_run().put(&workspace_id, &run, Some(&pipeline)))
+                    .upsert_job_run_for_workspace(&workspace_id, &run, Some(&pipeline))
                     .unwrap();
 
                 let running = within_routine_freshness(

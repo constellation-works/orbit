@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::JobRunQuery;
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState};
 
-pub use orbit_store::contract::TaskChangeStamp;
+pub use orbit_store::contracts::TaskChangeStamp;
 
 use crate::OrbitRuntime;
 
@@ -57,7 +57,7 @@ impl OrbitRuntime {
     /// successful read, so a watcher can skip rebuilding its comparison. A
     /// failed read leaves that previous snapshot with the caller.
     pub fn task_change_stamps(&self) -> Result<Arc<Vec<TaskChangeStamp>>, OrbitError> {
-        if !self.stored().task().reads_visible() {
+        if !self.coordination_task_reads_visible() {
             return Ok(Arc::new(Vec::new()));
         }
         self.stores().tasks().task_change_stamps()

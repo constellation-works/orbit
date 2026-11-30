@@ -1,8 +1,7 @@
 ---
 title: Fleet Notices — Design
 owner: claude
-created_date: 2026-11-01
-updated_date: 2026-11-27
+last_updated: 2026-11-08
 last_validated: 2026-11-14
 status: Draft
 feature: fleet-notices
@@ -10,7 +9,7 @@ doc_role: design
 type: design
 summary: "Design of fleet notices: a stored owner record, the NOTICE operation noun and notice toolset, managed-agent posting, brief delivery, configuration, the maintenance dispatch-hold extension point, and implementation slices"
 tags: [fleet-notices]
-paths: ["crates/orbit-common/src/governance/**", "crates/orbit-core/src/app/notice/**", "crates/orbit-types/src/record/notice.rs", "crates/orbit-store/src/driver/sqlite/host/schema/notices.rs", "crates/orbit-types/src/tool/mcp_toolset.rs", "crates/orbit-core/src/adapter/engine_host/actions/task_context.rs", "crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/preparation.rs"]
+paths: ["crates/orbit-common/src/governance/**", "crates/orbit-core/src/application/notice/**", "crates/orbit-types/src/record/notice.rs", "crates/orbit-store/src/driver/sqlite/migration/**", "crates/orbit-types/src/tool/mcp_toolset.rs", "crates/orbit-core/src/adapter/engine_host/actions/task_context.rs", "crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/preparation.rs"]
 related_features: [fleet-notices, operator-attention, federated-mcp, mid-run-steering, distributed-drain, operations-as-data]
 related_artifacts: [ORB-21207]
 ---
@@ -54,15 +53,15 @@ needed: every crate below already depends on the ones it would call.
 | `Notice`, `NoticeKind`, `NoticeScope`, `AuthorClass`, `EffectiveStatus`, `PostOutcome` | `crates/orbit-types/src/record/notice.rs` |
 | The `NOTICE` noun: post, close, list, show; params, descriptions, CLI | `crates/orbit-common/src/governance/notice.rs`, in the shape of `governance/decision.rs` (operations as data) |
 | Registration in the `notice` toolset | `operation::register_noun(registry, &NOTICE)` in `crates/orbit-tools/src/builtin/orbit/register.rs` (the toolset comes from the `builtin_mcp_toolset` table in `crates/orbit-tools/src/mcp/toolsets.rs`); `McpToolset::Notice` in `crates/orbit-types/src/tool/mcp_toolset.rs`; `orbit.notice.list`/`show` annotated read-only in `crates/orbit-tools/src/mcp/annotations.rs` |
-| Authorization catalog entries for `post` and `close` (Agent, Operator and Runner as an identity floor, like leases; poster-class resolution in core; `list` and `show` are open reads) | `crates/orbit-common/src/governance/authorization/catalog/operation.rs` |
-| Store table and migration; repository contract | the `notices.rs` migration (schema v85) under `crates/orbit-store/src/driver/sqlite/host/schema/`, `crates/orbit-store/src/contract/notice.rs`, `crates/orbit-store/src/repository/notice.rs`, the store schema golden |
-| Post, close, list, show, effective state, dedupe, limits, poster class | `crates/orbit-core/src/app/notice/` |
-| Closure materializer | `materialize_notice_closures_for_done_task` in `app/notice/close.rs`. A transition into `done` calls it through `task::TaskNoticePort` (`close_linked_notices_for_done_transition`), right after the transition rather than inside its transaction; the hook keeps the helper's best-effort log. Reads derive the closure for anything it missed; the scheduler sweep (`run_notice_closure_tick` from `app/routine/sweep/tick.rs`) materializes cross-workspace closures |
-| Brief block | the required `Dispatch::notices_for_agent_input` method on `EngineHost`, implemented by Core in `actions/task_context.rs`, with a test fixture default; called by `attach_fleet_notices` in `dispatch/preparation.rs`, emitting `NoticesDelivered`; `read_open_notices_for_brief` checks `runtime.run().claim_owner()` to read a claimed leaf via `owner.host_call("orbit.notice.list", …)` with the open-notice filter (limit 200), and otherwise reads the local workspace notice service via `app::notice::list_notices` |
-| Fixed limits | `crates/orbit-core/src/app/notice/limit.rs` |
-| CLI | registry-derived `orbit notice`; `crates/orbit-cli/src/command/notice/` holds the CLI-only flag folding and `crates/orbit-cli/src/output/notice.rs` holds the rendering |
+| Authorization catalog entries for `post` and `close` (Agent, Operator and Runner as an identity floor, like leases; poster-class resolution in core; `list` and `show` are open reads) | `crates/orbit-common/src/governance/authorization/catalog/operations.rs` |
+| Store table and migration; repository contract | the `notices.rs` migration (schema v85) under `crates/orbit-store/src/driver/sqlite/migration/`, `crates/orbit-store/src/contracts/notice.rs`, `crates/orbit-store/src/driver/sqlite/notice_store.rs`, the store schema golden |
+| Post, close, list, show, effective state, dedupe, limits, poster class | `crates/orbit-core/src/application/notice/` |
+| Closure materializer | `materialize_notice_closures_for_done_task` in `application/notice/close.rs`. A transition into `done` calls it through `task::TaskNoticePort` (`close_linked_notices_for_done_transition`), right after the transition rather than inside its transaction; the hook keeps the helper's best-effort log. Reads derive the closure for anything it missed; the scheduler sweep (`run_notice_closure_tick` from `application/routines/sweep/tick.rs`) materializes cross-workspace closures |
+| Brief block | the required `RuntimeHost` method `notices_for_agent_input`, implemented by Core in `actions/task_context.rs`, with its `NullRuntimeHost` default; attached in `dispatch/preparation.rs`, emitting `NoticesDelivered`; a claimed leaf reads through `route_worker_host_tool("orbit.notice.list", …)` |
+| Fixed limits | `crates/orbit-core/src/application/notice/limits.rs` |
+| CLI | registry-derived `orbit notice`; `crates/orbit-cli/src/command/notice.rs` holds the CLI-only flag folding and the rendering |
 | Dashboard banner and view | `crates/orbit-web` (`assets/dashboard/js/notices.js`, `css/notices.css`) |
-| Attention kind `notice_open` | `crates/orbit-core/src/app/attention/notice_source.rs` |
+| Attention kind `notice_open` | `crates/orbit-core/src/application/attention/notice_sources.rs` |
 
 The core service is one set of functions over a runtime handle. The tool handlers, the CLI, the
 dashboard, the brief builder and the attention adapter all call it, so they cannot disagree about
@@ -134,7 +133,7 @@ Delivery is specified in [notice-delivery](./specs/notice-delivery.md). The desi
 
 ## 6. Configuration
 
-None. Every limit is a fixed constant in `app/notice/limit.rs`; the former `[notice]`
+None. Every limit is a fixed constant in `application/notice/limits.rs`; the former `[notice]`
 keys were removed [ORB-22808] and load with a deprecation warning until 2026-12-08:
 
 | Former key | Fixed value | Meaning |

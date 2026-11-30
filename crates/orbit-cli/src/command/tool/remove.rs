@@ -1,9 +1,9 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::tool::{self, Command};
+use orbit_core::OrbitRuntime;
+
 use serde_json::json;
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::command::{CommandOut, Execute, Payload};
 
 #[derive(Args)]
 pub struct ToolRemoveArgs {
@@ -11,9 +11,9 @@ pub struct ToolRemoveArgs {
     pub name: String,
 }
 
-impl ExecuteCore for ToolRemoveArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        tool::exec(core, Command::Remove(self.name.clone()))?;
+impl Execute for ToolRemoveArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        runtime.remove_tool(&self.name)?;
         Ok(Payload::detail(
             json!({ "tool": self.name, "removed": true }),
             format!("Removed tool '{}'", self.name),

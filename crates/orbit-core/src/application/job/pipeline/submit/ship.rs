@@ -227,7 +227,7 @@ impl OrbitRuntime {
         // already executing is settled or recovered, never shipped beside
         // itself. Saturation does not stand an operator's explicit invocation
         // down — the leaf definition's own `max_active_runs` bounds it.
-        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
+        self.admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::ExplicitShip,
             task_ids,
         )?;
@@ -251,7 +251,7 @@ impl OrbitRuntime {
         if ignore_dependency_delivery && !task_ids.is_empty() {
             input["dependency_delivery"] = json!("ignore");
         }
-        crate::app::port::JobReview(self).admit_review_request(
+        self.admit_review_request(
             &mut input,
             review,
             mode == crate::application::workflow::ShipMode::Local,
@@ -275,8 +275,8 @@ impl OrbitRuntime {
             )?;
             if operator_override {
                 let hold = self.schedule_hold(&task)?;
-                let gates = crate::app::port::JobAdmission(self)
-                    .operator_overridden_gates(&task, hold.is_some());
+                let gates =
+                    JobAdmissionPort::operator_overridden_gates(self, &task, hold.is_some());
                 if !gates.is_empty() {
                     overridden.push((task.id.clone(), hold.map(|hold| hold.not_before), gates));
                 }
@@ -332,7 +332,7 @@ impl OrbitRuntime {
             {
                 return Err(OrbitError::InvalidInput(format!(
                     "explicit ship task '{task_id}' is routed to local-only delivery: {}",
-                    crate::app::port::JobReview(self).local_route_review_refusal(layer)
+                    self.local_route_review_refusal(layer)
                 )));
             }
         }
@@ -340,7 +340,7 @@ impl OrbitRuntime {
         // wave. A mixed request still reaches the worker with all IDs so its
         // audit records every omission.
         if !task_ids.is_empty() {
-            let preview = crate::app::port::JobAdmission(self).preview_named_ship(&input)?;
+            let preview = JobAdmissionPort::preview_named_ship(self, &input)?;
             if preview["task_ids"].as_array().is_some_and(Vec::is_empty) {
                 return Err(OrbitError::PolicyDenied(format!(
                     "named ship has no dispatchable tasks: {}; resolve the listed holds and retry",
@@ -355,8 +355,7 @@ impl OrbitRuntime {
             if let Some(not_before) = not_before {
                 self.record_schedule_override(task_id, *not_before, &overrider)?;
             }
-            crate::app::port::JobAdmission(self)
-                .record_readiness_override(task_id, gates, &overrider)?;
+            JobAdmissionPort::record_readiness_override(self, task_id, gates, &overrider)?;
         }
         self.submit_pipeline_run_with_trigger(workflow_job_id, input, None, actor, trigger)
     }
@@ -371,13 +370,10 @@ impl OrbitRuntime {
     /// gets. Windows over 24 hours are refused before submission. The window
     /// bounds only the *start* of new work — a child run
     /// already in flight when the deadline passes finishes normally.
-    /// `max_active_leaf_runs` is the drain's shared occupancy budget for new
-    /// local admissions: a new leaf is admitted only while the occupied slots
-    /// are fewer than it. Occupied slots include a leaf still holding its slot
-    /// after its wrapper ended and admissions no run represents yet, so the
-    /// count is not the number of live wrappers. Omitted, the job's own default
-    /// applies — this only forwards an explicit override, so the default lives
-    /// in one place, next to the loop that reads it.
+    /// `max_active_leaf_runs` is the drain's concurrency ceiling: how many
+    /// `task_auto_pipeline` children may be live at once. Omitted, the job's
+    /// own default applies — this only forwards an explicit override, so the
+    /// default lives in one place, next to the loop that reads it.
     ///
     /// [ORB-11242] `allowed_crews` is the run-scoped crew restriction. Empty
     /// means unrestricted, which is what every caller predating it gets. Names
@@ -412,11 +408,11 @@ impl OrbitRuntime {
         self.require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
         // [ORB-12500] An explicit owner drain is owner coordination work; a
         // replica executes through pull instead of running one locally.
-        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
+        self.admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::OwnerDrain,
             &[],
         )?;
-        crate::app::port::JobDrain(self).drain_git_protection_preflight()?;
+        self.drain_git_protection_preflight()?;
         let crews =
             self.drain_crews_runnable_here(self.canonical_allowed_crews(request.allowed_crews)?)?;
         let workflow_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
@@ -428,7 +424,7 @@ impl OrbitRuntime {
         if request.strict_containment {
             input["__worker_containment_strict"] = json!(true);
         }
-        crate::app::port::JobReview(self).admit_review_request(
+        self.admit_review_request(
             &mut input,
             request.review,
             self.automatic_delivery_ship_mode() == crate::application::workflow::ShipMode::Local,
@@ -447,7 +443,7 @@ impl OrbitRuntime {
     }
 
     fn validate_strict_worker_containment(&self, strict: bool) -> Result<(), OrbitError> {
-        if strict && !self.settings().worker_containment().enabled {
+        if strict && !self.context.settings().worker_containment().enabled {
             return Err(OrbitError::InvalidInput(
                 "--strict-worker-containment requires machine.worker_containment to be warn or strict, not off".into(),
             ));

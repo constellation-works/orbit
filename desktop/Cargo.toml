@@ -4,7 +4,7 @@
 
 [package]
 name = "orbit-desktop"
-version = "0.55.0"
+version = "0.54.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -57,17 +57,10 @@ signal-hook = { version = "0.4", optional = true }
 name = "sidecar_lifecycle"
 harness = false
 
-[lints.rust]
-missing_docs = "warn"
-
 [lints.clippy]
-arbitrary_source_item_ordering = "warn"
 await_holding_lock = "deny"
 dbg_macro = "deny"
 expect_used = "warn"
-inconsistent_struct_constructor = "warn"
-items_after_test_module = "warn"
-min_ident_chars = "warn"
 print_stderr = "warn"
 print_stdout = "warn"
 unwrap_used = "warn"

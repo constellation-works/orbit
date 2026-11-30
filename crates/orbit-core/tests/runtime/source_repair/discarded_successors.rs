@@ -11,7 +11,6 @@ use super::published_owner::{checkpoint, next, save_run};
 use super::*;
 use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{FailureActivityCheckpoint, JobRun, PipelineState};
 use std::collections::BTreeSet;
@@ -52,7 +51,7 @@ fn discard(f: &Fixture) {
 /// Admit the next owner attempt and run its candidate adoption with the
 /// prior run its worktree setup recorded.
 fn attempt(f: &Fixture) -> (JobRun, Value, Result<Value, String>) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -68,7 +67,7 @@ fn attempt(f: &Fixture) -> (JobRun, Value, Result<Value, String>) {
 
 fn adopt(f: &Fixture, run: &JobRun, setup: &Value) -> Result<Value, String> {
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
+        &f.runtime,
         "candidate_resume",
         &json!({}),
         &json!({"job_run_id":run.run_id,"task_ids":[f.task],
@@ -271,7 +270,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             "publisher_preserved" => {
                 let note = json!({"schema_version":1,"source_run_id":f.source.run_id,
                     "task_digest":"fixture"});
-                orbit_core::test_support::EngineHost::new(&f.runtime)
+                f.runtime
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -284,8 +283,6 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
                                 to_status: None,
                                 operation_id: None,
                                 decision: None,
-                                surface: None,
-                                caller: None,
                             }],
                             ..Default::default()
                         },
@@ -295,7 +292,7 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             "newer_execution" => {}
             _ => unreachable!(),
         }
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        f.runtime
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -306,7 +303,8 @@ pub(super) fn discard_across_successors_keeps_every_refusal() {
             .unwrap();
         let (incoming, setup) = next(&f);
         if case == "newer_execution" {
-            let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
+            let mut newer = f
+                .runtime
                 .insert_job_run(
                     "task_pr_pipeline",
                     1,
@@ -352,7 +350,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         json!({"phase":"push","local_sha":f.head,"branch":f.branch}),
     );
     f.runtime.write_run_state(&held.run_id, &state).unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -362,7 +360,8 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         )
         .unwrap();
 
-    let mut incoming = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let mut incoming = f
+        .runtime
         .insert_job_run(
             "task_pr_pipeline",
             1,

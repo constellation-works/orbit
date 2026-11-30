@@ -1,8 +1,13 @@
-use fs2::FileExt;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use fs2::FileExt;
+
+use crate::fs::io::{
+    classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
+};
 
 use super::hold::{HoldReport, LockReportScope, duration_millis, hold_step, record_lock_wait};
 use super::holders::{
@@ -11,10 +16,6 @@ use super::holders::{
     write_shared_holder_record,
 };
 use super::options::{FileLockOptions, FileLockTimeout};
-use crate::fs::io::{
-    classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
-    open_read_only_no_follow_with_path,
-};
 
 const FILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -49,6 +50,17 @@ pub struct FileLockGuard {
     hold: Option<HoldReport>,
 }
 
+/// A direct exclusive lock whose release reports wait until after its
+/// descriptor closes. The guard is thread-affine because report scopes are
+/// tracked per thread.
+#[must_use = "the advisory lock and report scope are released as soon as the guard is dropped"]
+pub struct ReportScopedFileLockGuard {
+    // Drop the descriptor before the report scope can emit queued reports.
+    _guard: FileLockGuard,
+    _reports: LockReportScope,
+    _not_send: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
 impl Drop for FileLockGuard {
     fn drop(&mut self) {
         hold_step("holder cleanup", || {
@@ -68,85 +80,6 @@ impl Drop for FileLockGuard {
         if let Some(hold) = self.hold.take() {
             hold.report();
         }
-    }
-}
-
-/// A direct exclusive lock whose release reports wait until after its
-/// descriptor closes. The guard is thread-affine because report scopes are
-/// tracked per thread.
-#[must_use = "the advisory lock and report scope are released as soon as the guard is dropped"]
-pub struct ReportScopedFileLockGuard {
-    // Drop the descriptor before the report scope can emit queued reports.
-    _guard: FileLockGuard,
-    _reports: LockReportScope,
-    _not_send: std::marker::PhantomData<std::rc::Rc<()>>,
-}
-
-/// What [`probe_file_lock`] found at a lock path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileLockProbe {
-    /// Nothing is named there.
-    Absent,
-    /// Some open file description holds the lock.
-    Held,
-    /// The file is there and nobody holds its lock.
-    Free,
-}
-
-struct AcquisitionTiming(Instant);
-
-impl Drop for AcquisitionTiming {
-    fn drop(&mut self) {
-        crate::fs::lock_wait::record(self.0.elapsed());
-    }
-}
-
-/// One acquisition's deadline, contention warning and retry pacing, shared by
-/// its turnstile and lock waits so the two together stay within one deadline.
-struct ContentionWait<'a> {
-    lock_path: &'a Path,
-    label: &'a str,
-    options: FileLockOptions,
-    started: Instant,
-    warned: bool,
-    /// The pause before the next attempt; see [`CONTENDED_RETRY_FIRST`].
-    retry: Duration,
-}
-
-impl<'a> ContentionWait<'a> {
-    fn new(lock_path: &'a Path, label: &'a str, options: FileLockOptions) -> Self {
-        Self {
-            lock_path,
-            label,
-            options,
-            started: Instant::now(),
-            warned: false,
-            retry: CONTENDED_RETRY_FIRST,
-        }
-    }
-
-    /// Account for one refusal: time out past the deadline, warn once past
-    /// the warning threshold naming `holder()`, otherwise sleep before the
-    /// next attempt.
-    fn refused(&mut self, holder: impl FnOnce() -> String) -> io::Result<()> {
-        let elapsed = self.started.elapsed();
-        if elapsed >= self.options.timeout {
-            let timeout = FileLockTimeout {
-                lock_path: self.lock_path.to_path_buf(),
-                label: self.label.to_string(),
-                timeout_ms: duration_millis(self.options.timeout),
-                holder: read_file_lock_holder(self.lock_path),
-                shared_holders: read_shared_file_lock_holders(self.lock_path),
-            };
-            return Err(io::Error::new(io::ErrorKind::TimedOut, timeout));
-        }
-        if !self.warned && elapsed >= self.options.warn_after {
-            self.warned = true;
-            warn_for_contention(self.lock_path, self.label, elapsed, &holder());
-        }
-        std::thread::sleep(self.retry.min(self.options.timeout - elapsed));
-        self.retry = (self.retry * 2).min(CONTENDED_RETRY_LONGEST);
-        Ok(())
     }
 }
 
@@ -276,6 +209,17 @@ fn warn_for_unclaimed_refusal(lock_path: &Path, label: &str, elapsed: Duration) 
     );
 }
 
+/// What [`probe_file_lock`] found at a lock path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileLockProbe {
+    /// Nothing is named there.
+    Absent,
+    /// Some open file description holds the lock.
+    Held,
+    /// The file is there and nobody holds its lock.
+    Free,
+}
+
 /// Whether anyone holds an advisory lock on the file at the exact
 /// `lock_path`, without waiting, creating it, or writing holder metadata.
 ///
@@ -290,22 +234,13 @@ pub fn probe_file_lock(lock_path: &Path) -> io::Result<FileLockProbe> {
     // A file renamed over this name since the open is another owner's; look
     // again, a bounded number of times, then call it held.
     for _ in 0..3 {
-        let (file, canonical_path) = match open_read_only_no_follow_with_path(lock_path) {
-            Ok(opened) => opened,
+        let file = match File::open(lock_path) {
+            Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(FileLockProbe::Absent);
             }
             Err(error) => return Err(error),
         };
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "private file path must be a regular file: {}",
-                    lock_path.display()
-                ),
-            ));
-        }
         match FileExt::try_lock_shared(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -313,7 +248,7 @@ pub fn probe_file_lock(lock_path: &Path) -> io::Result<FileLockProbe> {
             }
             Err(error) => return Err(error),
         }
-        if same_file_still_named(&file, &canonical_path)? {
+        if same_file_still_named(&file, lock_path)? {
             return Ok(FileLockProbe::Free);
         }
     }
@@ -430,6 +365,63 @@ fn acquire_file_lock(
                 }));
             }
         }
+    }
+}
+
+struct AcquisitionTiming(Instant);
+
+impl Drop for AcquisitionTiming {
+    fn drop(&mut self) {
+        crate::fs::lock_wait::record(self.0.elapsed());
+    }
+}
+
+/// One acquisition's deadline, contention warning and retry pacing, shared by
+/// its turnstile and lock waits so the two together stay within one deadline.
+struct ContentionWait<'a> {
+    lock_path: &'a Path,
+    label: &'a str,
+    options: FileLockOptions,
+    started: Instant,
+    warned: bool,
+    /// The pause before the next attempt; see [`CONTENDED_RETRY_FIRST`].
+    retry: Duration,
+}
+
+impl<'a> ContentionWait<'a> {
+    fn new(lock_path: &'a Path, label: &'a str, options: FileLockOptions) -> Self {
+        Self {
+            lock_path,
+            label,
+            options,
+            started: Instant::now(),
+            warned: false,
+            retry: CONTENDED_RETRY_FIRST,
+        }
+    }
+
+    /// Account for one refusal: time out past the deadline, warn once past
+    /// the warning threshold naming `holder()`, otherwise sleep before the
+    /// next attempt.
+    fn refused(&mut self, holder: impl FnOnce() -> String) -> io::Result<()> {
+        let elapsed = self.started.elapsed();
+        if elapsed >= self.options.timeout {
+            let timeout = FileLockTimeout {
+                lock_path: self.lock_path.to_path_buf(),
+                label: self.label.to_string(),
+                timeout_ms: duration_millis(self.options.timeout),
+                holder: read_file_lock_holder(self.lock_path),
+                shared_holders: read_shared_file_lock_holders(self.lock_path),
+            };
+            return Err(io::Error::new(io::ErrorKind::TimedOut, timeout));
+        }
+        if !self.warned && elapsed >= self.options.warn_after {
+            self.warned = true;
+            warn_for_contention(self.lock_path, self.label, elapsed, &holder());
+        }
+        std::thread::sleep(self.retry.min(self.options.timeout - elapsed));
+        self.retry = (self.retry * 2).min(CONTENDED_RETRY_LONGEST);
+        Ok(())
     }
 }
 

@@ -24,13 +24,13 @@ use crate::credential_paths::credential_read_denies;
 /// Mandatory locations to mask, resolved from this process's `HOME`,
 /// `CARGO_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
 /// only ever compiled for tests and never handed to Bubblewrap.
-pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialReadDeny> {
+pub(super) fn host_credential_denies() -> Vec<CredentialReadDeny> {
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }
-    let home = env.home();
-    let cargo_home = env.cargo_home();
-    let denies = credential_read_denies(home, cargo_home);
+    let home = std::env::var_os("HOME");
+    let cargo_home = std::env::var_os("CARGO_HOME");
+    let denies = credential_read_denies(home.as_deref(), cargo_home.as_deref());
     #[cfg(target_os = "linux")]
     let denies = {
         let mut denies = denies;
@@ -43,7 +43,7 @@ pub(super) fn host_credential_denies(env: &orbit_common::Env) -> Vec<CredentialR
             path: PathBuf::from(format!("/run/user/{uid}")),
             file: false,
         });
-        if let Some(runtime) = env.xdg_runtime_dir() {
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
             let path = PathBuf::from(runtime);
             // XDG_RUNTIME_DIR must be absolute; ignore invalid relative values.
             if path.is_absolute() {

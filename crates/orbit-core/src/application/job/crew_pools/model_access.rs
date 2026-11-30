@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::{JobRunOrder, JobRunQuery};
+use orbit_store::contracts::{JobRunOrder, JobRunQuery};
 use orbit_types::identity::Crew;
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
@@ -90,6 +90,24 @@ impl MuseModelRefusals {
             })
             .map(|(_, refused_at)| *refused_at)
     }
+}
+
+pub(crate) fn is_muse_crew(crew: &Crew) -> bool {
+    Provider::parse(&crew.assignment.provider).is_ok_and(|provider| provider == Provider::Muse)
+}
+
+pub(super) fn model_access_hold(models: &BTreeSet<String>) -> OrbitError {
+    let models = models
+        .iter()
+        .map(|model| format!("`{model}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    OrbitError::ProviderModelAccessHold(format!(
+        "Muse refused access to {models} in this execution context. No eligible configured crew \
+         remains. Select an explicit crew, make an eligible crew available, or run on a host or \
+         provider account with access. A verified successful invocation of the model in this \
+         context clears its refusal."
+    ))
 }
 
 impl OrbitRuntime {
@@ -238,22 +256,4 @@ impl OrbitRuntime {
         });
         Ok(MuseModelRefusals(refusals))
     }
-}
-
-pub(crate) fn is_muse_crew(crew: &Crew) -> bool {
-    Provider::parse(&crew.assignment.provider).is_ok_and(|provider| provider == Provider::Muse)
-}
-
-pub(super) fn model_access_hold(models: &BTreeSet<String>) -> OrbitError {
-    let models = models
-        .iter()
-        .map(|model| format!("`{model}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    OrbitError::ProviderModelAccessHold(format!(
-        "Muse refused access to {models} in this execution context. No eligible configured crew \
-         remains. Select an explicit crew, make an eligible crew available, or run on a host or \
-         provider account with access. A verified successful invocation of the model in this \
-         context clears its refusal."
-    ))
 }

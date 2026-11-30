@@ -6,40 +6,29 @@
 //! error suppression. Adding a [`Commands`] variant therefore requires one
 //! new operation arm and the compiler rejects an incomplete registry.
 
-#![expect(
-    clippy::arbitrary_source_item_ordering,
-    reason = "dispatch macros must precede their pub(super) re-export for operation::registry"
-)]
-
-use std::ffi::OsStr;
 use std::path::Path;
 
-use orbit_common::Env;
-use orbit_common::OrbitError;
 use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::task::TaskVerb;
-use orbit_core::Core;
-pub use orbit_core::app::CommandMeta;
-use orbit_core::app::audit::ActorIdentity;
+use orbit_core::{ActorIdentity, OrbitError, OrbitRuntime};
 use orbit_types::identity::{
     normalize_agent_family_for_model, normalize_optional_attribution_label,
 };
 use serde_json::Value;
 
-use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore};
-use crate::entry::resolved::Resolved;
-
+use super::super::{CommandOut, CommandOutput, Commands, Execute};
 use super::args::Invocation;
 
-/// Dispatch a command that runs through an app's `exec` and reads the
-/// caller's environment.
-macro_rules! core_env_dispatch {
-    ($variant:ident) => {{
-        |command, context| match command {
-            Commands::$variant(command) => command.execute_with_env(context.core()?, context.env),
-            _ => dispatch_mismatch(stringify!($variant)),
-        }
-    }};
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandMeta {
+    pub command: String,
+    pub subcommand: Option<String>,
+    pub tool_name: Option<String>,
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+    pub role: String,
+    pub arguments_json: Option<String>,
+    pub job_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,62 +74,43 @@ pub enum RuntimeNeed {
 }
 
 pub struct DispatchContext<'a> {
-    /// The opaque handle over the opened workspace, for commands that run
-    /// through an app's `exec`.
-    core: Option<&'a Core>,
+    runtime: Option<&'a OrbitRuntime>,
     root_override: Option<&'a Path>,
     /// The global `--workspace` selector, for the runtime-forbidden commands
-    /// that resolve their own workspaces instead of being handed one core.
+    /// that resolve their own workspaces instead of being handed one runtime.
     workspace_selector: Option<&'a str>,
-    pub(super) env: &'a Env,
-    /// The roots, worker invocation, actor and managed workspace the entry
-    /// resolved once from `env`.
-    pub(super) resolved: &'a Resolved,
 }
 
 impl<'a> DispatchContext<'a> {
-    pub fn with_core(
-        core: &'a Core,
+    pub fn with_runtime(
+        runtime: &'a OrbitRuntime,
         root_override: Option<&'a Path>,
         workspace_selector: Option<&'a str>,
-        env: &'a Env,
-        resolved: &'a Resolved,
     ) -> Self {
         Self {
-            core: Some(core),
+            runtime: Some(runtime),
             root_override,
             workspace_selector,
-            env,
-            resolved,
         }
     }
 
     pub fn without_runtime(
         root_override: Option<&'a Path>,
         workspace_selector: Option<&'a str>,
-        env: &'a Env,
-        resolved: &'a Resolved,
     ) -> Self {
         Self {
-            core: None,
+            runtime: None,
             root_override,
             workspace_selector,
-            env,
-            resolved,
         }
     }
 
-    pub(crate) fn core(&self) -> Result<&'a Core, OrbitError> {
-        self.core.ok_or_else(|| {
+    pub(super) fn runtime(&self) -> Result<&'a OrbitRuntime, OrbitError> {
+        self.runtime.ok_or_else(|| {
             OrbitError::Execution(
-                "command operation required a core but dispatch did not provide one".to_string(),
+                "command operation required a runtime but dispatch did not provide one".to_string(),
             )
         })
-    }
-
-    /// The process environment the entry captured.
-    pub(crate) fn env(&self) -> &'a Env {
-        self.env
     }
 }
 
@@ -155,6 +125,17 @@ pub struct CommandOperation {
     pub audit_meta: Option<CommandMeta>,
     pub json_error_preference: Option<bool>,
     pub dispatch: CommandDispatch,
+    /// The governed operation this invocation performs, when it performs one
+    /// [ORB-10453].
+    ///
+    /// An arm sets this to name *which* operation is being invoked; it never
+    /// names a capability. The requirement lives in
+    /// `orbit_common::governance::authorization::GOVERNED_OPERATIONS` and the decision is
+    /// made once, in `main`, before dispatch.
+    ///
+    /// Commands whose destruction is flag-gated (`--confirm`) set it only for
+    /// the destructive invocation, so the read-only report stays reachable.
+    pub governed: Option<GovernedCommand>,
     /// Whether this invocation is one of the paths a plugin backend may reach
     /// Orbit through (plugins design §4.2) [ORB-12876].
     ///
@@ -165,6 +146,13 @@ pub struct CommandOperation {
     /// opts in here; the default is refusal, which is what keeps a newly
     /// added command closed rather than silently open.
     pub plugin_callback_entry_point: bool,
+}
+
+/// A `<command> <subcommand>` pair to authorize before dispatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GovernedCommand {
+    pub command: &'static str,
+    pub subcommand: &'static str,
 }
 
 impl CommandOperation {
@@ -180,12 +168,32 @@ impl CommandOperation {
             audit_meta,
             json_error_preference,
             dispatch,
+            governed: None,
             plugin_callback_entry_point: false,
         }
     }
 
     pub(super) fn with_task_owner_id(mut self, task_id: Option<String>) -> Self {
         self.task_owner_id = task_id;
+        self
+    }
+
+    /// Mark this invocation as performing a governed operation.
+    ///
+    /// `when` is the destructiveness predicate: `gc worktrees` reports without
+    /// it and reaps with it, and only the second is governed.
+    pub(super) fn governed_when(
+        mut self,
+        when: bool,
+        command: &'static str,
+        subcommand: &'static str,
+    ) -> Self {
+        if when {
+            self.governed = Some(GovernedCommand {
+                command,
+                subcommand,
+            });
+        }
         self
     }
 
@@ -210,29 +218,26 @@ impl CommandOperation {
     }
 }
 
-/// Dispatch a command that runs through an app's `exec`, handing it the
-/// opaque `Core` instead of the runtime.
-macro_rules! core_dispatch {
+macro_rules! runtime_dispatch {
     ($variant:ident) => {{
         |command, context| match command {
-            Commands::$variant(command) => ExecuteCore::execute(command, context.core()?),
+            Commands::$variant(command) => command.execute(context.runtime()?),
             _ => dispatch_mismatch(stringify!($variant)),
         }
     }};
 }
 
-/// Dispatch a command whose subcommands read the dispatch context (core and env).
-macro_rules! boxed_context_dispatch {
+macro_rules! boxed_runtime_dispatch {
     ($variant:ident) => {{
         |command, context| match command {
-            Commands::$variant(command) => (*command).execute_in(&context),
+            Commands::$variant(command) => (*command).execute(context.runtime()?),
             _ => dispatch_mismatch(stringify!($variant)),
         }
     }};
 }
 
 // Shared only with the sibling registry; dispatch helpers stay inside operation.
-pub(super) use {boxed_context_dispatch, core_dispatch, core_env_dispatch};
+pub(super) use {boxed_runtime_dispatch, runtime_dispatch};
 
 pub(super) fn dispatch_mismatch(variant: &str) -> CommandOut {
     Err(OrbitError::Execution(format!(
@@ -359,9 +364,7 @@ pub(super) fn task_operation(
 
 pub(super) fn dispatch_init(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Init(command) => {
-            command.execute_without_runtime(context.root_override, context.env, context.resolved)
-        }
+        Commands::Init(command) => command.execute_without_runtime(context.root_override),
         _ => dispatch_mismatch("Init"),
     }
 }
@@ -371,19 +374,17 @@ pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>
     match command {
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Init(args),
-        }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
+        }) => args.execute_without_runtime(context.root_override),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Sync(args),
-        }) => args.execute_without_runtime(
-            context.root_override,
-            context.workspace_selector,
-            context.resolved,
-        ),
+        }) => args.execute_without_runtime(context.root_override, context.workspace_selector),
         Commands::Workspace(WorkspaceCommand {
             command: WorkspaceSubcommand::Rebind(args),
-        }) => args
-            .execute_workspace_rebind_without_runtime(context.workspace_selector, context.resolved),
-        Commands::Workspace(command) => ExecuteCore::execute(command, context.core()?),
+        }) => args.execute_workspace_rebind_without_runtime(
+            context.root_override,
+            context.workspace_selector,
+        ),
+        Commands::Workspace(command) => command.execute(context.runtime()?),
         _ => dispatch_mismatch("Workspace"),
     }
 }
@@ -393,38 +394,36 @@ pub(super) fn dispatch_mcp(command: Commands, context: DispatchContext<'_>) -> C
     match command {
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Init(args),
-        }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
+        }) => args.execute_without_runtime(context.root_override),
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Remove(args),
-        }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
+        }) => args.execute_without_runtime(context.root_override),
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Serve(args),
-        }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
+        }) => args.execute_without_runtime(context.root_override),
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Listen(args),
-        }) => {
-            args.execute_without_runtime(context.workspace_selector, context.env, context.resolved)
-        }
+        }) => args.execute_without_runtime(context.root_override, context.workspace_selector),
         _ => dispatch_mismatch("Mcp"),
     }
 }
 
 pub(super) fn dispatch_host(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Host(command) => command.execute_without_runtime(context.resolved),
+        Commands::Host(command) => command.execute_without_runtime(context.root_override),
         _ => dispatch_mismatch("Host"),
     }
 }
 
-pub(super) fn dispatch_browser_kit(command: Commands, context: DispatchContext<'_>) -> CommandOut {
+pub(super) fn dispatch_browser_kit(command: Commands, _context: DispatchContext<'_>) -> CommandOut {
     use super::super::config::{ConfigCommand, ConfigSubcommand};
     match command {
         Commands::Config(ConfigCommand {
             command: ConfigSubcommand::BrowserKit(command),
-        }) => command.execute_without_runtime(context.env),
+        }) => command.execute_without_runtime(),
         Commands::BrowserKit(command) => {
             eprintln!("warning: `orbit browser-kit` is deprecated; use `orbit config browser-kit`");
-            command.execute_without_runtime(context.env)
+            command.execute_without_runtime()
         }
         _ => dispatch_mismatch("BrowserKit"),
     }
@@ -435,53 +434,39 @@ pub(super) fn dispatch_migrate(command: Commands, context: DispatchContext<'_>) 
         Commands::Migrate(command) if !command.applies() => {
             command.execute_without_runtime(context.root_override, context.workspace_selector)
         }
-        Commands::Migrate(command) => ExecuteCore::execute(command, context.core()?),
+        Commands::Migrate(command) => command.execute(context.runtime()?),
         _ => dispatch_mismatch("Migrate"),
     }
 }
 
 pub(super) fn dispatch_update(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Update(command) => {
-            command.execute_without_runtime(context.root_override, context.env)
-        }
+        Commands::Update(command) => command.execute_without_runtime(context.root_override),
         _ => dispatch_mismatch("Update"),
     }
 }
 
 pub(super) fn dispatch_run(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Run(command) => command.execute_with_env(context.core()?, context.env),
+        Commands::Run(command) => command.execute(context.runtime()?),
         _ => dispatch_mismatch("Run"),
-    }
-}
-
-pub(super) fn dispatch_config(command: Commands, context: DispatchContext<'_>) -> CommandOut {
-    match command {
-        Commands::Config(command) => command.execute_with_env(context.core()?, context.env),
-        _ => dispatch_mismatch("Config"),
     }
 }
 
 pub(super) fn dispatch_sweep(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Sweep(command) => command.execute_without_runtime(
-            context.root_override,
-            context.workspace_selector,
-            context.env,
-        ),
+        Commands::Sweep(command) => {
+            command.execute_without_runtime(context.root_override, context.workspace_selector)
+        }
         _ => dispatch_mismatch("Sweep"),
     }
 }
 
 pub(super) fn dispatch_clock(command: Commands, context: DispatchContext<'_>) -> CommandOut {
     match command {
-        Commands::Clock(command) => command.execute_without_runtime(
-            context.root_override,
-            context.workspace_selector,
-            context.env,
-            context.resolved,
-        ),
+        Commands::Clock(command) => {
+            command.execute_without_runtime(context.root_override, context.workspace_selector)
+        }
         _ => dispatch_mismatch("Clock"),
     }
 }
@@ -491,9 +476,7 @@ pub(super) fn dispatch_routine(command: Commands, context: DispatchContext<'_>) 
         Commands::Routine(command) => command.execute_without_runtime(
             context.root_override,
             context.workspace_selector,
-            context.core,
-            context.env,
-            context.resolved,
+            context.runtime,
         ),
         _ => dispatch_mismatch("Routine"),
     }
@@ -505,7 +488,7 @@ pub(super) fn dispatch_web(command: Commands, context: DispatchContext<'_>) -> C
         Commands::Web(WebCommand {
             command: WebSubcommand::Serve(args),
         }) => {
-            orbit_web::serve_from_env(args, context.root_override, context.env)?;
+            orbit_web::serve_from_env(args, context.root_override)?;
             Ok(CommandOutput::Silent)
         }
         Commands::Web(WebCommand {
@@ -545,10 +528,7 @@ pub(super) fn browser_kit_operation(
     )
 }
 
-pub(super) fn tool_operation(
-    command: &super::super::tool::ToolCommand,
-    env: &Env,
-) -> CommandOperation {
+pub(super) fn tool_operation(command: &super::super::tool::ToolCommand) -> CommandOperation {
     use super::super::tool::ToolSubcommand;
     let (subcommand, tool_name, target_type, target_id, role, json_output) = match &command.command
     {
@@ -557,7 +537,7 @@ pub(super) fn tool_operation(
             Some(args.name.clone()),
             Some("tool".to_string()),
             Some(args.name.clone()),
-            tool_run_actor_role(args, env),
+            tool_run_actor_role(args),
             Some(false),
         ),
         ToolSubcommand::List(_) => ("list", None, None, None, "admin".to_string(), None),
@@ -611,7 +591,7 @@ pub(super) fn tool_operation(
         ),
     };
     let runtime_need = match &command.command {
-        ToolSubcommand::Run(args) => match args.bootstrap_route(env) {
+        ToolSubcommand::Run(args) => match args.bootstrap_route() {
             Ok(super::super::tool::ToolRunBootstrap::SelectedWorkspace(selector)) => {
                 RuntimeNeed::SelectedWorkspace { selector }
             }
@@ -644,23 +624,19 @@ pub(super) fn tool_operation(
             job_run_id: None,
         }),
         json_output,
-        core_env_dispatch!(Tool),
+        runtime_dispatch!(Tool),
     )
     .plugin_callback_entry_point(matches!(&command.command, ToolSubcommand::Run(_)))
 }
 
-pub(super) fn tool_run_actor_role(args: &super::super::tool::ToolRunArgs, env: &Env) -> String {
+pub(super) fn tool_run_actor_role(args: &super::super::tool::ToolRunArgs) -> String {
     let (input_agent, input_model) = tool_run_input_identity(args);
-    let env_agent = env
-        .orbit_agent_name()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
-    let env_model = env
-        .orbit_agent_model()
-        .and_then(OsStr::to_str)
-        .filter(|value| !value.trim().is_empty())
-        .map(ToOwned::to_owned);
+    let env_agent = std::env::var("ORBIT_AGENT_NAME")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let env_model = std::env::var("ORBIT_AGENT_MODEL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
     let has_input_identity = input_agent.is_some() || input_model.is_some();
     let has_flag_identity = args.agent.is_some() || args.model.is_some();
     let (agent, model) = if has_input_identity {

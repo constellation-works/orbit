@@ -1,8 +1,7 @@
 ---
 title: Task Migration — Overview
 owner: claude
-created_date: 2026-07-04
-updated_date: 2026-11-27
+last_updated: 2026-11-15
 last_validated: 2026-11-01
 status: Draft
 stage: shipped
@@ -12,7 +11,7 @@ doc_role: overview
 type: design
 summary: Move orbit tasks between hosts with export/import (tar.zst); task_prefix identifies each task's canonical owner, while an admitted follower may execute a fenced claim without taking authority.
 tags: [task-migration, multi-host, task-prefix]
-paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-cli/src/command/task/**", "crates/orbit-core/src/application/task_bundle/migration.rs", "crates/orbit-core/src/bootstrap/task_migration.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs"]
+paths: ["crates/orbit-store/src/workflow/task/**", "crates/orbit-cli/src/command/task/**", "crates/orbit-core/src/application/task_bundle/migration.rs", "crates/orbit-core/src/bootstrap/task_migration.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs"]
 related_features: [task-migration, task-artifacts, host-registry]
 related_artifacts: [ORB-00034, ORB-10721, ORB-12126]
 ---
@@ -77,16 +76,16 @@ machine a disjoint id range).
 
 | Concern | File | Task |
 |---------|------|------|
-| Archive pack/unpack (tar.zst) | [crates/orbit-store/src/migrate/task/archive.rs](../../../crates/orbit-store/src/migrate/task/archive.rs) | [ORB-00034] |
-| Export / validated import + renumber | [crates/orbit-store/src/migrate/task/export.rs](../../../crates/orbit-store/src/migrate/task/export.rs), [crates/orbit-store/src/migrate/task/import.rs](../../../crates/orbit-store/src/migrate/task/import.rs) | [ORB-00034], [ORB-20828] |
-| Reindex from disk | [crates/orbit-store/src/boundary/reindex.rs](../../../crates/orbit-store/src/boundary/reindex.rs) | [ORB-00034] |
-| Allocator seed/bump + prefix primitives | [crates/orbit-store/src/repository/task_index/allocator.rs](../../../crates/orbit-store/src/repository/task_index/allocator.rs) | [ORB-00034], [ORB-10721] |
+| Archive pack/unpack (tar.zst) | [crates/orbit-store/src/workflow/task/archive.rs](../../../crates/orbit-store/src/workflow/task/archive.rs) | [ORB-00034] |
+| Export / validated import + renumber | [crates/orbit-store/src/workflow/task/export.rs](../../../crates/orbit-store/src/workflow/task/export.rs), [crates/orbit-store/src/workflow/task/import.rs](../../../crates/orbit-store/src/workflow/task/import.rs) | [ORB-00034], [ORB-20828] |
+| Reindex from disk | [crates/orbit-store/src/workflow/task/reindex.rs](../../../crates/orbit-store/src/workflow/task/reindex.rs) | [ORB-00034] |
+| Allocator seed/bump + prefix primitives | [crates/orbit-store/src/driver/sqlite/task_registry/allocator.rs](../../../crates/orbit-store/src/driver/sqlite/task_registry/allocator.rs) | [ORB-00034], [ORB-10721] |
 | Prefix projection into the allocator | [crates/orbit-cmd/src/registry/runtime/selection.rs](../../../crates/orbit-cmd/src/registry/runtime/selection.rs) | [ORB-10721] |
 | Request-time runtime facades | [crates/orbit-core/src/application/task_bundle/migration.rs](../../../crates/orbit-core/src/application/task_bundle/migration.rs) | [ORB-24534] moved export/import/reindex into application |
 | Open-time allocator seeding | [crates/orbit-core/src/bootstrap/task_migration.rs](../../../crates/orbit-core/src/bootstrap/task_migration.rs) | [ORB-00034] introduced seeding; [ORB-24534] kept only open-time code here |
 | CLI surfaces | [crates/orbit-cli/src/command/task/export.rs](../../../crates/orbit-cli/src/command/task/export.rs), [import.rs](../../../crates/orbit-cli/src/command/task/import.rs) | [ORB-00034] |
-| `[tasks] id_start` config | [crates/orbit-config/src/registry/settings/table/key_head.rs](../../../crates/orbit-config/src/registry/settings/table/key_head.rs) | [ORB-00034] |
-| Owner-wins mirror sync | [crates/orbit-store/src/migrate/task/import.rs](../../../crates/orbit-store/src/migrate/task/import.rs) | [ORB-12126] |
+| `[tasks] id_start` config | [crates/orbit-config/src/registry/settings/table/keys_head.rs](../../../crates/orbit-config/src/registry/settings/table/keys_head.rs) | [ORB-00034] |
+| Owner-wins mirror sync | [crates/orbit-store/src/workflow/task/import.rs](../../../crates/orbit-store/src/workflow/task/import.rs) | [ORB-12126] |
 
 The export/import/reindex surfaces and owner-wins policy are shipped. Later
 repairs also landed: [ORB-10042] preserved artifact blobs through import,
@@ -177,7 +176,7 @@ orbit workspace init --task-id-start 10000     # or [tasks] id_start in config.t
 ```
 
 The counter only moves forward — a lower `--task-id-start` is refused; the
-config form (see [configuration reference](../../config/README.md)) is applied as a forward-only
+config form (see [../../CONFIG.md](../../CONFIG.md)) is applied as a forward-only
 floor on every runtime build. An exhausted allocator reports exhaustion during
 this maintenance step as well as during allocation.
 Both paths cap at the allocator's `ORB_TASK_ID_MAX` (`u32::MAX`): five-digit
@@ -286,7 +285,7 @@ coherent are:
   follower's pull drain requests a fenced claim from the owner, runs the
   claimed task under its original ID, and returns its candidate and evidence
   through the claim protocol. Owner-routed task access keeps the owner as the
-  only writer. See the [distributed-drain setup procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup)
+  only writer. See the [distributed-drain setup procedure](../../runbooks/distributed-drain.md#procedure-owner-and-follower-setup)
   for the shipped operator path.
 - **Off-host clients that own no checkout reach the owner over MCP** rather than
   minting locally (`orbit mcp serve --mode remote <host>`,
@@ -321,7 +320,7 @@ coherent are:
 Prefix ownership keeps task authority singular while permitting fenced
 execution on an admitted follower. The historical execute-where-you-mint rule
 is superseded for claimed execution; see [4_decisions](./4_decisions.md) for
-that record and the current [distributed-drain setup procedure](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup).
+that record and the current [distributed-drain setup procedure](../../runbooks/distributed-drain.md#procedure-owner-and-follower-setup).
 
 ## Task References
 

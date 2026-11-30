@@ -1,9 +1,8 @@
 //! Disk-pressure recovery through actual backlog admission, over real Git worktrees.
 
 use chrono::{Duration, Utc};
-use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
+use orbit_core::OrbitRuntime;
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
@@ -47,7 +46,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
     git(&repo, &["add", ".gitignore"]);
     git(&repo, &["commit", "-qm", "base"]);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -90,7 +89,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
         std::fs::write(worktree.join("cache/output"), vec![0; 37]).unwrap();
         if host_gc && age >= 3 {
             let built = orbit_engine::review_gate::run_required_validation(
-                &orbit_core::test_support::EngineHost::new(&runtime),
+                &runtime,
                 &worktree,
                 "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf output > \"$BUILD_OUTPUT_DIR/debug/output\"",
             )
@@ -121,7 +120,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
         kept.push((run.run_id, worktree));
     }
     // Inspection and readiness remain observational, even with the threshold on.
-    let inspected = gc::reclaimable_worktrees(&runtime).unwrap();
+    let inspected = runtime.reclaimable_worktrees().unwrap();
     let host_bytes = inspected
         .reports
         .iter()
@@ -136,7 +135,7 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
             .all(|(_, path)| path.join("cache/output").exists())
     );
     assert!(host_targets.iter().all(|target| target.exists()));
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -162,15 +161,9 @@ fn admission_reclaims_oldest_kept_worktrees_first_and_leaves_active_runs() {
             "a removed checkout's output is reclaimed"
         );
     }
-    let mut events = orbit_core::app::audit::list_audit_events(
-        &runtime,
-        None,
-        Some("worktree.reclaim".into()),
-        None,
-        None,
-        100,
-    )
-    .unwrap();
+    let mut events = runtime
+        .list_audit_events(None, Some("worktree.reclaim".into()), None, None, 100)
+        .unwrap();
     events.sort_by_key(|event| event.timestamp);
     let order = events
         .iter()
@@ -215,7 +208,7 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     git(&repo, &["add", ".gitignore"]);
     git(&repo, &["commit", "-qm", "base"]);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -234,10 +227,9 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
         // Include both real retained checkouts without output and runs whose
         // worktrees are gone. Neither should trigger a collection.
         if age < 8 {
-            let worktree =
-                orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &run)
-                    .unwrap()
-                    .remove(0);
+            let worktree = orbit_engine::run_worktree_paths(&repo, &run)
+                .unwrap()
+                .remove(0);
             git(
                 &repo,
                 &[
@@ -282,17 +274,14 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     unsafe { std::env::set_var("PATH", std::env::join_paths(paths).unwrap()) };
     let admit = || {
         assert!(fs2::available_space(repo.join(".orbit")).unwrap() / (1024 * 1024) < threshold);
-        orbit_core::test_support::EngineHost::new(&orbit_core::test_support::with_runtime_env(
-            runtime.clone(),
-            orbit_common::Env::capture(),
-        ))
-        .run_deterministic(
-            "list_backlog_tasks",
-            &json!({}),
-            &json!({}),
-            ToolContext::default(),
-        )
-        .unwrap();
+        runtime
+            .run_deterministic(
+                "list_backlog_tasks",
+                &json!({}),
+                &json!({}),
+                ToolContext::default(),
+            )
+            .unwrap();
     };
     for _ in 0..2 {
         admit();
@@ -303,16 +292,10 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
         );
     }
     assert!(
-        orbit_core::app::audit::list_audit_events(
-            &runtime,
-            None,
-            Some("worktree.reclaim".into()),
-            None,
-            None,
-            100
-        )
-        .unwrap()
-        .is_empty()
+        runtime
+            .list_audit_events(None, Some("worktree.reclaim".into()), None, None, 100)
+            .unwrap()
+            .is_empty()
     );
 
     // Positive control: the observer must see real collector calls, and a
@@ -323,7 +306,7 @@ fn admission_skips_empty_terminal_history_without_git_and_detects_new_output() {
     assert!(
         !kept[0].join("cache").exists(),
         "new output was retained: {:?}; Git calls: {}",
-        gc::reclaimable_worktrees(&runtime).unwrap(),
+        runtime.reclaimable_worktrees().unwrap(),
         std::fs::read_to_string(&calls).unwrap()
     );
     assert!(!std::fs::read_to_string(&calls).unwrap().is_empty());

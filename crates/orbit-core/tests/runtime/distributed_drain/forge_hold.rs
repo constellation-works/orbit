@@ -280,22 +280,15 @@ fn a_forge_outage_holds_the_claim_and_the_same_head_reaches_pr_open() {
 
     let audit = V2AuditWriter::with_disk_sinks(
         &follower.join(".orbit/tmp/pipeline-audit"),
-        bound.stores().host_store().clone(),
+        bound.v2_audit_store().unwrap(),
         bound.workspace_id().unwrap(),
         &leaf,
         "forge-hold-fixture",
         Some(follower),
     )
     .unwrap();
-    let outcome = execute_job_with_resume(
-        &job,
-        input,
-        &leaf,
-        audit,
-        &orbit_core::test_support::EngineHost::new(&bound),
-        Some(&resume),
-    )
-    .unwrap();
+    let outcome =
+        execute_job_with_resume(&job, input, &leaf, audit, &bound, Some(&resume)).unwrap();
 
     assert!(outcome.success, "{outcome:#?}");
     assert_eq!(outcome.forge_hold, None, "the leaf never held");

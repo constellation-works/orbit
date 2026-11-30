@@ -5,14 +5,15 @@
     reason = "archive fixture timings as diagnostic test evidence"
 )]
 
-use orbit_mcp::federated::{Destination, DestinationProbe, SshDestinationProbe};
-use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs, serve_mcp_remote_proxy};
-use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+use orbit_mcp::federated::{Destination, DestinationProbe, SshDestinationProbe};
+use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs, serve_mcp_remote_proxy};
+use serde_json::Value;
 
 const CHILD: &str = "ORBIT_SSH_REUSE_FIXTURE";
 
@@ -137,7 +138,7 @@ fn ssh_transports_reuse_private_bounded_sockets_and_respect_native_config() {
 }
 
 fn exercise_child(case: &str) {
-    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).unwrap();
+    let home = orbit_common::fs::path::home_dir().unwrap();
     let sockets = home.join(".orbit/ssh");
     fs::create_dir(home.join(".ssh")).unwrap();
     match case {

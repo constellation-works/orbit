@@ -9,28 +9,23 @@
 //! (`host.forward`), refuses multi-hop and host-file paths, and resolves the
 //! host from the serving host's own host file. The serving host's own name is
 //! answered by the local router, with no tunnel.
-//!
-//! One request is not relayed: a plugin page's document. This side reads the
-//! page's parts from the remote's parts route, checks them as a local page's
-//! files are checked, and writes the document with its own kit and policy
-//! (plugin-pages design §5). Every other response gets the sandbox policy.
 
-use axum::body::{Body, Bytes};
-use axum::extract::{Path as UrlPath, Request, State};
-use axum::http::{HeaderName, HeaderValue, Method, header};
-use axum::response::{IntoResponse, Json, Response};
-use futures_core::Stream;
-use hyper_util::rt::TokioIo;
-use orbit_common::governance::authorization::DASHBOARD_HOST_FORWARD;
-use orbit_registry::hosts::ResolvedHost;
-use orbit_types::task::inline_safe_artifact_media_type;
-use serde::Serialize;
-use serde_json::{Value, json};
 use std::future::Future;
 use std::net::Ipv4Addr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as UrlPath, Request, State};
+use axum::http::{HeaderName, Method, header};
+use axum::response::{IntoResponse, Json, Response};
+use futures_core::Stream;
+use hyper_util::rt::TokioIo;
+use orbit_common::governance::authorization::DASHBOARD_HOST_FORWARD;
+use orbit_registry::hosts::ResolvedHost;
+use serde::Serialize;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;
@@ -45,11 +40,6 @@ use crate::state::host_error_code;
 /// an event stream, the whole body. A slow host holds only its own request.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Header carrying the originating dashboard's operator session identifier across
-/// `/api/on/<host>/…` forwards so the owning host records the forwarding
-/// operator session on task history and `task.mutation` audit rows.
-pub(in crate::api) const FORWARDED_WEB_CALLER_HEADER: &str = "x-orbit-web-caller";
-
 /// Request headers passed to the remote. Host and Origin are replaced with the
 /// remote's own loopback authority; cookies and the rest stay here.
 const FORWARDED_REQUEST_HEADERS: [HeaderName; 4] = [
@@ -59,23 +49,163 @@ const FORWARDED_REQUEST_HEADERS: [HeaderName; 4] = [
     HeaderName::from_static("last-event-id"),
 ];
 
-/// Response headers passed back verbatim: encoding, caching and the audit
-/// listing's continuation cursor. Hop-by-hop headers do not survive.
-/// `Content-Type`, `Content-Disposition` and `Content-Security-Policy` are not
-/// here: [`apply_local_response_policy`] decides them, because the remote's
-/// identity proves the destination, not that its bytes are safe to render on
-/// this dashboard's origin.
-const FORWARDED_RESPONSE_HEADERS: [HeaderName; 4] = [
+/// Response headers passed back. The remote's artifact sandbox CSP and
+/// attachment disposition survive, and so does the audit listing's
+/// continuation cursor; hop-by-hop headers do not, and this dashboard's own
+/// security and nosniff layers still apply.
+const FORWARDED_RESPONSE_HEADERS: [HeaderName; 7] = [
+    header::CONTENT_TYPE,
     header::CONTENT_ENCODING,
     header::VARY,
+    header::CONTENT_DISPOSITION,
+    header::CONTENT_SECURITY_POLICY,
     header::CACHE_CONTROL,
     HeaderName::from_static(AUDIT_NEXT_BEFORE_HEADER),
 ];
 
-/// Sandbox policy this dashboard puts on every forwarded response, whatever
-/// the remote sent: no script, no framing, no sub-resources, a unique origin.
-/// The same policy the local artifact route applies.
-const FORWARDED_CSP: &str = "sandbox; default-src 'none'";
+/// The host a request names: one of the serving host's registered remotes,
+/// or the serving host itself.
+enum Addressed {
+    Local { name: String, machine_id: String },
+    Remote(HostTarget),
+}
+
+/// `GET|POST|PUT|PATCH|DELETE /api/on/:host/*rest`.
+pub(super) async fn forward(
+    State(state): State<DashboardState>,
+    UrlPath((host, rest)): UrlPath<(String, String)>,
+    request: Request,
+) -> Response {
+    let unsafe_method = !matches!(*request.method(), Method::GET | Method::HEAD);
+    let operator = authorized_caller(&DASHBOARD_HOST_FORWARD, state.operator_session());
+    if unsafe_method && let Err(denial) = operator {
+        return authorization_denied(denial);
+    }
+    if let Err(message) = validate_rest(&rest) {
+        return failure(&host, "invalid_input", message);
+    }
+    let Some(raw_rest) = raw_rest(request.uri().path()) else {
+        return failure(&host, "invalid_input", "missing forwarded path".to_string());
+    };
+    let query = request
+        .uri()
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    let target = match resolve(&state, &host).await {
+        Ok(Addressed::Local { name, .. }) => {
+            return answer_locally(state, request, &name, &raw_rest, &query).await;
+        }
+        Ok(Addressed::Remote(target)) => target,
+        Err(error) => return failure(&host, &error.code, error.message),
+    };
+    let tunnels = std::sync::Arc::clone(state.host_tunnels());
+    let operator = operator.is_ok();
+    let leased = {
+        let target = target.clone();
+        tokio::task::spawn_blocking(move || tunnels.acquire(&target, operator)).await
+    };
+    let lease = match leased {
+        Ok(Ok(lease)) => lease,
+        Ok(Err(error)) => return failure(&target.name, &error.code, error.message),
+        Err(join) => {
+            return failure(
+                &target.name,
+                "internal_error",
+                format!("host tunnel establish panicked: {join}"),
+            );
+        }
+    };
+    let remote_port = state.host_tunnels().remote_port();
+    let upstream = match upstream_request(request, &raw_rest, &query, remote_port) {
+        Ok(upstream) => upstream,
+        Err(message) => return failure(&target.name, "invalid_input", message),
+    };
+    let started = tokio::time::Instant::now();
+    let response =
+        match tokio::time::timeout(UPSTREAM_TIMEOUT, send(lease.local_port, upstream)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                return failure(
+                    &target.name,
+                    "unreachable_destination",
+                    format!("the forward to host '{}' failed: {error}", target.name),
+                );
+            }
+            Err(_) => {
+                return failure(
+                    &target.name,
+                    "process_timeout",
+                    format!(
+                        "host '{}' did not answer within {}s",
+                        target.name,
+                        UPSTREAM_TIMEOUT.as_secs()
+                    ),
+                );
+            }
+        };
+    let deadline = started + UPSTREAM_TIMEOUT;
+    let closing = state.host_tunnels().closing();
+    forwarded_response(response, lease, deadline, closing)
+}
+
+/// `GET /api/hosts/:host/connection`: the selected host's tunnel, opened on
+/// demand, as the identity read through it reported. Never a second probe.
+pub(super) async fn connection(
+    State(state): State<DashboardState>,
+    UrlPath(host): UrlPath<String>,
+) -> Response {
+    let operator = authorized_caller(&DASHBOARD_HOST_FORWARD, state.operator_session()).is_ok();
+    let forward_writes = action_capability(&DASHBOARD_HOST_FORWARD, state.operator_session());
+    let addressed = match resolve(&state, &host).await {
+        Ok(addressed) => addressed,
+        Err(error) => return failure(&host, &error.code, error.message),
+    };
+    let global_root = state.global_root().to_path_buf();
+    let tunnels = std::sync::Arc::clone(state.host_tunnels());
+    let report = tokio::task::spawn_blocking(move || {
+        let local = orbit_cmd::hosts::local_host_facts(&global_root, "");
+        let local_identity = RemoteIdentity {
+            machine_id: String::new(),
+            binary_version: local.binary_version,
+            protocol_fingerprint: local.protocol_fingerprint,
+        };
+        match addressed {
+            Addressed::Local { name, machine_id } => ConnectionState::reached(
+                name,
+                RemoteIdentity {
+                    machine_id,
+                    ..local_identity.clone()
+                },
+                true,
+                "local",
+                &local_identity,
+            ),
+            Addressed::Remote(target) => match tunnels.acquire(&target, operator) {
+                Ok(lease) => ConnectionState::reached(
+                    target.name,
+                    lease.identity.clone(),
+                    false,
+                    origin_label(lease.origin),
+                    &local_identity,
+                ),
+                Err(error) => ConnectionState::failed(target, error),
+            },
+        }
+    })
+    .await;
+    match report {
+        Ok(mut report) => {
+            report.forward_writes = forward_writes;
+            Json(report).into_response()
+        }
+        Err(join) => failure(
+            &host,
+            "internal_error",
+            format!("host connection report panicked: {join}"),
+        ),
+    }
+}
 
 /// What the dashboard knows about one host's connection.
 #[derive(Debug, Serialize)]
@@ -145,337 +275,6 @@ impl ConnectionState {
             error: Some(error),
             forward_writes: Value::Null,
         }
-    }
-}
-
-struct ForwardedBody {
-    inner: axum::body::BodyDataStream,
-    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
-    closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
-    _lease: Lease,
-}
-
-impl Stream for ForwardedBody {
-    type Item = Result<Bytes, std::io::Error>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        if let Some(closing) = this.closing.as_mut()
-            && closing.as_mut().poll(cx).is_ready()
-        {
-            return Poll::Ready(None);
-        }
-        if let Some(deadline) = this.deadline.as_mut()
-            && deadline.as_mut().poll(cx).is_ready()
-        {
-            return Poll::Ready(Some(Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "the forwarded response did not finish in time",
-            ))));
-        }
-        Pin::new(&mut this.inner)
-            .poll_next(cx)
-            .map(|item| item.map(|chunk| chunk.map_err(std::io::Error::other)))
-    }
-}
-
-/// The host a request names: one of the serving host's registered remotes,
-/// or the serving host itself.
-enum Addressed {
-    Local { name: String, machine_id: String },
-    Remote(HostTarget),
-}
-
-/// Resolve the web operator session caller for a dashboard task mutation.
-///
-/// Only an `--operator` server trusts a forwarded caller header (the tunnel
-/// forwarder strips client-supplied headers and stamps its own session id), and
-/// values are bounded to printable identifier characters.
-pub(in crate::api) fn web_write_caller(
-    state: &DashboardState,
-    headers: &axum::http::HeaderMap,
-) -> Option<String> {
-    if state.operator_session()
-        && let Some(forwarded) = headers
-            .get(FORWARDED_WEB_CALLER_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .map(str::trim)
-            .filter(|value| {
-                !value.is_empty()
-                    && value.len() <= 128
-                    && value.bytes().all(|byte| {
-                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':')
-                    })
-            })
-    {
-        return Some(forwarded.to_string());
-    }
-    state.operator_session_id().map(ToOwned::to_owned)
-}
-
-/// `GET|POST|PUT|PATCH|DELETE /api/on/:host/*rest`.
-pub(super) async fn forward(
-    State(state): State<DashboardState>,
-    UrlPath((host, rest)): UrlPath<(String, String)>,
-    request: Request,
-) -> Response {
-    let unsafe_method = !matches!(*request.method(), Method::GET | Method::HEAD);
-    let operator = authorized_caller(&DASHBOARD_HOST_FORWARD, state.operator_session());
-    if unsafe_method && let Err(denial) = operator {
-        return authorization_denied(denial);
-    }
-    if let Err(message) = validate_rest(&rest) {
-        return failure(&host, "invalid_input", message);
-    }
-    let Some(raw_rest) = raw_rest(request.uri().path()) else {
-        return failure(&host, "invalid_input", "missing forwarded path".to_string());
-    };
-    let query = request
-        .uri()
-        .query()
-        .map(|query| format!("?{query}"))
-        .unwrap_or_default();
-    let target = match resolve(&state, &host).await {
-        Ok(Addressed::Local { name, .. }) => {
-            return answer_locally(state, request, &name, &raw_rest, &query).await;
-        }
-        Ok(Addressed::Remote(target)) => target,
-        Err(error) => return failure(&host, &error.code, error.message),
-    };
-    // A page document is never relayed: the remote gives its parts as data
-    // and this dashboard writes the document (plugin-pages design §5).
-    let page = page_document_route(request.method(), &rest);
-    if page.is_some()
-        && let Err(reason) =
-            crate::plugin_page::require_dashboard_frame_navigation(request.headers())
-    {
-        return super::plugins::frame_required(reason);
-    }
-    let tunnels = std::sync::Arc::clone(state.host_tunnels());
-    let operator = operator.is_ok();
-    let leased = {
-        let target = target.clone();
-        tokio::task::spawn_blocking(move || tunnels.acquire(&target, operator)).await
-    };
-    let lease = match leased {
-        Ok(Ok(lease)) => lease,
-        Ok(Err(error)) => return failure(&target.name, &error.code, error.message),
-        Err(join) => {
-            return failure(
-                &target.name,
-                "internal_error",
-                format!("host tunnel establish panicked: {join}"),
-            );
-        }
-    };
-    let remote_port = state.host_tunnels().remote_port();
-    let forwarded_caller = state.operator_session_id().map(ToOwned::to_owned);
-    let (request, raw_rest) = match &page {
-        Some((namespace, page)) => (
-            parts_request(),
-            format!("plugins/{namespace}/pages/{page}/parts"),
-        ),
-        None => (request, raw_rest),
-    };
-    let upstream = match upstream_request(
-        request,
-        &raw_rest,
-        &query,
-        remote_port,
-        forwarded_caller.as_deref(),
-    ) {
-        Ok(upstream) => upstream,
-        Err(message) => return failure(&target.name, "invalid_input", message),
-    };
-    let started = tokio::time::Instant::now();
-    let response =
-        match tokio::time::timeout(UPSTREAM_TIMEOUT, send(lease.local_port, upstream)).await {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => {
-                return failure(
-                    &target.name,
-                    "unreachable_destination",
-                    format!("the forward to host '{}' failed: {error}", target.name),
-                );
-            }
-            Err(_) => {
-                return failure(
-                    &target.name,
-                    "process_timeout",
-                    format!(
-                        "host '{}' did not answer within {}s",
-                        target.name,
-                        UPSTREAM_TIMEOUT.as_secs()
-                    ),
-                );
-            }
-        };
-    let deadline = started + UPSTREAM_TIMEOUT;
-    let closing = state.host_tunnels().closing();
-    if let Some((namespace, page)) = page
-        && response.status() == axum::http::StatusCode::OK
-    {
-        return remote_page_document(response, deadline, &target.name, &namespace, &page).await;
-    }
-    forwarded_response(response, lease, deadline, closing)
-}
-
-/// `(namespace, page)` when a forwarded request is a page's document,
-/// `GET plugins/<ns>/pages/<page>/`, with both ids well formed. Any other
-/// request, including a malformed id, is forwarded as it is.
-fn page_document_route(method: &Method, rest: &str) -> Option<(String, String)> {
-    if method != Method::GET {
-        return None;
-    }
-    let mut segments = rest.split('/');
-    let (Some("plugins"), Some(namespace), Some("pages"), Some(page), Some(""), None) = (
-        segments.next(),
-        segments.next(),
-        segments.next(),
-        segments.next(),
-        segments.next(),
-        segments.next(),
-    ) else {
-        return None;
-    };
-    (super::validate_id(namespace).is_ok() && super::validate_id(page).is_ok())
-        .then(|| (namespace.to_string(), page.to_string()))
-}
-
-/// The remote parts read that stands in for a page document request; none
-/// of the browser's navigation headers travel.
-fn parts_request() -> Request {
-    let mut request = Request::new(Body::empty());
-    request
-        .headers_mut()
-        .insert(header::ACCEPT, HeaderValue::from_static("application/json"));
-    request
-}
-
-/// Write a remote page's document from the parts its host returned, with
-/// this dashboard's kit, policy and hashes; the remote's headers are
-/// ignored. Parts that fail a refusal a local page's files get are answered
-/// with a diagnostic and no document.
-async fn remote_page_document(
-    response: axum::http::Response<hyper::body::Incoming>,
-    deadline: tokio::time::Instant,
-    host: &str,
-    namespace: &str,
-    page: &str,
-) -> Response {
-    let limit = crate::plugin_page::REMOTE_PARTS_LIMIT_BYTES;
-    let body = match tokio::time::timeout_at(
-        deadline,
-        axum::body::to_bytes(Body::new(response.into_body()), limit),
-    )
-    .await
-    {
-        Ok(Ok(body)) => body,
-        Ok(Err(error)) => {
-            return page_refused(
-                host,
-                namespace,
-                page,
-                &format!("its page parts could not be read whole within {limit} bytes: {error}"),
-            );
-        }
-        Err(_) => {
-            return failure(
-                host,
-                "process_timeout",
-                format!(
-                    "host '{host}' did not finish sending its page parts within {}s",
-                    UPSTREAM_TIMEOUT.as_secs()
-                ),
-            );
-        }
-    };
-    match crate::plugin_page::check_remote_parts(&body) {
-        Ok(parts) => super::plugins::page_document_response(&crate::plugin_page::write_document(
-            &parts.parts(),
-        )),
-        Err(reason) => page_refused(host, namespace, page, &reason),
-    }
-}
-
-/// The diagnostic a remote page gets in its place when its parts are
-/// refused: JSON under the forwarder's own sandbox policy, never a document.
-fn page_refused(host: &str, namespace: &str, page: &str, reason: &str) -> Response {
-    let mut response = (
-        axum::http::StatusCode::BAD_GATEWAY,
-        Json(json!({
-            "code": "page_refused",
-            "error": format!(
-                "page '{page}' of plugin '{namespace}' on host '{host}' was not shown: {reason}"
-            ),
-            "host": host,
-        })),
-    )
-        .into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(FORWARDED_CSP),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
-/// `GET /api/hosts/:host/connection`: the selected host's tunnel, opened on
-/// demand, as the identity read through it reported. Never a second probe.
-pub(super) async fn connection(
-    State(state): State<DashboardState>,
-    UrlPath(host): UrlPath<String>,
-) -> Response {
-    let operator = authorized_caller(&DASHBOARD_HOST_FORWARD, state.operator_session()).is_ok();
-    let forward_writes = action_capability(&DASHBOARD_HOST_FORWARD, state.operator_session());
-    let addressed = match resolve(&state, &host).await {
-        Ok(addressed) => addressed,
-        Err(error) => return failure(&host, &error.code, error.message),
-    };
-    let global_root = state.global_root().to_path_buf();
-    let tunnels = std::sync::Arc::clone(state.host_tunnels());
-    let report = tokio::task::spawn_blocking(move || {
-        let local = orbit_cmd::hosts::local_host_facts(&global_root, "");
-        let local_identity = RemoteIdentity {
-            machine_id: String::new(),
-            binary_version: local.binary_version,
-            protocol_fingerprint: local.protocol_fingerprint,
-        };
-        match addressed {
-            Addressed::Local { name, machine_id } => ConnectionState::reached(
-                name,
-                RemoteIdentity {
-                    machine_id,
-                    ..local_identity.clone()
-                },
-                true,
-                "local",
-                &local_identity,
-            ),
-            Addressed::Remote(target) => match tunnels.acquire(&target, operator) {
-                Ok(lease) => ConnectionState::reached(
-                    target.name,
-                    lease.identity.clone(),
-                    false,
-                    origin_label(lease.origin),
-                    &local_identity,
-                ),
-                Err(error) => ConnectionState::failed(target, error),
-            },
-        }
-    })
-    .await;
-    match report {
-        Ok(mut report) => {
-            report.forward_writes = forward_writes;
-            Json(report).into_response()
-        }
-        Err(join) => failure(
-            &host,
-            "internal_error",
-            format!("host connection report panicked: {join}"),
-        ),
     }
 }
 
@@ -579,10 +378,8 @@ async fn answer_locally(
     // would extend, not replace, those params, so an inner `Path<_>` would
     // see the outer host/rest alongside its own capture. Rebuild with a
     // clean extension set; method, headers, query and body stay untouched
-    // and the inner router's origin guard still runs. The outer gate already
-    // recorded this request for Remote access, so the inner one does not.
+    // and the inner router's origin guard still runs.
     parts.extensions = Default::default();
-    parts.extensions.insert(crate::state::AlreadyRecorded);
     match format!("/{raw_rest}{query}").parse() {
         Ok(uri) => parts.uri = uri,
         Err(error) => {
@@ -608,7 +405,6 @@ fn upstream_request(
     raw_rest: &str,
     query: &str,
     remote_port: u16,
-    forwarded_caller: Option<&str>,
 ) -> Result<Request, String> {
     let (parts, body) = request.into_parts();
     let authority = format!("localhost:{remote_port}");
@@ -621,9 +417,6 @@ fn upstream_request(
         for value in parts.headers.get_all(&name) {
             builder = builder.header(&name, value);
         }
-    }
-    if let Some(caller) = forwarded_caller {
-        builder = builder.header(FORWARDED_WEB_CALLER_HEADER, caller);
     }
     builder
         .body(body)
@@ -686,64 +479,37 @@ fn forwarded_response(
             forwarded.headers_mut().append(&name, value.clone());
         }
     }
-    apply_local_response_policy(forwarded.headers_mut(), &parts.headers);
     forwarded
 }
 
-/// Whether a forwarded response of this `Content-Type` may be rendered inline:
-/// the dashboard's JSON and event streams, and the shared inline-safe artifact
-/// allowlist. A missing or unrecognized type, and any script host (HTML, SVG,
-/// XML), is not.
-fn inline_safe_content_type(content_type: Option<&str>) -> bool {
-    let Some(content_type) = content_type else {
-        return false;
-    };
-    let base = content_type
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    base == "text/event-stream" || inline_safe_artifact_media_type(&base).is_some()
+struct ForwardedBody {
+    inner: axum::body::BodyDataStream,
+    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    _lease: Lease,
 }
 
-/// Local enforcement on a forwarded response, independent of the upstream's
-/// headers. The sandbox CSP always replaces the remote's. A response whose
-/// media type is not inline-safe is relabelled `application/octet-stream` and
-/// sent as an attachment, so a compromised remote cannot run browser-active
-/// content on this origin. Safe types keep the remote's `Content-Type` and
-/// `Content-Disposition`.
-fn apply_local_response_policy(
-    headers: &mut axum::http::HeaderMap,
-    upstream: &axum::http::HeaderMap,
-) {
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(FORWARDED_CSP),
-    );
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    // Only the first `Content-Type` counts, so a duplicate cannot disagree
-    // with the one that was judged.
-    let content_type = upstream.get(header::CONTENT_TYPE);
-    if inline_safe_content_type(content_type.and_then(|value| value.to_str().ok()))
-        && let Some(content_type) = content_type
-    {
-        headers.insert(header::CONTENT_TYPE, content_type.clone());
-        if let Some(disposition) = upstream.get(header::CONTENT_DISPOSITION) {
-            headers.insert(header::CONTENT_DISPOSITION, disposition.clone());
+impl Stream for ForwardedBody {
+    type Item = Result<Bytes, std::io::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.get_mut();
+        if let Some(closing) = this.closing.as_mut()
+            && closing.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(None);
         }
-    } else {
-        headers.insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/octet-stream"),
-        );
-        headers.insert(
-            header::CONTENT_DISPOSITION,
-            HeaderValue::from_static("attachment"),
-        );
+        if let Some(deadline) = this.deadline.as_mut()
+            && deadline.as_mut().poll(cx).is_ready()
+        {
+            return Poll::Ready(Some(Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the forwarded response did not finish in time",
+            ))));
+        }
+        Pin::new(&mut this.inner)
+            .poll_next(cx)
+            .map(|item| item.map(|chunk| chunk.map_err(std::io::Error::other)))
     }
 }
 

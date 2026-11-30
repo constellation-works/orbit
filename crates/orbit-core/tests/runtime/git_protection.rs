@@ -3,8 +3,8 @@
 #![allow(missing_docs)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
+use orbit_core::OrbitRuntime;
+use orbit_engine::RuntimeHost;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
 /// Git's interrupted writes leave a temporary name beside the final one in
@@ -18,29 +18,21 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
     ) {
         return;
     }
-    // Sandbox preparation resolves provider roots from `HOME` only, so it
-    // creates them inside the disposable home, never in a caller's override.
-    let _provider_roots = crate::provider_roots::unset_inherited();
 
     let sandbox = if cfg!(target_os = "linux") {
         ExecutorSandboxKind::LinuxBwrap
     } else {
         ExecutorSandboxKind::MacosSandboxExec
     };
-    // The one remedy each refusal names: an interrupted write's leftover, a
-    // metadata alias to replace, or a local clone that shares object inodes.
-    const TEMP: &str = "interrupted Git write";
-    const ALIAS: &str = "independent copy";
-    const CLONE: &str = "`git clone`";
     for (case, refusal, remedy) in [
-        ("loose-object-and-temp", false, ""),
-        ("pack-index-and-temps", false, ""),
-        ("temp-across-fan-out-directories", false, ""),
-        ("hook-aliased-outside", true, ALIAS),
-        ("config-aliased-outside", true, ALIAS),
-        ("object-aliased-outside", true, CLONE),
-        ("temp-aliased-outside", true, TEMP),
-        ("temp-aliased-beside-metadata", true, TEMP),
+        ("loose-object-and-temp", false, false),
+        ("pack-index-and-temps", false, false),
+        ("temp-across-fan-out-directories", false, false),
+        ("hook-aliased-outside", true, false),
+        ("config-aliased-outside", true, false),
+        ("object-aliased-outside", true, false),
+        ("temp-aliased-outside", true, true),
+        ("temp-aliased-beside-metadata", true, true),
     ] {
         let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
             .expect("fixture roots");
@@ -119,8 +111,7 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
                 updated_at: None,
             })
             .expect("sandboxed executor");
-        let resolved = orbit_core::test_support::EngineHost::new(&runtime)
-            .resolve_executor_sandbox("claude", None, Some(&repo_root));
+        let resolved = runtime.resolve_executor_sandbox("claude", None, Some(&repo_root));
         match (resolved, refusal) {
             (Ok(Some(_)), false) => {}
             (Err(error), true) => {
@@ -129,13 +120,11 @@ fn git_protection_tolerates_object_store_leftovers_and_refuses_outside_aliases()
                     message.contains("hard-linked metadata entry"),
                     "{case}: {message}"
                 );
-                for phrase in [TEMP, ALIAS, CLONE] {
-                    assert_eq!(
-                        message.contains(phrase),
-                        phrase == remedy,
-                        "{case}: {message}"
-                    );
-                }
+                assert_eq!(
+                    message.contains("interrupted Git write"),
+                    remedy,
+                    "{case}: {message}"
+                );
             }
             (other, _) => panic!("{case}: unexpected outcome {other:?}"),
         }

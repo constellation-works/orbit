@@ -13,15 +13,14 @@
 //! exports stay the authority on complete evidence; the preview never changes
 //! the grouped population or its denominators.
 
+use crate::api::helpers;
 use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_types::telemetry::incident::{
+use orbit_core::{
     FailureClass, FailureIncident, FailureIncidentQuery, FailureIncidentReport, IncidentEventRef,
-    JOB_RUN_LIFECYCLE_LABEL, LIFECYCLE_DIAGNOSTIC_LABEL, PropagationLink,
+    JOB_RUN_LIFECYCLE_LABEL, LIFECYCLE_DIAGNOSTIC_LABEL, OrbitError, PropagationLink,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,10 +29,8 @@ use super::{
     DEFAULT_SUMMARY_WINDOW, HISTORY_MAX_LIMIT, bad_request, blocking, bounded_limit,
     map_runtime_error, message_excerpt, not_found, server_error,
 };
-use crate::api::helpers;
 use crate::parse::parse_since;
 use crate::state::Ws;
-use crate::state::run_read;
 
 /// Default number of incidents returned. Incidents are already a collapsed
 /// view, so a page this size covers far more raw evidence than the same number
@@ -43,11 +40,6 @@ const INCIDENTS_DEFAULT_LIMIT: usize = 50;
 /// Full references repeated in a polled incident row. The complete ID list
 /// keeps exact raw-audit drilldowns independent of this preview bound.
 const INCIDENT_EVENT_PREVIEW_LIMIT: usize = 5;
-
-/// Scan cap for the audit-summary rollups, which only need counts. Held
-/// well below the store default so a header tile can never become the slowest
-/// query on the page.
-pub(super) const ROLLUP_SCAN_LIMIT: usize = HISTORY_MAX_LIMIT * 50;
 
 /// `?since=<24h|7d|RFC3339>&class=<deferred|denied|diagnostic|expected|unexpected>&limit=`.
 #[derive(Debug, Default, Deserialize)]
@@ -113,11 +105,8 @@ pub(super) async fn list_failure_incidents(
     // denominator: `audit_event_stats` would also sort every duration in the
     // window to compute a percentile this payload does not return.
     let bundle = match helpers::blocking_join("failure incident aggregation", move || {
-        let report = run_read(
-            &runtime_clone,
-            RunCommand::failure_incidents(&incident_query),
-        )?;
-        let total_events = run_read(&runtime_clone, RunCommand::audit_event_count(since))?;
+        let report = runtime_clone.audit_failure_incidents(&incident_query)?;
+        let total_events = runtime_clone.audit_event_count(since)?;
         Ok::<_, OrbitError>((report, total_events))
     })
     .await
@@ -150,7 +139,7 @@ pub(super) async fn incident_event_message(Ws(runtime): Ws, Path(id): Path<i64>)
         return bad_request("id must be a positive audit row ID".to_string());
     }
     match blocking("audit event message", move || {
-        run_read(&runtime, RunCommand::audit_events_by_ids(&[id]))
+        runtime.list_audit_events_by_ids(&[id], None)
     })
     .await
     {
@@ -384,3 +373,8 @@ fn propagation_to_json(link: &PropagationLink) -> Value {
             .collect::<Vec<_>>(),
     })
 }
+
+/// Scan cap for the audit-summary rollups, which only need counts. Held
+/// well below the store default so a header tile can never become the slowest
+/// query on the page.
+pub(super) const ROLLUP_SCAN_LIMIT: usize = HISTORY_MAX_LIMIT * 50;

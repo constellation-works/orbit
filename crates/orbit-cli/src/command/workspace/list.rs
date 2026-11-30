@@ -1,11 +1,11 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::workspace::{Command, Outcome, exec};
+use orbit_core::OrbitRuntime;
+use orbit_registry::workspace_registry;
 use orbit_types::workspace::WorkspaceRegistry;
 use serde_json::{Value, json};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
-use crate::output::common::table::{Column, Table};
+use crate::command::{CommandOut, Execute, Payload};
+use crate::output::table::{Column, Table};
 
 #[derive(Args)]
 pub struct WorkspaceListArgs {
@@ -14,11 +14,14 @@ pub struct WorkspaceListArgs {
     pub all: bool,
 }
 
-impl ExecuteCore for WorkspaceListArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Listed(registry) = exec(core, Command::List)? else {
-            unreachable!("workspace list returned an unrelated outcome");
-        };
+impl Execute for WorkspaceListArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        let global_root = runtime.global_root();
+        let registry_path = workspace_registry::registry_path_for(&global_root);
+        let registry = workspace_registry::load_validated_registry_from(
+            &registry_path,
+            workspace_registry::WorkspaceValidationMode::Persist,
+        )?;
         let records = workspace_list_records(&registry, self.all);
         let table = workspace_list_table(&registry, self.all);
         Ok(Payload::list(records, table).into())
@@ -54,7 +57,7 @@ fn workspace_list_records(registry: &WorkspaceRegistry, include_replicas: bool) 
                 "id": workspace.id,
                 "name": workspace.name,
                 "status": workspace.status.to_string(),
-                "ship_mode": orbit_core::app::run::resolved_ship_mode(workspace).as_input_value(),
+                "ship_mode": orbit_core::resolved_ship_mode(workspace).as_input_value(),
                 "owner_machine_id": workspace.owner_machine_id,
                 "role": checkout.and_then(|checkout| checkout.role.map(|role| role.to_string())),
                 "repo_root": checkout.map(|checkout| checkout.repo_root.to_string_lossy()),
@@ -96,7 +99,7 @@ fn workspace_list_table(registry: &WorkspaceRegistry, include_replicas: bool) ->
             workspace.name.clone(),
             workspace.id.clone(),
             workspace.status.to_string(),
-            orbit_core::app::run::resolved_ship_mode(workspace)
+            orbit_core::resolved_ship_mode(workspace)
                 .as_input_value()
                 .to_string(),
             owner.to_string(),

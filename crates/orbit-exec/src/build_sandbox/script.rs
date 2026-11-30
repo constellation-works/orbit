@@ -1,5 +1,5 @@
 //! `linux-bwrap-script-v1`: the profile a granted script step runs under
-//! (`docs/design/script-steps/2_design.md` §3).
+//! (`docs/design/script-steps/1_scope.md` §3).
 //!
 //! It is the build profile's constructed root with a different set of
 //! binds: the host runtime table and the grant's recorded interpreters and
@@ -26,10 +26,11 @@
 //! macOS runs the same request under `macos-sandbox-script-v1`
 //! (`script_macos`), with the same probes, supervision and limits.
 
-use orbit_common::OrbitError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use orbit_common::OrbitError;
 
 use super::PLUGIN_BUILD_LOG_CAP_BYTES;
 use super::linux::{display, push_credential_denies, push_ro_bind, push_runtime_table};
@@ -52,10 +53,6 @@ pub const SCRIPT_SCRATCH_DIRS: [&str; 5] = ["snapshot", "home", "tmp", "in", "ou
 
 /// The TCP port a `network: https` grant may connect to.
 pub const SCRIPT_HTTPS_PORT: u16 = 443;
-
-/// The most file descriptors one script process may hold open
-/// (`RLIMIT_NOFILE`, script steps §3 Resources).
-pub const SCRIPT_OPEN_FILES_LIMIT: u64 = 1024;
 
 /// The network one script run gets (§3 Network).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +119,41 @@ pub struct ScriptSandboxInput {
     pub name: String,
 }
 
+/// The protected tree a script input source would expose, if any: a masked
+/// tree it is, contains or lies within (a mask enclosing the cwd counts only
+/// for a source outside the cwd, as it is not mounted at all), or a
+/// credential path it is, contains or lies within. `source` and `cwd` are
+/// physical paths. A bind at `in/<name>` is not covered by the masks and
+/// denies, which apply at host paths, so such a source is refused instead.
+pub fn script_input_conflict(
+    source: &Path,
+    cwd: &Path,
+    masked: &[PathBuf],
+    home: Option<&OsStr>,
+) -> Option<PathBuf> {
+    let overlaps =
+        |protected: &Path| source.starts_with(protected) || protected.starts_with(source);
+    for mask in masked {
+        let Ok(mask) = mask.canonicalize() else {
+            continue;
+        };
+        if cwd.starts_with(&mask) && source.starts_with(cwd) {
+            continue;
+        }
+        if overlaps(&mask) {
+            return Some(mask);
+        }
+    }
+    super::credential_denies(home)
+        .into_iter()
+        .map(|(path, _)| path.canonicalize().unwrap_or(path))
+        .find(|path| overlaps(path))
+}
+
+pub(super) fn valid_input_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
+}
+
 /// One script to run under the profile.
 pub struct ScriptSandboxRequest<'a> {
     pub sandbox: ScriptSandboxSpec<'a>,
@@ -168,53 +200,16 @@ pub struct ScriptSandboxRun {
     pub duration: Duration,
 }
 
-/// The protected tree a script input source would expose, if any: a masked
-/// tree it is, contains or lies within (a mask enclosing the cwd counts only
-/// for a source outside the cwd, as it is not mounted at all), or a
-/// credential path it is, contains or lies within. `source` and `cwd` are
-/// physical paths. A bind at `in/<name>` is not covered by the masks and
-/// denies, which apply at host paths, so such a source is refused instead.
-pub fn script_input_conflict(
-    env: &orbit_common::Env,
-    source: &Path,
-    cwd: &Path,
-    masked: &[PathBuf],
-    home: Option<&OsStr>,
-) -> Option<PathBuf> {
-    let overlaps =
-        |protected: &Path| source.starts_with(protected) || protected.starts_with(source);
-    for mask in masked {
-        let Ok(mask) = mask.canonicalize() else {
-            continue;
-        };
-        if cwd.starts_with(&mask) && source.starts_with(cwd) {
-            continue;
-        }
-        if overlaps(&mask) {
-            return Some(mask);
-        }
-    }
-    super::credential_denies(env, home)
-        .into_iter()
-        .map(|(path, _)| path.canonicalize().unwrap_or(path))
-        .find(|path| overlaps(path))
-}
-
-pub(super) fn valid_input_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
-}
-
 /// The Bubblewrap argv (without the wrapper itself) for one script.
 ///
 /// Reads the host filesystem to decide which runtime paths exist, and to
 /// find the cwd tree's Git directories.
 pub fn compile_linux_script_argv(
-    host_env: &orbit_common::Env,
     spec: &ScriptSandboxSpec<'_>,
     env: &[(String, String)],
     argv: &[String],
 ) -> Result<Vec<String>, OrbitError> {
-    let writable = admitted_profile_roots(host_env, spec)?;
+    let writable = admitted_profile_roots(spec)?;
     // `--unshare-all` includes the network namespace: with no
     // `--share-net`, the only interface is the namespace's own loopback. A
     // networked grant shares the host's; `TcpPort` is confined by the
@@ -293,7 +288,7 @@ pub fn compile_linux_script_argv(
         }
         sealed.push(masked);
     }
-    push_credential_denies(host_env, &mut args, spec.home);
+    push_credential_denies(&mut args, spec.home);
     for masked in &sealed {
         args.extend(["--remount-ro".into(), display(masked)]);
     }
@@ -319,7 +314,6 @@ pub fn compile_linux_script_argv(
 /// macOS, so it cannot be masked), as is an input that is not a plain name
 /// over an absolute source or that overlaps protected state.
 pub(super) fn admitted_profile_roots(
-    env: &orbit_common::Env,
     spec: &ScriptSandboxSpec<'_>,
 ) -> Result<Vec<PathBuf>, OrbitError> {
     // An enclosing mask cannot be mounted without hiding the cwd. Reject a
@@ -376,7 +370,7 @@ pub(super) fn admitted_profile_roots(
             ))
         })?;
         let cwd = cwd_physical.as_deref().unwrap_or(spec.cwd);
-        if let Some(protected) = script_input_conflict(env, &source, cwd, spec.masked, spec.home) {
+        if let Some(protected) = script_input_conflict(&source, cwd, spec.masked, spec.home) {
             return Err(OrbitError::PolicyDenied(format!(
                 "script input `{}` overlaps protected state at {}",
                 input.name,
@@ -572,6 +566,10 @@ pub fn probe_script_sandbox_network(network: ScriptSandboxNetwork) -> Result<(),
     }
 }
 
+/// The most file descriptors one script process may hold open
+/// (`RLIMIT_NOFILE`, script steps §3 Resources).
+pub const SCRIPT_OPEN_FILES_LIMIT: u64 = 1024;
+
 /// The `RLIMIT_*` limits a script run gets: `RLIMIT_CPU` at its timeout in
 /// CPU seconds per process (`SIGXCPU`, then `SIGKILL` after the termination
 /// grace), and `RLIMIT_NOFILE` at [`SCRIPT_OPEN_FILES_LIMIT`].
@@ -603,7 +601,6 @@ pub fn script_scratch_path_in_sandbox(scratch: &Path) -> PathBuf {
 /// ([`probe_script_sandbox`], [`probe_script_sandbox_network`]); a profile
 /// that cannot be applied here is an error, never a weaker run.
 pub fn run_script_sandboxed(
-    env: &orbit_common::Env,
     request: ScriptSandboxRequest<'_>,
 ) -> Result<ScriptSandboxRun, OrbitError> {
     let spec = &request.sandbox;
@@ -639,7 +636,7 @@ pub fn run_script_sandboxed(
             ))
         })?;
         create_input_mountpoints(spec)?;
-        let wrapper_args = compile_linux_script_argv(env, spec, request.env, request.argv)?;
+        let wrapper_args = compile_linux_script_argv(spec, request.env, request.argv)?;
         let mut command = match request.launcher.split_first() {
             Some((launcher, launcher_args)) => {
                 let mut command = std::process::Command::new(launcher);
@@ -667,7 +664,7 @@ pub fn run_script_sandboxed(
                 "a macOS script run takes no launcher; macOS has no per-script scope".to_string(),
             ));
         }
-        let command = super::script_macos::script_sandbox_command(env, &request)?;
+        let command = super::script_macos::script_sandbox_command(&request)?;
         // Admission and bounded preparation run without starting a child.
         // Seatbelt still cannot nest: probe before spawning the wrapper,
         // so an unavailable profile never runs the script more weakly.
@@ -678,7 +675,7 @@ pub fn run_script_sandboxed(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (env, request);
+        let _ = request;
         Err(OrbitError::PolicyDenied(
             "script steps run only on Linux and macOS".to_string(),
         ))

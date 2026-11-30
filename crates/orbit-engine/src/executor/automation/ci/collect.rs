@@ -26,7 +26,6 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
-use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
@@ -101,48 +100,42 @@ pub(super) struct Bounds {
 }
 
 fn bounds_from_input(input: &Value) -> Result<Bounds, OrbitError> {
-    // Both listings need at least one entry: the list requests reject a
-    // zero limit, and a sweep that errors every time can never report a
-    // clean result.
-    let max_runs = bounded_u64(input, "max_runs", DEFAULT_MAX_RUNS, MAX_MAX_RUNS)?.max(1);
-    let max_pull_requests = bounded_u64(
-        input,
-        "max_pull_requests",
-        DEFAULT_MAX_PULL_REQUESTS,
-        MAX_PULL_REQUESTS,
-    )?
-    .max(1);
-    let max_investigated_runs = bounded_u64(
-        input,
-        "max_investigated_runs",
-        DEFAULT_MAX_INVESTIGATED_RUNS,
-        MAX_INVESTIGATED_RUNS,
-    )? as usize;
-    let log_max_bytes = bounded_u64(
-        input,
-        "log_max_bytes",
-        DEFAULT_LOG_MAX_BYTES,
-        MAX_LOG_MAX_BYTES,
-    )? as usize;
-    let max_job_log_reads = bounded_u64(
-        input,
-        "max_job_log_reads",
-        DEFAULT_MAX_JOB_LOG_READS,
-        MAX_MAX_JOB_LOG_READS,
-    )? as usize;
-    let max_checkout_log_reads = bounded_u64(
-        input,
-        "max_checkout_log_reads",
-        DEFAULT_MAX_CHECKOUT_LOG_READS,
-        MAX_INVESTIGATED_RUNS,
-    )? as usize;
     Ok(Bounds {
-        max_runs,
-        max_pull_requests,
-        max_investigated_runs,
-        log_max_bytes,
-        max_checkout_log_reads,
-        max_job_log_reads,
+        // Both listings need at least one entry: the list requests reject a
+        // zero limit, and a sweep that errors every time can never report a
+        // clean result.
+        max_runs: bounded_u64(input, "max_runs", DEFAULT_MAX_RUNS, MAX_MAX_RUNS)?.max(1),
+        max_pull_requests: bounded_u64(
+            input,
+            "max_pull_requests",
+            DEFAULT_MAX_PULL_REQUESTS,
+            MAX_PULL_REQUESTS,
+        )?
+        .max(1),
+        max_investigated_runs: bounded_u64(
+            input,
+            "max_investigated_runs",
+            DEFAULT_MAX_INVESTIGATED_RUNS,
+            MAX_INVESTIGATED_RUNS,
+        )? as usize,
+        log_max_bytes: bounded_u64(
+            input,
+            "log_max_bytes",
+            DEFAULT_LOG_MAX_BYTES,
+            MAX_LOG_MAX_BYTES,
+        )? as usize,
+        max_job_log_reads: bounded_u64(
+            input,
+            "max_job_log_reads",
+            DEFAULT_MAX_JOB_LOG_READS,
+            MAX_MAX_JOB_LOG_READS,
+        )? as usize,
+        max_checkout_log_reads: bounded_u64(
+            input,
+            "max_checkout_log_reads",
+            DEFAULT_MAX_CHECKOUT_LOG_READS,
+            MAX_INVESTIGATED_RUNS,
+        )? as usize,
         max_retired_ref_probes: bounded_u64(
             input,
             "max_retired_ref_probes",
@@ -249,8 +242,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 &mut retryable_errors,
-                CiErrorStage::Discovery,
-                CiErrorOperation::RepoView,
+                "discovery",
+                "repo_view",
                 None,
                 &error.to_string(),
             );
@@ -289,8 +282,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 &mut retryable_errors,
-                CiErrorStage::Discovery,
-                CiErrorOperation::RunList,
+                "discovery",
+                "run_list",
                 None,
                 &error.to_string(),
             );
@@ -343,8 +336,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         if let Some((operation, message)) = probes.unverified.get(run_branch(failure)) {
             push_retryable_error(
                 &mut retryable_errors,
-                CiErrorStage::Discovery,
-                operation.clone(),
+                "discovery",
+                operation,
                 failure.get("run_id"),
                 message,
             );
@@ -373,8 +366,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             // dropping the run here would turn missing evidence into a clean sweep.
             push_retryable_error(
                 &mut retryable_errors,
-                CiErrorStage::Registration,
-                CiErrorOperation::RunIdentity,
+                "registration",
+                "run_identity",
                 None,
                 "current failure has no numeric run_id",
             );
@@ -445,8 +438,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             };
             push_retryable_error(
                 &mut retryable_errors,
-                CiErrorStage::Investigation,
-                CiErrorOperation::InvestigationBudget,
+                "investigation",
+                "investigation_budget",
                 failure.get("run_id"),
                 message,
             );
@@ -815,25 +808,20 @@ pub(super) fn investigation_slots(
     slots
 }
 
-/// Record one retryable gap. Every collection entry is built here, so its
-/// shape is [`CiRetryableError`]'s.
 pub(super) fn push_retryable_error(
     errors: &mut Vec<Value>,
-    stage: CiErrorStage,
-    operation: CiErrorOperation,
+    stage: &str,
+    operation: &str,
     run_id: Option<&Value>,
     message: &str,
 ) {
-    push_typed_retryable_error(
-        errors,
-        CiRetryableError::new(stage, operation, message).with_run_id(run_id),
-    );
-}
-
-/// Record a gap built by the caller, such as one carrying a [`CiErrorGap`],
-/// after redacting and bounding its message.
-pub(super) fn push_typed_retryable_error(errors: &mut Vec<Value>, mut error: CiRetryableError) {
-    let redacted = redact_all(&error.message);
-    error.message = redacted.chars().take(MAX_RETRYABLE_ERROR_CHARS).collect();
-    errors.push(error.to_json());
+    let redacted = redact_all(message);
+    let bounded: String = redacted.chars().take(MAX_RETRYABLE_ERROR_CHARS).collect();
+    errors.push(json!({
+        "stage": stage,
+        "operation": operation,
+        "run_id": run_id.cloned().unwrap_or(Value::Null),
+        "retryable": true,
+        "message": bounded,
+    }));
 }

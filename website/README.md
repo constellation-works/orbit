@@ -42,6 +42,6 @@ outside this repository. Do not edit them by hand. The dashboard screenshots in
 
 ## Validation and publication
 
-Follow the [website validation runbook](../docs/runbooks/RB-22-website-validation.md) before
+Follow the [website validation runbook](../docs/runbooks/website-validation.md) before
 handing off a website change. It covers the local checks, the rendered-page evidence, the
 `security.txt` and response-header policy, and manual publication.

@@ -28,7 +28,7 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{RuntimeHost, TaskAutomationUpdate};
 
 use super::super::super::operations;
 use super::super::answers::PullRequestStatus;
@@ -88,7 +88,7 @@ impl AbsentCheckRuns {
     /// Re-trigger once, or hold, when the published head has had no workflow
     /// run and no run of any required check for long enough. A present
     /// workflow run keeps the ordinary wait. `Ok` keeps that wait too.
-    pub(super) fn observe<H: RunLifecycle + HostEnvironment + ?Sized>(
+    pub(super) fn observe<H: RuntimeHost + ?Sized>(
         &mut self,
         host: &H,
         poll: &AbsentCheckRunPoll<'_>,
@@ -165,10 +165,8 @@ impl AbsentCheckRuns {
                 "pr_complete: pull request #{pr} head {head} has no workflow run and no run of \
                  any required check {waited}s after its one check re-trigger{outcome}{missing}; \
                  the head is unchanged, no repair was spent and the task stays in review. Next \
-                 step: an auto-fix pass can hand the task back when the published head {head}, \
-                 or its audited clean base refresh, has no blockers and either reports a \
-                 pending or passed required check or the forge confirms that no checks are required. \
-                 If checks are required but none appear, confirm the forge runs workflows for this \
+                 step: an auto-fix pass hands the task back once head {head} reports a required \
+                 check run. If none appear, confirm the forge runs workflows for this \
                  repository, then start the required checks on that head by hand or push a new \
                  head",
                 pr = poll.pr_number,
@@ -180,7 +178,7 @@ impl AbsentCheckRuns {
 
 /// The re-trigger already recorded for `head` of pull request `pr` on any
 /// of `task_ids`.
-fn recorded_retrigger<H: RunLifecycle + ?Sized>(
+fn recorded_retrigger<H: RuntimeHost + ?Sized>(
     host: &H,
     task_ids: &[String],
     pr: &str,
@@ -204,7 +202,7 @@ fn recorded_retrigger<H: RunLifecycle + ?Sized>(
 
 /// Record the re-trigger on every owning task before the forge is asked, so
 /// an interrupted request is never repeated for the same head.
-fn record_retrigger<H: RunLifecycle + ?Sized>(
+fn record_retrigger<H: RuntimeHost + ?Sized>(
     host: &H,
     task_ids: &[String],
     record: &RetriggerRecord,

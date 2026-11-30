@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Crate-Boundary Error Translation"
-last_validated: 2026-11-28
+last_validated: 2026-11-12
 ---
 # Crate-Boundary Error Translation
 
@@ -60,9 +60,8 @@ context, and choose the wire code according to the cause:
   add context; `OrbitError::Store(e.to_string())` drops the class.
 - `StorageLockBusy { layer, message }`: a SQLite `SQLITE_BUSY` or
   `SQLITE_LOCKED` result, classified by the same `sqlite_error` helpers. It
-  reads and codes as the error named by `layer`: `io_error`, `store_error`, or
-  `migration_failed`. A Store-layer failure therefore still reports
-  `store_error` remotely. Query it with `is_lock_busy()`, which also covers
+  reads and codes as the error named by `layer`, so a remote caller still sees
+  `store_error`. Query it with `is_lock_busy()`, which also covers
   `FileLockTimeout`, `SqliteContention` and a remote `lock_busy` reply.
 - `ClaimRefused { kind, message }`: an owner claim or handoff refusal. It reads
   and codes as `InvalidInput`. Query it with `claim_refusal()`.
@@ -84,12 +83,10 @@ context, and choose the wire code according to the cause:
 - `WorkflowEvidenceUnavailable(WorkflowEvidenceUnavailable { reason })`: Orbit
   could not read or verify the evidence a workflow prerequisite decision needs.
   It reads, codes and serializes as `Execution`, and `reason` is diagnostic only.
-  The prerequisite snapshot retries transient causes of this variant and
-  handles provider rate limits through a separate reset path; other
-  transport/authentication failures retain their provider class and recovery
-  policy. The expired completion deadline stays a `DeliveryRefused`. Appending
-  a CI retry diagnostic turns this into `Execution` with the same text, because
-  the suffix does not belong in `reason`.
+  The prerequisite snapshot retries this variant and no other. The expired
+  completion deadline stays a `DeliveryRefused`, and provider failures stay
+  `PrivateVcs`. Appending a CI retry diagnostic turns it into `Execution` with the
+  same text, because the suffix does not belong in `reason`.
 
 Each wildcard match in another crate must name the new variant wherever it
 names the twin, because `OrbitError` is `#[non_exhaustive]` and an unnamed
@@ -99,14 +96,12 @@ variant falls into the generic arm.
 
 An enum error whose variants act as the discriminator, with a translator that
 maps each surfaced family to a specific `OrbitError` variant. From
-`crates/orbit-engine/src/context/dispatch_contract.rs` (re-exported from
-`activity_job/dispatcher.rs` for existing callers):
+`crates/orbit-engine/src/activity_job/dispatcher.rs`:
 
 ```rust
 #[derive(Debug, Error, Clone)]
 pub enum DispatchError {
     ProtocolSkew(String),
-    FootprintUnavailable(String),
     JobValidation(String),
     DeterministicActionUnavailable { activity: String, action: String },
     CliInvocationFailed(String),
@@ -114,17 +109,15 @@ pub enum DispatchError {
 }
 ```
 
-The translator lives next to the error. It preserves protocol skew, footprint
-refusals, validation failures as `JobValidation`, recoverable VCS conflicts,
-live-completion refusals, delivery refusals, and owner-route unavailability as
-a typed `RemoteTool` with its wire code; other unmapped dispatch errors collapse
-to `InvalidInput`.
+The translator lives next to the error. It preserves protocol skew, validation failures as
+`JobValidation`, recoverable VCS conflicts, live-completion refusals, delivery refusals, and
+owner-route unavailability as a typed `RemoteTool` with its wire code; other dispatch errors
+collapse to `InvalidInput`.
 
 ```rust
 pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
     match error {
         DispatchError::ProtocolSkew(message) => OrbitError::ProtocolSkew(message),
-        DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
         DispatchError::JobValidation(message) => OrbitError::JobValidation(message),
         unavailable @ DispatchError::DeterministicActionUnavailable { .. } => {
             OrbitError::JobValidation(unavailable.to_string())

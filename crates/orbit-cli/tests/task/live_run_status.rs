@@ -3,11 +3,8 @@
 use std::path::Path;
 
 use chrono::Utc;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use orbit_core::test_support::fixture_engine::TaskActivityUpdate;
-use orbit_types::task::TaskStatus;
+use orbit_core::{ActorIdentity, OrbitRuntime, TaskStatus};
+use orbit_engine::{RuntimeHost, TaskActivityUpdate};
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
 
@@ -29,8 +26,8 @@ fn archive_of_a_run_owned_task_requires_explicit_force() {
     .unwrap();
     let tasks = fixture.json(&["task", "list", "--json"]);
     let id = tasks[0]["id"].as_str().unwrap();
-    let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    let run = RuntimeHost::insert_job_run(
+        &runtime,
         "archive-fixture",
         1,
         Utc::now(),
@@ -100,8 +97,8 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         .to_string();
     // The tool's proposal-approval route is a status write too, and a
     // submitted run owns its selection before it starts executing.
-    let pending = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    let pending = RuntimeHost::insert_job_run(
+        &runtime,
         "local-run-fixture",
         1,
         Utc::now(),
@@ -123,8 +120,8 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         String::from_utf8_lossy(&refused.stderr)
     );
     assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    RuntimeHost::finalize_job_run(
+        &runtime,
         &pending.run_id,
         JobRunState::Cancelled,
         Utc::now(),
@@ -134,8 +131,8 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     // An unowned task still follows ordinary lifecycle transitions.
     fixture.json(&["task", "update", &id, "--status", "backlog", "--json"]);
     fixture.json(&["task", "update", &id, "--status", "in-progress", "--json"]);
-    let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    let run = RuntimeHost::insert_job_run(
+        &runtime,
         "local-run-fixture",
         1,
         Utc::now(),
@@ -143,17 +140,12 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         None,
     )
     .unwrap();
-    RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&runtime),
-        &run.run_id,
-        Utc::now(),
-        std::process::id(),
-    )
-    .unwrap();
+    RuntimeHost::mark_job_run_running(&runtime, &run.run_id, Utc::now(), std::process::id())
+        .unwrap();
     // A newer run naming only a singular task_id must neither confer
     // ownership nor hide the older run whose task_ids names the task.
-    RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    RuntimeHost::insert_job_run(
+        &runtime,
         "local-run-fixture",
         1,
         Utc::now(),
@@ -165,12 +157,9 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     assert!(runtime.get_task(&id).unwrap().job_run_id.is_none());
     let before = fixture.json(&["task", "show", &id, "--json"]);
     let input = json!({"id": id, "status": "someday", "comment": "must not persist"}).to_string();
-    for (args, expect_force) in [
-        (vec!["task", "update", &id, "--status", "someday"], true),
-        (
-            vec!["tool", "run", "orbit.task.update", "--input", &input],
-            false,
-        ),
+    for args in [
+        vec!["task", "update", &id, "--status", "someday"],
+        vec!["tool", "run", "orbit.task.update", "--input", &input],
     ] {
         let refused = fixture
             .command(&args)
@@ -182,18 +171,6 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
             !refused.status.success() && stderr.contains(&run.run_id),
             "a live local run must refuse operator CLI/tool status changes and name its run: {stderr}"
         );
-        if expect_force {
-            assert!(
-                stderr.contains("--force"),
-                "human CLI `orbit task update` refusal must still name --force: {stderr}"
-            );
-        } else {
-            assert!(
-                !stderr.contains("--force")
-                    && stderr.contains("wait for the run to finish or ask the operator to stop it"),
-                "tool refusal must not name --force and must name caller recovery: {stderr}"
-            );
-        }
         assert_eq!(fixture.json(&["task", "show", &id, "--json"]), before);
     }
     // Same-status and metadata writes remain usable during execution.
@@ -264,8 +241,8 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "the tool start path must preserve local run ownership: {}",
         String::from_utf8_lossy(&refused.stderr)
     );
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    RuntimeHost::finalize_job_run(
+        &runtime,
         &run.run_id,
         JobRunState::Success,
         Utc::now(),
@@ -341,8 +318,8 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
             .iter()
             .all(|inspection| inspection.claim.task_id != trusted_id)
     );
-    let trusted_run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    let trusted_run = RuntimeHost::insert_job_run(
+        &runtime,
         "local-run-fixture",
         1,
         Utc::now(),
@@ -358,13 +335,10 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         TaskStatus::Backlog
     );
     assert_eq!(
-        RunLifecycle::get_job_run(
-            &orbit_core::test_support::EngineHost::new(&runtime),
-            &trusted_run.run_id
-        )
-        .unwrap()
-        .unwrap()
-        .state,
+        RuntimeHost::get_job_run(&runtime, &trusted_run.run_id)
+            .unwrap()
+            .unwrap()
+            .state,
         JobRunState::Pending
     );
 }

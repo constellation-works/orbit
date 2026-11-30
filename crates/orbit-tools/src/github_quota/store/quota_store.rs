@@ -1,15 +1,10 @@
+#[cfg(any(test, feature = "test-support"))]
+use super::clock::refusal_clock;
+use super::{clock::*, record::*, types::*};
 use orbit_common::ProviderReadThrottle;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-
-#[cfg(any(test, feature = "test-support"))]
-use super::clock::refusal_clock;
-use super::{clock::*, record::*, types::*};
-
-/// Directory under the Orbit data root.
-const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];
-
 /// The directory of host-shared quota records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubQuotaStore {
@@ -17,27 +12,24 @@ pub struct GithubQuotaStore {
     /// The monotonic instant a finite request's budget runs out. Every record
     /// lock wait is cut off there; `None` keeps the shared lock helper's default.
     deadline: Option<Instant>,
-    /// The consumer an admitted read is counted under; `None` counts it only
-    /// against its caller class.
-    consumer: Option<String>,
 }
+
+/// One read of a quota resource: who makes it, which resource it reads and the
+/// epoch second it is decided at.
+struct QuotaRead<'a> {
+    caller: GithubCaller,
+    resource: &'a str,
+    now: u64,
+}
+
+/// Directory under the Orbit data root.
+const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];
 
 impl GithubQuotaStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
             deadline: None,
-            consumer: None,
-        }
-    }
-
-    /// This store counting each admitted read under `consumer` as well as its
-    /// caller class, so the record shows which call site spent the window.
-    #[must_use]
-    pub fn for_consumer(&self, consumer: impl Into<String>) -> Self {
-        Self {
-            consumer: Some(consumer.into()),
-            ..self.clone()
         }
     }
 
@@ -47,8 +39,8 @@ impl GithubQuotaStore {
     #[must_use]
     pub fn bounded_by(&self, deadline: Option<Instant>) -> Self {
         Self {
+            directory: self.directory.clone(),
             deadline,
-            ..self.clone()
         }
     }
 
@@ -66,10 +58,10 @@ impl GithubQuotaStore {
 
     /// The store under the Orbit data root: `ORBIT_ROOT` when set, else the
     /// machine-global `~/.orbit`.
-    pub fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
-        let root = match env.orbit_root().and_then(std::ffi::OsStr::to_str) {
-            Some(root) if !root.trim().is_empty() => PathBuf::from(root),
-            _ => orbit_common::fs::path::global_orbit_dir(env).ok()?,
+    pub fn in_data_root() -> Option<Self> {
+        let root = match std::env::var("ORBIT_ROOT") {
+            Ok(root) if !root.trim().is_empty() => PathBuf::from(root),
+            _ => orbit_common::fs::path::global_orbit_dir().ok()?,
         };
         Some(Self::new(
             STORE_DIRECTORY
@@ -318,15 +310,12 @@ impl GithubQuotaStore {
             if !charge_expired && self.deadline.is_some_and(budget_spent) {
                 return Ok(());
             }
-            entry.count_call(caller, self.consumer.as_deref());
+            entry.calls.bump(caller);
             if refresh_in_flight {
                 entry.in_flight_debits = entry.in_flight_debits.saturating_add(1);
             }
             if entry.current(now).is_some() {
                 entry.remaining = entry.remaining.map(|left| left.saturating_sub(1));
-                if entry.remaining == Some(0) {
-                    entry.window_estimated_exhausted = true;
-                }
             }
             Ok(())
         });
@@ -447,8 +436,8 @@ impl GithubQuotaStore {
     }
 
     /// The latest reset among `resources` that the record shows exhausted
-    /// (a local hold or a current observation with nothing remaining),
-    /// after [`Self::refresh_if_due`] through
+    /// (a current observation with nothing remaining, which a primary
+    /// rate-limit answer also leaves), after [`Self::refresh_if_due`] through
     /// `refresh`. A caller that needs a reset therefore shares the interval
     /// with admission instead of reading the endpoint itself. `None` when the
     /// record shows none exhausted or the quota is unknown.
@@ -471,13 +460,9 @@ impl GithubQuotaStore {
         };
         resources
             .iter()
-            .filter_map(|name| {
-                let entry = record.resources.get(*name)?;
-                let observed = entry
-                    .current(now)
-                    .and_then(|(_, remaining, reset)| (remaining == 0).then_some(reset));
-                observed.max(entry.active_hold(now))
-            })
+            .filter_map(|name| record.resources.get(*name)?.current(now))
+            .filter(|(_, remaining, _)| *remaining == 0)
+            .map(|(_, _, reset)| reset)
             .max()
     }
 
@@ -495,14 +480,13 @@ impl GithubQuotaStore {
     ) {
         if let Err(error) = self.update(account, |record| {
             let entry = record.resources.entry(resource.to_string()).or_default();
-            entry.roll_window(now);
             let until = throttle
                 .reset_epoch_seconds
                 .filter(|reset| *reset > now)
                 .or_else(|| throttle.retry_after_seconds.map(|wait| now + wait))
                 .or_else(|| entry.reset_epoch_seconds.filter(|reset| *reset > now))
                 .unwrap_or(now + policy.refresh_seconds());
-            entry.hold_until(until);
+            entry.held_until = Some(entry.held_until.map_or(until, |held| held.max(until)));
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }
@@ -525,8 +509,9 @@ impl GithubQuotaStore {
             .iter()
             .map(|name| {
                 let mut entry = record.resources.get(*name).cloned().unwrap_or_default();
-                if entry.window_ended(now) {
-                    entry.close_window(now);
+                if entry.window_ends_at.is_some_and(|end| now >= end) {
+                    entry.calls = CallCounts::default();
+                    entry.refused = CallCounts::default();
                 }
                 let current = entry.current(now);
                 let refused = |caller| entry.refusal(policy, caller, name, now).is_some();
@@ -547,18 +532,6 @@ impl GithubQuotaStore {
                     delivery_reads_refused: refused(GithubCaller::Delivery),
                     calls: entry.calls,
                     refused: entry.refused,
-                    consumers: ranked_consumers(&entry.consumers),
-                    untracked_calls: current.and_then(|_| entry.untracked_calls()),
-                    last_exhausted_window: entry.last_exhausted_window.as_ref().map(|window| {
-                        GithubSpendWindow {
-                            ended_at: rfc3339(window.ended_at),
-                            calls: window.calls,
-                            refused: window.refused,
-                            untracked_calls: window.untracked_calls,
-                            estimated: window.estimated,
-                            consumers: ranked_consumers(&window.consumers),
-                        }
-                    }),
                 }
             })
             .collect();
@@ -571,12 +544,4 @@ impl GithubQuotaStore {
             resources,
         }
     }
-}
-
-/// One read of a quota resource: who makes it, which resource it reads and the
-/// epoch second it is decided at.
-struct QuotaRead<'a> {
-    caller: GithubCaller,
-    resource: &'a str,
-    now: u64,
 }

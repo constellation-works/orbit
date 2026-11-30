@@ -1,27 +1,26 @@
-//! Local task-artifact materialization shared by the spoke connector and the
+//! Local task-artifact materialization shared by the host surface and the
 //! `orbit.task.artifact.put` builtin.
 //!
 //! Reads a caller-local file into the bounded, path-free payload a spoke
-//! connector sends to its hub.
+//! connector sends to its hub, so `host` need not depend on a builtin leaf.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use orbit_common::OrbitError;
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_common::fs::physical::resolve_symlinks;
-use orbit_common::governance::operation::OperationVerb;
-use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::{TOOL_INPUT_IDENTITY_KEYS, reject_unknown_tool_fields};
 use orbit_common::tracing;
 use orbit_types::policy::FsOperation;
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{REVIEW_REPORT_ARTIFACT, ReviewReport};
 use serde_json::{Map, Value, json};
-use std::io::Read;
-use std::path::{Path, PathBuf};
+
+use orbit_common::governance::operation::OperationVerb;
+use orbit_common::governance::task::TaskVerb;
 
 use crate::ToolContext;
-
-/// How to supply an artifact's bytes, for a put that omits `source_path`.
-pub(crate) const SOURCE_PATH_REMEDY: &str = "`path` is the artifact name, and `source_path` is the local file to attach under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)";
 
 /// Keep the shipped source-file remedy on incomplete calls. Unknown fields
 /// are refused by the operation spec before a source is materialized.
@@ -54,31 +53,8 @@ pub(crate) fn source_presence_error(input: &Value) -> Option<OrbitError> {
     result.err()
 }
 
-/// Materialize a task artifact before a spoke sends the coordination request
-/// to its hub. The returned value contains artifact bytes but no source path.
-///
-/// `source_path` is resolved against `cwd` and must land inside
-/// `workspace_root` after symlink resolution. The hub never sees the path.
-/// `transport` comes from the trusted caller context, never the payload:
-/// MCP trims the source string; CLI and deterministic attachments (`None`)
-/// select the exact filesystem name.
-pub fn prepare_remote_task_artifact_put(
-    input: Value,
-    cwd: Option<&Path>,
-    workspace_root: Option<&Path>,
-    transport: Option<orbit_types::tool::McpTransport>,
-) -> Result<Value, OrbitError> {
-    let ctx = ToolContext {
-        cwd: cwd.map(|path| path.to_string_lossy().into_owned()),
-        session_context: orbit_types::tool::ToolSessionContext {
-            transport,
-            ..Default::default()
-        },
-        workspace_root: workspace_root.map(PathBuf::from),
-        ..ToolContext::default()
-    };
-    prepare_remote_payload(input, &ctx)
-}
+/// How to supply an artifact's bytes, for a put that omits `source_path`.
+pub(crate) const SOURCE_PATH_REMEDY: &str = "`path` is the artifact name, and `source_path` is the local file to attach under `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`)";
 
 /// Read a caller-local task artifact into the bounded, path-free payload used
 /// by the spoke connector. The source path is consumed locally and never

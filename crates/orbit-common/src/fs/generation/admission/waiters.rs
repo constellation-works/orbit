@@ -4,9 +4,10 @@
 //! itself be starved by shared admissions. The admission lock remains the
 //! authority; these records only give its exclusive waiters priority.
 
-use fs2::FileExt;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
+
+use fs2::FileExt;
 
 use super::super::paths::validated_generation_root;
 use super::super::refusal;

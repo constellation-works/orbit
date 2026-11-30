@@ -2,9 +2,10 @@
 // ceiling outside a managed activity, and the activity's remaining budget
 // under the operator's ceiling inside one.
 
+use std::time::{Duration, SystemTime};
+
 use orbit_tools::{ProcSpawnBudget, ToolContext, ToolRegistry};
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime};
 
 const MINUTE_MS: u64 = 60_000;
 

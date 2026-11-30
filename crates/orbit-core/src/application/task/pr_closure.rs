@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use orbit_common::OrbitError;
-use orbit_store::contract::{ClaimInspection, JobRunQuery};
+use orbit_store::contracts::{ClaimInspection, JobRunQuery};
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus,
     names_task_delivery_pull_request,
@@ -64,7 +64,7 @@ use orbit_types::workflow::handoff::HandoffDelivery;
 
 use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
-use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
+use crate::runtime::task::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::task_pr_forge::TaskPrForge;
 
 impl OrbitRuntime {
@@ -98,44 +98,42 @@ impl OrbitRuntime {
             &landing_prs,
             &closure_comment(task, note),
             "closed an Orbit-authored pull request on the task's terminal decision",
-            "could not close an Orbit-authored pull request after the task's terminal decision",
         )
     }
 
     /// Close `task`'s open Orbit-authored PRs when an operator or agent moved
     /// it from `previous` back to `backlog` or `someday`, keeping those a
     /// later run may still continue (see the module docs). `discarded` says
-    /// the same write discarded the task's preserved candidate. The dashboard
-    /// discard can also close PRs without a status change. Returns false when
-    /// the pass could not finish.
+    /// the same write discarded the task's preserved candidate. Returns
+    /// false when a forge error left the pass unfinished.
     pub(crate) fn close_task_prs_after_requeue(
         &self,
         previous: TaskStatus,
         task: &Task,
         note: Option<&str>,
         discarded: bool,
-        discard_from_any_open_status: bool,
     ) -> bool {
         // Moving between the shelves (`backlog` and `someday`) in either
         // direction un-shelves or re-shelves the same work; only `backlog` to
         // `someday` puts it away, and an earlier move already decided what
-        // the shelf keeps. An explicit dashboard discard closes its PRs even
-        // on the same shelf. Done and archived tasks never close PRs here.
-        if (!(discarded && discard_from_any_open_status)
-            && (previous == task.status
-                || matches!(previous, TaskStatus::Proposed | TaskStatus::Rejected)
-                || (previous == TaskStatus::Someday && task.status == TaskStatus::Backlog)))
-            || matches!(previous, TaskStatus::Done | TaskStatus::Archived)
+        // the shelf keeps. Leaving a terminal status never closes anything:
+        // the terminal decision settled which PRs stay open.
+        if previous == task.status
+            || matches!(
+                previous,
+                TaskStatus::Proposed
+                    | TaskStatus::Done
+                    | TaskStatus::Rejected
+                    | TaskStatus::Archived
+            )
+            || (previous == TaskStatus::Someday && task.status == TaskStatus::Backlog)
             || !matches!(task.status, TaskStatus::Backlog | TaskStatus::Someday)
             || !orbit_types::workflow::PR_CLOSE_ON_TERMINAL
         {
             return true;
         }
         if self.live_task_delivery(task).is_some() {
-            // A new run may have been admitted after the requeue write. Do
-            // not close its PR; report that the requested discard closure
-            // remains incomplete.
-            return !discarded;
+            return true;
         }
         let mut keep = BTreeSet::new();
         if !discarded {
@@ -157,43 +155,7 @@ impl OrbitRuntime {
             &keep,
             &requeue_comment(task, note),
             "closed an Orbit-authored pull request the task's requeue left undelivered",
-            "could not close an Orbit-authored pull request after the task's requeue",
         )
-    }
-
-    pub(crate) fn live_task_delivery_with(
-        &self,
-        task: &Task,
-        observational: bool,
-    ) -> Option<String> {
-        self.live_task_run(task).or_else(|| {
-            match self.unsettled_task_claim_with(task, observational) {
-                Ok(claim) => claim.as_ref().map(unsettled_claim_reason),
-                Err(unreadable) => Some(unreadable),
-            }
-        })
-    }
-
-    /// The task's unsettled execution claim, if it has one, or why its claims
-    /// cannot be read.
-    pub(super) fn unsettled_task_claim_with(
-        &self,
-        task: &Task,
-        observational: bool,
-    ) -> Result<Option<ClaimInspection>, String> {
-        let claims = if observational && !self.stored().task().held_by_owner() {
-            self.stores()
-                .tasks()
-                .observe_task_execution_claims(&task.id)
-        } else {
-            self.stores()
-                .tasks()
-                .inspect_task_execution_claims(&task.id)
-        };
-        match claims {
-            Ok(claims) => Self::unsettled_task_claim_with_claims(task, Some(&claims)),
-            Err(_) => Self::unsettled_task_claim_with_claims(task, None),
-        }
     }
 
     /// Close `task`'s open Orbit-authored PRs other than `keep`, commenting
@@ -205,7 +167,6 @@ impl OrbitRuntime {
         keep: &BTreeSet<u64>,
         comment: &str,
         closed_message: &'static str,
-        warning_message: &'static str,
     ) -> bool {
         // Orbit records every PR it opens on the task, and every follower PR it
         // accepts on the claim. A task with neither never had an Orbit PR, so it
@@ -219,12 +180,12 @@ impl OrbitRuntime {
             return true;
         }
 
-        let repo_root = self.paths().repo_root.clone();
+        let repo_root = self.context.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let open = match forge.open_pull_requests(&repo_root) {
             Ok(open) => open,
             Err(error) => {
-                self.warn_pr_closure(&task.id, None, &error, warning_message);
+                self.warn_pr_closure(&task.id, None, &error);
                 return false;
             }
         };
@@ -238,7 +199,7 @@ impl OrbitRuntime {
                     if current.status == task.status && current.updated_at == task.updated_at => {}
                 Ok(_) => return true,
                 Err(error) => {
-                    self.warn_pr_closure(&task.id, None, &error, warning_message);
+                    self.warn_pr_closure(&task.id, None, &error);
                     return false;
                 }
             }
@@ -247,7 +208,12 @@ impl OrbitRuntime {
             .into_iter()
             .filter(|pr| {
                 names_task_delivery_pull_request(
-                    &self.settings().pr_settings().conventions.branch_name,
+                    &self
+                        .context
+                        .settings()
+                        .pr_settings()
+                        .conventions
+                        .branch_name,
                     &pr.head_branch,
                     &pr.body,
                     &task.id,
@@ -264,7 +230,7 @@ impl OrbitRuntime {
             // Without a delivery identity only accepted follower PRs can be
             // proven Orbit's; the rest stay open.
             Err(error) => {
-                self.warn_pr_closure(&task.id, None, &error, warning_message);
+                self.warn_pr_closure(&task.id, None, &error);
                 settled = false;
                 Vec::new()
             }
@@ -296,8 +262,6 @@ impl OrbitRuntime {
                             to_status: None,
                             operation_id: None,
                             decision: None,
-                            surface: None,
-                            caller: None,
                         }],
                     ) {
                         self.warn_pr_closure(
@@ -306,13 +270,12 @@ impl OrbitRuntime {
                             &OrbitError::Execution(format!(
                                 "pull request was closed, but recording its task history failed: {error}"
                             )),
-                            warning_message,
                         );
                         settled = false;
                     }
                 }
                 Err(error) => {
-                    self.warn_pr_closure(&task.id, Some(pr.number), &error, warning_message);
+                    self.warn_pr_closure(&task.id, Some(pr.number), &error);
                     settled = false;
                 }
             }
@@ -328,7 +291,7 @@ impl OrbitRuntime {
         forge: &dyn TaskPrForge,
         repo_root: &Path,
     ) -> Result<Vec<String>, OrbitError> {
-        let configured = &self.settings().pr_settings().delivery_authors;
+        let configured = &self.context.settings().pr_settings().delivery_authors;
         if configured.is_empty() {
             Ok(vec![
                 forge.authenticated_login(repo_root)?.to_ascii_lowercase(),
@@ -347,7 +310,11 @@ impl OrbitRuntime {
     /// `job_run_id` only onto the checkpoint batch id, which already matches
     /// the terminal source, so the retry stays invisible to that binding.
     pub(crate) fn live_task_delivery(&self, task: &Task) -> Option<String> {
-        self.live_task_delivery_with(task, false)
+        self.live_task_run(task)
+            .or_else(|| match self.unsettled_task_claim(task) {
+                Ok(claim) => claim.as_ref().map(unsettled_claim_reason),
+                Err(unreadable) => Some(unreadable),
+            })
     }
 
     /// Why a run of `task` may still be delivering one of its pull requests,
@@ -391,7 +358,23 @@ impl OrbitRuntime {
         None
     }
 
-    /// [`Self::unsettled_task_claim_with`] over an already-read claim ledger:
+    /// The task's unsettled execution claim, if it has one, or why its claims
+    /// cannot be read.
+    pub(super) fn unsettled_task_claim(
+        &self,
+        task: &Task,
+    ) -> Result<Option<ClaimInspection>, String> {
+        match self
+            .stores()
+            .tasks()
+            .inspect_task_execution_claims(&task.id)
+        {
+            Ok(claims) => Self::unsettled_task_claim_with_claims(task, Some(&claims)),
+            Err(_) => Self::unsettled_task_claim_with_claims(task, None),
+        }
+    }
+
+    /// [`Self::unsettled_task_claim`] over an already-read claim ledger:
     /// `None` means the ledger could not be read.
     pub(super) fn unsettled_task_claim_with_claims(
         task: &Task,
@@ -501,19 +484,14 @@ impl OrbitRuntime {
             .collect()
     }
 
-    fn warn_pr_closure(
-        &self,
-        task_id: &str,
-        pr_number: Option<u64>,
-        error: &OrbitError,
-        warning_message: &'static str,
-    ) {
+    fn warn_pr_closure(&self, task_id: &str, pr_number: Option<u64>, error: &OrbitError) {
         tracing::warn!(
             target: "orbit.core.pr_closure",
             task_id,
             pr = pr_number,
             error = %error,
-            "{warning_message}; the transition stands"
+            "could not close an Orbit-authored pull request after the task's terminal decision; \
+             the transition stands"
         );
     }
 }

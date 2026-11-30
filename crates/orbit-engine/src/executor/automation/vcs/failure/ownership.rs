@@ -2,17 +2,13 @@ use std::path::Path;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::fs::selector::claim_new_path_is_safe;
 use orbit_types::task::{TaskArtifact, TaskComment, TaskStatus};
 use orbit_types::workflow::{
     CommitType, FailureHandoffDecision, REVIEW_PR_MERGED_OUTSIDE_ORBIT, ReviewGateAdmissionOutput,
 };
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, ReviewGate, ReviewReleaseRequest, RunLifecycle, RuntimeHostProcessEnvironment,
-    TaskAutomationUpdate,
-};
+use crate::context::{ReviewReleaseRequest, RuntimeHost, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
@@ -20,22 +16,15 @@ use crate::executor::automation::input::{
 use super::super::claim::carry_to_durable_ref;
 use super::super::commit::{capture_uncommitted_diff, partial_repair_message};
 use super::super::freshness::{commit_sha, rebase_belongs_to_attempt, rebase_provenance_summary};
-use super::super::git::{BINARY_PATCH_DIFF_ARGS, git_output, git_output_bytes, git_output_paths};
+use super::super::git::{git_output, git_output_raw};
 use super::super::push::push_batch_changes_inner;
 use super::super::resume::ensure_retry_descends_from;
 use super::super::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
-use super::{FOREIGN_REBASE_EVENT, LANDING_REVIEW_STEPS, PipelineFailure, REVIEW_ADMISSION_STEPS};
+use super::{FOREIGN_REBASE_EVENT, LANDING_REVIEW_STEPS, REVIEW_ADMISSION_STEPS};
 
-/// The settlement step of the before-landing review.
-const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";
-
-/// The refusal a before-landing settlement leads with when the verdict is
-/// `incomplete`.
-const INCOMPLETE_VERDICT_REFUSAL: &str = "review_gate_blocked: verdict incomplete";
-
-pub(super) fn ensure_failure_handoff_ownership<H: RunLifecycle + ?Sized>(
+pub(super) fn ensure_failure_handoff_ownership<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     task: &orbit_types::task::Task,
@@ -76,6 +65,13 @@ pub(super) fn ensure_failure_handoff_ownership<H: RunLifecycle + ?Sized>(
     )
 }
 
+/// The settlement step of the before-landing review.
+const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";
+
+/// The refusal a before-landing settlement leads with when the verdict is
+/// `incomplete`.
+const INCOMPLETE_VERDICT_REFUSAL: &str = "review_gate_blocked: verdict incomplete";
+
 /// [ORB-15329] Push the reviewer commit a before-landing review recorded
 /// before it settled `incomplete`, so it is not stranded in this host's
 /// worktree.
@@ -89,9 +85,7 @@ pub(super) fn ensure_failure_handoff_ownership<H: RunLifecycle + ?Sized>(
 /// not an incomplete settlement; otherwise the outcome, where a push that
 /// could not be made is recorded rather than raised so the original failure
 /// stays authoritative.
-pub(super) fn push_incomplete_landing_reviewer_commit<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn push_incomplete_landing_reviewer_commit<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     failed_step_id: &str,
@@ -110,9 +104,7 @@ pub(super) fn push_incomplete_landing_reviewer_commit<
     )
 }
 
-fn push_landing_reviewer_commit<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn push_landing_reviewer_commit<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -130,7 +122,7 @@ fn push_landing_reviewer_commit<
         .ok_or_else(|| missing("sync_base", "head"))?;
     let published = pipeline_checkpoint_string(input, "push", "local_sha")
         .ok_or_else(|| missing("push", "local_sha"))?;
-    if commit_sha(&host.process_env(), &workspace_path, &branch)? == published {
+    if commit_sha(&workspace_path, &branch)? == published {
         return Ok(json!({"decision": "no_reviewer_commit", "published_head_sha": published}));
     }
     let mut pushed = push_batch_changes_inner(
@@ -150,9 +142,7 @@ fn push_landing_reviewer_commit<
 /// work onto `refs/orbit/candidates/<task>/<run>` (never pushing rejected or
 /// unvalidated commits to the PR head branch), or save an uncommitted diff as
 /// a task artifact when a commit/push fails.
-pub(super) fn preserve_landing_reviewer_repair<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn preserve_landing_reviewer_repair<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -174,9 +164,7 @@ pub(super) fn preserve_landing_reviewer_repair<
     ))
 }
 
-fn preserve_landing_reviewer_repair_inner<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn preserve_landing_reviewer_repair_inner<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
@@ -196,13 +184,9 @@ fn preserve_landing_reviewer_repair_inner<
         }
     };
     let branch = pipeline_checkpoint_string(input, "sync_base", "head").or_else(|| {
-        git_output(
-            &host.process_env(),
-            &worktree,
-            &["branch", "--show-current"],
-        )
-        .ok()
-        .filter(|name| !name.is_empty())
+        git_output(&worktree, &["branch", "--show-current"])
+            .ok()
+            .filter(|name| !name.is_empty())
     });
     let admission = pipeline_step(input, "landing_review_gate_admit")
         .ok()
@@ -225,7 +209,7 @@ fn preserve_landing_reviewer_repair_inner<
 
     let mut committed_by_handoff = false;
     if failed_step_id == "landing_review"
-        && let Ok(uncommitted) = uncommitted_paths(&host.process_env(), &worktree)
+        && let Ok(uncommitted) = uncommitted_paths(&worktree)
         && !uncommitted.is_empty()
     {
         let reviewer_model = admitted
@@ -238,10 +222,10 @@ fn preserve_landing_reviewer_repair_inner<
         let commit_type = CommitType::for_bundle(std::iter::once(task.task_type));
         let message =
             partial_repair_message(commit_type, &task.id, run_id, "landing_review", attempt_id);
-        match commit_reviewer_repairs(&host.process_env(), &worktree, reviewer_model, &message) {
+        match commit_reviewer_repairs(&worktree, reviewer_model, &message) {
             Ok(Some(_)) => committed_by_handoff = true,
             Ok(None) => {}
-            Err(commit_error) => match capture_uncommitted_diff(&host.process_env(), &worktree) {
+            Err(commit_error) => match capture_uncommitted_diff(&worktree) {
                 Ok(Some(diff)) => {
                     let artifact_path = format!("landing-review-uncommitted-{run_id}.patch");
                     return (
@@ -251,7 +235,7 @@ fn preserve_landing_reviewer_repair_inner<
                             "error": commit_error.to_string(),
                             "diff_artifact": artifact_path,
                         }),
-                        Some(TaskArtifact::from_bytes(artifact_path, diff)),
+                        Some(TaskArtifact::from_text(artifact_path, diff)),
                     );
                 }
                 Ok(None) => {
@@ -280,20 +264,9 @@ fn preserve_landing_reviewer_repair_inner<
     }
 
     let head_sha = match branch.as_deref() {
-        Some(branch_name) => {
-            commit_sha(&host.process_env(), &worktree, branch_name).or_else(|_| {
-                git_output(
-                    &host.process_env(),
-                    &worktree,
-                    &["rev-parse", "--verify", "HEAD^{commit}"],
-                )
-            })
-        }
-        None => git_output(
-            &host.process_env(),
-            &worktree,
-            &["rev-parse", "--verify", "HEAD^{commit}"],
-        ),
+        Some(branch_name) => commit_sha(&worktree, branch_name)
+            .or_else(|_| git_output(&worktree, &["rev-parse", "--verify", "HEAD^{commit}"])),
+        None => git_output(&worktree, &["rev-parse", "--verify", "HEAD^{commit}"]),
     };
     let head_sha = match head_sha {
         Ok(sha) => sha,
@@ -337,48 +310,9 @@ fn preserve_landing_reviewer_repair_inner<
             None,
         ),
         Err(error) => {
-            // Disable rename detection for both the inventory and patch: each
-            // endpoint must pass the path guard independently, including deletions.
-            let patch = git_output_paths(
-                &host.process_env(),
-                &worktree,
-                &[
-                    "diff",
-                    "--no-renames",
-                    "--name-only",
-                    "-z",
-                    &published,
-                    &head_sha,
-                ],
-            )
-            .ok()
-            .and_then(|paths| {
-                let (safe, protected): (Vec<String>, Vec<String>) = paths
-                    .into_iter()
-                    .partition(|path| claim_new_path_is_safe(path));
-                if safe.is_empty() {
-                    return None;
-                }
-                // A literal pathspec also matches descendants. A file that
-                // replaces a published directory (or the reverse) would pull
-                // its protected descendants back in, so exclude them by name.
-                let pathspecs = safe
-                    .iter()
-                    .map(|path| format!(":(literal){path}"))
-                    .chain(
-                        protected
-                            .iter()
-                            .map(|path| format!(":(exclude,literal){path}")),
-                    )
-                    .collect::<Vec<_>>();
-                let mut args = vec!["diff"];
-                args.extend_from_slice(BINARY_PATCH_DIFF_ARGS);
-                args.extend([published.as_str(), head_sha.as_str(), "--"]);
-                args.extend(pathspecs.iter().map(String::as_str));
-                git_output_bytes(&host.process_env(), &worktree, &args).ok()
-            })
-            .filter(|diff| !diff.iter().all(u8::is_ascii_whitespace))
-            .map(|diff| orbit_common::security::redaction::redact_all_bytes(&diff));
+            let patch = git_output_raw(&worktree, &["diff", &published, &head_sha])
+                .ok()
+                .filter(|diff| !diff.trim().is_empty());
             if let Some(diff) = patch {
                 let artifact_path = format!("landing-review-fix-{run_id}.patch");
                 (
@@ -389,7 +323,7 @@ fn preserve_landing_reviewer_repair_inner<
                         "error": error,
                         "diff_artifact": artifact_path,
                     }),
-                    Some(TaskArtifact::from_bytes(artifact_path, diff)),
+                    Some(TaskArtifact::from_text(artifact_path, diff)),
                 )
             } else {
                 (
@@ -406,21 +340,19 @@ fn preserve_landing_reviewer_repair_inner<
     }
 }
 
-pub(super) fn preserve_completion_failure<H: RunLifecycle + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn preserve_completion_failure<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
-    failure: PipelineFailure<'_>,
+    run_id: &str,
+    failed_step_id: &str,
+    error_code: &str,
+    error_message: &str,
     pr_number: &str,
     reviewer_push: Option<&Value>,
     reviewer_preservation: Option<&Value>,
     preservation_artifact: Option<TaskArtifact>,
 ) -> Result<Value, OrbitError> {
-    let PipelineFailure {
-        run_id,
-        failed_step_id,
-        error_code,
-        error_message,
-    } = failure;
     let pr_url = task
         .external_refs
         .iter()
@@ -433,34 +365,33 @@ pub(super) fn preserve_completion_failure<H: RunLifecycle + ?Sized>(
         .then(|| typed_reason(error_code, error_message));
     let merged_outside_orbit =
         landing_review.is_some() && error_message.contains(REVIEW_PR_MERGED_OUTSIDE_ORBIT);
-    let note = if merged_outside_orbit {
-        format!(
-            "Before-landing review ended because the pull request had already merged; inspect `orbit run show {run_id} --json` for details."
-        )
-    } else if landing_review.is_some() {
-        let reason = match orbit_types::workflow::ReviewGateRefusal::from_error_code(error_code) {
-            Some(orbit_types::workflow::ReviewGateRefusal::TimeoutIncomplete) => {
-                "the reviewer timed out"
-            }
-            Some(orbit_types::workflow::ReviewGateRefusal::AwaitingEvidence) => {
-                "review evidence is missing"
-            }
-            Some(orbit_types::workflow::ReviewGateRefusal::Abandoned) => {
-                "the reviewer left without a verdict"
-            }
-            Some(orbit_types::workflow::ReviewGateRefusal::Blocked) => "the review did not approve",
-            None if failed_step_id == "landing_review_validate" => {
-                "reviewer fixes failed validation"
-            }
-            None => "a review step failed",
-        };
-        format!(
-            "Before-landing review stopped because {reason}; inspect `orbit run show {run_id} --json` before deciding what to do next."
-        )
-    } else {
-        format!(
-            "Pull request completion stopped because a completion step failed; inspect `orbit run show {run_id} --json` before retrying."
-        )
+    let note = match &landing_review {
+        // [ORB-26599] The PR merged while the review ran: the verdict gates
+        // nothing, and the settlement comment names the merge and any
+        // unpushed reviewer commit.
+        Some(reason) if merged_outside_orbit => format!(
+            "Before-landing review ended on PR #{pr_number} (`{reason}`) after the PR had \
+             already merged outside Orbit; its verdict gates nothing and no decision is \
+             pending. Nothing was merged by the review, and no reviewer commit was pushed. \
+             The task settles from the merge.\n\n- Run: `{run_id}`\n- Failed step: \
+             `{failed_step_id}`\n- Error code: `{error_code}`\n\nFailure:\n```text\n\
+             {error_message}\n```",
+        ),
+        Some(reason) => format!(
+            "Before-landing review did not approve PR #{pr_number} (`{reason}`); the PR stays \
+             open and unmerged and the task stays '{}'. Nothing was merged. {} An operator \
+             decides what lands next.\n\n- Run: `{run_id}`\n- Failed step: `{failed_step_id}`\n- Error code: \
+             `{error_code}`\n\nFailure:\n```text\n{error_message}\n```",
+            task.status,
+            reviewer_outcome_sentence(reviewer_push, reviewer_preservation),
+        ),
+        None => format!(
+            "PR completion failed after publication; preserved PR #{pr_number} and task status \
+             '{}' for a safe completion retry. No candidate, PR body, branch, or repository \
+             setting was changed.\n\n- Run: `{run_id}`\n- Failed step: `{failed_step_id}`\n- \
+             Error code: `{error_code}`\n\nFailure:\n```text\n{error_message}\n```",
+            task.status
+        ),
     };
     host.apply_task_automation_update(
         &task.id,
@@ -499,6 +430,125 @@ pub(super) fn preserve_completion_failure<H: RunLifecycle + ?Sized>(
     }))
 }
 
+/// What the comment says became of the reviewer's commit or uncommitted repairs.
+fn reviewer_outcome_sentence(
+    reviewer_push: Option<&Value>,
+    reviewer_preservation: Option<&Value>,
+) -> String {
+    if let Some(push) = reviewer_push {
+        // A refused push is reported with where the commit was saved instead.
+        if let (Some("push_failed"), Some(_)) = (
+            push.get("decision").and_then(Value::as_str),
+            reviewer_preservation,
+        ) {
+            let refusal = push
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown refusal");
+            return format!(
+                "The reviewer's commit could not be pushed to the PR branch ({refusal}); the PR \
+                 branch is unchanged. {}",
+                reviewer_outcome_sentence(None, reviewer_preservation)
+            );
+        }
+        return reviewer_push_sentence(Some(push));
+    }
+    let Some(preserved) = reviewer_preservation else {
+        return "Only a fix the review settled was pushed.".to_string();
+    };
+    let decision = preserved
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let field = |key: &str| preserved.get(key).and_then(Value::as_str);
+    match decision {
+        "preserved" => {
+            let commit_sha = field("commit_sha").unwrap_or("unknown");
+            let published_head = field("published_head_sha").unwrap_or("unknown");
+            let durable_ref = field("ref").unwrap_or("unknown");
+            if preserved
+                .get("committed_by_handoff")
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                format!(
+                    "Orbit committed the stopped reviewer's edits at `{commit_sha}` and \
+                     preserved the commit on `{durable_ref}` (on top of published head \
+                     `{published_head}`); it was not pushed to the PR branch."
+                )
+            } else {
+                format!(
+                    "The reviewer's fix commit `{commit_sha}` was preserved on `{durable_ref}` \
+                     (on top of published head `{published_head}`); it was not pushed to the PR \
+                     branch."
+                )
+            }
+        }
+        "commit_refused" => {
+            let error = field("error").unwrap_or("unknown refusal");
+            match field("diff_artifact") {
+                Some(artifact) => format!(
+                    "The reviewer's uncommitted repair could not be committed ({error}); the \
+                     uncommitted diff was saved to task artifact `{artifact}`."
+                ),
+                None => format!(
+                    "The reviewer's uncommitted repair could not be committed ({error}) and stays \
+                     in the run's worktree."
+                ),
+            }
+        }
+        "preserve_failed" => {
+            let commit_sha = field("commit_sha").unwrap_or("unknown");
+            let published_head = field("published_head_sha").unwrap_or("unknown");
+            let error = field("error").unwrap_or("unknown error");
+            match field("diff_artifact") {
+                Some(artifact) => format!(
+                    "The reviewer's fix commit `{commit_sha}` could not be pushed to a durable \
+                     ref ({error}); its diff against `{published_head}` was saved to task artifact \
+                     `{artifact}`."
+                ),
+                None => format!(
+                    "The reviewer's fix commit `{commit_sha}` could not be pushed to a durable \
+                     ref ({error}) and stays in the run's worktree."
+                ),
+            }
+        }
+        "no_reviewer_commit" => "The review recorded no commit to preserve.".to_string(),
+        "unavailable" => format!(
+            "Reviewer repairs could not be inspected ({}).",
+            field("error").unwrap_or("unknown error")
+        ),
+        _ => "Only a fix the review settled was pushed.".to_string(),
+    }
+}
+
+/// What the comment says became of the reviewer commit an incomplete
+/// before-landing review recorded.
+fn reviewer_push_sentence(reviewer_push: Option<&Value>) -> String {
+    let Some(push) = reviewer_push else {
+        return "Only a fix the review settled was pushed.".to_string();
+    };
+    let decision = push
+        .get("decision")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let field = |key: &str| push.get(key).and_then(Value::as_str).unwrap_or("unknown");
+    match decision {
+        "no_reviewer_commit" => "The review recorded no commit to push.".to_string(),
+        "push_failed" => format!(
+            "The reviewer's commit could not be pushed and stays in the run's worktree: {}",
+            field("error")
+        ),
+        _ => format!(
+            "The reviewer's commit `{}` was pushed to the PR branch on top of the published head \
+             `{}` so it is not stranded in the run's worktree; it is neither approved nor \
+             revalidated, and hosted CI restarts on it.",
+            field("local_sha"),
+            field("published_head_sha"),
+        ),
+    }
+}
+
 /// The typed reason for a failed step: a review-gate refusal's code, else the
 /// first `snake_case:` token its message leads with, such as
 /// `push_lease_lost`, else the step's error code.
@@ -524,7 +574,6 @@ fn typed_reason(error_code: &str, error_message: &str) -> String {
 /// `head-name` must name the prepared head SHA, base SHA, and branch. Without
 /// that checkpoint no Orbit step started a rebase, so none is owned.
 pub(super) fn prepared_attempt_owns_rebase(
-    process_env: &orbit_common::Env,
     input: &Value,
     workspace_path: &Path,
 ) -> Result<bool, OrbitError> {
@@ -535,29 +584,33 @@ pub(super) fn prepared_attempt_owns_rebase(
     ) else {
         return Ok(false);
     };
-    rebase_belongs_to_attempt(process_env, workspace_path, &head, &head_sha, &base_sha)
+    rebase_belongs_to_attempt(workspace_path, &head, &head_sha, &base_sha)
 }
 
 /// Leave a rebase this run did not start untouched: no abort, commit, push,
 /// or PR. The task is blocked with the rebase provenance so an operator can
 /// inspect the worktree; the original step error stays authoritative.
-pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn refuse_foreign_rebase<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     run_id: &str,
     failed_step_id: &str,
-    _error_code: &str,
-    _error_message: &str,
+    error_code: &str,
+    error_message: &str,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let provenance = rebase_provenance_summary(&host.process_env(), workspace_path);
+    let provenance = rebase_provenance_summary(workspace_path);
     let note = format!(
         "failure handoff refused a rebase this run did not start: run={run_id}, \
          failed_step={failed_step_id}, {provenance}; nothing was aborted, committed, pushed, \
          or published"
     );
     let message = format!(
-        "Delivery stopped because an unrelated rebase is in progress; inspect `orbit run show {run_id} --json` before retrying."
+        "{note}\n\nThe in-progress rebase does not match this run's prepared branch checkpoint, \
+         so its rebase metadata, index, and worktree edits were left intact. Inspect \
+         `{}` before retrying delivery.\n\n- Error code: `{error_code}`\n\n\
+         Failure:\n```text\n{error_message}\n```",
+        workspace_path.display()
     );
     host.apply_task_automation_update(
         &task.id,
@@ -594,7 +647,7 @@ pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostProcessEnvironm
 /// Only the run's own admission checkpoints are read, so this needs no task
 /// ownership proof. The original failure stays authoritative: a release
 /// error is logged, not raised; the run's termination releases it again.
-pub(super) fn release_review_attempts<H: ReviewGate + ?Sized>(
+pub(super) fn release_review_attempts<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     run_id: &str,

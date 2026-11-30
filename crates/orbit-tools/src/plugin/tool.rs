@@ -7,6 +7,8 @@
 //! object as `params._meta.orbit` (§4.2). Both validate the output against
 //! `output_schema` before the caller sees it.
 
+use std::sync::Arc;
+
 use orbit_common::OrbitError;
 use orbit_common::process::OwnedChild;
 use orbit_exec::{
@@ -15,7 +17,6 @@ use orbit_exec::{
 use orbit_types::plugin::{PluginExecutionKind, PluginProvenance};
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
-use std::sync::Arc;
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;
@@ -177,17 +178,17 @@ impl PluginTool {
         )?;
         callback.stamp_env(&mut environment);
         callback.bind_application(ctx.session_context.application.as_deref())?;
-        // A call the broker runs for an agent is held to that agent's
-        // profile as well as the plugin's (design
-        // `docs/design/plugins/specs/agent-call-broker.md` §5).
-        let profile = match &ctx.brokered_caller {
-            Some(caller) => spec.brokered_sandbox_profile(&ctx.env, caller)?,
-            None => spec.sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
-        };
-        callback.bind_spawn_context(ctx, profile.unsandboxed)?;
         // The decision-channel callbacks read a store no plugin child may
         // read, so the child reaches them through this host.
         callback.open_host_route(ctx.orbit_host.as_ref())?;
+        // A call the broker runs for an agent is held to that agent's
+        // profile as well as the plugin's (design
+        // `docs/design/plugins/2_agent_call_broker.md` §5).
+        let profile = match &ctx.brokered_caller {
+            Some(caller) => spec.brokered_sandbox_profile(caller)?,
+            None => spec.sandbox_profile(ctx.workspace_root.as_deref())?,
+        };
+        callback.bind_workspace_root(ctx.workspace_root.as_deref(), profile.unsandboxed)?;
         let sandbox = profile.with_callback_session(&callback);
         let request = ExecRequest {
             program: spec.command.to_string_lossy().into_owned(),
@@ -204,7 +205,6 @@ impl PluginTool {
         // `bind_pid`: a SIGTERM there would otherwise exit the host on its
         // default disposition and orphan the backend's process group.
         let output = spawn_owned_supervised_cancellable(
-            &ctx.env,
             || {
                 let child = OwnedChild::from_spawned(sandbox.spawn(&request)?);
                 callback.bind_pid(child.pid())?;
@@ -224,16 +224,11 @@ impl PluginTool {
             apply_secret_updates(spec, &self.name, secrets, response.get("secret_updates"));
         }
 
-        // Typed, so a caller that must not read an outcome into a timeout
-        // (a decision apply step) tells it apart without parsing the text.
         if output.timed_out {
-            return Err(OrbitError::ExecutionTimeout {
-                timeout_ms,
-                message: format!(
-                    "plugin tool '{}' timed out after {timeout_ms} ms",
-                    self.name
-                ),
-            });
+            return Err(OrbitError::Execution(format!(
+                "plugin tool '{}' timed out after {timeout_ms} ms",
+                self.name
+            )));
         }
         if !output.success {
             return Err(OrbitError::Execution(format!(

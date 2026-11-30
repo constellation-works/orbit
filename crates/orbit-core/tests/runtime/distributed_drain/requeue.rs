@@ -1,8 +1,6 @@
 //! Machine-qualified requeue through the public tool boundary.
 
 use super::*;
-use orbit_engine::HostEnvironment;
-use orbit_engine::RunLifecycle;
 
 /// A settled follower claim fences its leaf even while an unrelated owner
 /// run with the same ID is live or has published its own candidate.
@@ -23,7 +21,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
     assert_eq!(pair.owner_status(&task_id), "blocked");
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
     let owner = &pair.wire.owner;
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -92,7 +90,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                 JobRunState::Failed
             }
         );
-        orbit_core::test_support::EngineHost::new(owner)
+        owner
             .apply_task_automation_update(
                 &task_id,
                 orbit_engine::TaskAutomationUpdate {
@@ -106,7 +104,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
 }
 
 fn requeue(owner: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(owner).run_tool_with_context(
+    owner.run_tool_with_context(
         "orbit.task.requeue",
         json!({"id": task, "reason": "retry after the delivery stops"}),
         ToolContext {
@@ -157,7 +155,7 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
         }),
         None,
     ] {
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             owner.sqlite_store().unwrap(),
             owner.workspace_id().unwrap(),
         )
@@ -173,7 +171,7 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
             .unwrap();
         jobs.mark_job_run_running(&local.run_id, Utc::now(), std::process::id())
             .unwrap();
-        orbit_core::test_support::EngineHost::new(owner)
+        owner
             .apply_task_automation_update(
                 &task,
                 orbit_engine::TaskAutomationUpdate {

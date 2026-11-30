@@ -1,20 +1,18 @@
 //! `GET /api/job-runs/all`: a bounded job-run list across every workspace.
 
-use axum::extract::State;
-use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::RunStateSelector;
-use orbit_core::app::run::{Command, exec};
-use orbit_types::workflow::JobRun;
-use serde::Deserialize;
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+use axum::extract::State;
+use axum::response::{IntoResponse, Json, Response};
+use orbit_core::application::job::{JobRunListParams, JobRunOrder};
+use orbit_core::{JobRun, JobRunState, OrbitRuntime};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::super::jobs::{FAILED_RUN_STATES, JobRunScope, resolve_job_run_scope};
 use super::super::{HISTORY_DEFAULT_LIMIT, bad_request, blocking, bounded_limit};
-use super::fan_out::{fan_out, read_opened};
+use super::fan_out::fan_out;
 use super::list::entry_is_owned;
-use crate::api::jobs::{
-    JobRunScope, job_run_list_params, parse_dashboard_state, resolve_job_run_scope,
-};
 use crate::state::DashboardState;
 
 #[derive(Deserialize, Default)]
@@ -32,6 +30,32 @@ pub(in crate::api) struct AllJobRunsQuery {
     since: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AllJobRunsState {
+    All,
+    Active,
+    Failed,
+}
+
+impl AllJobRunsState {
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None | Some("all") => Ok(Self::All),
+            Some("active") => Ok(Self::Active),
+            Some("failed") => Ok(Self::Failed),
+            Some(_) => Err("invalid state; expected one of: all, active, failed".to_string()),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Active => "active",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// `GET /api/job-runs/all` — a bounded run list across every visible workspace.
 ///
 /// Run ids are workspace-local, so every item carries its workspace identity.
@@ -42,10 +66,10 @@ pub(in crate::api) struct AllJobRunsQuery {
 /// for a one-item page.
 ///
 /// Each per-workspace query already asks the store to order and truncate by
-/// the dashboard profile's recency order — the same [`JobRun::recency_at`]
-/// this handler later merge-sorts by — so an old, long-running run that only
-/// just finished cannot be dropped by a workspace's `limit` before its
-/// recency ever gets compared (ORB-11251). An index over that recency expression bounds each
+/// [`JobRunOrder::Recency`] — the same [`JobRun::recency_at`] this handler later
+/// merge-sorts by — so an old, long-running run that only just finished
+/// cannot be dropped by a workspace's `limit` before its recency ever gets
+/// compared (ORB-11251). An index over that recency expression bounds each
 /// workspace's read to its page.
 ///
 /// The listing is observational: it never runs the stale-run reconciliation
@@ -56,7 +80,7 @@ pub(in crate::api) async fn list_all_job_runs(
     axum::extract::Query(query): axum::extract::Query<AllJobRunsQuery>,
 ) -> Response {
     let limit = bounded_limit(query.limit, HISTORY_DEFAULT_LIMIT);
-    let state_filter = match parse_dashboard_state(query.state.as_deref()) {
+    let state_filter = match AllJobRunsState::parse(query.state.as_deref()) {
         Ok(filter) => filter,
         Err(message) => return bad_request(message),
     };
@@ -69,7 +93,7 @@ pub(in crate::api) async fn list_all_job_runs(
         Err(message) => return bad_request(message),
     };
     match blocking("aggregate job run list", move || {
-        all_job_runs_json(&state, limit, state_filter, &scope)
+        Ok::<_, orbit_core::OrbitError>(all_job_runs_json(&state, limit, state_filter, &scope))
     })
     .await
     {
@@ -81,9 +105,9 @@ pub(in crate::api) async fn list_all_job_runs(
 pub(super) fn all_job_runs_json(
     state: &DashboardState,
     limit: usize,
-    state_filter: RunStateSelector,
+    state_filter: AllJobRunsState,
     scope: &JobRunScope,
-) -> Result<Value, orbit_common::OrbitError> {
+) -> Value {
     let pinned = state.pin();
     let entries: Vec<&crate::state::WsEntry> = pinned
         .entries()
@@ -105,30 +129,46 @@ pub(super) fn all_job_runs_json(
     // Phase tracing on a 13-workspace fixture showed that discarded
     // candidates' state reads, not the index-covered page or count,
     // dominated the failed-runs tail.
-    let opened = fan_out(entries.len(), |index| {
+    let selections = fan_out(entries.len(), |index| {
         let entry = &entries[index];
         if !entry.active {
             return Err("workspace is unavailable".to_string());
         }
-        pinned
-            .core_for(&entry.id)
-            .map_err(|_| "failed to open workspace".to_string())
+        let runtime = match pinned.runtime_for(&entry.id) {
+            Ok(runtime) => runtime,
+            Err(_) => return Err("failed to open workspace".to_string()),
+        };
+        let page = workspace_job_runs(&runtime, limit, state_filter, scope).and_then(|runs| {
+            Ok((
+                runs,
+                workspace_job_run_count(&runtime, state_filter, scope)?,
+            ))
+        });
+        match page {
+            Ok((runs, count)) => match super::super::runs::task_titles(&runtime, &runs) {
+                Ok(titles) => Ok((runtime, runs, count, titles)),
+                Err(error) => Err(error.to_string()),
+            },
+            Err(error) => Err(error.to_string()),
+        }
     });
-    let params = job_run_list_params(scope, state_filter, Some(limit));
-    let selections = read_opened(opened, |first, others| {
-        exec(first, Command::fleet_candidates(params, others)).map(|outcome| outcome.value)
-    })?;
 
     let mut candidates: Vec<(JobRun, usize)> = Vec::new();
-    let mut projections = BTreeMap::new();
+    let mut projections: BTreeMap<
+        usize,
+        (
+            std::sync::Arc<OrbitRuntime>,
+            std::collections::BTreeMap<String, String>,
+        ),
+    > = BTreeMap::new();
     let mut unavailable = Vec::new();
     let mut total = 0_u64;
     for (index, (entry, selection)) in entries.iter().zip(selections).enumerate() {
         match selection {
-            Ok(page) => {
-                total = total.saturating_add(page.total);
-                projections.insert(index, page.projection);
-                candidates.extend(page.runs.into_iter().map(|run| (run, index)));
+            Ok((runtime, runs, count, titles)) => {
+                total = total.saturating_add(count);
+                projections.insert(index, (runtime, titles));
+                candidates.extend(runs.into_iter().map(|run| (run, index)));
             }
             Err(error) => unavailable.push(json!({
                 "workspace_id": entry.id,
@@ -158,14 +198,14 @@ pub(super) fn all_job_runs_json(
             .push(position);
     }
     for (index, positions) in &positions_by_workspace {
-        let Some(projection) = projections.get(index) else {
+        let Some((runtime, titles)) = projections.get(index) else {
             continue;
         };
         let runs = positions
             .iter()
             .map(|position| candidates[*position].0.clone())
             .collect::<Vec<_>>();
-        let rows = projection.rows(&runs);
+        let rows = super::super::runs::run_list_rows(runtime, &runs, titles);
         for (position, value) in positions.iter().zip(rows) {
             values[*position] = Some(value);
         }
@@ -209,12 +249,51 @@ pub(super) fn all_job_runs_json(
         })
         .collect::<Vec<_>>();
 
-    Ok(json!({
+    json!({
         "items": items,
         "limit": limit,
-        "state": state_filter.token(),
+        "state": state_filter.label(),
         "total": total,
         "truncated": truncated,
         "unavailable": unavailable,
-    }))
+    })
+}
+
+fn workspace_job_runs(
+    runtime: &OrbitRuntime,
+    limit: usize,
+    state_filter: AllJobRunsState,
+    scope: &JobRunScope,
+) -> Result<Vec<JobRun>, orbit_core::OrbitError> {
+    runtime.list_job_runs_observed(workspace_job_run_params(scope, state_filter, Some(limit)))
+}
+
+/// How many runs in one workspace match the filter, independent of `limit`.
+fn workspace_job_run_count(
+    runtime: &OrbitRuntime,
+    state_filter: AllJobRunsState,
+    scope: &JobRunScope,
+) -> Result<u64, orbit_core::OrbitError> {
+    runtime.count_job_runs_observed(workspace_job_run_params(scope, state_filter, None))
+}
+
+fn workspace_job_run_params(
+    scope: &JobRunScope,
+    state_filter: AllJobRunsState,
+    limit: Option<usize>,
+) -> JobRunListParams {
+    let states = match state_filter {
+        AllJobRunsState::All => Vec::new(),
+        AllJobRunsState::Failed => FAILED_RUN_STATES.to_vec(),
+        AllJobRunsState::Active => vec![JobRunState::Pending, JobRunState::Running],
+    };
+    JobRunListParams {
+        job_id: scope.job_id.clone(),
+        task_id: scope.task_id.clone(),
+        states,
+        since: scope.since,
+        limit,
+        order_by: JobRunOrder::Recency,
+        ..Default::default()
+    }
 }

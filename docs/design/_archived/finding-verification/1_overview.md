@@ -1,8 +1,7 @@
 ---
 title: Finding Verification — Overview
 owner: claude
-created_date: 2026-10-11
-updated_date: 2026-11-07
+last_updated: 2026-11-07
 last_validated: 2026-11-05
 status: Deprecated
 feature: finding-verification
@@ -79,7 +78,7 @@ first is far cheaper, and it gives the operator the evidence either way.
 | Prepare and apply actions | `application/task/finding_verification_steps/` | [ORB-15662] |
 | Job | `finding_verification_pipeline.yaml` | [ORB-15662] |
 | Verifier activity | `verify_finding.yaml` | [ORB-15662] |
-| State trigger (`finding_unverified`) | [observation.rs](../../../../crates/orbit-core/src/app/automation/members/member_host/observation.rs) | [ORB-15662] |
+| State trigger (`finding_unverified`) | [observation.rs](../../../../crates/orbit-core/src/application/automation/members/member_host/observation.rs) | [ORB-15662] |
 | Seeded routine (disabled) | `finding_verification.yaml` | [ORB-15662] |
 | Admission hold | [pilot/admission/backlog.rs](../../../../crates/orbit-core/src/application/task/pilot/admission/backlog.rs) | [ORB-15662] |
 | Guarded start checks normalized finding material before writes | [transitions/start.rs](../../../../crates/orbit-core/src/application/task/transitions/start.rs) | [ORB-20390] |

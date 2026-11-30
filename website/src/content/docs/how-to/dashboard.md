@@ -28,8 +28,7 @@ and tries to open a browser.
 | `orbit --root <DIR> web serve` | Serve the workspaces in `<DIR>/workspaces.json` instead of `~/.orbit/workspaces.json`. |
 
 The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach
-another machine, use `orbit web connect` or
-[Tailscale Serve](#open-it-over-tailscale-serve).
+another machine, use `orbit web connect`.
 
 ## Open it over SSH
 
@@ -58,73 +57,6 @@ with `orbit web serve --operator`, or stop it and reconnect.
 `connect` gives each machine its own tab and port. For machines registered
 with `orbit host add`, you can stay in one dashboard and
 [switch hosts](#switch-hosts) instead.
-
-## Set the public dashboard address
-
-`machine.web.public_url` is the HTTP or HTTPS origin that readers of this
-machine's task and run links can open. Set it in the global config on the
-machine that produces those links, and choose an address reachable from the
-reader's device:
-
-```bash
-orbit config set --global \
-  machine.web.public_url \
-  'https://<node>.<tailnet>.ts.net'
-```
-
-For a dashboard exposed with Tailscale Serve, use its HTTPS name. When the
-reader is on the same machine, or using `orbit web connect`, use the loopback
-address and port that the reader's browser opens, such as
-`http://localhost:7878`. A tunnel's local port can change; update the setting
-when it does. Leave the setting unset when no stable reachable address is
-available.
-
-## Link to a task or run
-
-Two short paths open a record on the right host, whichever host the browser
-last picked. They sit behind the same access checks as the dashboard itself
-and redirect within whatever address you opened, so they work at the
-[public address](#set-the-public-dashboard-address) too.
-
-| Path | Opens |
-|---|---|
-| `/t/<task id>` | The task, found by its prefix. This machine's prefix opens it here; a registered host's prefix opens it on that host, in **All workspaces**. |
-| `/r/<run id>?machine=<machine id>&workspace=<workspace>` | That exact run. `machine` is the host's `[machine] id` (`orbit host list`), `workspace` is a workspace that host serves. That machine's dashboard opens, and without `workspace` it shows **All workspaces**. |
-| `/r/<run id>` | A lookup on this machine only. |
-
-Two hosts can hold a run with the same ID, so use the exact form when you
-know where the run executed. A prefix no host here claims and an id that is
-not a task or run id each show a not-found page that names it. The serving
-machine's own `[machine] id` resolves to a run here, and a registered remote
-machine ID opens that host's dashboard. An unregistered `machine` ID shows
-not found and never falls back to a local lookup, which could open an
-unrelated run with the same ID.
-
-## Open it over Tailscale Serve
-
-To open the dashboard from another tailnet device, such as a phone, front it
-with Tailscale Serve on the machine that runs it and name the host and the
-logins Orbit should admit:
-
-```bash
-tailscale serve --bg 7878
-orbit config set --global machine.web.trusted_hosts '["<node>.<tailnet>.ts.net"]'
-orbit config set --global machine.web.trusted_logins '["you@example.com"]'
-```
-
-Restart `orbit web serve`, then open `https://<node>.<tailnet>.ts.net`.
-A request through that name needs a `Tailscale-User-Login` you listed, which
-Serve sets for tailnet users only. Funnel and tagged devices send none, so
-they are refused. Operator capability still comes only from
-`orbit web serve --operator`. `orbit web serve` refuses to start when hosts
-are set without logins.
-
-**Observe › Fleet** has a **Remote access** panel. It shows whether remote
-access is on and whether Serve points at this dashboard, and it lists the
-devices that connected through it and the requests it refused in the last
-24 hours. It warns when Serve routes an untrusted name here, when a trusted
-name is not served, or when Funnel is on. Change the keys in
-**Settings › Machine**, under **Remote access**, then restart.
 
 ## Switch hosts
 
@@ -188,16 +120,16 @@ Confirm the selected workspace before you act.
 
 | Rail | Shows |
 |---|---|
-| **[Tasks](#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](#residents)**, and a live **Log**. |
+| **[Tasks](#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, a live **Log**, **[Notices](#notices)**, and **[Residents](#residents)**. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
 | **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. The rail hides it for a workspace where path leases are off. |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](#agents)**, and **Experiments**. |
 | **[Automation](#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
-| **Knowledge** | **Frictions** (friction records) and **Decisions** (closed decision requests; read-only). Open requests are answered on their task. |
-| **[Plugins](#plugins)** | Installed plugins, their panels, and declared local pages. |
-| **[Fleet](#fleet)** | Registered hosts with their health and drains. |
+| **Knowledge** | **Frictions** (friction records). |
+| **[Plugins](#plugins)** | Installed plugins and the panels they add. |
+| **[Fleet](#fleet)** | Registered hosts with their health, drains, and provider capacity. |
 | **[Settings](#settings)** | Workflow, Execution, Review, Crews, Machine, and Other. |
 
 The rail also carries counts. **Jobs** counts the job runs pending or running
@@ -211,7 +143,7 @@ that holds crews back.
 
 ## Notices
 
-**Notices** is the second tab on the Tasks dock, after **Drain**. It lists the open
+**Notices** is a tab on the Tasks dock, after **Log**. It lists the open
 fleet notices in the selected workspaces, then those closed or expired in
 the last 24 hours. The tab shows how many are open when that number is above
 zero. `#notices` opens Tasks with this tab selected. A banner shows open
@@ -227,27 +159,13 @@ the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
 
 **Tasks** groups tasks in the order you act on them: **Awaiting approval**
 (`proposed`), review, blocked, in progress, then backlog. Each row carries the
-action its group waits on: **Approve** on a proposed task, **Ship** on an
-eligible backlog task, and **View run** on an in-progress task with a recorded
-run the dashboard can show or identify. Tasks assigned to a human crew have no
-**Ship** action in the list or task detail; other eligible backlog tasks can
-be shipped from either place. On a proposed or review row, an open
-revision-bound decision takes the action cell; **Decision** opens the task
-detail. Otherwise, a review row links to its pull request when available and
-falls back to **Approve** when it has neither a decision nor a PR link.
+action its group waits on: **Approve** on a proposed task, **Ship** on a
+backlog task, and **View run** on a task in progress.
 
-To find work, search the top bar from any dashboard page. It covers every
-active workspace you own. Task ID-prefix matches rank before title or text
-matches, and the selected workspace is preferred within each group. For
-example, a search for `ABC-1` can put a task with ID `ABC-123` from another
-workspace ahead of a selected-workspace task with ID `XYZ-5` titled
-“Investigate ABC-1”. Type to find tasks by text, or press Enter on an exact
-task ID to open that task and on an exact run ID (`jrun-…`) to open that run,
-switching workspace when needed. Press `/` to jump to the search box. Use the
-status chips to choose which tasks the board loads; changing them can load
-tasks that were not already in the list. Double Shift filters only rows
-already loaded on the board. Less common filters, such as Done, Not ready, and
-Pilot warnings, are under **More**. **New task** proposes a task.
+To find a task, search by ID or title from the top bar, or filter by status.
+Less common filters, such as Done, Not ready, and Pilot warnings, are under
+**More**. Press Enter on a full task ID to open it even when the filter or
+selected workspace hides it. **New task** proposes a task.
 
 A backlog row says what the task waits on, such as `Waits on ABC-2` or
 `Throttled`. A percentage on a row is the task's estimated regression risk,
@@ -260,7 +178,7 @@ Open a task to see its detail and every action its status allows:
 | Action | Shown for |
 |---|---|
 | **ship** | `backlog`. Runs the workspace's ship mode (`pr` or `local`). Disabled while a ship run for the task is in flight. |
-| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. Also refused while an open revision-bound decision is pending, with ``Answer decision request `<id>` before approving this task``. The detail hides **approve** and says `Answer decision <id> above before approving.` A successful **Approve** answer to an approval request moves a proposal to `backlog` or closes a reviewed task as `done`; **Reject** can reject the task. Use **approve** after answering only if the task remains `proposed` or `review`. |
+| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. |
 | **reject** | `proposed`, `review`, or `backlog`. |
 | **archive** | Any status except `archived`. |
 | **comment** | Any status. A comment's **#** button copies a link to that comment. |
@@ -291,8 +209,7 @@ notification when a drain ends or a task is newly held on a red base.
 Press Shift twice to open a floating filter bar over the task list. It
 narrows only the rows the board already loaded: it never asks the server,
 so it cannot find tasks outside the loaded list. The top-bar search is the
-opposite: it queries the server and jumps to the task or run, in whatever
-workspace holds it.
+opposite: it queries the server and jumps to the task, wherever it is.
 
 Type to filter. Every word you type must match something on the row:
 
@@ -321,19 +238,10 @@ open, the dock already shows the task.
 In windows 1315px wide or narrower the dock is its own route instead of a
 side panel, so the shortcut does nothing there.
 
-The navigation rail changes with the window width:
-
-- At 1316px and wider, it starts as a 200px labelled rail. Its toggle switches
-  to a 56px icon rail.
-- From 761px to 1315px, it starts as a 56px icon rail, with the host and
-  workspace pickers in the header. The toggle temporarily opens a labelled
-  rail over the content; that choice is not saved.
-- At 760px and narrower, the rail and its toggle are hidden. A bottom
-  navigation bar replaces them, with a **More** button for the remaining
-  sections.
-
-The wide rail choice is saved per browser, separately from the dock, and
-restored when you return to a wide window. The rail has no keyboard shortcut.
+The navigation rail has its own toggle button, which collapses it to a
+narrow strip. The rail has no shortcut, and this browser remembers its state
+separately from the dock. On phones the rail is a top strip instead, so
+collapsing does not apply there.
 
 ### Edit task metadata
 
@@ -482,13 +390,10 @@ option, the recommended one first. Clicking an option shows its consequence,
 asks you to confirm, and records the answer with your note, as
 `orbit decision answer` does. A refused answer changes nothing and leaves
 the decision open. The card shows the refusal's code and message until you
-dismiss it or it expires, including after the task detail refreshes. An open
-revision-bound decision on a proposed or review task appears as its own card
-in the task detail. A blocked task's
+dismiss it or it expires, including after the task detail refreshes. A blocked task's
 [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery)
-sits in its block callout, and a pilot-warning decision sits in the pilot-hold
-callout when no revision-bound decision card is present. Every other open
-decision lists under **Decision needed**; see
+sits in its block callout, and a pilot-warning decision in the pilot-hold
+callout. Every other open decision lists under **Decision needed**; see
 [Decision channels](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task).
 
 ### If a task action is refused
@@ -847,10 +752,6 @@ and auto-tasks are, see [Schedule recurring work](/how-to/recurring-work/).
 Each routine's switch writes its `enabled` field; it does not start or stop
 the scheduler clock. Paused routines sit in the collapsed **Paused** group.
 
-Use **edit** on a row to change only when the routine fires. **Save** stays
-off until the draft differs, and a refused value keeps the draft open with
-the error.
-
 The **Next hour** strip shows each routine due in the next hour: solid if it
 will fire, hollow if it is paused. A paused routine's slot is skipped, not
 queued. An enabled routine that cannot take effect shows a **blocked** pill.
@@ -879,18 +780,8 @@ Auto-task definitions are checked on every scheduler clock tick, so pausing
 the clock pauses scheduled mints. A row whose previous task is still open
 says whether the next due slot is skipped or mints again.
 
-Click **Create** to define a new auto-task in the selected workspace: a name
-and description, a trigger (cron schedule, fixed interval, or deliveries
-landed), the title and body of the task it mints, whether it starts enabled,
-and advanced options for acceptance criteria, tags, tools, crew, type,
-priority, complexity, initial status, and whether a due slot mints again
-while its previous task is still open.
-
 - The switch writes the definition's `enabled` field after a confirmation. A
   disabled definition is skipped, not deleted.
-- **edit** on a row changes only the definition's schedule. **Save** stays
-  off until the draft differs, and a refused value keeps the draft open with
-  the error.
 - **Mint now** creates one task immediately, as `orbit auto-task mint <name>`
   does. It ignores the schedule, the enabled flag, and dedupe, so it creates
   another task even when one is open.
@@ -927,29 +818,12 @@ the status filter. Select a row to open the full record and triage it:
 Nothing here files a task or moves a record to another workspace. For both,
 see [Report and triage friction](/how-to/friction/).
 
-## Knowledge › Decisions
-
-**Decisions** lists closed decision requests for the selected workspace as
-read-only evidence. Open requests are answered on their task and do not appear
-here. Search the list and filter by state (**Answered**, **Superseded or
-expired**, or **All closed**) and kind (**Questions and grants**, **Task
-handling**, or **All**).
-
-A direct link to a decision request, `#knowledge/decisions/<request id>`, opens
-its detail even when the list does not show it. For an open request, the detail
-reads **Open: answer it on its task** and links to that task. Answer it there:
-this view has no answer buttons.
-
 ## Plugins
 
 **Plugins** lists the plugins installed on the selected host and how the
-selected workspace uses them. Open **Installed** when a tool or panel is
-missing, or to switch a plugin on or off. For an active plugin, each declared
-local page appears in a tab beside **Installed**; select the tab, or its page
-tile on the Installed card, to open it. The page runs its plugin-authored
-JavaScript in a sandboxed frame when the page is active. Panels remain generic
-views of tool data.
-Installing, upgrading, removing, and editing grants stay on the command line; see
+selected workspace uses them. Open it when a tool or panel is missing, or to
+switch a plugin on or off. Installing, upgrading, removing, and editing
+grants stay on the command line; see
 [Install and grant plugins](/how-to/plugins/).
 
 | Status | Meaning |
@@ -966,14 +840,7 @@ Installing, upgrading, removing, and editing grants stay on the command line; se
 | **certified for** `<version>` | `orbit plugin test` passed for that Orbit version on this host. **· behind host** means the certificate is older than this host's Orbit. |
 | A dimmed tool chip | The tool is not active: the plugin is not serving tools, or a grant it needs is missing. See [Diagnose inactive tools](/how-to/plugins/#diagnose-inactive-tools). |
 
-Panels and link tiles appear only while the status is `active`. A declared
-page with an inactive page state still appears in the tab bar and has an
-inactive badge on its Installed card. Opening it shows a diagnostic card
-instead of loading the page. If the plugin is disabled, its Installed card
-shows that status; opening one of its page tiles shows that the page is not
-served and gives the host or workspace step to enable it. An inactive plugin
-or page shows its diagnostic and, when the diagnostic has no command, a
-suggested inspection or reinstall step.
+Panels and link tiles appear only while the status is `active`.
 
 ### Enable or disable a plugin
 
@@ -1006,9 +873,9 @@ state and prints the error on the card:
 ## Fleet
 
 **Observe › Fleet** (`#fleet`) shows the serving machine's registry from
-[`hosts.toml`](/reference/config/#host-registry), with each host's health and
-drains. Through `orbit web connect`, that is the remote machine's registry.
-The workspace selection does not filter Fleet.
+[`hosts.toml`](/reference/config/#host-registry), with each host's health,
+drains, and provider capacity. Through `orbit web connect`, that is the remote
+machine's registry. The workspace selection does not filter Fleet.
 
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
@@ -1026,6 +893,9 @@ while any host reading is still pending. Once reads settle, `No live drains.`
 appears if no live drain was reported; unavailable readings are omitted, so
 this empty state can appear even when some drain reads failed or a host was
 unreachable.
+**Provider capacity** lists the usage windows each host reports for its
+accounts.
+
 Select a card to open that host's dialog, which shows facts (identity,
 reachability, protocol fingerprint, compatibility, workspaces),
 plain-language probe failure details with cause, and drain diagnostics.
@@ -1138,8 +1008,7 @@ Two gates apply to writes:
 
 These need operator capability:
 
-- Automation switches, auto-task **Create**, routine and auto-task trigger
-  edits, **Mint now**, **Run ▸**, and clock controls.
+- Automation switches, **Mint now**, **Run ▸**, and clock controls.
 - Settings, crew, host, and plugin changes.
 - A window's **Mark shipped tasks done**, **Approve qualifying proposals**,
   and **Auto-fix PR blockers**, plus **Stop** and **Send pending results**.

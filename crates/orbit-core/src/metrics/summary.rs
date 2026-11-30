@@ -1,6 +1,7 @@
+use std::cmp::Ordering;
+
 use orbit_types::workflow::JobRun;
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RatioSummary {

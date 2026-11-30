@@ -20,57 +20,16 @@
 //! consulted — they cannot classify names an operator's environment actually
 //! uses, and treating them as a gate is what let the bypass exist.
 //!
-//! [`inherited_child_env_from`] is the explicit opt-out for an operator who really
+//! [`inherited_child_env`] is the explicit opt-out for an operator who really
 //! does want full inheritance. Privilege-bearing `ORBIT_*` names are still
 //! withheld: inheritance is not a way to hand `ORBIT_OPERATOR` or
 //! `ORBIT_WORKSPACE_CLAIM_TOKEN` to a child.
 
-use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::operator_env::read_secret_file;
-use crate::env_vars;
+use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 
-/// The managed activity's wall-clock deadline, in milliseconds since the Unix
-/// epoch. The CLI runner stamps it from the provider's own supervision bound,
-/// so a nested `proc.spawn` can run as long as the activity has left, under the
-/// configured ceiling, instead of the 60 s unscoped ceiling.
-pub use crate::env_vars::ORBIT_ACTIVITY_DEADLINE_UNIX_MS as ACTIVITY_DEADLINE_ENV;
-/// Opt-in MCP toolsets the activity's nested `orbit mcp serve` advertises
-/// beside its own selection, comma-separated as `--toolset` takes them. The
-/// dispatch stamps toolsets for the activity's resolved tools. A toolset
-/// changes advertisement only and grants nothing: every call keeps its admission.
-pub use crate::env_vars::ORBIT_ACTIVITY_MCP_TOOLSETS as ACTIVITY_MCP_TOOLSETS_ENV;
-/// The deny-mode activity's name, used to name it in a denial.
-pub use crate::env_vars::ORBIT_ACTIVITY_NAME as ACTIVITY_NAME_ENV;
-/// Original activity budget, bounding build-admission deadline credit.
-pub use crate::env_vars::ORBIT_ACTIVITY_TIMEOUT_MS as ACTIVITY_TIMEOUT_ENV;
-/// Deny-mode activity tool policy marker (`deny`). Stamped only for an
-/// activity that declares `tool_disallow_list`; absent means the legacy
-/// `ORBIT_ACTIVITY_TOOLS` allowlist mode. [ORB-13315]
-pub use crate::env_vars::ORBIT_ACTIVITY_TOOL_POLICY as ACTIVITY_TOOL_POLICY_ENV;
-/// A deny-mode activity's disallow list, comma-separated. Always stamped in
-/// deny mode, even when empty, so its absence can fail back to the allowlist.
-pub use crate::env_vars::ORBIT_ACTIVITY_TOOLS_DENY as ACTIVITY_TOOLS_DENY_ENV;
-/// Managed envelope names that a nested Codex MCP server needs for workspace
-/// binding, attribution, and activity policy. These are names only;
-/// Codex copies their values from the managed child environment.
-pub use crate::env_vars::ORBIT_MANAGED_RUN_CONTEXT as MCP_MANAGED_CONTEXT_ENV;
-/// Where a sandboxed agent's run plugin broker listens. A nested
-/// `orbit mcp serve` reaches brokered tools (the claimed before-PR review
-/// bridge among them) only through it, so Codex must forward it. The value
-/// locates a socket and grants nothing: the broker authenticates every
-/// connection by the kernel's peer identity against the run it was started
-/// for, so a forwarded or forged path cannot borrow another run's authority.
-pub use crate::env_vars::ORBIT_PLUGIN_BROKER as PLUGIN_BROKER_ENV;
-/// Registry locator forwarded to a nested MCP server.
-pub use crate::env_vars::ORBIT_REGISTRY_ROOT as MCP_MANAGED_REGISTRY_ROOT_ENV;
-/// Job-run identity forwarded to a nested MCP server.
-pub use crate::env_vars::ORBIT_RUN_ID as MCP_MANAGED_RUN_ID_ENV;
-/// Source-inspection identity forwarded to a nested MCP server.
-pub use crate::env_vars::ORBIT_SESSION_ID as MCP_MANAGED_SESSION_ID_ENV;
-/// Logical workspace selector forwarded to a nested MCP server.
-pub use crate::env_vars::ORBIT_WORKSPACE as MCP_MANAGED_WORKSPACE_ENV;
+use super::operator_env::read_secret_file;
 
 /// Runtime context every supported provider CLI needs in order to start.
 ///
@@ -81,32 +40,51 @@ pub use crate::env_vars::ORBIT_WORKSPACE as MCP_MANAGED_WORKSPACE_ENV;
 /// endpoints are never baseline; an operator opts into those by name through
 /// `[execution.env].pass`.
 pub const AGENT_SUBPROCESS_BASELINE_VARS: &[&str] = &[
-    env_vars::HOME,
-    env_vars::LANG,
-    env_vars::LC_ALL,
-    env_vars::LOGNAME,
-    env_vars::PATH,
-    env_vars::SHELL,
-    env_vars::TERM,
-    env_vars::TMPDIR,
-    env_vars::TZ,
-    env_vars::USER,
+    "HOME", "LANG", "LC_ALL", "LOGNAME", "PATH", "SHELL", "TERM", "TMPDIR", "TZ", "USER",
 ];
 
-/// Explicit active-task binding a task-bound CLI dispatch stamps beside
-/// `ORBIT_TASK_ID`.
-pub const ACTIVE_TASK_ENV: &str = "ORBIT_ACTIVE_TASK_ID";
+/// Managed envelope names that a nested Codex MCP server needs for workspace
+/// binding, attribution, and activity policy. These are names only;
+/// Codex copies their values from the managed child environment.
+pub const MCP_MANAGED_CONTEXT_ENV: &str = "ORBIT_MANAGED_RUN_CONTEXT";
+/// Job-run identity forwarded to a nested MCP server.
+pub const MCP_MANAGED_RUN_ID_ENV: &str = "ORBIT_RUN_ID";
+/// Source-inspection identity forwarded to a nested MCP server.
+pub const MCP_MANAGED_SESSION_ID_ENV: &str = "ORBIT_SESSION_ID";
+/// Logical workspace selector forwarded to a nested MCP server.
+pub const MCP_MANAGED_WORKSPACE_ENV: &str = "ORBIT_WORKSPACE";
+/// Registry locator forwarded to a nested MCP server.
+pub const MCP_MANAGED_REGISTRY_ROOT_ENV: &str = "ORBIT_REGISTRY_ROOT";
 
-/// Spawner-neutral task name in the commit-telemetry contract a task-bound CLI
-/// dispatch stamps.
-pub const AGENT_TASK_ENV: &str = "AGENT_TASK";
+/// Deny-mode activity tool policy marker (`deny`). Stamped only for an
+/// activity that declares `tool_disallow_list`; absent means the legacy
+/// `ORBIT_ACTIVITY_TOOLS` allowlist mode. [ORB-13315]
+pub const ACTIVITY_TOOL_POLICY_ENV: &str = "ORBIT_ACTIVITY_TOOL_POLICY";
+/// A deny-mode activity's disallow list, comma-separated. Always stamped in
+/// deny mode, even when empty, so its absence can fail back to the allowlist.
+pub const ACTIVITY_TOOLS_DENY_ENV: &str = "ORBIT_ACTIVITY_TOOLS_DENY";
+/// The deny-mode activity's name, used to name it in a denial.
+pub const ACTIVITY_NAME_ENV: &str = "ORBIT_ACTIVITY_NAME";
+/// The managed activity's wall-clock deadline, in milliseconds since the Unix
+/// epoch. The CLI runner stamps it from the provider's own supervision bound,
+/// so a nested `proc.spawn` can run as long as the activity has left, under the
+/// configured ceiling, instead of the 60 s unscoped ceiling.
+pub const ACTIVITY_DEADLINE_ENV: &str = "ORBIT_ACTIVITY_DEADLINE_UNIX_MS";
+/// Original activity budget, bounding build-admission deadline credit.
+pub const ACTIVITY_TIMEOUT_ENV: &str = "ORBIT_ACTIVITY_TIMEOUT_MS";
+/// Opt-in MCP toolsets the activity's nested `orbit mcp serve` advertises
+/// beside its own selection, comma-separated as `--toolset` takes them. The
+/// dispatch stamps toolsets for the activity's resolved tools. A toolset
+/// changes advertisement only and grants nothing: every call keeps its admission.
+pub const ACTIVITY_MCP_TOOLSETS_ENV: &str = "ORBIT_ACTIVITY_MCP_TOOLSETS";
 
-/// Task-identity names CLI dispatch reserves. A provider receives them only
-/// from a task-bound activity's own stamp: inherited values, `pass` entries
-/// and crew `env` mappings of these names are cleared first, so an unbound or
-/// bundled activity holds none.
-pub const TASK_IDENTITY_ENV_VARS: &[&str] =
-    &[env_vars::ORBIT_TASK_ID, ACTIVE_TASK_ENV, AGENT_TASK_ENV];
+/// Where a sandboxed agent's run plugin broker listens. A nested
+/// `orbit mcp serve` reaches brokered tools (the claimed before-PR review
+/// bridge among them) only through it, so Codex must forward it. The value
+/// locates a socket and grants nothing: the broker authenticates every
+/// connection by the kernel's peer identity against the run it was started
+/// for, so a forwarded or forged path cannot borrow another run's authority.
+pub const PLUGIN_BROKER_ENV: &str = "ORBIT_PLUGIN_BROKER";
 
 /// Exact managed binding, identity, activity policy and broker locator names
 /// Codex must forward.
@@ -116,10 +94,10 @@ pub const MCP_MANAGED_BINDING_ENV_VARS: &[&str] = &[
     MCP_MANAGED_SESSION_ID_ENV,
     MCP_MANAGED_WORKSPACE_ENV,
     MCP_MANAGED_REGISTRY_ROOT_ENV,
-    env_vars::ORBIT_AGENT_NAME,
-    env_vars::ORBIT_AGENT_MODEL,
-    env_vars::ORBIT_TASK_ACTOR_KIND,
-    env_vars::ORBIT_ACTIVITY_TOOLS,
+    "ORBIT_AGENT_NAME",
+    "ORBIT_AGENT_MODEL",
+    "ORBIT_TASK_ACTOR_KIND",
+    "ORBIT_ACTIVITY_TOOLS",
     ACTIVITY_TOOL_POLICY_ENV,
     ACTIVITY_TOOLS_DENY_ENV,
     ACTIVITY_NAME_ENV,
@@ -127,10 +105,10 @@ pub const MCP_MANAGED_BINDING_ENV_VARS: &[&str] = &[
     ACTIVITY_TIMEOUT_ENV,
     ACTIVITY_MCP_TOOLSETS_ENV,
     crate::process::build_budget::WAIT_DIRECTORY_ENV,
-    env_vars::ORBIT_ACTIVITY_FS_PROFILE,
-    env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
-    env_vars::ORBIT_PROC_PROGRAM_POLICY,
-    env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS,
+    "ORBIT_ACTIVITY_FS_PROFILE",
+    "ORBIT_PROC_ALLOWED_PROGRAMS",
+    "ORBIT_PROC_PROGRAM_POLICY",
+    "ORBIT_PROC_DISALLOWED_PROGRAMS",
     PLUGIN_BROKER_ENV,
 ];
 
@@ -145,41 +123,28 @@ pub const MCP_MANAGED_BINDING_ENV_VARS: &[&str] = &[
 const ORBIT_ENVELOPE_VARS: &[&str] = &[
     MCP_MANAGED_RUN_ID_ENV,
     MCP_MANAGED_CONTEXT_ENV,
-    env_vars::ORBIT_AGENT_NAME,
-    env_vars::ORBIT_AGENT_MODEL,
+    "ORBIT_AGENT_NAME",
+    "ORBIT_AGENT_MODEL",
     MCP_MANAGED_SESSION_ID_ENV,
-    env_vars::ORBIT_TASK_ID,
-    ACTIVE_TASK_ENV,
-    env_vars::ORBIT_ROOT,
+    "ORBIT_TASK_ID",
+    "ORBIT_ACTIVE_TASK_ID",
+    "ORBIT_ROOT",
     MCP_MANAGED_REGISTRY_ROOT_ENV,
     MCP_MANAGED_WORKSPACE_ENV,
-    env_vars::ORBIT_WORKTREE_ROOT,
+    "ORBIT_WORKTREE_ROOT",
     "ORBIT_SCRATCH_DIR",
-    env_vars::ORBIT_BIN,
-    // A nested tool launched by an agent needs the same run-scoped broker;
-    // the broker authenticates the sandbox peer and enforces the run policy.
-    PLUGIN_BROKER_ENV,
-    env_vars::ORBIT_STEP_INDEX,
-    env_vars::ORBIT_TASK_ACTOR_KIND,
-    env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
-    env_vars::ORBIT_PROC_PROGRAM_POLICY,
-    env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS,
+    "ORBIT_BIN",
+    "ORBIT_STEP_INDEX",
+    "ORBIT_TASK_ACTOR_KIND",
+    "ORBIT_PROC_ALLOWED_PROGRAMS",
+    "ORBIT_PROC_PROGRAM_POLICY",
+    "ORBIT_PROC_DISALLOWED_PROGRAMS",
 ];
 
 /// Envelope families admitted by prefix because the engine treats them as
 /// groups (`ORBIT_ACTIVITY_ID` / `_TOOLS` / `_TOOL_POLICY` / `_TOOLS_DENY` /
 /// `_NAME` / `_DEADLINE_UNIX_MS` / `_FS_PROFILE`).
 const ORBIT_ENVELOPE_PREFIXES: &[&str] = &["ORBIT_ACTIVITY_"];
-
-/// The variables either of which authenticates the `claude` CLI. A crew that
-/// sets one through `[crews.<name>] env` has the other removed from its
-/// agents, so exactly the credential the crew chose is present.
-pub const CLAUDE_CREDENTIAL_ENV: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
-
-/// The providers `execution.env.login_auth` may name: those whose CLI keeps
-/// its own login (`claude login`, `codex login`), so an unset token variable
-/// does not stop its agents authenticating.
-pub const LOGIN_AUTH_PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 fn is_orbit_envelope_name(name: &str) -> bool {
     ORBIT_ENVELOPE_VARS.contains(&name)
@@ -206,12 +171,8 @@ fn is_privilege_bearing_orbit_name(name: &str) -> bool {
 ///
 /// Names outside that set are absent from the result, so the caller can launch
 /// the child from a cleared environment and get exactly this.
-pub fn allowlisted_child_env(
-    env: &crate::Env,
-    pass: &[String],
-    extras: &[&str],
-) -> Vec<(String, String)> {
-    allowlisted_child_env_from(env, &utf8_vars_owned(env), pass, extras)
+pub fn allowlisted_child_env(pass: &[String], extras: &[&str]) -> Vec<(String, String)> {
+    allowlisted_child_env_from(&std::env::vars().collect::<Vec<_>>(), pass, extras)
 }
 
 /// Snapshot-driven form of [`allowlisted_child_env`].
@@ -220,7 +181,6 @@ pub fn allowlisted_child_env(
 /// testable: a test states the ambient environment it is reasoning about
 /// instead of inheriting the developer's shell.
 pub fn allowlisted_child_env_from(
-    env: &crate::Env,
     parent: &[(String, String)],
     pass: &[String],
     extras: &[&str],
@@ -240,13 +200,13 @@ pub fn allowlisted_child_env_from(
                 .filter(|name| !is_privilege_bearing_orbit_name(name)),
         )
         .collect();
-    let mut child: BTreeMap<String, String> = parent
+    let mut env: BTreeMap<String, String> = parent
         .iter()
         .filter(|(name, _)| admitted.contains(name.as_str()) || is_orbit_envelope_name(name))
         .cloned()
         .collect();
-    backfill_login_identity(env, &mut child);
-    child.into_iter().collect()
+    backfill_login_identity(&mut env);
+    env.into_iter().collect()
 }
 
 /// The `pass` names that would reach no child because the parent environment
@@ -268,6 +228,16 @@ pub fn unset_pass_names_from(parent: &[(String, String)], pass: &[String]) -> Ve
     }
     unset
 }
+
+/// The variables either of which authenticates the `claude` CLI. A crew that
+/// sets one through `[crews.<name>] env` has the other removed from its
+/// agents, so exactly the credential the crew chose is present.
+pub const CLAUDE_CREDENTIAL_ENV: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
+
+/// The providers `execution.env.login_auth` may name: those whose CLI keeps
+/// its own login (`claude login`, `codex login`), so an unset token variable
+/// does not stop its agents authenticating.
+pub const LOGIN_AUTH_PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 /// The environment variables that authenticate `provider` instead of its
 /// saved login; empty for a provider outside [`LOGIN_AUTH_PROVIDERS`]. Names
@@ -294,7 +264,6 @@ pub fn login_auth_credential_names(provider: &str) -> &'static [&'static str] {
 /// removed. Privilege-bearing `ORBIT_*` names are never admitted, whoever
 /// asks.
 pub fn apply_crew_env_from(
-    env: &crate::Env,
     child: &mut Vec<(String, String)>,
     parent: &[(String, String)],
     crew_env: &[CrewEnvVar],
@@ -328,7 +297,7 @@ pub fn apply_crew_env_from(
     }
     child.retain(|(key, _)| !removed.contains(key.as_str()));
     for entry in entries {
-        if let Some(value) = crew_env_value(env, parent, entry) {
+        if let Some(value) = crew_env_value(parent, entry) {
             child.push((entry.name.clone(), value));
         }
     }
@@ -337,18 +306,14 @@ pub fn apply_crew_env_from(
 /// The value one crew `env` entry resolves to: `parent`'s non-empty value of
 /// its source variable, or the contents of its source file. `None` when there
 /// is none.
-fn crew_env_value(
-    env: &crate::Env,
-    parent: &[(String, String)],
-    entry: &CrewEnvVar,
-) -> Option<String> {
+fn crew_env_value(parent: &[(String, String)], entry: &CrewEnvVar) -> Option<String> {
     match &entry.source {
         CrewEnvSource::Variable(source) => parent
             .iter()
             .rev()
             .find(|(key, value)| key == source && !value.is_empty())
             .map(|(_, value)| value.clone()),
-        CrewEnvSource::File(path) => read_secret_file(env, path).ok(),
+        CrewEnvSource::File(path) => read_secret_file(path).ok(),
     }
 }
 
@@ -356,27 +321,24 @@ fn crew_env_value(
 /// `parent` holds no non-empty value for, or a source file that is missing,
 /// empty or refused. In listed order. Names and paths only, never values.
 pub fn unset_crew_env_from(
-    env: &crate::Env,
     parent: &[(String, String)],
     crew_env: &[CrewEnvVar],
 ) -> Vec<CrewEnvVar> {
     crew_env
         .iter()
-        .filter(|entry| crew_env_value(env, parent, entry).is_none())
+        .filter(|entry| crew_env_value(parent, entry).is_none())
         .cloned()
         .collect()
 }
 
 /// Why a file-backed crew `env` entry resolves to no value, for a warning that
 /// names the file's state. `None` for a variable source or a usable file.
-pub fn crew_env_file_problem(env: &crate::Env, entry: &CrewEnvVar) -> Option<String> {
+pub fn crew_env_file_problem(entry: &CrewEnvVar) -> Option<String> {
     let path = entry.source.file()?;
-    read_secret_file(env, path)
-        .err()
-        .map(|error| error.to_string())
+    read_secret_file(path).err().map(|error| error.to_string())
 }
 
-/// Full inheritance of an explicit parent snapshot.
+/// [`inherited_child_env`] over an explicit parent snapshot.
 ///
 /// Every ambient name is forwarded, credentials included, except
 /// privilege-bearing `ORBIT_*` names: any `ORBIT_*` name outside the named
@@ -391,10 +353,13 @@ pub fn inherited_child_env_from(parent: &[(String, String)]) -> Vec<(String, Str
         .collect()
 }
 
-fn utf8_vars_owned(env: &crate::Env) -> Vec<(String, String)> {
-    env.utf8_vars()
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect()
+/// Full inheritance of the parent environment, minus privilege-bearing
+/// `ORBIT_*` names.
+///
+/// The explicit opt-in behind `[execution.env] inherit = true`. Callers that
+/// do not opt in use [`allowlisted_child_env`].
+pub fn inherited_child_env() -> Vec<(String, String)> {
+    inherited_child_env_from(&std::env::vars().collect::<Vec<_>>())
 }
 
 /// Ensure a child environment carries a login identity (`USER` / `LOGNAME`).
@@ -408,25 +373,25 @@ fn utf8_vars_owned(env: &crate::Env) -> Vec<(String, String)> {
 /// uid so the child always has a correct identity; an already-present, non-empty
 /// value is never overwritten. [ORB-00409]
 // pub(crate) for sibling-layout tests in security/tests/child_env.rs.
-pub(crate) fn backfill_login_identity(env: &crate::Env, vars: &mut BTreeMap<String, String>) {
+pub(crate) fn backfill_login_identity(vars: &mut BTreeMap<String, String>) {
     let missing = |vars: &BTreeMap<String, String>, key: &str| {
         vars.get(key).is_none_or(|value| value.is_empty())
     };
-    let need_user = missing(vars, env_vars::USER);
-    let need_logname = missing(vars, env_vars::LOGNAME);
+    let need_user = missing(vars, "USER");
+    let need_logname = missing(vars, "LOGNAME");
     if !need_user && !need_logname {
         return;
     }
-    let Some(login) = os_login_name(env) else {
+    let Some(login) = os_login_name() else {
         // Cannot resolve a login name; leave the environment untouched rather
         // than inject a placeholder that would itself fail credential lookup.
         return;
     };
     if need_user {
-        vars.insert(env_vars::USER.to_string(), login.clone());
+        vars.insert("USER".to_string(), login.clone());
     }
     if need_logname {
-        vars.insert(env_vars::LOGNAME.to_string(), login);
+        vars.insert("LOGNAME".to_string(), login);
     }
 }
 
@@ -437,7 +402,7 @@ pub(crate) fn backfill_login_identity(env: &crate::Env, vars: &mut BTreeMap<Stri
 /// environment. Returns `None` when no passwd entry exists or the lookup
 /// fails. Also the fallback for the operator crew name `orbit init` offers.
 #[cfg(unix)]
-pub fn os_login_name(_env: &crate::Env) -> Option<String> {
+pub fn os_login_name() -> Option<String> {
     use std::ffi::CStr;
 
     // SAFETY: getuid cannot fail. getpwuid_r writes into caller-owned buffers
@@ -472,9 +437,8 @@ pub fn os_login_name(_env: &crate::Env) -> Option<String> {
 
 /// Non-Unix fallback: derive the login name from `USERNAME` if present.
 #[cfg(not(unix))]
-pub fn os_login_name(_env: &crate::Env) -> Option<String> {
-    _env.username()
-        .and_then(std::ffi::OsStr::to_str)
+pub fn os_login_name() -> Option<String> {
+    std::env::var("USERNAME")
+        .ok()
         .filter(|name| !name.is_empty())
-        .map(str::to_owned)
 }

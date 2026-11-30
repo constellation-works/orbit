@@ -3,10 +3,9 @@
 use chrono::{Duration, Utc};
 use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::RunLifecycle;
+use orbit_core::{JobRunState, OrbitRuntime};
+use orbit_engine::RuntimeHost;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
-use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -80,7 +79,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .enumerate()
     {
         let at = now - Duration::hours(hours) + Duration::milliseconds(index as i64);
-        let mut run = orbit_core::test_support::EngineHost::new(&runtime)
+        let mut run = runtime
             .insert_job_run("task_pr_pipeline", 1, at, Some(input), None)
             .unwrap();
         run.state = state;
@@ -88,7 +87,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         // Use a distinguishable job for assertions without changing allocated IDs.
         run.job_id = id.to_owned();
         store
-            .write(|tx| tx.job_run().put(&partition, &run, None))
+            .upsert_job_run_for_workspace(&partition, &run, None)
             .unwrap();
     }
     let since = now - Duration::hours(24);
@@ -272,104 +271,4 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         !std::fs::read_to_string(&log).unwrap().is_empty(),
         "task-query tracing must be active"
     );
-}
-
-/// One vocabulary per surface profile, one failure-outcome set, and the page
-/// order each profile names.
-#[test]
-fn run_list_profiles_share_one_state_vocabulary() {
-    use orbit_core::app::run::{
-        JobRunOrder, RUN_FAILURE_OUTCOMES, RunListFilter, RunListProfile, RunStateSelector,
-    };
-    let concrete = [
-        "pending",
-        "running",
-        "success",
-        "failed",
-        "timeout",
-        "skipped",
-        "retrying",
-        "cancelled",
-        "interrupted",
-        "held",
-    ];
-    assert_eq!(RunListProfile::History.state_tokens(), concrete);
-    let mut workflow = vec!["terminal"];
-    workflow.extend(concrete);
-    assert_eq!(RunListProfile::Workflow.state_tokens(), workflow);
-    let mut dashboard = vec!["all", "active", "failed", "terminal"];
-    dashboard.extend(concrete.iter().filter(|token| **token != "failed"));
-    assert_eq!(RunListProfile::Dashboard.state_tokens(), dashboard);
-
-    for profile in [
-        RunListProfile::History,
-        RunListProfile::Workflow,
-        RunListProfile::Dashboard,
-    ] {
-        for token in profile.state_tokens() {
-            assert_eq!(profile.parse_state(&token).unwrap().token(), token);
-        }
-        assert_eq!(
-            profile.parse_state("bogus").unwrap_err().to_string(),
-            format!(
-                "invalid state; expected one of: {}",
-                profile.state_tokens().join(", ")
-            )
-        );
-    }
-    // `failed` is the concrete state outside the dashboard.
-    assert_eq!(
-        RunListProfile::Workflow.parse_state("failed").unwrap(),
-        RunStateSelector::Concrete(JobRunState::Failed)
-    );
-    assert_eq!(
-        RunListProfile::Dashboard.parse_state("failed").unwrap(),
-        RunStateSelector::FailureOutcomes
-    );
-    for (profile, refused) in [
-        (
-            RunListProfile::History,
-            ["terminal", "active", "all"].as_slice(),
-        ),
-        (RunListProfile::Workflow, ["active", "all"].as_slice()),
-    ] {
-        for token in refused {
-            assert!(profile.parse_state(token).is_err(), "{profile:?} {token}");
-        }
-    }
-
-    let params = |profile: RunListProfile, states: Vec<RunStateSelector>| {
-        profile.params(RunListFilter {
-            states,
-            ..RunListFilter::default()
-        })
-    };
-    let failed = params(
-        RunListProfile::Dashboard,
-        vec![RunStateSelector::FailureOutcomes],
-    );
-    assert_eq!(failed.states, RUN_FAILURE_OUTCOMES);
-    assert_eq!(failed.order_by, JobRunOrder::Recency);
-    let active = params(RunListProfile::Dashboard, vec![RunStateSelector::Active]);
-    assert_eq!(active.states, [JobRunState::Pending, JobRunState::Running]);
-    let all = params(RunListProfile::Dashboard, vec![RunStateSelector::All]);
-    assert!(all.state.is_none() && all.states.is_empty() && !all.terminal_only);
-    let terminal = params(RunListProfile::Workflow, vec![RunStateSelector::Terminal]);
-    assert!(terminal.terminal_only && terminal.state.is_none());
-    assert_eq!(terminal.order_by, JobRunOrder::CreatedAt);
-    let one = params(
-        RunListProfile::History,
-        vec![RunStateSelector::Concrete(JobRunState::Held)],
-    );
-    assert_eq!(one.state, Some(JobRunState::Held));
-    assert_eq!(one.order_by, JobRunOrder::CreatedAt);
-    let several = params(
-        RunListProfile::History,
-        vec![
-            RunStateSelector::Concrete(JobRunState::Failed),
-            RunStateSelector::Concrete(JobRunState::Held),
-            RunStateSelector::Concrete(JobRunState::Failed),
-        ],
-    );
-    assert_eq!(several.states, [JobRunState::Failed, JobRunState::Held]);
 }

@@ -6,17 +6,14 @@
 //! signed into this Orbit release is installed root-owned at
 //! [`BUNDLED_BWRAP_PATH`]; executors trust exactly those two paths.
 
-use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::{Command, Stdio};
 
-use orbit_common::{Env, env_vars};
+use orbit_core::OrbitError;
 
-use orbit_common::OrbitError;
-
-use crate::output::common::sink::stderr_is_terminal;
-use orbit_core::app::host::{
+use crate::output::sink::stderr_is_terminal;
+use orbit_core::bootstrap::linux_sandbox_host::{
     BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, probe_bwrap_fresh,
     probe_bwrap_fresh_for_user,
 };
@@ -95,6 +92,13 @@ impl Distribution {
     }
 }
 
+fn os_release_value(release: &str, key: &str) -> Option<String> {
+    release.lines().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        (name == key).then(|| value.trim_matches('"').trim_matches('\'').to_string())
+    })
+}
+
 /// The small host boundary lets decision tests run without touching the CI host.
 // `pub(super)` widened for the sibling tests/ layout: the fixture in
 // `tests/linux_host.rs` implements this trait. Production callers use [`prepare`].
@@ -113,31 +117,50 @@ pub(super) trait Host {
     fn file_sha256(&self, path: &str) -> Result<Option<String>, OrbitError>;
 }
 
-struct RealHost<'a> {
+struct RealHost {
     authorized: bool,
     probe_user: Option<(u32, u32)>,
-    env: &'a Env,
     /// Kept until preparation ends so the staged file outlives `install`.
     staged: Option<orbit_cmd::update::bundled_bwrap::StagedBwrap>,
 }
 
-impl<'a> RealHost<'a> {
-    fn new(env: &'a Env) -> Result<Self, OrbitError> {
+impl RealHost {
+    fn new() -> Result<Self, OrbitError> {
         let probe_user = intended_probe_user(
             unsafe { libc::geteuid() },
-            env.sudo_uid().and_then(OsStr::to_str),
-            env.sudo_gid().and_then(OsStr::to_str),
+            std::env::var("SUDO_UID").ok().as_deref(),
+            std::env::var("SUDO_GID").ok().as_deref(),
         )?;
         Ok(Self {
             authorized: false,
             probe_user,
-            env,
             staged: None,
         })
     }
 }
 
-impl Host for RealHost<'_> {
+/// Refuse root preparation before any host operation unless sudo identifies
+/// the unprivileged account whose namespace capability must be checked.
+fn intended_probe_user(
+    euid: u32,
+    sudo_uid: Option<&str>,
+    sudo_gid: Option<&str>,
+) -> Result<Option<(u32, u32)>, OrbitError> {
+    if euid != 0 {
+        return Ok(None);
+    }
+    let uid = sudo_uid.and_then(|value| value.parse::<u32>().ok());
+    let gid = sudo_gid.and_then(|value| value.parse::<u32>().ok());
+    match (uid, gid) {
+        (Some(uid), Some(gid)) if uid != 0 => Ok(Some((uid, gid))),
+        _ => Err(OrbitError::Execution(
+            "root installation cannot identify the intended unprivileged Orbit user; run the installer from that account (sudo will authenticate only for package/profile changes), or set ORBIT_SKIP_HOST_PREREQUISITES=1 when an image build or administrator owns the host's sandbox packages"
+                .to_string(),
+        )),
+    }
+}
+
+impl Host for RealHost {
     fn os_release(&self) -> Result<String, OrbitError> {
         fs::read_to_string("/etc/os-release")
             .map_err(|error| OrbitError::Execution(format!("read /etc/os-release: {error}")))
@@ -216,7 +239,7 @@ impl Host for RealHost<'_> {
         let status = command
             .arg("-v")
             .stdin(Stdio::null())
-            .stdout(Stdio::from(crate::output::common::sink::stderr()))
+            .stdout(Stdio::from(std::io::stderr()))
             .status()
             .map_err(|error| {
                 OrbitError::Execution(format!("start sudo authentication: {error}"))
@@ -255,12 +278,12 @@ impl Host for RealHost<'_> {
         let status = command
             .args(args)
             .env_clear()
-            .env(env_vars::PATH, "/usr/sbin:/usr/bin:/sbin:/bin")
-            .env(env_vars::LANG, "C")
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LANG", "C")
             .env("DEBIAN_FRONTEND", "noninteractive")
             .stdin(Stdio::null())
             // Package-manager progress must not corrupt init's JSON stdout.
-            .stdout(Stdio::from(crate::output::common::sink::stderr()))
+            .stdout(Stdio::from(std::io::stderr()))
             .status()
             .map_err(|error| OrbitError::Execution(format!("start {path}: {error}")))?;
         if !status.success() {
@@ -273,8 +296,7 @@ impl Host for RealHost<'_> {
     }
 
     fn stage_bundled(&mut self) -> Result<(String, String), OrbitError> {
-        let staged =
-            orbit_cmd::update::bundled_bwrap::stage_bundled_bwrap_for_this_release(self.env)?;
+        let staged = orbit_cmd::update::bundled_bwrap::stage_bundled_bwrap_for_this_release()?;
         let staged = self.staged.insert(staged);
         Ok((staged.path().display().to_string(), staged.sha256.clone()))
     }
@@ -285,34 +307,6 @@ impl Host for RealHost<'_> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(OrbitError::Execution(format!("read {path}: {error}"))),
         }
-    }
-}
-
-fn os_release_value(release: &str, key: &str) -> Option<String> {
-    release.lines().find_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        (name == key).then(|| value.trim_matches('"').trim_matches('\'').to_string())
-    })
-}
-
-/// Refuse root preparation before any host operation unless sudo identifies
-/// the unprivileged account whose namespace capability must be checked.
-fn intended_probe_user(
-    euid: u32,
-    sudo_uid: Option<&str>,
-    sudo_gid: Option<&str>,
-) -> Result<Option<(u32, u32)>, OrbitError> {
-    if euid != 0 {
-        return Ok(None);
-    }
-    let uid = sudo_uid.and_then(|value| value.parse::<u32>().ok());
-    let gid = sudo_gid.and_then(|value| value.parse::<u32>().ok());
-    match (uid, gid) {
-        (Some(uid), Some(gid)) if uid != 0 => Ok(Some((uid, gid))),
-        _ => Err(OrbitError::Execution(
-            "root installation cannot identify the intended unprivileged Orbit user; run the installer from that account (sudo will authenticate only for package/profile changes), or set ORBIT_SKIP_HOST_PREREQUISITES=1 when an image build or administrator owns the host's sandbox packages"
-                .to_string(),
-        )),
     }
 }
 
@@ -671,8 +665,8 @@ fn ready_after_bundled_install(
     )))
 }
 
-pub(super) fn prepare(non_interactive: bool, env: &Env) -> Result<String, OrbitError> {
-    let mut host = RealHost::new(env)?;
+pub(super) fn prepare(non_interactive: bool) -> Result<String, OrbitError> {
+    let mut host = RealHost::new()?;
     prepare_with(&mut host, non_interactive)
 }
 

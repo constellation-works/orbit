@@ -2,7 +2,6 @@
 //! observation waits for settlement and independent failures still file.
 
 use super::*;
-use orbit_engine::RunLifecycle;
 
 const LOG_PATH: &str = r"crates\orbit-core\src\application\distributed\entry.rs";
 const LOG_MESSAGE: &str = "cannot find `git_sandbox` in `runtime`";
@@ -47,7 +46,7 @@ fn deferred_run_ids(output: &Value, owner: &str) -> Vec<Value> {
 fn claimed_compiler_owner(
     runtime: &OrbitRuntime,
     commit: &str,
-) -> (String, orbit_store::contract::ExecutionClaim) {
+) -> (String, orbit_store::contracts::ExecutionClaim) {
     let log = compiler_log("E0433", LOG_MESSAGE, LOG_PATH, 277, 25);
     let first = file(runtime, vec![failure(&log, 0, commit)]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
@@ -243,7 +242,7 @@ fn record_verified_repair(
     use orbit_common::security::release::sha256_hex;
     use orbit_types::task::TaskArtifact;
     use orbit_types::workflow::{JobRunState, PipelineState};
-    let mut job = orbit_core::test_support::EngineHost::new(runtime)
+    let mut job = runtime
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -256,10 +255,7 @@ fn record_verified_repair(
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &job, None)
-        })
+        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &job, None)
         .unwrap();
     let mut state = PipelineState::new(
         job.run_id.clone(),
@@ -320,7 +316,7 @@ fn record_verified_repair(
             "human:fixture".into(),
         )
         .unwrap();
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .apply_task_automation_update(
             owner,
             TaskAutomationUpdate {

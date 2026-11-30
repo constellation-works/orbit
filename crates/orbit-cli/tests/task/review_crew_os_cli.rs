@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write as _;
 
 use chrono::{Duration, Utc};
-use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::BatchState;
 use serde_json::{Value, json};
 
@@ -86,40 +86,23 @@ fn linux_tagged_consumer() -> Fixture {
 
 /// Put the consumer's batch back in the shape a failed mint leaves: claimed
 /// under `action_key`, with no action.
-pub(super) fn reclaim(runtime: &orbit_core::runtime::OrbitRuntime, action_key: &str) {
+pub(super) fn reclaim(runtime: &orbit_core::OrbitRuntime, action_key: &str) {
     let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
-    let before = store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(&consumer))
-        .unwrap()
-        .unwrap();
+    let store = runtime.automation_store().unwrap();
+    let before = store.automation_state(&consumer).unwrap().unwrap();
     let mut claimed = before.clone();
     claimed.generation += 1;
     let attempt = claimed.active.as_mut().expect("a batch is active");
     attempt.action_key = action_key.to_string();
     attempt.action_id = None;
     attempt.state = BatchState::Claimed;
-    assert!(
-        store
-            .write(
-                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
-                    tx, &before, &claimed, None
-                )
-            )
-            .unwrap()
-    );
+    assert!(store.automation_commit(&before, &claimed, None).unwrap());
 }
 
 /// Evaluate once, which must not fail, and return the crew of the review
 /// task the resumed claim minted.
-pub(super) fn minted_crew(
-    fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
-) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+pub(super) fn minted_crew(fixture: &Fixture, runtime: &orbit_core::OrbitRuntime) -> String {
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     let diagnostic = evaluate_auto_task(runtime, &definition, false, Utc::now())
         .expect("a resumed claim evaluates without an error");
     let task_id = diagnostic
@@ -134,13 +117,8 @@ pub(super) fn minted_crew(
 
 /// Evaluate the consumer one hour after its last held tick, so the stall it has
 /// held since then escalates, and return the body of the friction filed for it.
-pub(super) fn escalated_hold_body(
-    fixture: &Fixture,
-    runtime: &orbit_core::runtime::OrbitRuntime,
-) -> String {
-    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+pub(super) fn escalated_hold_body(fixture: &Fixture, runtime: &orbit_core::OrbitRuntime) -> String {
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     let later = Utc::now() + Duration::minutes(61);
     let held = evaluate_auto_task(runtime, &definition, false, later)
         .expect("a held batch does not fail the tick");
@@ -200,10 +178,9 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
         // the same crew.
         let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
         let minted = runtime
-            .sqlite_store()
+            .automation_store()
             .unwrap()
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .automation_state(&consumer)
             .unwrap()
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
@@ -265,9 +242,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         None,
         "no review task is minted with a crew no host can run"
     );
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     for _ in 0..2 {
         let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
             .expect("a held batch does not fail the tick");
@@ -354,11 +329,10 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
         "the pool, not haiku"
     );
     let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.automation_store().unwrap();
     assert!(
         store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .automation_state(&consumer)
             .unwrap()
             .unwrap()
             .stall
@@ -374,9 +348,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     );
     let runtime = open_runtime(&fixture);
     reclaim(&runtime, "automation:fixture-held:1");
-    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
-        .unwrap()
-        .unwrap();
+    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     assert_eq!(held.reason, "stalled: crew_os_ineligible");
     fixture.json(&[
@@ -396,8 +368,7 @@ fn a_pool_no_host_can_run_holds_the_batch_until_configuration_admits_a_crew() {
     assert!(crew.starts_with("muse-"), "a pool member: {crew}");
     assert!(
         store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .automation_state(&consumer)
             .unwrap()
             .unwrap()
             .stall
@@ -447,9 +418,7 @@ fn parked_compatible_crews_hold_the_batch_until_a_positive_member_is_added() {
     ] {
         set_policy(&fixture, POOL_KEY, pool);
         let runtime = open_runtime(&fixture);
-        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
-            .unwrap()
-            .unwrap();
+        let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
         let held = evaluate_auto_task(&runtime, &definition, false, Utc::now())
             .expect("parked crews neither fail a tick nor clear an existing OS hold");
         assert_eq!(held.reason, "stalled: crew_os_ineligible");

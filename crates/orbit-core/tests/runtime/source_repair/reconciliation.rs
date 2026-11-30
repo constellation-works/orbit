@@ -1,7 +1,6 @@
 //! Production-shaped legacy reservations through the public operator route.
 use super::*;
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     SourceRepairAdmission, source_repair_authorizations, source_repair_reservations,
@@ -23,7 +22,7 @@ fn plan(f: &Fixture, value: &str) {
 }
 
 fn append(f: &Fixture, event: &str, value: Value) {
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -36,8 +35,6 @@ fn append(f: &Fixture, event: &str, value: Value) {
                     to_status: None,
                     operation_id: None,
                     decision: None,
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -127,7 +124,7 @@ fn count_worker_starts(marker: &std::path::Path) {
 fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
     for (status, missing) in [(TaskStatus::Blocked, ""), (TaskStatus::Review, PLACEHOLDER)] {
         let (f, _, _) = super::inline_publication::supported_incident();
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        f.runtime
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -377,9 +374,7 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
     let other = f
         .runtime
         .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:another-operator",
-        ));
+        .with_actor(orbit_core::ActorIdentity::human("human:another-operator"));
     assert!(
         other
             .run_tool_as_human("orbit.workflow.run.resume", request.clone())
@@ -389,7 +384,7 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
     let agent = f
         .runtime
         .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::agent("codex"));
+        .with_actor(orbit_core::ActorIdentity::agent("codex"));
     assert!(
         agent
             .run_tool_as_human("orbit.workflow.run.resume", request.clone())
@@ -471,7 +466,7 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
         original_config.replace("before_landing = false", "before_landing = true"),
     )
     .unwrap();
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    f.runtime = orbit_core::OrbitRuntime::from_roots(
         &f._root.path().join("global"),
         &f.repo.join(".orbit"),
     )
@@ -502,7 +497,8 @@ fn reconciliation_refuses_missing_ambiguous_and_unreadable_run_evidence() {
                 if case == "unreadable" {
                     input["__source_repair"] = json!({"binding":{}});
                 }
-                let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+                let mut run = f
+                    .runtime
                     .insert_job_run(
                         "task_pr_pipeline",
                         2,

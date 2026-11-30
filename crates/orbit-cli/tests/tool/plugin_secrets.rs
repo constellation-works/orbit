@@ -10,10 +10,6 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[cfg(unix)]
-#[path = "../support/secret_sinks.rs"]
-mod secret_sinks;
-
 use std::path::{Path, PathBuf};
 
 use assert_cmd::cargo::cargo_bin_cmd;
@@ -23,15 +19,12 @@ use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;
 
+#[cfg(unix)]
+#[path = "../support/secret_sinks.rs"]
+mod secret_sinks;
+
 /// Distinctive enough that finding it anywhere is a leak, not a coincidence.
 const SECRET: &str = "orbit-test-secret-7f3a9c1e5b";
-
-const TWO_SECRETS: &str = concat!(
-    "    - name: refresh_token\n",
-    "      description: OAuth refresh token.\n",
-    "      rotatable: true\n",
-    "    - name: api_key\n",
-);
 
 struct Fixture {
     _temp: TempDir,
@@ -193,6 +186,8 @@ fn write_plugin_named(root: &Path, name: &str, secrets: &str) {
     )
     .expect("write manifest");
 }
+
+const TWO_SECRETS: &str = "    - name: refresh_token\n      description: OAuth refresh token.\n      rotatable: true\n    - name: api_key\n";
 
 /// Every file under `dir` whose bytes contain [`SECRET`], skipping `skip`.
 fn files_holding_the_secret(dir: &Path, skip: &Path) -> Vec<PathBuf> {
@@ -386,10 +381,8 @@ fn remove_deletes_the_plugins_secrets_unless_record_only() {
 #[cfg(unix)]
 #[test]
 fn a_set_secret_reaches_its_exec_backend_on_stdin_only() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "a_set_secret_reaches_its_exec_backend_on_stdin_only",
-    ) {
+    if !orbit_exec::macos_sandbox_test_guard("a_set_secret_reaches_its_exec_backend_on_stdin_only")
+    {
         return;
     }
     let fixture = Fixture::new();

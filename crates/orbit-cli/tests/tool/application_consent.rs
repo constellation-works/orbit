@@ -268,7 +268,6 @@ fn application_consent_prints_one_line_per_constrained_scope() {
         .lines()
         .find(|line| line.starts_with("approval-dismiss:"))
         .unwrap_or_else(|| panic!("{stdout}"));
-    let expires = crate::short_time::short_utc_str(&expires);
     assert!(dismiss.contains(&format!("expires {expires}")), "{dismiss}");
     assert!(!dismiss.contains("rate limit"), "{dismiss}");
     let limited_line = stdout

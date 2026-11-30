@@ -116,13 +116,9 @@ body.operations-active .rail {
 .operation-button:disabled, .operation-cadence:disabled { opacity: .5; cursor: not-allowed; }
 .operation-button.disable { color: var(--state-failed); }
 .operation-button.enable { color: var(--state-success); }
-.operation-clock-summary { justify-content: flex-start; flex-wrap: wrap; margin-bottom: var(--space-14); overflow-wrap: anywhere; font-size: var(--text-sm); }
+.operation-clock-summary { justify-content: flex-start; flex-wrap: wrap; margin-bottom: var(--space-14); overflow-wrap: anywhere; }
 .operation-cadence { min-width: 0; max-width: 100%; }
 .operation-clock-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: var(--space-14); }
-/* Side by side, the cadence select matches the 30px buttons beside it (its
-   native height is 32px). Stacked phone rows (600px and below) keep the
-   select's own height. */
-@media (min-width: 601px) { .operation-clock-actions .operation-cadence { height: 30px; } }
 
 /* Operations rows. Routines, auto-tasks and jobs share one vocabulary:
    a group with a tone dot, a column header, and rows laid on the same
@@ -371,35 +367,6 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
   border-left: 2px solid var(--state-failed); padding-left: var(--space-8);
 }
 .schedule-editor-controls { display: flex; flex-wrap: wrap; gap: var(--space-8); }
-#auto-tasks-panel > header { flex-wrap: nowrap; }
-#auto-tasks-count { margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#auto-task-create-action:empty { display: none; }
-.auto-task-create-dialog { width: 640px; padding: 0; }
-.auto-task-create-dialog[open], .auto-task-create-dialog form { display: flex; flex-direction: column; }
-.auto-task-create-dialog form { min-height: 0; }
-.auto-task-create-dialog .dialog-body { overflow: auto; }
-.auto-task-create-dialog .dialog-actions { justify-content: flex-end; }
-.auto-task-create-dialog .schedule-field {
-  display: grid;
-  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-4) var(--space-12);
-}
-.auto-task-create-dialog .schedule-field-label {
-  color: var(--fg); font: var(--text-sm)/1.35 var(--font-sans); text-transform: none; letter-spacing: normal;
-}
-.auto-task-create-dialog .schedule-input { border-color: var(--border-strong); }
-.auto-task-create-dialog .schedule-field-hint { grid-column: 2; }
-.auto-task-create-dialog :is(select, input[type="checkbox"]) { justify-self: start; }
-.auto-task-create-dialog textarea { resize: vertical; }
-.auto-task-schedule-fields, .auto-task-create-advanced { display: grid; gap: var(--space-12); }
-/* Delivery fields stack on the dialog's label/input spine at every width (STD-07 §P3, §R3, §R27). */
-.auto-task-schedule-fields .schedule-grid { grid-template-columns: minmax(0, 1fr); }
-.auto-task-create-options > summary { cursor: pointer; }
-.auto-task-create-advanced { margin-top: var(--space-12); }
-@media (max-width: 600px) {
-  .auto-task-create-dialog .schedule-field { grid-template-columns: minmax(0, 5.5rem) minmax(0, 1fr); }
-}
 .auto-task-actions { display: flex; flex-wrap: wrap; gap: var(--space-6); justify-content: flex-end; }
 .operation-button.danger {
   color: var(--danger-fg); border-color: var(--danger-line); background: transparent;

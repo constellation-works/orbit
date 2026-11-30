@@ -7,7 +7,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::super::super::input::{input_string_field, required_input_string};
 use super::super::super::base::obsolescence::ensure_base_can_still_land;
@@ -24,9 +24,7 @@ use super::super::body::{
 };
 use super::{evidence, lookup, superseded, template};
 
-pub(in crate::executor::automation) fn pr_open<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,
->(
+pub(in crate::executor::automation) fn pr_open<H: RuntimeHost + Sync + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -64,9 +62,7 @@ pub(in crate::executor::automation) fn pr_open<
     }
 }
 
-fn open_or_reuse_pr<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn open_or_reuse_pr<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -76,7 +72,6 @@ fn open_or_reuse_pr<
     let base_ref = required_input_string(input, "base_ref").map_err(invalid_prepare)?;
     let base_sha = required_input_string(input, "base_sha").map_err(invalid_prepare)?;
     let current_branch = git_output(
-        &host.process_env(),
         &context.workspace_path,
         &["rev-parse", "--abbrev-ref", "HEAD"],
     )
@@ -94,32 +89,14 @@ fn open_or_reuse_pr<
     // that base is still a branch work can land through. A base that merged and
     // was deleted (or restored to its pre-merge tip) still resolves, so every
     // later step would report success against a PR nobody merges again.
-    ensure_base_can_still_land(
-        &host.process_env(),
-        &context.workspace_path,
-        "pr_open",
-        base,
-        base_sha,
-        input,
-    )
-    .map_err(|error| Box::new((FailedHandoffPhase::ObsoleteBase, error)))?;
+    ensure_base_can_still_land(&context.workspace_path, "pr_open", base, base_sha, input)
+        .map_err(|error| Box::new((FailedHandoffPhase::ObsoleteBase, error)))?;
     // [ORB-11333] A before-PR gate binds to exact head and base commits. The
     // PR is only opened for the candidate the reviewer actually settled.
-    evidence::ensure_reviewed_candidate(
-        &host.process_env(),
-        &context.workspace_path,
-        input,
-        base_sha,
-    )
-    .map_err(|error| Box::new((FailedHandoffPhase::StaleReviewGate, error)))?;
-    let freshness = branch_freshness_against_ref(
-        &host.process_env(),
-        &context.workspace_path,
-        head,
-        base_ref,
-        base_sha,
-    )
-    .map_err(invalid_prepare)?;
+    evidence::ensure_reviewed_candidate(&context.workspace_path, input, base_sha)
+        .map_err(|error| Box::new((FailedHandoffPhase::StaleReviewGate, error)))?;
+    let freshness = branch_freshness_against_ref(&context.workspace_path, head, base_ref, base_sha)
+        .map_err(invalid_prepare)?;
     if freshness.commits_behind != 0 || freshness.commits_ahead == 0 {
         return Err(Box::new((
             FailedHandoffPhase::EmptyBranch,
@@ -129,7 +106,6 @@ fn open_or_reuse_pr<
         )));
     }
     let diff_output = git_output(
-        &host.process_env(),
         &context.workspace_path,
         &["diff", "--name-only", &format!("{base_sha}...{head}")],
     )
@@ -147,8 +123,7 @@ fn open_or_reuse_pr<
             .map_err(|e| Box::new((FailedHandoffPhase::PrLookup, e)))?;
     }
 
-    let run_settings = host.run_settings();
-    let mut pr_config = run_settings.pr_config.clone();
+    let mut pr_config = host.pr_config();
     // A continuation has already authenticated this exact target. A new PR
     // has no number yet, and historical references cannot supply its URL.
     if pr_config.task_url_template.is_none()
@@ -160,13 +135,12 @@ fn open_or_reuse_pr<
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| pr_title(&context.tasks, &pr_config));
     let title = forge_text::neutralize_mentions(&title);
-    let pr_opener_model = run_settings.actor_model_identity.clone();
+    let pr_opener_model = host.actor_model_identity();
     let (body, missing_required) =
         match input_string_field(input, "body").filter(|value| !value.trim().is_empty()) {
             Some(body) => (body, Vec::new()),
             None => {
                 let template = template::body_template_text(
-                    &host.process_env(),
                     &context.workspace_path,
                     &context.tasks,
                     &pr_config,
@@ -401,7 +375,7 @@ fn open_or_reuse_pr<
     clippy::type_complexity,
     reason = "the decided Result over a boxed (phase, error) tuple scores above clippy's threshold"
 )]
-fn view_created_pr<H: HostEnvironment + ?Sized>(
+fn view_created_pr<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     created: &Value,
@@ -428,7 +402,7 @@ fn view_created_pr<H: HostEnvironment + ?Sized>(
 /// Create or reuse a PR for an already-pushed recovery branch without the
 /// normal freshness/success gate. The caller owns candidate validation and
 /// must block, never promote, the associated task.
-pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: HostEnvironment + ?Sized>(
+pub(in crate::executor::automation::vcs) fn open_or_reuse_unchecked<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &std::path::Path,
     head: &str,

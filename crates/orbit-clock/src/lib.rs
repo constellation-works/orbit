@@ -1,3 +1,7 @@
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! OS clock integration [ORB-10021, ORB-12237]: the OS owns the wake-up,
 //! Orbit owns everything else. `orbit routine init --install-clock` renders
 //! the platform unit from the templates in `assets/clock/` and installs it
@@ -9,14 +13,9 @@
 //! pause/resume, cadence, convergence, inspection and health. It depends only on
 //! `orbit-common`, so it compiles beside the `orbit-store` → `orbit-engine` →
 //! `orbit-runtime` chain instead of inside the serial `orbit-core` library
-//! [ORB-22688]. `orbit-core` re-exports clock operations through
-//! `app::routine` and shared settings through `application::contracts`. The
-//! sweep pass that the clock wakes stays in `orbit-core`.
-
-#![deny(clippy::print_stderr, clippy::print_stdout)]
-// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
-#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+//! [ORB-22688]. `orbit-core` re-exports it as `application::routines::clock`
+//! and its settings through `application::contracts`; the sweep pass that the
+//! clock wakes stays in `orbit-core`.
 
 mod clock_settings;
 mod converge;
@@ -41,13 +40,13 @@ pub use settings::{
     ClockSettings, DEFAULT_CLOCK_CADENCE_SECONDS, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings,
     save_clock_settings, set_clock_cadence,
 };
-pub use status::{ClockHealth, ClockStatus, clock_status, doctor_clock_not_running_issue};
-
 /// Cooperative budget for a host scheduler tick. The native manager supplies
 /// an independent hard ceiling for an operation that never returns. The clock's
 /// health reads it to judge an overdue tick; `orbit-automation` re-exports it
 /// for the sweep pass that spends it.
 pub const TICK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+pub use status::{ClockHealth, ClockStatus, clock_status, doctor_clock_not_running_issue};
 
 // A bare `cargo test` from a managed-run shell must match one from a clean shell.
 #[cfg(test)]

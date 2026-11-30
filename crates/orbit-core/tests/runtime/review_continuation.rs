@@ -1,13 +1,12 @@
 //! Review interruption and external evidence through runtime/tool boundaries.
 
 use chrono::Utc;
+use orbit_core::TaskStatus;
 use orbit_core::runtime::audit::run::AuditStepOutcome;
-use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{
-    DispatchError, ReviewReleaseRequest, ReviewerInvocationRequest, TaskAutomationUpdate,
-    execute_deterministic_action,
+    DispatchError, ReviewReleaseRequest, ReviewerInvocationRequest, RuntimeHost,
+    TaskAutomationUpdate, execute_deterministic_action,
 };
-use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     JobRunState, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, REVIEW_MANIFEST_ARTIFACT,
     REVIEW_REPORT_ARTIFACT, ReviewAttemptState, ReviewCertificate, ReviewEvidenceHold,
@@ -39,9 +38,7 @@ pub(super) fn attach_as_operator(fixture: &Fixture, path: &str, content: &Value)
     fixture
         .runtime
         .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
+        .with_actor(orbit_core::ActorIdentity::human("human:operator"))
         .update_task_with_identity(
             &fixture.task_id,
             orbit_core::application::task::TaskUpdateParams {
@@ -71,10 +68,12 @@ pub(super) fn interrupted_report(fixture: &Fixture) -> Value {
 
 fn fresh_review(fixture: &mut Fixture, hold: &ReviewEvidenceHold) -> String {
     let previous = fixture.runtime.show_job_run(&hold.run_id).unwrap();
-    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let next = fixture
+        .runtime
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -157,8 +156,8 @@ fn the_manifest_advertises_the_deadline_the_host_hands_the_reviewer() {
     for (minutes, deadline_seconds) in [(30_u32, 1800_u64), (60, 3600), (120, 7200)] {
         let mut fixture = Fixture::new_with_review_minutes(minutes);
         fixture.admit();
-        RunLifecycle::mark_job_run_running(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        RuntimeHost::mark_job_run_running(
+            &fixture.runtime,
             fixture.input["job_run_id"].as_str().unwrap(),
             Utc::now(),
             std::process::id(),
@@ -166,8 +165,8 @@ fn the_manifest_advertises_the_deadline_the_host_hands_the_reviewer() {
         .unwrap();
         let advertised = manifest(&fixture);
         assert_eq!(advertised.budget.minutes, minutes);
-        let bound = ReviewGate::record_reviewer_invocation(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        let bound = RuntimeHost::record_reviewer_invocation(
+            &fixture.runtime,
             &ReviewerInvocationRequest {
                 run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
                 lineage_key: fixture.input["admission"]["lineage_key"]
@@ -201,8 +200,8 @@ fn the_manifest_advertises_the_deadline_the_host_hands_the_reviewer() {
 fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
     let mut fixture = Fixture::new();
     fixture.admit();
-    RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::mark_job_run_running(
+        &fixture.runtime,
         fixture.input["job_run_id"].as_str().unwrap(),
         Utc::now(),
         std::process::id(),
@@ -222,8 +221,8 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
             .into(),
         event,
     };
-    let bound = ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    let bound = RuntimeHost::record_reviewer_invocation(
+        &fixture.runtime,
         &request(ReviewerInvocationEvent::Started),
     )
     .unwrap()
@@ -238,13 +237,9 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
     let finished = request(ReviewerInvocationEvent::TimedOut {
         runtime_seconds: ran,
     });
-    ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
-        &finished,
-    )
-    .unwrap();
-    ReviewGate::release_review_attempt(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::record_reviewer_invocation(&fixture.runtime, &finished).unwrap();
+    RuntimeHost::release_review_attempt(
+        &fixture.runtime,
         &ReviewReleaseRequest {
             run_id: finished.run_id.clone(),
             lineage_key: finished.lineage_key.clone(),
@@ -254,15 +249,12 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
     .unwrap();
     let ledger = fixture
         .runtime
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .read()
-        .and_then(|snapshot| {
-            snapshot.review().ledger(
-                &fixture.runtime.workspace_id().unwrap(),
-                &finished.lineage_key,
-            )
-        })
+        .review_ledger(
+            &fixture.runtime.workspace_id().unwrap(),
+            &finished.lineage_key,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -285,8 +277,8 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
         serde_json::from_slice::<Value>(&kept.content).unwrap(),
         partial
     );
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::apply_task_automation_update(
+        &fixture.runtime,
         &fixture.task_id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Backlog),
@@ -296,8 +288,8 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
         },
     )
     .unwrap();
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::finalize_job_run(
+        &fixture.runtime,
         &finished.run_id,
         JobRunState::Failed,
         Utc::now(),
@@ -353,12 +345,14 @@ fn start_fresh_run(fixture: &mut Fixture) {
         .runtime
         .show_job_run(fixture.input["job_run_id"].as_str().unwrap())
         .unwrap();
-    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let next = fixture
+        .runtime
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
     assert!(next.retry_source_run_id.is_none());
     assert_ne!(next.run_id, previous.run_id);
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -375,8 +369,8 @@ fn start_fresh_run(fixture: &mut Fixture) {
 /// Returns the handoff output; the caller finalizes the run.
 fn reviewer_timeout_handoff(fixture: &mut Fixture) -> Value {
     fixture.admit();
-    RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::mark_job_run_running(
+        &fixture.runtime,
         fixture.input["job_run_id"].as_str().unwrap(),
         Utc::now(),
         std::process::id(),
@@ -395,14 +389,14 @@ fn reviewer_timeout_handoff(fixture: &mut Fixture) -> Value {
             .into(),
         event,
     };
-    let bound = ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    let bound = RuntimeHost::record_reviewer_invocation(
+        &fixture.runtime,
         &request(ReviewerInvocationEvent::Started),
     )
     .unwrap()
     .unwrap();
-    ReviewGate::record_reviewer_invocation(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::record_reviewer_invocation(
+        &fixture.runtime,
         &request(ReviewerInvocationEvent::TimedOut {
             runtime_seconds: bound,
         }),
@@ -434,11 +428,7 @@ fn review_gate_handoff(
     if !admission.is_null() {
         pipeline["review_gate_admit"] = admission.clone();
     }
-    execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
-        "pr_failure_handoff",
-        &json!({}),
-        &json!({
+    execute_deterministic_action(&fixture.runtime, "pr_failure_handoff", &json!({}), &json!({
         "failed_step_id": failed_step_id, "error_code": refused.failure_code(),
         "error_message": refused.to_string(),
         "run_id": fixture.input["job_run_id"],
@@ -448,8 +438,8 @@ fn review_gate_handoff(
 }
 
 fn finalize_failed_run(fixture: &Fixture) {
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::finalize_job_run(
+        &fixture.runtime,
         fixture.input["job_run_id"].as_str().unwrap(),
         JobRunState::Failed,
         Utc::now(),
@@ -670,18 +660,17 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             .runtime
             .wait_pipeline_runs(std::slice::from_ref(&hold.run_id), 1, 1, None)
             .unwrap();
-        assert_eq!(
-            wait.results[0].status,
-            orbit_core::application::job::PipelineWaitStatus::Held
-        );
+        assert_eq!(wait.results[0].status, orbit_core::PipelineWaitStatus::Held);
         assert!(wait.results[0].error.is_none());
         let reliability = fixture
             .runtime
-            .pipeline_reliability(&orbit_core::app::run::ReliabilityWindow::ending_at(
-                "fixture",
-                Utc::now() + chrono::Duration::seconds(1),
-                chrono::Duration::minutes(10),
-            ))
+            .pipeline_reliability(
+                &orbit_core::metrics::reliability::ReliabilityWindow::ending_at(
+                    "fixture",
+                    Utc::now() + chrono::Duration::seconds(1),
+                    chrono::Duration::minutes(10),
+                ),
+            )
             .unwrap();
         assert_eq!(reliability.job_runs.overall.held, 1);
         assert_eq!(reliability.job_runs.overall.failed, 0);
@@ -735,7 +724,8 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             TaskStatus::InProgress
         );
         assert!(
-            orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            fixture
+                .runtime
                 .run_deterministic(
                     "review_gate_admit",
                     &json!({}),
@@ -929,7 +919,8 @@ fn an_admission_refusal_for_missing_evidence_is_handed_off_as_a_hold() {
             .is_some()
     );
 
-    let refused = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let refused = fixture
+        .runtime
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -1032,7 +1023,8 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
         TaskStatus::InProgress
     );
     assert!(
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        fixture
+            .runtime
             .run_deterministic(
                 "review_gate_admit",
                 &json!({}),
@@ -1154,9 +1146,7 @@ fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
     fixture
         .runtime
         .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
+        .with_actor(orbit_core::ActorIdentity::human("human:operator"))
         .force_update_task_with_identity(
             &fixture.task_id,
             orbit_core::application::task::TaskUpdateParams {
@@ -1168,8 +1158,8 @@ fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
             None,
         )
         .unwrap();
-    let refused = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    let refused = RuntimeHost::apply_task_automation_update(
+        &fixture.runtime,
         &fixture.task_id,
         TaskAutomationUpdate {
             expected_status: Some(TaskStatus::InProgress),
@@ -1200,8 +1190,8 @@ fn an_abandoned_before_pr_review_is_released_and_the_handoff_says_so() {
     let mut fixture = Fixture::new();
     add_origin(&fixture);
     fixture.admit();
-    RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::mark_job_run_running(
+        &fixture.runtime,
         fixture.input["job_run_id"].as_str().unwrap(),
         Utc::now(),
         std::process::id(),
@@ -1231,15 +1221,12 @@ fn an_abandoned_before_pr_review_is_released_and_the_handoff_says_so() {
     );
     let ledger = fixture
         .runtime
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .read()
-        .and_then(|snapshot| {
-            snapshot.review().ledger(
-                &fixture.runtime.workspace_id().unwrap(),
-                fixture.input["admission"]["lineage_key"].as_str().unwrap(),
-            )
-        })
+        .review_ledger(
+            &fixture.runtime.workspace_id().unwrap(),
+            fixture.input["admission"]["lineage_key"].as_str().unwrap(),
+        )
         .unwrap()
         .unwrap();
     let attempt = &ledger.attempts[0];

@@ -7,11 +7,11 @@
   - [Changing an existing workspace](#changing-an-existing-workspace)
 - [Scheduled task publication](#scheduled-task-publication)
 
-`orbit config keys` and `orbit config show` expose the installed version's
-keys and effective values without a source checkout. Check `orbit --version`
-before applying version-dependent CLI advice. To choose values for a
-repository from its own CI, build and backlog evidence, in dependency order,
-follow [workspace tuning](workspace-tuning-policy.md).
+What is tunable and where. `orbit config keys` and `orbit config show` expose
+the installed version's supported keys and effective values without a source
+checkout. Check `orbit --version` before applying version-dependent CLI advice.
+To choose values for a repository, in dependency order and from its own CI,
+build and backlog evidence, follow [workspace tuning](workspace-tuning-policy.md).
 
 ## Where config lives
 
@@ -20,19 +20,20 @@ follow [workspace tuning](workspace-tuning-policy.md).
 | `<workspace>/.orbit/config.toml` | Workspace-local | Hand-authored, optional |
 | `~/.orbit/config.toml` | Global / user | `orbit init` |
 
-Settings inherit per key: workspace overrides global, global fills omissions,
-built-in defaults fill the rest. Tables layer down to individual settings;
-scalars and arrays replace wholesale.
+Ordinary settings inherit per key: workspace overrides global, global fills
+omissions, built-in defaults fill the rest. Tables layer down to individual
+settings; scalars and arrays replace wholesale.
 
-**Three security-sensitive settings do not inherit** once a workspace policy
-file exists: `execution.codex.sandbox`, `execution.codex.approval_policy` and
-`execution.env.pass`. If the workspace file omits one, its built-in default
-applies, not the global value, so repository sandboxing does not depend on
-whose machine runs it.
+**Three security-sensitive settings deliberately do not inherit** once a
+workspace policy file exists — `execution.codex.sandbox`,
+`execution.codex.approval_policy`, and `execution.env.pass`. If the workspace
+file omits one, its built-in default applies rather than the user's global
+value. This keeps repository sandboxing deterministic instead of dependent on
+whoever's machine is running.
 
-A file containing only `[plugin_enablement]` is stripped before layering and
-is not a workspace policy layer: those three settings still inherit global
-values.
+A file containing only `[plugin_enablement]`
+is stripped before layering and does not count as a workspace policy layer:
+those three settings still inherit global values.
 
 ```bash
 orbit config show                  # effective merged view, with source provenance
@@ -43,49 +44,53 @@ orbit config keys                  # every registered key with its allowed value
 orbit config path
 ```
 
-`orbit config show` labels values by source: `workspace`, `global` or
-`environment`; `workflow.default_crew` shows `environment` when
-`CONSTELLATION_DEFAULT_PROVIDER` supplies it (no provider detection runs at
-config load). A compiled-in default shows `default`; a key with neither shows
-`unset`. `machine.id` and `machine.task_prefix` render as identity, not
-settable rows.
+`orbit config show` labels configured values by source: `workspace`, `global`,
+or `environment`; `workflow.default_crew` shows `environment` when the
+`CONSTELLATION_DEFAULT_PROVIDER` variable supplies it (no provider detection
+runs at config load). A value from a compiled-in default shows `default`; a key with
+no configured value and no compiled-in default shows `unset`. `machine.id` and
+`machine.task_prefix` render as identity, not as settable rows.
 
-Text rows omit file paths: see the `Layers (later wins)` banner for layer
-paths, or `orbit config show --json` for per-key path provenance. Check it
-before assuming a value. `orbit config show --all` includes unset advanced
-keys; the defaults [below](configuration-settings-workflow.md#common-settings)
-are built-ins, not necessarily this host's effective policy.
+The text rows
+do not include file paths: see the `Layers (later
+wins)` banner for layer paths, or use `orbit config show --json` for per-key
+path provenance. Reach for it before assuming a value. Use `orbit config show
+--all` to include unset advanced keys;
+the defaults [below](configuration-settings-workflow.md#common-settings) are built-ins, not necessarily this host's effective policy.
 
 ## Seeding policy
 
 `seeding.routines` and `seeding.auto_tasks` choose which shipped defaults a
 workspace carries, independently of presets. Both default to `"all"`. Set them
-in `<workspace>/.orbit/config.toml`, or with `orbit config set --global` for
-`~/.orbit/config.toml`. Each workspace key overrides its global counterpart; a
-name list replaces the inherited list, not adds to it.
+in `<workspace>/.orbit/config.toml` for one workspace, or use `orbit config set
+--global` for `~/.orbit/config.toml`. Each workspace key overrides its global
+counterpart; a name list replaces the inherited list rather than adding to it.
 
 | Value | Effect |
 |---|---|
-| `"all"` | Seed every shipped default of that kind, including later-release additions. |
+| `"all"` | Seed every shipped default of that kind, including additions in later releases. |
 | `"none"` | Seed none of that kind. |
-| A TOML name list | Seed exactly those; later additions stay excluded. Routine names are file stems such as `["worktree_gc", "store_gc"]`, not the rendered names from `orbit routine list`. Auto-task names look like `["doc-duties", "qa-sweep"]`. |
+| A TOML name list | Seed exactly those shipped defaults; later additions stay excluded. Routine names are file stems such as `["worktree_gc", "store_gc"]`, not the rendered names from `orbit routine list`. Auto-task names use names such as `["doc-duties", "qa-sweep"]`. |
 
-A name Orbit never shipped is refused by config loading, `orbit config set`
-and seeding commands; the error names the key, bad name and shipped choices. A
-name a later release retired or demoted still loads but seeds nothing. The
-policy selects shipped defaults only, not user-authored or plugin definitions.
+A name Orbit has never shipped is refused by config loading, `orbit config
+set` and seeding commands; the error names the key, bad name and shipped
+choices. A name a later release retired or demoted still loads but seeds
+nothing. This
+policy selects Orbit's shipped defaults, not user-authored or plugin definitions.
 
-It applies to `orbit workspace init`, `orbit workspace init --force`, `orbit
-workspace sync`, and the create-only seeding `orbit init` runs over registered
-workspaces after an upgrade. That upgrade pass leaves existing files alone and
-retires nothing; reconcile an existing workspace with workspace sync.
+The policy applies to `orbit workspace init`, `orbit workspace init --force`,
+`orbit workspace sync`, and the create-only seeding that `orbit init` performs
+over registered workspaces after an upgrade. Use workspace sync to reconcile
+an existing workspace: the upgrade's create-only pass leaves existing files
+alone and does not retire them.
 
 ### Changing an existing workspace
 
-Run from the intended registered checkout. Inspect effective values and
-sources, save the current config and local definition edits before
-narrowing, and review the definitions to keep. This example keeps garbage collection and the crew snapshot
-refresh, plus two auto-tasks whose shipped defaults are disabled:
+Run from the intended registered checkout. Inspect effective values and their
+sources, then save the current config and any local definition edits before
+narrowing. Review the definitions you intend to keep; this example selects
+garbage collection and the crew snapshot refresh, plus two auto-tasks whose
+shipped defaults are disabled:
 
 ```bash
 orbit workspace show
@@ -103,10 +108,10 @@ orbit config get seeding.auto_tasks
 orbit workspace sync --check --json
 ```
 
-The two writes are separate, not an atomic preset; check both before
-applying. `sync --check` writes nothing and exits 3 when changes are pending.
-Review the whole report, including warnings and host-global asset changes,
-then run:
+The two config writes are separate, not an atomic preset application. Check
+their effective values before applying. `sync --check` writes nothing and
+exits 3 when changes are pending. Review the whole report, including warnings
+and host-global asset changes, before running:
 
 ```bash
 orbit workspace sync --json
@@ -117,46 +122,47 @@ orbit doctor
 ```
 
 - **Narrowing retires managed defaults by recorded digest.** Sync removes an
-  unedited file Orbit seeded, moves a locally edited excluded default under
-  `.orbit/.retired-managed/` with a warning to migrate it under a new
-  user-authored name, and leaves a file Orbit never recorded alone. Save and
-  review edits before sync; preservation does not keep the excluded
-  definition active.
-- **Widening reseeds on the next sync.** Add a name or set the key back to
-  `all`, then preview and apply sync. This seeds the shipped definition, not
-  the preserved edited copy. Selecting is not enabling: shipped auto-tasks
-  start disabled, including `host-health`.
+  unedited file Orbit seeded. It moves a locally edited excluded default under
+  `.orbit/.retired-managed/` and warns to migrate it under a new user-authored
+  name. A file Orbit never recorded is left alone. Save and review edits before
+  sync; preservation does not keep the excluded definition active.
+- **Widening reseeds on the next sync.** Add a name to the list or set a key
+  back to `all`, then preview and apply sync again. This seeds the shipped
+  definition, not the preserved edited copy. Selecting a default is separate
+  from enabling it: shipped auto-tasks start disabled, including `host-health`.
 
-  The shipped `worktree-gc` and `task-pilot` routines seed enabled; other
-  shipped routines seed disabled. Preserve existing enablement choices.
+  The shipped `worktree-gc` and `task-pilot` routines seed enabled, as does
+  one dormant experiment routine that mints nothing unless a running
+  experiment has a memory arm; other shipped routines seed disabled.
+  Preserve existing enablement choices.
 - **Auto-task deletion remains an opt-out.** An opt-out recorded by `orbit
-  auto-task delete` survives exclusion and widening, so sync leaves that
-  default absent. Include it in `seeding.auto_tasks`, then run `orbit
-  auto-task restore <name>` to clear the opt-out and restore shipped content
-  with the shipped `enabled` value (disabled for every default, including
-  `host-health`). Restore refuses an excluded name or an existing definition.
+  auto-task delete` survives exclusion and later widening, so sync still leaves
+  that default absent. First include it in `seeding.auto_tasks`, then use
+  `orbit auto-task restore <name>` to clear the opt-out and restore its shipped
+  content with the shipped `enabled` value: disabled for every default,
+  including `host-health`. Restore refuses an excluded name or an existing definition.
 
   See [Deleting a definition](auto-tasks-deleting.md#deleting-a-definition). For routines,
   a name-list policy is the durable per-name opt-out.
 
-**Verify the result.** `orbit config show --all` reports effective keys and
-provenance. `orbit workspace show` reports both policies and the defaults left
-out; JSON carries `seeding.routines`, `seeding.auto_tasks` and
-`seeding.left_out`, with the last applied preset under `preset`. These
-describe policy; check `orbit routine list`, `orbit auto-task list` and sync
-warnings for actual definitions and enablement.
+**Verify the result.** `orbit config show --all` reports the effective keys and
+their provenance. `orbit workspace show` reports both policies and the defaults
+left out; JSON carries `seeding.routines`, `seeding.auto_tasks` and
+`seeding.left_out`, with the last applied preset separately under `preset`.
+These describe policy, so also inspect `orbit routine list`, `orbit auto-task
+list` and sync warnings for actual definitions and enablement.
 
-`orbit doctor` does not report excluded defaults as missing. Its
-`seeding-policy` row explains non-default policies and is absent when both
-keys are `all`.
+`orbit doctor`
+does not report excluded defaults as missing. Its `seeding-policy` row explains
+non-default policies; no such row is emitted when both keys are `all`.
 
-To apply policy with config and plugin enables from a reviewed file, use the
-[workspace preset procedure](first-run-workspace.md#workspace-presets).
+For applying policy together with config and plugin enables from a reviewed
+file, retain the [workspace preset procedure](first-run-workspace.md#workspace-presets).
 
 ## Scheduled task publication
 
 The disabled weekly `task-publication-<workspace>` routine publishes only its
-owned workspace, always omits attachments, and has no settings. Manual
-publication keeps its CLI attachment policy. See
-[publication-bind.md](publication-bind.md#weekly-publication-routine) for the
-schedule, owner-only behavior, credentials and enablement.
+owned workspace and always omits attachments; it has no settings. Manual
+publication keeps its CLI attachment policy.
+See [publication-bind.md](publication-bind.md#weekly-publication-routine) for the schedule,
+owner-only behavior, credentials and enablement.

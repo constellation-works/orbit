@@ -951,10 +951,10 @@ class NextestShardWorkflowTests(unittest.TestCase):
 
     @staticmethod
     def resolve_download_path(expression, download_outputs):
-        """Evaluate `${{ a || b }}` over download-path outputs: the first nonempty output wins."""
+        """Evaluate `${{ a || b }}` over download-path outputs: the first output that was set wins."""
         assert expression.startswith("${{") and expression.endswith("}}"), expression
         terms = [term.strip() for term in expression[3:-2].split("||")]
-        return next((download_outputs[term] for term in terms if download_outputs.get(term)), "")
+        return next((download_outputs[term] for term in terms if term in download_outputs), "")
 
     def run_step(self, job, name, expected_status=0, *, download_outputs=None):
         step = next(step for step in job["steps"] if step.get("name") == name)
@@ -1020,14 +1020,6 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     job, "Extract nextest archive",
                     download_outputs={f"steps.{step_id}.outputs.download-path": str(directory)})
                 self.assertEqual(Path(extract_call[2]).parent, directory)
-
-    def test_extraction_uses_fallback_when_later_output_is_empty(self):
-        directory = self.root / "fallback"
-        [extract] = self.run_step(
-            self.document["jobs"]["test-1"], "Extract nextest archive",
-            download_outputs={"steps.nextest-archive-download-3.outputs.download-path": "",
-                              "steps.nextest-archive-download-2.outputs.download-path": str(directory)})
-        self.assertEqual(Path(extract[2]).parent, directory)
 
     def test_shard_jobs_partition_once_each_and_the_check_job_awaits_all_of_them(self):
         shards = int(self.document["env"]["NEXTEST_SHARDS"])
@@ -1169,87 +1161,6 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     *[job["name"] for name, job in jobs.items() if name.startswith("guardrails")]}
         self.assertEqual(sorted(awaited), sorted(required),
                          "the Check job's elapsed time must cover the test build, every shard and the guardrails")
-
-    def test_shard_toolchain_installs_beside_the_checkout_and_download(self):
-        # [ORB-28514] The pinned toolchain install runs in the background from
-        # the first step after the build gate; the step that joins it precedes
-        # every step that needs cargo, and a failed install fails the job there.
-        channel = re.search(r'channel\s*=\s*"([^"]+)"', (ROOT / "rust-toolchain.toml").read_text()).group(1)
-        for job_id in ("test-1", "test-partition-11"):
-            job = self.document["jobs"][job_id]
-            names = [step.get("name") or step.get("uses") for step in job["steps"]]
-            self.assertFalse([step for step in job["steps"]
-                              if str(step.get("uses", "")).startswith("dtolnay/rust-toolchain@")],
-                             "the shard installs its toolchain through the background steps")
-            start = names.index("Start the pinned toolchain install")
-            finish = names.index("Finish the pinned toolchain install")
-            self.assertEqual(start, 1, "the install starts right after the build gate")
-            for overlapped in ("Download nextest archive", "Download nextest archive attempt 3"):
-                self.assertLess(start, names.index(overlapped))
-                self.assertLess(names.index(overlapped), finish)
-            for needs_cargo in ("Install cargo-nextest", "Extract nextest archive", "Run nextest shard",
-                                "Linux sandbox/policy enforcement gate"):
-                self.assertLess(finish, names.index(needs_cargo), needs_cargo)
-            steps = {step.get("name"): step for step in job["steps"]}
-            self.assertIn(f"rustup toolchain install {channel} ", steps["Start the pinned toolchain install"]["run"])
-            self.assertIn(f"rustup default {channel}", steps["Start the pinned toolchain install"]["run"])
-
-    @unittest.skipUnless(shutil.which("flock"), "requires flock")
-    def test_shard_toolchain_finish_waits_for_the_install_and_propagates_its_status(self):
-        job = self.document["jobs"]["test-1"]
-        steps = {step.get("name"): step for step in job["steps"]}
-        start, finish = (steps[f"{verb} the pinned toolchain install"]["run"] for verb in ("Start", "Finish"))
-        channel = re.search(r'channel\s*=\s*"([^"]+)"', (ROOT / "rust-toolchain.toml").read_text()).group(1)
-        for outcome in ("0", "7"):
-            with self.subTest(outcome=outcome):
-                root = self.root / f"toolchain-{outcome}"
-                (root / "bin").mkdir(parents=True)
-                # The stub records its argv, then holds the install open until released.
-                rustup = root / "bin/rustup"
-                rustup.write_text(
-                    '#!/bin/bash\necho "rustup $*"\n'
-                    'if [[ "$1" == toolchain ]]; then\n'
-                    '  touch "$RUNNER_TEMP/installing"\n'
-                    '  for _ in $(seq 1000); do [[ -e "$RUNNER_TEMP/release" ]] && break; sleep 0.01; done\n'
-                    f'  exit {outcome}\nfi\n')
-                rustup.chmod(0o755)
-                rustc = root / "bin/rustc"
-                rustc.write_text('#!/bin/bash\necho "rustc $*"\n')
-                rustc.chmod(0o755)
-                env = dict(os.environ, RUNNER_TEMP=str(root), PATH=f"{root / 'bin'}:{os.environ['PATH']}")
-                started = subprocess.run(["bash", "-e", "-c", start], cwd=root, env=env, text=True,
-                                         capture_output=True, timeout=10)
-                self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
-                deadline = time.monotonic() + 10
-                while not (root / "installing").exists() and time.monotonic() < deadline:
-                    time.sleep(0.01)
-                self.assertTrue((root / "installing").exists(), "the install runs after the step returns")
-                self.assertFalse((root / "toolchain-install/status").exists())
-                waiting = subprocess.Popen(["bash", "-e", "-c", finish], cwd=root, env=env, text=True,
-                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                try:
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        waiting.wait(timeout=0.3)
-                finally:
-                    (root / "release").touch()
-                stdout, stderr = waiting.communicate(timeout=10)
-                self.assertEqual(waiting.returncode, int(outcome), stdout + stderr)
-                self.assertIn(f"rustup toolchain install {channel} --profile minimal --no-self-update",
-                              stdout.splitlines())
-                if outcome == "0":
-                    self.assertIn(f"rustup default {channel}", stdout.splitlines())
-                    self.assertIn("rustc --version --verbose", stdout)
-                else:
-                    self.assertNotIn("rustup default", stdout, "a failed install never becomes the default")
-        # A start that died before recording a status fails the join.
-        lost = self.root / "toolchain-lost"
-        (lost / "toolchain-install").mkdir(parents=True)
-        (lost / "toolchain-install/lock").touch()
-        (lost / "toolchain-install/output").touch()
-        completed = subprocess.run(["bash", "-e", "-c", finish], cwd=lost, text=True, capture_output=True,
-                                   timeout=10, env=dict(os.environ, RUNNER_TEMP=str(lost)))
-        self.assertEqual(completed.returncode, 1)
-        self.assertIn("without an exit status", completed.stderr)
 
     def test_repack_and_shard_failures_remain_failed_workflow_steps(self):
         for job, step in (("test-build", "Pack nextest archive for transfer"),
@@ -1417,16 +1328,7 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
                          "affected:orbit-auth,orbit-exec,orbit-policy,orbit-store")
         # The unit-test ratchet's baseline is read only by its always-run
         # guard, and no CI job reads the plugin's eval cases.
-        for path in ("scripts/unit-test-baseline.json",
-                     "scripts/too-many-arguments-baseline.json",
-                     "scripts/rust-source-order-baseline.tsv",
-                     "scripts/architecture-ratchet-baseline.json",
-                     "scripts/test-child-runner-allowlist.json",
-                     "scripts/test-shell-waits-allowlist.json",
-                     "scripts/dashboard-css-literals-baseline.json",
-                     "scripts/removed-dashboard-labels-allowlist.json",
-                     "scripts/removed-code-identifiers-allowlist.json",
-                     "plugin/evals/README.md",
+        for path in ("scripts/unit-test-baseline.json", "plugin/evals/README.md",
                      "plugin/evals/file-task/graders/add-has-acceptance.md"):
             self.assertEqual(self.pull_request(path), "affected:orbit-auth,orbit-exec,orbit-policy,orbit-store")
         self.assertEqual(self.pull_request("scripts/unit-test-baseline.json", "crates/orbit-store/src/lib.rs"),
@@ -1450,8 +1352,8 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.pull_request("RELEASING.md"), "full")
         self.assertEqual(self.pull_request("RELEASING.md", "README.md"), "full")
         self.assertEqual(self.pull_request("npm/README.md"), "full")
-        self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
-        self.assertEqual(self.pull_request("docs/agents/records/qa/path-leases-listener-sudo.md", "README.md"), "full")
+        self.assertEqual(self.pull_request("docs/dev/qa/path-leases-listener-sudo.md"), "full")
+        self.assertEqual(self.pull_request("docs/dev/qa/path-leases-listener-sudo.md", "README.md"), "full")
         # ci-guardrails.sh selects its self-tests for the vendored standards and the
         # root agent guides, so a docs-only run would never execute them.
         for path in ("docs/standards/STD-01-cli-surface/STD-01.md", "AGENTS.md", "CLAUDE.md"):
@@ -1522,8 +1424,8 @@ print(json.dumps(dict(workspace_members=sorted(graph), packages=[
         self.assertEqual(self.push("RELEASING.md"), "full")
         self.assertEqual(self.push("README.md", "RELEASING.md"), "full")
         self.assertEqual(self.push("npm/README.md"), "full")
-        self.assertEqual(self.push("docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
-        self.assertEqual(self.push("README.md", "docs/agents/records/qa/path-leases-listener-sudo.md"), "full")
+        self.assertEqual(self.push("docs/dev/qa/path-leases-listener-sudo.md"), "full")
+        self.assertEqual(self.push("README.md", "docs/dev/qa/path-leases-listener-sudo.md"), "full")
         for path in ("docs/standards/STD-01-cli-surface/STD-01.md", "AGENTS.md", "CLAUDE.md"):
             self.assertEqual(self.push(path), "full", path)
         self.assertEqual(self.classify("push", {}, SHA=self.SHA, BEFORE=self.BEFORE), "full")

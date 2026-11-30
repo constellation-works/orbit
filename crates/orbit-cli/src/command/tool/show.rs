@@ -1,9 +1,8 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::tool::{self, Command};
+use orbit_core::OrbitRuntime;
 use serde_json::{Value, json};
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::command::{Block, CommandOut, Execute, Payload};
 
 use super::support::tool_status;
 
@@ -16,18 +15,18 @@ pub struct ToolShowArgs {
     pub parameter: Option<String>,
 }
 
-impl ExecuteCore for ToolShowArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        let tool = tool::exec(core, Command::Show(self.name))?.into_shown()?;
+impl Execute for ToolShowArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        let tool = runtime.show_tool(&self.name)?;
 
-        use crate::output::common::color::{self, Domain};
+        use crate::output::color::{self, Domain};
         let constraints = tool.input_schema.as_ref().map(tool_input_constraints);
         let constraint_text = constraints
             .as_ref()
             .filter(|value| value.as_object().is_some_and(|rules| !rules.is_empty()))
             .map(serde_json::to_string_pretty)
             .transpose()
-            .map_err(|error| orbit_common::OrbitError::Execution(error.to_string()))?
+            .map_err(|error| orbit_core::OrbitError::Execution(error.to_string()))?
             .map(|value| format!("Input constraints (JSON Schema):\n{value}"));
         if let Some(name) = self.parameter {
             let parameter = tool
@@ -35,7 +34,7 @@ impl ExecuteCore for ToolShowArgs {
                 .iter()
                 .find(|parameter| parameter.name == name)
                 .ok_or_else(|| {
-                    orbit_common::OrbitError::InvalidInput(format!(
+                    orbit_core::OrbitError::InvalidInput(format!(
                         "tool '{}' has no parameter '{name}'",
                         tool.name
                     ))
@@ -53,9 +52,6 @@ impl ExecuteCore for ToolShowArgs {
                 "requirement": requirement,
                 "description": parameter.description,
             });
-            if !parameter.enum_values.is_empty() {
-                doc["enum"] = json!(parameter.enum_values);
-            }
             if let Some(schema) = &tool.input_schema {
                 doc["input_schema"] = schema.clone();
             }
@@ -63,12 +59,6 @@ impl ExecuteCore for ToolShowArgs {
                 "Tool: {}\nParameter: {}\nType: {}\nRequired: {}\nDescription: {}",
                 tool.name, parameter.name, parameter.param_type, requirement, parameter.description
             );
-            if !parameter.enum_values.is_empty() {
-                detail.push_str(&format!(
-                    "\nAllowed values: {}",
-                    parameter.enum_values.join(", ")
-                ));
-            }
             if let Some(constraints) = constraint_text {
                 detail.push_str(&format!("\n{constraints}"));
             }
@@ -128,22 +118,15 @@ impl ExecuteCore for ToolShowArgs {
         // A parameter schema, not a result set: keep every column even when
         // every parameter happens to share a type or be required.
         let mut table =
-            crate::output::common::table::build_table(&["NAME", "TYPE", "REQUIRED", "DESCRIPTION"])
+            crate::output::table::build_table(&["NAME", "TYPE", "REQUIRED", "DESCRIPTION"])
                 .keep_all_columns();
         for p in &tool.parameters {
             let req = tool_parameter_requirement(p.required, &p.name, constraints.as_ref());
-            let description = if p.enum_values.is_empty() {
-                p.description.clone()
-            } else if p.description.is_empty() {
-                format!("[{}]", p.enum_values.join(", "))
-            } else {
-                format!("{} [{}]", p.description, p.enum_values.join(", "))
-            };
             table.add_row(vec![
                 p.name.clone(),
                 p.param_type.clone(),
                 req.to_string(),
-                description,
+                p.description.clone(),
             ]);
         }
         let mut blocks = vec![Block::text(header), Block::table(table)];

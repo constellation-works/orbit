@@ -6,10 +6,6 @@
 //! generation record untouched. Admission waits for an in-flight clock tick,
 //! and a candidate that hangs while it is probed releases every authority.
 
-#[cfg(target_os = "linux")]
-#[path = "integrity/probes.rs"]
-mod probes;
-
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -32,6 +28,10 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::output_of;
+
+#[cfg(target_os = "linux")]
+#[path = "integrity/probes.rs"]
+mod probes;
 
 const WAIT_SLICE: Duration = Duration::from_millis(20);
 
@@ -174,19 +174,6 @@ impl Install {
             "{label} wrote a backup at {}",
             backup.display()
         );
-    }
-}
-
-pub(super) struct ReapedChild {
-    pub(super) child: Option<Child>,
-}
-
-impl Drop for ReapedChild {
-    fn drop(&mut self) {
-        if let Some(child) = self.child.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
@@ -749,6 +736,19 @@ fn resuming_candidate_script(version: &str) -> Vec<u8> {
         contract.trim()
     )
     .into_bytes()
+}
+
+pub(super) struct ReapedChild {
+    pub(super) child: Option<Child>,
+}
+
+impl Drop for ReapedChild {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// Rendezvous with the mirror reader without a blocking opener thread or

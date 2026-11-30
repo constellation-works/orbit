@@ -1,5 +1,5 @@
 //! `macos-sandbox-script-v1`: the macOS profile a granted script step runs
-//! under (`docs/design/script-steps/2_design.md` §3).
+//! under (`docs/design/script-steps/1_scope.md` §3).
 //!
 //! It starts from the build profile's deny-default SBPL preamble and allows
 //! the same paths the Linux profile mounts: the host runtime table and the
@@ -24,8 +24,9 @@
 //! profile), file metadata stays visible as in the build profile, and
 //! privacy permissions (TCC) apply on top of the profile.
 
-use orbit_common::OrbitError;
 use std::path::PathBuf;
+
+use orbit_common::OrbitError;
 
 use super::macos::{
     DEV_WRITE_ALLOW, deny_default_preamble, physical, push_credential_denies, runtime_read_filters,
@@ -50,16 +51,13 @@ pub const SCRIPT_MACOS_PROFILE_GAPS: &str = "no memory or task limits (only RLIM
 /// the grant's roots and the cwd tree's Git directories, and refuses what
 /// the Linux profile refuses (a root or input overlapping protected state)
 /// plus any network.
-pub fn compile_macos_script_profile(
-    env: &orbit_common::Env,
-    spec: &ScriptSandboxSpec<'_>,
-) -> Result<String, OrbitError> {
+pub fn compile_macos_script_profile(spec: &ScriptSandboxSpec<'_>) -> Result<String, OrbitError> {
     if spec.network != ScriptSandboxNetwork::None {
         return Err(OrbitError::PolicyDenied(format!(
             "{NETWORK_REFUSED}; nothing was run"
         )));
     }
-    let writable_roots = admitted_profile_roots(env, spec)?;
+    let writable_roots = admitted_profile_roots(spec)?;
     let scratch = |name: &str| subpath(&spec.scratch.join(name));
     let git_dirs = super::script::cwd_git_dirs(spec.cwd);
 
@@ -133,7 +131,7 @@ pub fn compile_macos_script_profile(
     }
     profile.push_str(&format!("(deny file-write* {})\n", read_only.join(" ")));
 
-    push_credential_denies(env, &mut profile, spec.home);
+    push_credential_denies(&mut profile, spec.home);
     profile.push_str("(deny network*)\n");
     Ok(profile)
 }
@@ -170,11 +168,10 @@ pub(super) fn probe() -> Result<&'static str, String> {
 /// `sandbox-exec` reads it).
 #[cfg(target_os = "macos")]
 pub(super) fn script_sandbox_command(
-    env: &orbit_common::Env,
     request: &super::script::ScriptSandboxRequest<'_>,
 ) -> Result<std::process::Command, OrbitError> {
     let spec = &request.sandbox;
-    let profile = compile_macos_script_profile(env, spec)?;
+    let profile = compile_macos_script_profile(spec)?;
     super::script_macos_inputs::copy_script_inputs(request)?;
     let sandbox_exec = crate::sandbox_exec_path()
         .ok_or_else(|| OrbitError::PolicyDenied(crate::sandbox_exec_unavailable_message()))?;

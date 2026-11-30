@@ -22,10 +22,10 @@ Current state:
 Next step: <specific recommended action>
 ```
 
-Keep it short unless the human asks for a full forensic trace.
+Keep the report short unless the human asks for a full forensic trace.
 
 ## Validation Checklist
 
 | Validation checklist |
 |---|
-| Before finalizing, verify you: matched the right run id and task id(s); found the first failed step, not just the last logged error; checked recovery events when present; checked the failing invocation's stdout/stderr blobs when available; checked live process state for runs marked `running`; separated root cause from downstream fallout; recorded friction ([friction.md](../../orbit/references/friction.md)) if Orbit diagnostics or recovery behavior misled. |
+| Before finalizing a diagnosis, verify: you matched the right run id and task id(s); you identified the first failed step, not just the last logged error; you checked recovery events when present; you checked stdout/stderr blobs for the failing invocation when available; you checked live process state for runs marked `running`; you separated root cause from downstream fallout; you recorded friction ([friction.md](../../orbit/references/friction.md)) if Orbit diagnostics or recovery behavior were misleading. |

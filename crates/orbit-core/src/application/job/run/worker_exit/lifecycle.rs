@@ -44,10 +44,6 @@ pub(crate) struct WorkerLifetime {
 }
 
 impl WorkerLifetime {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "worker lifetime receipts must reach the retained stderr log"
-    )]
     pub(crate) fn enter(run_id: &str) -> Self {
         #[cfg(unix)]
         // SAFETY: getppid only reads this process's parent ID.
@@ -71,10 +67,6 @@ impl WorkerLifetime {
         Self { record }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "worker lifetime receipts must reach the retained stderr log"
-    )]
     pub(crate) fn record_return(mut self, error: Option<&OrbitError>) {
         self.record.returned_at = Some(Utc::now());
         self.record.error = error.map(|error| bounded_provenance(&error.to_string()));
@@ -83,10 +75,6 @@ impl WorkerLifetime {
 }
 
 impl Drop for WorkerLifetime {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "unwind receipts must reach the retained stderr log"
-    )]
     fn drop(&mut self) {
         if self.record.returned_at.is_none() && std::thread::panicking() {
             self.record.returned_at = Some(Utc::now());
@@ -94,11 +82,6 @@ impl Drop for WorkerLifetime {
             write_log_receipt(&mut std::io::stderr().lock(), LIFETIME_MARKER, &self.record);
         }
     }
-}
-
-pub(crate) struct WorkerLogProvenance {
-    pub(crate) description: String,
-    pub(crate) reaped: Option<WorkerExit>,
 }
 
 /// Save a reap before the fallible audit insert, through the retained log FD.
@@ -122,6 +105,11 @@ fn bounded_provenance(text: &str) -> String {
     } else {
         text
     }
+}
+
+pub(crate) struct WorkerLogProvenance {
+    pub(crate) description: String,
+    pub(crate) reaped: Option<WorkerExit>,
 }
 
 /// Log receipts are diagnostic only: validate run, PID, start identity and

@@ -7,14 +7,15 @@
 //! Only the mapping lives here; the host reads the guard at the
 //! delivery's base revision, so a delivery cannot weaken its own guard.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
 use orbit_types::task::{
     LIGHT_DELIVERY_TAGS, MAX_REVIEW_SKIP_TAGS, REVIEW_SKIP_TAGS_KEY, ReviewSkipProfile,
 };
 use orbit_types::workflow::normalize_instruction_tag;
-use std::collections::BTreeMap;
-use std::path::Path;
 
 use crate::config_document;
 use crate::tag_instructions::repository_path;

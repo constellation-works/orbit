@@ -4,7 +4,7 @@ use super::{
     answers::{PullRequestStatus, RequiredChecks},
     auto_fix::{hold_auto_fix_stop, stopped, stopped_by},
 };
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefusal, PrInfrastructureAdmission, PrInfrastructureEvidence,
@@ -35,7 +35,7 @@ impl InfrastructureOwner<'_> {
     }
 }
 
-fn record<H: RunLifecycle + ReviewGate + ?Sized>(
+fn record<H: RuntimeHost + ?Sized>(
     host: &H,
     owner: &InfrastructureOwner<'_>,
     evidence: &PrInfrastructureEvidence,
@@ -62,7 +62,6 @@ fn record<H: RunLifecycle + ReviewGate + ?Sized>(
     )
 }
 fn exact_remote(
-    process_env: &orbit_common::Env,
     workspace: &str,
     status: &PullRequestStatus,
     evidence: &PrInfrastructureEvidence,
@@ -85,7 +84,6 @@ fn exact_remote(
     }
     let reference = format!("refs/heads/{}", evidence.head_branch);
     let remote = deadline.execute(
-        process_env,
         "git",
         vec![
             "ls-remote".into(),
@@ -112,15 +110,14 @@ fn exact_remote(
 /// did not fail). The stop is deliberate, so it is held rather than recorded
 /// as a run failure; other read failures keep their class. A throttled read
 /// whose reset did not fit the completion deadline is held the same way, with
-/// the provider's diagnostic. Local core quota evidence survives that hold
-/// so the job host can authenticate the interrupted completion.
+/// the provider's diagnostic [ORB-25918]: `hold_auto_fix_stop` holds only an
+/// `Execution` stop, and `stopped_by` would keep the throttled `PrivateVcs`.
 fn unreadable_prerequisite_evidence_stop(pr: &str, error: &OrbitError) -> OrbitError {
-    let throttle = error
+    let throttled = error
         .private_vcs_failure()
-        .and_then(|failure| failure.read_throttle.as_ref());
-    if throttle.is_some() {
-        return operations::process::carry_read_hold(
-            throttle,
+        .is_some_and(|failure| failure.read_throttle.is_some());
+    if throttled {
+        return hold_auto_fix_stop(
             stopped(pr, &error.to_string()),
             DeliveryRefusal::CheckEvidenceInconclusive,
         );
@@ -137,9 +134,7 @@ fn unreadable_prerequisite_evidence_stop(pr: &str, error: &OrbitError) -> OrbitE
 /// failed prerequisite or zero-job workflow, obtain complete typed evidence
 /// before admission.
 /// A lost mutation reply spends the reservation; only observation follows.
-pub(super) fn recover<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn recover<H: RuntimeHost + ?Sized>(
     host: &H,
     owner: &InfrastructureOwner<'_>,
     workspace: &str,
@@ -166,7 +161,7 @@ pub(super) fn recover<
                 DeliveryRefusal::CompletionBudgetExpired,
             ));
         }
-        exact_remote(&host.process_env(), workspace, status, evidence, deadline)?;
+        exact_remote(workspace, status, evidence, deadline)?;
         let observed = host
             .run_private_vcs_operation(
                 operations::CI_PREREQUISITE_OBSERVE,
@@ -246,7 +241,7 @@ pub(super) fn recover<
     let evidence: PrInfrastructureEvidence =
         serde_json::from_value(response["evidence"].clone())
             .map_err(|error| stopped(pr, &format!("unreadable prerequisite evidence: {error}")))?;
-    exact_remote(&host.process_env(), workspace, status, &evidence, deadline)?;
+    exact_remote(workspace, status, &evidence, deadline)?;
     if deadline.remaining().is_err() {
         return Err(hold_auto_fix_stop(
             stopped(
@@ -260,13 +255,7 @@ pub(super) fn recover<
     match admission {
         PrInfrastructureAdmission::Refused(reason) => Err(stopped(pr, &reason)),
         PrInfrastructureAdmission::Observe(reservation) => {
-            exact_remote(
-                &host.process_env(),
-                workspace,
-                status,
-                &reservation.evidence,
-                deadline,
-            )?;
+            exact_remote(workspace, status, &reservation.evidence, deadline)?;
             host.run_private_vcs_operation(
                 operations::CI_PREREQUISITE_OBSERVE,
                 json!({"workspace_path":workspace,"evidence":reservation.evidence,"deadline_ms":deadline_ms}),
@@ -282,7 +271,7 @@ pub(super) fn recover<
                 "original",
                 &json!(reservation),
             )?;
-            exact_remote(&host.process_env(), workspace, status, &evidence, deadline)?;
+            exact_remote(workspace, status, &evidence, deadline)?;
             // The adapter rechecks policy, latest attempt and source evidence
             // immediately before this single-shot mutation. Never retry it.
             let reply = host.run_private_vcs_operation(operations::CI_RERUN_FAILED, json!({"workspace_path":workspace,"run_id":evidence.run_id.to_string(),"prerequisite":evidence,"deadline_ms":deadline_ms}));

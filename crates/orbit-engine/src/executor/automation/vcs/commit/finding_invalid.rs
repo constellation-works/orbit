@@ -11,11 +11,11 @@ use orbit_types::task::{self, SourceLocationEmptyComponents, Task};
 use orbit_types::workflow::handoff::FindingInvalidReport;
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::git::{git_command_success, git_output_raw};
 use super::super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
-use super::already::landed::run_in_lineage;
+use super::already_landed::run_in_lineage;
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
 
@@ -38,9 +38,7 @@ impl Verifier for FindingInvalid {
         evidence_changed: "accepted finding-invalid report changed; rerun the commit step",
     };
 
-    fn verify_at_revision<
-        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
-    >(
+    fn verify_at_revision<H: RuntimeHost + ?Sized>(
         host: &H,
         task: &Task,
         workspace: &Path,
@@ -83,7 +81,7 @@ impl Verifier for FindingInvalid {
                     citation.location
                 )));
             }
-            verify_citation(&host.process_env(), workspace, &head, &citation.location)?;
+            verify_citation(workspace, &head, &citation.location)?;
         }
         Ok(json!({
             "phase": "commit",
@@ -106,7 +104,7 @@ impl Verifier for FindingInvalid {
 /// shadows this run's no-diff or already-landed evidence. A report that does
 /// name this run still fails verification, and the refusal names the parse
 /// error.
-pub(super) fn claims_run<H: RunLifecycle + ?Sized>(
+pub(super) fn claims_run<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     run_id: &str,
@@ -145,7 +143,7 @@ pub(super) fn claims_run<H: RunLifecycle + ?Sized>(
 /// of its retry ancestors. The current run needs no stored run to match; an
 /// ancestor matches only when the walk reaches it, mirroring
 /// [`run_in_lineage`].
-fn raw_text_names_lineage<H: RunLifecycle + ?Sized>(
+fn raw_text_names_lineage<H: RuntimeHost + ?Sized>(
     host: &H,
     run_id: &str,
     content: &[u8],
@@ -179,7 +177,7 @@ fn raw_text_names_lineage<H: RunLifecycle + ?Sized>(
 
 /// Verify the report against the clean pinned HEAD, then have the host
 /// record the REJECTED verdict. The checkpoint skips every delivery step.
-pub(super) fn reject<H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn reject<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
     workspace: &Path,
@@ -206,7 +204,7 @@ pub(super) fn claimed_refusal() -> OrbitError {
 
 /// The task's report, `None` when it has none. A report that does not
 /// parse is refused.
-fn read_report<H: RunLifecycle + ?Sized>(
+fn read_report<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &Task,
 ) -> Result<Option<FindingInvalidReport>, OrbitError> {
@@ -220,12 +218,7 @@ fn read_report<H: RunLifecycle + ?Sized>(
 
 /// `location` is a repository-relative `path:line` naming a line of a file
 /// at `head`.
-fn verify_citation(
-    process_env: &orbit_common::Env,
-    workspace: &Path,
-    head: &str,
-    location: &str,
-) -> Result<(), OrbitError> {
+fn verify_citation(workspace: &Path, head: &str, location: &str) -> Result<(), OrbitError> {
     let malformed = || {
         FindingInvalid::refused(format!(
             "evidence location {location:?} is not a repository-relative `path:line`"
@@ -235,15 +228,15 @@ fn verify_citation(
         task::parse_source_location::<usize>(location, SourceLocationEmptyComponents::Reject)
             .map_err(|_| malformed())?;
     let object = format!("{head}:{path}");
-    if !git_command_success(process_env, workspace, &["cat-file", "-e", &object])? {
+    if !git_command_success(workspace, &["cat-file", "-e", &object])? {
         return Err(FindingInvalid::refused(format!(
             "evidence location {location:?} names a path absent at the tested HEAD"
         )));
     }
-    if git_output_raw(process_env, workspace, &["cat-file", "-t", &object])?.trim() != "blob" {
+    if git_output_raw(workspace, &["cat-file", "-t", &object])?.trim() != "blob" {
         return Err(malformed());
     }
-    if git_output_raw(process_env, workspace, &["show", &object])?
+    if git_output_raw(workspace, &["show", &object])?
         .lines()
         .count()
         < line

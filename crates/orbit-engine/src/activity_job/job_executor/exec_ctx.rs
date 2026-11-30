@@ -2,13 +2,6 @@ use orbit_types::workflow::activity_job::ScriptOutputSet;
 
 use super::*;
 
-pub(super) const CONFLICT_DIAGNOSTIC_KEYS: [&str; 2] = ["conflicting_paths", "conflicting_files"];
-
-/// The private key under which a wrapped entry keeps the full descriptor of
-/// the script output set behind its `files` view. Templates read `output`,
-/// `state` and `files` only, so this key is never rendered.
-const STEP_OUTPUT_SET_KEY: &str = "script_output_set";
-
 /// Outputs of completed steps keyed by step id (or a fan-in `collect` alias),
 /// stored in the `{ "output": raw }` shape the template engine reads. One
 /// `Arc` is shared by every template context built from it, so evaluation
@@ -16,15 +9,12 @@ const STEP_OUTPUT_SET_KEY: &str = "script_output_set";
 /// copies on write, while a write with no live snapshot mutates in place.
 pub(super) type PipelineSteps = Arc<HashMap<String, Value>>;
 
-/// Succeeded `parallel:` branches a resumed auto-task job restores, keyed by
-/// the parallel step id and then the branch id.
-pub(super) type RestoredBranches =
-    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>;
+pub(super) const CONFLICT_DIAGNOSTIC_KEYS: [&str; 2] = ["conflicting_paths", "conflicting_files"];
 
-pub(super) struct ExecCtx<'a, H: ?Sized = dyn RuntimeHost + 'a> {
+pub(super) struct ExecCtx<'a> {
     pub(super) run_id: String,
     pub(super) audit: Arc<V2AuditWriter>,
-    pub(super) host: &'a H,
+    pub(super) host: &'a dyn RuntimeHost,
     pub(super) input: Value,
     pub(super) pipeline: Arc<Mutex<PipelineSteps>>,
     /// Latest allowlisted conflict diagnostics, keyed by step id. Kept outside
@@ -61,7 +51,12 @@ pub(super) struct ExecCtx<'a, H: ?Sized = dyn RuntimeHost + 'a> {
     pub(super) restored_branches: Option<Arc<RestoredBranches>>,
 }
 
-impl<H: ?Sized> ExecCtx<'_, H> {
+/// Succeeded `parallel:` branches a resumed auto-task job restores, keyed by
+/// the parallel step id and then the branch id.
+pub(super) type RestoredBranches =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>;
+
+impl ExecCtx<'_> {
     /// Resolved task id for the activity input, if any. Threaded onto every
     /// job-lifecycle tracing emission so subprocess and step events correlate.
     pub(super) fn task_id(&self) -> Option<&str> {
@@ -111,16 +106,6 @@ impl<H: ?Sized> ExecCtx<'_, H> {
     }
 }
 
-/// Result of running a single step.
-pub(super) struct StepOutcome {
-    pub(super) success: bool,
-    pub(super) output: Value,
-    pub(super) message: Option<String>,
-    /// The typed step-failure code parsed once at ingestion, when the
-    /// failure declared one.
-    pub(super) failure_code: Option<orbit_types::workflow::StepFailureCode>,
-}
-
 /// The template engine reads `{{ steps.<id>.output.<field> }}`, so pipeline
 /// outputs are stored under an `output` key — the same `.output.` prefix
 /// callers would use against a v1 step. Moves `raw`; no copy.
@@ -129,6 +114,11 @@ pub(super) fn wrap_step_output(raw: Value) -> Value {
     wrapped.insert("output".to_string(), raw);
     Value::Object(wrapped)
 }
+
+/// The private key under which a wrapped entry keeps the full descriptor of
+/// the script output set behind its `files` view. Templates read `output`,
+/// `state` and `files` only, so this key is never rendered.
+const STEP_OUTPUT_SET_KEY: &str = "script_output_set";
 
 /// [`wrap_step_output`] for a script step that kept an output set: the
 /// entry also carries `files`, the `[{name, path, bytes, media_type,
@@ -177,17 +167,27 @@ pub(super) fn pipeline_steps_from_raw(
     )
 }
 
+/// Result of running a single step.
+pub(super) struct StepOutcome {
+    pub(super) success: bool,
+    pub(super) output: Value,
+    pub(super) message: Option<String>,
+    /// The typed step-failure code parsed once at ingestion, when the
+    /// failure declared one.
+    pub(super) failure_code: Option<orbit_types::workflow::StepFailureCode>,
+}
+
 /// Record a step output. Mutates the map in place unless a snapshot handed
 /// out by `pipeline_snapshot` (a fan-out worker's inherited map, a template
 /// context still in scope) is alive, in which case the map is copied first.
-pub(super) fn record_pipeline(ctx: &ExecCtx<'_, impl ?Sized>, key: &str, v: Value) {
+pub(super) fn record_pipeline(ctx: &ExecCtx<'_>, key: &str, v: Value) {
     let mut steps = ctx.pipeline.lock().unwrap_or_else(PoisonError::into_inner);
     Arc::make_mut(&mut steps).insert(key.to_string(), wrap_step_output(v));
 }
 
 /// [`record_pipeline`] for a script step that kept an output set.
 pub(super) fn record_pipeline_with_files(
-    ctx: &ExecCtx<'_, impl ?Sized>,
+    ctx: &ExecCtx<'_>,
     key: &str,
     v: Value,
     set: &ScriptOutputSet,
@@ -203,11 +203,7 @@ pub(super) fn record_pipeline_with_files(
 /// win over paths resumed from an older stop. The usable pipeline is separate
 /// and may be cleared by final recovery; this map is the source a later
 /// success checkpoint reads.
-pub(super) fn record_conflict_diagnostics(
-    ctx: &ExecCtx<'_, impl ?Sized>,
-    step_id: &str,
-    diagnostic: &Value,
-) {
+pub(super) fn record_conflict_diagnostics(ctx: &ExecCtx<'_>, step_id: &str, diagnostic: &Value) {
     ctx.resumed_diagnostics
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

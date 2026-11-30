@@ -1,7 +1,7 @@
 //! Dependency satisfaction through the serialized owner admission boundary.
 
 use super::*;
-use orbit_store::contract::{
+use orbit_store::contracts::{
     TaskDocumentUpdateParams, TaskHistoryUpdateParams, TaskListFilter, TaskListHydration,
 };
 

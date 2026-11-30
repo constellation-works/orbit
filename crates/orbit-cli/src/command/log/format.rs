@@ -1,9 +1,8 @@
+use chrono::{DateTime, Utc};
 use clap::ValueEnum;
 use colored::{ColoredString, Colorize};
 use orbit_cmd::log_format::{self, AGENT_OUTPUT_TARGET};
 use serde_json::Value;
-
-use crate::output::common::timestamp::{parse_rfc3339, short_utc};
 
 #[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq, PartialOrd, Ord)]
 #[clap(rename_all = "lower")]
@@ -58,10 +57,10 @@ pub(crate) fn format_event_line(event: &Value, use_color: bool) -> String {
 }
 
 fn format_timestamp(raw: &str) -> String {
-    // Display RFC 3339 in the CLI's short UTC form. If the string doesn't
-    // parse, render its first 8 chars after stripping the date.
-    if let Some(parsed) = parse_rfc3339(raw) {
-        return short_utc(parsed);
+    // Accept ISO-8601 (RFC3339); display as HH:MM:SS in local-ish UTC. If the
+    // string doesn't parse, render its first 8 chars after stripping the date.
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(raw) {
+        return parsed.with_timezone(&Utc).format("%H:%M:%S").to_string();
     }
     if let Some(idx) = raw.find('T') {
         let after_t = &raw[idx + 1..];

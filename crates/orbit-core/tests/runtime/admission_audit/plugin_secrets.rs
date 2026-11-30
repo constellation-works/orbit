@@ -4,7 +4,7 @@
 use orbit_core::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
 use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
-use orbit_core::app::plugin::{
+use orbit_core::application::plugin::{
     PluginAddOptions, PluginEnableOptions, PluginRemoveOptions, enable_plugin, install_plugin,
     list_plugin_secrets, remove_plugin, remove_plugin_secret, set_plugin_secret,
 };
@@ -50,7 +50,6 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
     }
 
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them",
     ) {
         return;
@@ -111,15 +110,9 @@ fn a_call_carries_its_own_declared_secrets_and_the_audit_row_names_them() {
     );
 
     let rows = |tool: &str| {
-        orbit_core::app::audit::list_audit_events(
-            &runtime,
-            None,
-            Some(tool.to_string()),
-            None,
-            None,
-            10,
-        )
-        .expect("audit events")
+        runtime
+            .list_audit_events(None, Some(tool.to_string()), None, None, 10)
+            .expect("audit events")
     };
     let demo_rows = rows("demo.hello");
     assert_eq!(demo_rows.len(), 1);
@@ -202,7 +195,7 @@ fn a_masked_sandbox_refuses_secret_verbs_and_removal_without_changing_anything()
     std::fs::remove_file(&sentinel).expect("lift the mask");
     assert_eq!(stored_names(&fixture), ["api_key"]);
     assert!(
-        orbit_core::app::plugin::show_plugin(&fixture.reopen(), "demo").is_ok(),
+        orbit_core::application::plugin::show_plugin(&fixture.reopen(), "demo").is_ok(),
         "the plugin is still installed"
     );
 }

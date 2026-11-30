@@ -10,13 +10,27 @@
 //! that task's key; show from that run or a run in a memory arm, for its own
 //! model's space and `global`. Every other caller, operator included, is
 //! refused.
-
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
 use crate::governance::operation::{
     CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType, ToolOnlyRegistration,
     UnknownFields, free_text, mcp_only, operation_registry, required,
 };
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
+operation_registry! {
+    noun: MEMORY;
+    /// The crew memory verbs.
+    pub enum MemoryVerb;
+    /// Crew memory operations.
+    pub const MEMORY_OPERATIONS;
+    {
+        /// One space's current or chosen revision (memory runs only).
+        Show => SHOW,
+        /// Replace one space's files with a new revision (dreaming runs only).
+        Write => WRITE,
+        /// Propose a note for the global memory (dreaming runs only).
+        Propose => PROPOSE,
+    }
+}
 
 /// The crew memory noun's shared declaration. It has no CLI command.
 pub const MEMORY: NounSpec<MemoryVerb> = NounSpec {
@@ -47,7 +61,7 @@ const SHOW: OperationSpec<MemoryVerb> = OperationSpec {
     verb: MemoryVerb::Show,
     cli_path: &[],
     tool_name: "orbit.memory.show",
-    tool_description: "Show a crew memory space's newest or chosen revision (read-only; dreaming or memory-arm runs only). Details: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
+    tool_description: "Show a crew memory space: the files of its newest revision (or of `revision`), their digest and size, the evidence the write cited, its writer and reason. A key with no revision shows an empty space. Read only. Only a crew memory dreaming task's run or a run in a memory experiment arm may call it, and it reads only its own model's space (the default key) or `global`.",
     cli_about: "Show a memory space",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -86,7 +100,7 @@ const WRITE: OperationSpec<MemoryVerb> = OperationSpec {
     verb: MemoryVerb::Write,
     cli_path: &[],
     tool_name: "orbit.memory.write",
-    tool_description: "Replace a dreaming task's own crew memory space with a new revision (dreaming runs only). Caps and lints: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
+    tool_description: "Replace a crew memory space's files with a new revision. A write is refused whole, naming the rule, when it breaks caps (a model space at most 8 files and 6 KiB, names [a-z0-9-]{1,40}.md), provenance (at least one evidence task id, each from the run's evidence pack), the score-blind lint (scorecard vocabulary or another crew's or model's name), the not-instructions lint (a URL, an Orbit tool name, a shell command block or an injection phrase) or rewrite-whole (each file once); a refusal is recorded in the space's history. Only a crew memory dreaming task's run may write, and only that task's own key: another model's key and `global` are refused (propose a global note instead).",
     cli_about: "Replace a memory space's files with a new revision",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -115,7 +129,7 @@ const PROPOSE: OperationSpec<MemoryVerb> = OperationSpec {
     verb: MemoryVerb::Propose,
     cli_path: &[],
     tool_name: "orbit.memory.propose",
-    tool_description: "Propose a note for the global crew memory (dreaming runs only, max 2 per run). Caps and lints: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
+    tool_description: "Propose a note for the global memory every model receives. Only a crew memory dreaming task's run may propose, at most 2 proposals per run. The note is refused, naming the rule, when it breaks the global memory's caps (3 KiB), provenance (at least one evidence task id, each from the run's evidence pack), the score-blind lint or the not-instructions lint.",
     cli_about: "Propose a global-memory note",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -126,19 +140,3 @@ const PROPOSE: OperationSpec<MemoryVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
-
-operation_registry! {
-    noun: MEMORY;
-    /// The crew memory verbs.
-    pub enum MemoryVerb;
-    /// Crew memory operations.
-    pub const MEMORY_OPERATIONS;
-    {
-        /// One space's current or chosen revision (memory runs only).
-        Show => SHOW,
-        /// Replace one space's files with a new revision (dreaming runs only).
-        Write => WRITE,
-        /// Propose a note for the global memory (dreaming runs only).
-        Propose => PROPOSE,
-    }
-}

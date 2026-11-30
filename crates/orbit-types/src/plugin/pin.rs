@@ -12,84 +12,6 @@ pub const PIN_FILE_SCHEMA_VERSION: u32 = 1;
 /// Suffixes Orbit recognises as a plugin archive.
 pub const PLUGIN_ARCHIVE_EXTENSIONS: &[&str] = &[".tar.gz", ".tgz", ".tar", ".zip"];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginPinFile {
-    #[serde(rename = "schemaVersion")]
-    pub schema_version: u32,
-    #[serde(default)]
-    pub plugins: Vec<PluginPin>,
-}
-
-impl Default for PluginPinFile {
-    fn default() -> Self {
-        Self {
-            schema_version: PIN_FILE_SCHEMA_VERSION,
-            plugins: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PluginPin {
-    /// Plugin namespace (`metadata.name`).
-    pub name: String,
-    /// Version requirement the workspace expects (a version or a range).
-    #[serde(default)]
-    pub version: Option<String>,
-    /// Where `orbit plugin sync` installs it from when the host lacks it.
-    #[serde(default)]
-    pub source: Option<String>,
-    /// `sha256:<hex>` the archive at an `https://` source must hash to.
-    /// Required for such a source and refused for any other: nothing else
-    /// here is fetched by Orbit, so a digest on it would claim a guarantee
-    /// the install never checks.
-    #[serde(default)]
-    pub digest: Option<String>,
-    /// `sha256:<hex>` artifact digest the build of a `git+<url>#<commit>`
-    /// source is expected to produce
-    /// (`docs/design/plugins/specs/install-time-build.md` §3.7). A statement of
-    /// expectation only: it can refuse an install or mark one unsatisfied,
-    /// and never starts a build.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifact_digest: Option<String>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-impl PluginPinFile {
-    pub fn validate(&self) -> Result<(), PluginPinError> {
-        if self.schema_version != PIN_FILE_SCHEMA_VERSION {
-            return Err(PluginPinError::UnsupportedSchemaVersion {
-                found: self.schema_version,
-            });
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for (index, pin) in self.plugins.iter().enumerate() {
-            if !super::is_valid_namespace(&pin.name) {
-                return Err(PluginPinError::InvalidName {
-                    index,
-                    name: pin.name.clone(),
-                });
-            }
-            if !seen.insert(pin.name.as_str()) {
-                return Err(PluginPinError::DuplicateName {
-                    index,
-                    name: pin.name.clone(),
-                });
-            }
-            if let Some(version) = &pin.version {
-                super::SemverRange::parse(version)
-                    .map_err(|reason| PluginPinError::InvalidVersion { index, reason })?;
-            }
-            validate_pin_digest(index, pin)?;
-            validate_pin_artifact_digest(index, pin)?;
-        }
-        Ok(())
-    }
-}
-
 /// The URL when `source` names an archive Orbit fetches over the network.
 ///
 /// This predicate lives beside the pin file because the pin is the only place
@@ -127,8 +49,86 @@ pub fn parse_archive_digest(value: &str) -> Result<String, ArchiveDigestError> {
     Ok(normalized)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPinFile {
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub plugins: Vec<PluginPin>,
+}
+
+impl Default for PluginPinFile {
+    fn default() -> Self {
+        Self {
+            schema_version: PIN_FILE_SCHEMA_VERSION,
+            plugins: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPin {
+    /// Plugin namespace (`metadata.name`).
+    pub name: String,
+    /// Version requirement the workspace expects (a version or a range).
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Where `orbit plugin sync` installs it from when the host lacks it.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `sha256:<hex>` the archive at an `https://` source must hash to.
+    /// Required for such a source and refused for any other: nothing else
+    /// here is fetched by Orbit, so a digest on it would claim a guarantee
+    /// the install never checks.
+    #[serde(default)]
+    pub digest: Option<String>,
+    /// `sha256:<hex>` artifact digest the build of a `git+<url>#<commit>`
+    /// source is expected to produce
+    /// (`docs/design/plugins/3_install_time_build.md` §3.7). A statement of
+    /// expectation only: it can refuse an install or mark one unsatisfied,
+    /// and never starts a build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_digest: Option<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 fn default_true() -> bool {
     true
+}
+
+impl PluginPinFile {
+    pub fn validate(&self) -> Result<(), PluginPinError> {
+        if self.schema_version != PIN_FILE_SCHEMA_VERSION {
+            return Err(PluginPinError::UnsupportedSchemaVersion {
+                found: self.schema_version,
+            });
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (index, pin) in self.plugins.iter().enumerate() {
+            if !super::is_valid_namespace(&pin.name) {
+                return Err(PluginPinError::InvalidName {
+                    index,
+                    name: pin.name.clone(),
+                });
+            }
+            if !seen.insert(pin.name.as_str()) {
+                return Err(PluginPinError::DuplicateName {
+                    index,
+                    name: pin.name.clone(),
+                });
+            }
+            if let Some(version) = &pin.version {
+                super::SemverRange::parse(version)
+                    .map_err(|reason| PluginPinError::InvalidVersion { index, reason })?;
+            }
+            validate_pin_digest(index, pin)?;
+            validate_pin_artifact_digest(index, pin)?;
+        }
+        Ok(())
+    }
 }
 
 /// A fetched archive is pinned by digest or it is not installed: Orbit has no

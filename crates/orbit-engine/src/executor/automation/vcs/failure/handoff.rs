@@ -6,9 +6,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use crate::context::{RuntimeHost, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
@@ -39,25 +37,20 @@ use super::preserve::{
     recorded_spec_digest,
 };
 use super::review_gate::preserve_review_gate_candidate;
-use super::{
-    COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, PipelineFailure,
-    REVIEW_GATE_STEPS,
-};
+use super::{COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, REVIEW_GATE_STEPS};
 
 /// Block on a merged pull request whose review repair was preserved.
 ///
-/// The push step may already have recorded the handoff. This does
+/// The push step's handoff comment may already carry the recipe. This does
 /// not add another, and it does not invent a blocker kind: `decision` is the
 /// existing free-form failure-handoff field.
-fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
+fn review_repair_after_merge_handoff<H: RuntimeHost + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
     failed_step_id: &str,
     error_message: &str,
-    run_id: &str,
 ) -> Result<Option<Value>, OrbitError> {
-    let Some(start) = error_message.find(orbit_types::workflow::REVIEW_REPAIR_AFTER_MERGE_MARKER)
-    else {
+    let Some(start) = error_message.find("review_repair_after_merge:") else {
         return Ok(None);
     };
     let recipe = &error_message[start..];
@@ -66,7 +59,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
     let (operation_id, legacy_prefix) = review_repair_comment_key(recipe).unwrap_or_else(|| {
         (
             "review-repair-after-merge:".to_string(),
-            orbit_types::workflow::REVIEW_REPAIR_AFTER_MERGE_MARKER.to_string(),
+            "review_repair_after_merge:".to_string(),
         )
     });
     let already = comment_already_recorded(
@@ -81,10 +74,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
             append_comments.push(TaskComment {
                 at: Utc::now(),
                 by: "system".to_string(),
-                message: format!(
-                    "Review repair handoff failed because the pull request already merged; inspect \
-                     `orbit run show {run_id} --json` to recover the repair."
-                ),
+                message: recipe.to_string(),
                 operation_id: Some(operation_id),
             });
         }
@@ -117,9 +107,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
 /// make the candidate recoverable and block the task for reconciliation.
 /// Completion failures after publication preserve that exact PR and keep the
 /// task in review so an operator can fix the named merge gate and safely retry.
-pub(in crate::executor::automation) fn pr_failure_handoff<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation) fn pr_failure_handoff<H: RuntimeHost + Sync + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -169,10 +157,10 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     ensure_failure_handoff_ownership(host, input, &task, run_id)?;
 
     // A before-landing repair whose pull request merged at the leased head is
-    // already preserved. Leave the task blocked with the recipe in the failed step,
+    // already preserved. Leave the task blocked with the operator recipe,
     // instead of the completion path that keeps a task in review.
     if let Some(outcome) =
-        review_repair_after_merge_handoff(host, &task, failed_step_id, error_message, run_id)?
+        review_repair_after_merge_handoff(host, &task, failed_step_id, error_message)?
     {
         return Ok(outcome);
     }
@@ -240,12 +228,10 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         return preserve_completion_failure(
             host,
             &task,
-            PipelineFailure {
-                run_id,
-                failed_step_id,
-                error_code,
-                error_message,
-            },
+            run_id,
+            failed_step_id,
+            error_code,
+            error_message,
             &pr_number,
             reviewer_push.as_ref(),
             reviewer_preservation.as_ref(),
@@ -298,12 +284,12 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let mut conflicting_paths = unmerged_paths(&host.process_env(), &workspace_path)?;
+    let mut conflicting_paths = unmerged_paths(&workspace_path)?;
     // [ORB-13455] Task and run ownership do not prove this run started the
     // Git rebase. Only the rebase `sync_base` started from the prepared
     // checkpoint may be aborted; any other rebase is left exactly as found.
-    let rebase_aborted = if rebase_in_progress(&host.process_env(), &workspace_path)? {
-        if !prepared_attempt_owns_rebase(&host.process_env(), input, &workspace_path)? {
+    let rebase_aborted = if rebase_in_progress(&workspace_path)? {
+        if !prepared_attempt_owns_rebase(input, &workspace_path)? {
             return refuse_foreign_rebase(
                 host,
                 &task,
@@ -314,7 +300,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
                 &workspace_path,
             );
         }
-        git_command_success(&host.process_env(), &workspace_path, &["rebase", "--abort"])?
+        git_command_success(&workspace_path, &["rebase", "--abort"])?
     } else {
         false
     };
@@ -407,25 +393,19 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
             host,
             input,
             &task,
-            PipelineFailure {
-                run_id,
-                failed_step_id,
-                error_code,
-                error_message,
-            },
+            run_id,
+            failed_step_id,
+            error_code,
+            error_message,
             &workspace_path,
         );
     }
 
     let (head_sha, committed_files) =
         commit_failure_candidate(host, run_id, &workspace_path, &task)?;
-    let head = git_output(
-        &host.process_env(),
-        &workspace_path,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?
-    .trim()
-    .to_string();
+    let head = git_output(&workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_string();
     if head == "HEAD" {
         return Err(OrbitError::Execution(
             "pr_failure_handoff: recovery candidate is detached".to_string(),
@@ -437,21 +417,11 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         Some(base_sha) => base_sha,
         None => {
             let sync_mode = base_sync_mode_from_input(job_input)?;
-            let target_base_ref = resolve_worktree_start_point(
-                &host.process_env(),
-                &workspace_path,
-                &base,
-                sync_mode,
-            )?;
-            commit_sha(&host.process_env(), &workspace_path, &target_base_ref)?
+            let target_base_ref = resolve_worktree_start_point(&workspace_path, &base, sync_mode)?;
+            commit_sha(&workspace_path, &target_base_ref)?
         }
     };
-    let original_base_sha = original_base_sha(
-        &host.process_env(),
-        &workspace_path,
-        &head_sha,
-        &target_base_sha,
-    )?;
+    let original_base_sha = original_base_sha(&workspace_path, &head_sha, &target_base_sha)?;
 
     if committed_files.is_empty() && head_sha == original_base_sha {
         return Ok(json!({
@@ -475,12 +445,10 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         .unwrap_or_else(|| format!("[BLOCKED] {}", task.title.trim()));
     let body = blocked_pr_body(
         &task.id,
-        PipelineFailure {
-            run_id,
-            failed_step_id,
-            error_code,
-            error_message,
-        },
+        run_id,
+        failed_step_id,
+        error_code,
+        error_message,
         &original_base_sha,
         &target_base_sha,
         &conflicting_paths,
@@ -509,22 +477,19 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Blocked),
-            external_refs: vec![ExternalRef::github_pr_with_url(
-                pr_number.clone(),
-                pr_url.as_deref(),
-            )?],
             status_event: Some(event.to_string()),
             status_note: Some(note.clone()),
             status_decision: Some(TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
             }),
+            external_refs: vec![ExternalRef::github_pr_with_url(
+                pr_number.clone(),
+                pr_url.as_deref(),
+            )?],
             append_comments: vec![TaskComment {
                 at: Utc::now(),
                 by: "system".to_string(),
-                message: format!(
-                    "Delivery failed because {}; inspect `orbit run show {run_id} --json` before retrying.",
-                    if conflict_blocked { "of a merge conflict" } else { "a delivery step failed" }
-                ),
+                message: format!("{note}\n\n{body}"),
                 operation_id: None,
             }],
             ..TaskAutomationUpdate::default()

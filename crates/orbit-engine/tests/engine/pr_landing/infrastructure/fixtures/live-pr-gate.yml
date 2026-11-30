@@ -28,7 +28,7 @@ env:
   CARGO_INCREMENTAL: "0"
   # `.cargo/config.toml` points `build.rustc-wrapper` at a bash script that
   # cargo cannot execute on Windows; an empty override runs plain rustc
-  # (docs/runbooks/RB-05-compiler-cache.md#windows).
+  # (docs/runbooks/compiler-cache.md#windows).
   CARGO_BUILD_RUSTC_WRAPPER: ""
 
 jobs:

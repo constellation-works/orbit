@@ -38,9 +38,6 @@ pub(super) const HELD_HANDBACK_CEILING: usize = 3;
 /// hand-back of the same pull request for the same hold code doubles it.
 pub(super) const HELD_BACKOFF_BASE: Duration = Duration::from_secs(300);
 
-/// The diagnostic prefix an auto-fix stop carries inside its hold message.
-const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
-
 /// The delivery refusals a fresh forge read can clear, so completion is
 /// handed the pull request again. Each other refusal names its own next step
 /// (an operator decision, a new head or a new delivery attempt), the clock or
@@ -49,10 +46,8 @@ const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
 ///
 /// [`DeliveryRefusal::CheckRunsAbsent`] is in this set [ORB-24457]. The
 /// auto-fix pass still withholds the hand-back, without spending the
-/// ceiling, while the published head, or a head produced by an Orbit-audited
-/// clean base refresh of it, reports no pending or passed required check and
-/// the forge has not positively confirmed that no checks are required. A
-/// blocker is handled through the repair ledger instead.
+/// ceiling, while the unchanged head reports no pending or passed required
+/// check.
 pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
     match refusal {
         DeliveryRefusal::CheckEvidenceInconclusive
@@ -68,16 +63,8 @@ pub(crate) fn handed_back_hold(refusal: DeliveryRefusal) -> bool {
         | DeliveryRefusal::PullRequestClosed
         | DeliveryRefusal::TaskNotPromotable
         | DeliveryRefusal::LandingConflict
-        | DeliveryRefusal::CompletionConflict
-        // The forge already has a merge in flight. Handing this back to
-        // completion would not be the owner landing, and the next step is to
-        // read the pull request, not to send another merge.
-        | DeliveryRefusal::MergeInProgress
-        // Quota recovery waits for reset through operator or resident resume.
-        | DeliveryRefusal::MergeQuotaUnsent
         | DeliveryRefusal::BaseChaseExhausted
         | DeliveryRefusal::OriginUnavailable
-        | DeliveryRefusal::DependencyNotDelivered
         | DeliveryRefusal::CheckRepairActivityAbsent
         | DeliveryRefusal::ReviewBudgetExhausted
         | DeliveryRefusal::VisualNotEstablished
@@ -139,6 +126,9 @@ pub(super) fn held_handbacks(
         .count()
 }
 
+/// The diagnostic prefix an auto-fix stop carries inside its hold message.
+const AUTO_FIX_STOP_DIAGNOSTIC: &str = "auto_fix_stopped:";
+
 /// A run held by an auto-fix stop that no hand-back hold covers, which can be
 /// reconsidered once checks turn green [ORB-27221].
 ///
@@ -157,23 +147,6 @@ pub(crate) fn auto_fix_stopped(run: &JobRun) -> bool {
             .last()
             .and_then(|step| step.error_message.as_deref())
             .is_some_and(|message| message.contains(AUTO_FIX_STOP_DIAGNOSTIC))
-}
-
-/// A leaf held on a stale required-checks answer: the typed refusal is
-/// [`DeliveryRefusal::CheckEvidenceInconclusive`] with the `auto_fix_stopped:`
-/// diagnostic from the stale-rollup stop [ORB-28510]. Unlike a generic
-/// inconclusive-evidence hold, it owns a published head: an unowned
-/// replacement head on the same pull-request branch is never repaired, while
-/// a matching-head blocker still reaches the repair ledger and an
-/// Orbit-audited clean base refresh of that head remains eligible [ORB-28519].
-pub(crate) fn stale_check_answer_hold(run: &JobRun) -> bool {
-    if held_refusal(run) != Some(DeliveryRefusal::CheckEvidenceInconclusive) {
-        return false;
-    }
-    run.steps
-        .last()
-        .and_then(|step| step.error_message.as_deref())
-        .is_some_and(|message| message.contains(AUTO_FIX_STOP_DIAGNOSTIC))
 }
 
 /// A run held because an admitted check repair's `step_failure_recovery` ran

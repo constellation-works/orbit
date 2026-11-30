@@ -1,5 +1,6 @@
-use orbit_types::plugin::MANIFEST_FILE_NAME;
 use std::io::Write;
+
+use orbit_types::plugin::MANIFEST_FILE_NAME;
 
 use super::super::loader::first_party_source;
 use super::super::source::{ArchiveLimits, unpack_tar};

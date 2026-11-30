@@ -1,9 +1,8 @@
 //! Providers whose MCP servers live under `[mcp_servers.<id>]` in a TOML
 //! config: Codex and Grok share the exact shape.
 
-use orbit_common::OrbitError;
 use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
-use orbit_common::{Env, env_vars};
+use orbit_core::OrbitError;
 use toml_edit::{Array, Item, Table, value};
 
 use super::super::dispatch::ConfigTarget;
@@ -16,7 +15,6 @@ pub(in crate::command::mcp::setup) fn apply_toml_init(
     target: &ConfigTarget,
     launch: ServerLaunch<'_>,
     codex: bool,
-    env: &Env,
 ) -> Result<(), OrbitError> {
     let mut doc = load_toml_document(&target.mcp_path)?;
     let preserved = doc
@@ -29,7 +27,7 @@ pub(in crate::command::mcp::setup) fn apply_toml_init(
         });
     if preserved {
         if supply_toml_root(&mut doc, launch) {
-            return write_toml_document(&target.mcp_path, &doc, env);
+            return write_toml_document(&target.mcp_path, &doc);
         }
         return Ok(());
     }
@@ -46,13 +44,12 @@ pub(in crate::command::mcp::setup) fn apply_toml_init(
         );
     }
     ensure_toml_table(&mut doc, SERVERS_KEY)?.insert(server_id(launch), Item::Table(table));
-    write_toml_document(&target.mcp_path, &doc, env)
+    write_toml_document(&target.mcp_path, &doc)
 }
 
 pub(in crate::command::mcp::setup) fn apply_toml_remove(
     target: &ConfigTarget,
     server_id: &str,
-    env: &Env,
 ) -> Result<(), OrbitError> {
     let mut doc = load_toml_document(&target.mcp_path)?;
     if let Some(servers) = doc.get_mut(SERVERS_KEY).and_then(Item::as_table_like_mut) {
@@ -61,7 +58,7 @@ pub(in crate::command::mcp::setup) fn apply_toml_remove(
             doc.remove(SERVERS_KEY);
         }
     }
-    write_or_remove_toml_document(&target.mcp_path, &doc, env)
+    write_or_remove_toml_document(&target.mcp_path, &doc)
 }
 
 /// Insert the selected catalog root into a preserved operator entry.
@@ -74,7 +71,7 @@ fn supply_toml_root(doc: &mut toml_edit::DocumentMut, launch: ServerLaunch<'_>) 
         .get(SERVERS_KEY)
         .and_then(|servers| servers.get(server_id))
         .and_then(|entry| entry.get("env"))
-        .and_then(|env| env.get(env_vars::ORBIT_ROOT))
+        .and_then(|env| env.get("ORBIT_ROOT"))
         .and_then(Item::as_str)
         .map(str::to_string);
     let Some(args) = doc

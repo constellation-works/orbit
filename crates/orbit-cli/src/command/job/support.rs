@@ -1,12 +1,10 @@
-use orbit_core::app::run::{JobCatalogEntry, JobCatalogFilter};
-use orbit_types::workflow::JobRun;
+use orbit_core::JobRun;
+use orbit_core::application::job::{JobCatalogEntry, JobCatalogFilter};
 use orbit_types::workflow::{
     ActivityV2Spec, BackoffStrategy, FanInSpec, JobKind, JobV2Step, JobV2StepBody, JoinMode,
     RetrySpec,
 };
 use serde_json::{Value, json};
-
-use crate::output::common::timestamp::short_utc;
 
 pub(super) fn format_last_run(last_run: Option<&JobRun>) -> String {
     match last_run {
@@ -16,7 +14,7 @@ pub(super) fn format_last_run(last_run: Option<&JobRun>) -> String {
                 .finished_at
                 .or(run.started_at)
                 .unwrap_or(run.scheduled_at);
-            format!("{} {}", run.state, short_utc(ts))
+            format!("{} {}", run.state, ts.format("%Y-%m-%dT%H:%M:%SZ"))
         }
     }
 }
@@ -50,7 +48,7 @@ pub(super) fn job_catalog_to_signal_json(job: &JobCatalogEntry) -> Value {
 }
 
 pub(super) fn write_v2_step(step: &JobV2Step, indent: usize, out: &mut String) {
-    use crate::output::common::color::bold;
+    use crate::output::color::bold;
     use std::fmt::Write as _;
 
     let pad = " ".repeat(indent);
@@ -142,9 +140,6 @@ pub(super) fn write_v2_step(step: &JobV2Step, indent: usize, out: &mut String) {
             );
             if let Some(break_when) = &loop_.break_when {
                 let _ = writeln!(out, "{pad}{} {}", bold("Break When:"), break_when);
-            }
-            if loop_.fail_when_exhausted {
-                let _ = writeln!(out, "{pad}{} true", bold("Fail When Exhausted:"));
             }
             for nested in &loop_.steps {
                 write_v2_step(nested, indent + 2, out);

@@ -1,6 +1,3 @@
-use orbit_common::env_vars;
-use orbit_common::security::child_env::allowlisted_child_env;
-
 use super::*;
 use crate::{DeterministicStepPrograms, ToolCaller};
 
@@ -58,7 +55,6 @@ impl PluginBackendSpec {
     /// root itself, which holds the backend the child must execute.
     pub fn sandbox_profile(
         &self,
-        _process_env: &orbit_common::Env,
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
         let vars = self.template_vars(workspace_root);
@@ -297,8 +293,6 @@ impl PluginBackendSpec {
             PluginNetworkPermission::None
         };
         Ok(PluginSandboxProfile {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
-            process_env: _process_env.clone(),
             read,
             read_denies,
             state_dir: self.state_dir.clone(),
@@ -460,8 +454,8 @@ impl PluginBackendSpec {
             &[]
         };
         let mut env_pairs = match ctx.proc_spawn_environment.as_deref() {
-            Some(parent) => allowlisted_child_env_from(&ctx.env, parent, env_pass, &[]),
-            None => allowlisted_child_env(&ctx.env, env_pass, &[]),
+            Some(parent) => allowlisted_child_env_from(parent, env_pass, &[]),
+            None => allowlisted_child_env(env_pass, &[]),
         };
         // Granted declared programs are discoverable by name whatever the
         // caller's `PATH`: prepend the host's program link directory, which
@@ -479,7 +473,7 @@ impl PluginBackendSpec {
             let mut path_dirs = vec![program_dir];
             if let Some(existing) = env_pairs
                 .iter()
-                .find(|(key, _)| key == env_vars::PATH)
+                .find(|(key, _)| key == "PATH")
                 .map(|(_, value)| value.clone())
             {
                 for dir in std::env::split_paths(&existing) {
@@ -496,11 +490,11 @@ impl PluginBackendSpec {
         };
         let mut set = |key: &str, value: String| upsert_env(&mut env_pairs, key, value);
         if let Some(path) = path_override {
-            set(env_vars::PATH, path);
+            set("PATH", path);
         }
         set("ORBIT_HOST_API", PLUGIN_HOST_API.to_string());
         set("ORBIT_VERSION", env!("CARGO_PKG_VERSION").to_string());
-        set(env_vars::ORBIT_PLUGIN, self.provenance.name.clone());
+        set("ORBIT_PLUGIN", self.provenance.name.clone());
         set("ORBIT_PLUGIN_VERSION", self.provenance.version.clone());
         set(
             "ORBIT_PLUGIN_ROOT",
@@ -525,10 +519,7 @@ impl PluginBackendSpec {
         // record the child inherits on `PLUGIN_CALLBACK_FD`.
         set("ORBIT_ALLOWED_TOOLS", self.allowed_tools(ctx).join(","));
         // `requires.programs` is what a callback through `proc.spawn` may run.
-        set(
-            env_vars::ORBIT_PROC_ALLOWED_PROGRAMS,
-            self.programs.join(","),
-        );
+        set("ORBIT_PROC_ALLOWED_PROGRAMS", self.programs.join(","));
         Ok(env_pairs)
     }
 

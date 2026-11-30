@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 
-use orbit_types::task::TaskStatus;
+use orbit_core::TaskStatus;
 
 use crate::command::task::flow::{FlowPoint, StatusChange, compute_flow};
 

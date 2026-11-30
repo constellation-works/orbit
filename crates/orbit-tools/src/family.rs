@@ -8,20 +8,44 @@
 //! fields that action requires must be present, so a refusal names the
 //! action's fields rather than a handler's first failure.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use orbit_common::OrbitError;
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::{
     McpIdRouteDeclaration, TOOL_ACTION_FIELD, TOOL_MODE_FIELD, ToolFamily, ToolFamilyAction,
     ToolParam, ToolSchema, tool_family, tool_family_action,
 };
-use serde_json::Value;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use serde_json::{Value, json};
 
 use crate::{Tool, ToolContext, ToolExecutionKind};
 
 /// The selector field's own wording in a family schema.
 const WORKSPACE_PARAM: &str = "workspace";
+
+/// What one family says about itself beyond its operations' schemas.
+fn family_description(family: &ToolFamily) -> &'static str {
+    match family.name {
+        "orbit.task.recover" => {
+            "Recovery for stuck claims, blocked deliveries, handoffs and reviews."
+        }
+        "orbit.run" => "List, show, observe or resume workflow runs.",
+        "orbit.workflow" => {
+            "Ship tasks, land one, or observe and control the workspace auto-drain."
+        }
+        "orbit.auto_task" => "List, add, update or mint recurring auto-task definitions.",
+        "orbit.decision" => "List, show or raise human decision requests.",
+        "orbit.codebase" => {
+            "Codebase analytics: ranked rollups, one key's detail, or files changed together."
+        }
+        "orbit.friction" => "Record a friction, or update one.",
+        "orbit.task.artifact" => {
+            "Read/attach artifacts; list via `orbit.task.show` (`fields: [\"artifacts\"]`)."
+        }
+        _ => "",
+    }
+}
 
 /// One action of a registered family and the operation tool serving it.
 #[derive(Clone)]
@@ -58,10 +82,24 @@ impl Tool for FamilyTool {
 
     fn input_schema(&self) -> Option<Value> {
         let schema = self.schema();
-        Some(Value::Object(tool_input_schema_for(
-            &schema.name,
-            &schema.parameters,
-        )))
+        let mut input = Value::Object(tool_input_schema_for(&schema.name, &schema.parameters));
+        if let Some(action) = input
+            .get_mut("properties")
+            .and_then(|properties| properties.get_mut(TOOL_ACTION_FIELD))
+            .and_then(Value::as_object_mut)
+        {
+            action.insert(
+                "enum".into(),
+                json!(
+                    self.family
+                        .actions
+                        .iter()
+                        .map(|action| action.action)
+                        .collect::<Vec<_>>()
+                ),
+            );
+        }
+        Some(input)
     }
 
     /// The route its id-addressed actions declare. Every action that
@@ -104,32 +142,8 @@ impl Tool for FamilyTool {
 }
 
 /// One family parameter merged across actions: its type, its description by
-/// action, how many actions require it, and its merged wire enum values (`None`
-/// when any action accepts an unbounded string for that parameter).
-type MergedParam<'a> = (String, Vec<(&'a str, String)>, usize, Option<Vec<String>>);
-
-/// What one family says about itself beyond its operations' schemas.
-fn family_description(family: &ToolFamily) -> &'static str {
-    match family.name {
-        "orbit.task.recover" => {
-            "Recovery for stuck claims, blocked deliveries, handoffs and reviews."
-        }
-        "orbit.run" => "List, show, observe or resume workflow runs.",
-        "orbit.workflow" => {
-            "Ship tasks, land one, or observe and control the workspace auto-drain."
-        }
-        "orbit.auto_task" => "List, add, update or mint recurring auto-task definitions.",
-        "orbit.decision" => "List, show or raise human decision requests.",
-        "orbit.codebase" => {
-            "Codebase analytics: ranked rollups, one key's detail, or files changed together."
-        }
-        "orbit.friction" => "Record a friction, or update one.",
-        "orbit.task.artifact" => {
-            "Read/attach artifacts; list via `orbit.task.show` (`fields: [\"artifacts\"]`)."
-        }
-        _ => "",
-    }
-}
+/// action, and how many actions require it.
+type MergedParam<'a> = (String, Vec<(&'a str, String)>, usize);
 
 /// The family schema: `action`, a `mode` when an operation takes its own
 /// `action`, then every operation parameter once, in first-declared order.
@@ -164,11 +178,6 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
         description: action_summary,
         param_type: "string".to_string(),
         required: true,
-        enum_values: family
-            .actions
-            .iter()
-            .map(|action| action.action.to_string())
-            .collect(),
     }];
 
     let mut order: Vec<String> = Vec::new();
@@ -176,37 +185,15 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
     for member in members {
         for param in &member.schema.parameters {
             let public = public_field_name(member.action, &param.name);
-            let mut inserted = false;
             let entry = params.entry(public.clone()).or_insert_with(|| {
                 order.push(public.clone());
-                inserted = true;
-                (
-                    param.param_type.clone(),
-                    Vec::new(),
-                    0,
-                    (!param.enum_values.is_empty()).then(|| param.enum_values.clone()),
-                )
+                (param.param_type.clone(), Vec::new(), 0)
             });
             entry
                 .1
                 .push((member.action.action, param.description.clone()));
             if param.required {
                 entry.2 += 1;
-            }
-            if !inserted {
-                match (&mut entry.3, param.enum_values.is_empty()) {
-                    (Some(existing), false) => {
-                        for value in &param.enum_values {
-                            if !existing.contains(value) {
-                                existing.push(value.clone());
-                            }
-                        }
-                    }
-                    (existing @ Some(_), true) => {
-                        *existing = None;
-                    }
-                    (None, _) => {}
-                }
             }
         }
     }
@@ -215,8 +202,7 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
         order.insert(0, mode);
     }
     for name in order {
-        let Some((param_type, descriptions, required_by, enum_values)) = params.remove(&name)
-        else {
+        let Some((param_type, descriptions, required_by)) = params.remove(&name) else {
             continue;
         };
         let description = if name == WORKSPACE_PARAM {
@@ -232,7 +218,6 @@ fn family_schema(family: &ToolFamily, members: &[FamilyMember]) -> ToolSchema {
             description,
             param_type,
             required: required_by == all_actions,
-            enum_values: enum_values.unwrap_or_default(),
         });
     }
     ToolSchema {

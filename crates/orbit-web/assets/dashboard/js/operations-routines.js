@@ -1,6 +1,6 @@
 // Routine-definition and host clock operations [ORB-10875].
 
-import { captureWorkspaceVisit, el, fetchJson, isAggregateView, postJson, relativeTime, setBadgeDescription, setRailCountText } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, isAggregateView, postJson, relativeTime, setBadgeDescription } from './common.js';
 import { conditionStateLabel, renderAutomation } from './automation.js';
 import { createRoutineCatalogue, resetRoutineCatalogue } from './operations-routines-catalogue.js';
 import { closeRoutineEditors, routineEditButton, routineEditorElement } from './operations-routines-editor.js';
@@ -27,7 +27,6 @@ import {
   operationFact,
   operationSwitch,
   operationsState,
-  orbitDefaultBadge,
   outcomeDot,
   pendingOperations,
   registerOperationsReset,
@@ -400,11 +399,10 @@ function paintRoutineFailureBadge(failures, { unavailable = false } = {}) {
   node.hidden = failures.length === 0 && !unavailable;
   node.dataset.stale = unavailable ? "true" : "false";
   if (failures.length) {
-    const full = `${failures.length} routine${failures.length === 1 ? "" : "s"}${unavailable ? " (stale)" : ""}`;
-    setRailCountText(node, full, String(failures.length));
+    node.textContent = `${failures.length} routine${failures.length === 1 ? "" : "s"}${unavailable ? " (stale)" : ""}`;
     setBadgeDescription(node, `${failures.map(routine => `${routine.name}: ${routineFailureText(routine)}`).join("; ")}. ${unavailable ? "The latest refresh failed, so this is the last known state. " : ""}See Automation › Routines.`);
   } else if (unavailable) {
-    setRailCountText(node, "routines ?", "?");
+    node.textContent = "routines ?";
     setBadgeDescription(node, "Routine failure status is unavailable: the read failed. It retries on the next refresh.");
   } else {
     node.textContent = "";
@@ -529,7 +527,6 @@ function routineRow(payload, routine, workspaceId) {
       operationCell("", [routineButton(payload, routine)], "operation-cell-control"),
       operationCell("Routine", [
         identity,
-        routine.orbit_default ? el("span", { class: "operation-cell-sub operation-chips" }, [orbitDefaultBadge()]) : null,
         el("span", { class: "operation-cell-sub" }, [el("span", { text: "runs " }), jobLink(routine.target)]),
       ], "operation-cell-identity"),
       operationCell("Cadence", [...cadence, routineEditButton({ payload, routine, onOpened: () => { if (routinesRenderOperations) routinesRenderOperations(operationsState.lastOperations || payload, { force: true }); } })]),
@@ -590,7 +587,7 @@ export function renderRoutineRows(payload, body, { workspace, workspaceId, routi
   }
   if (ownerOnly.length) {
     body.appendChild(inactivePluginGroup(
-      ownerOnly.map((routine) => ({ name: routine.name, detail: routine.target, reason: routine.reason, state: "owner-only", orbitDefault: routine.orbit_default })),
+      ownerOnly.map((routine) => ({ name: routine.name, detail: routine.target, reason: routine.reason, state: "owner-only" })),
       "fires", "Owner only", "this replica schedules only worktree GC and store GC on a cron trigger · enable these on the owner machine",
     ));
   }

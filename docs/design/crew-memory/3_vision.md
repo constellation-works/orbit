@@ -1,8 +1,7 @@
 ---
 title: Crew Memory — Vision
 owner: claude
-created_date: 2026-11-08
-updated_date: 2026-11-28
+last_updated: 2026-11-19
 last_validated: 2026-11-08
 status: Accepted
 feature: crew-memory
@@ -10,7 +9,7 @@ doc_role: vision
 type: design
 summary: "Open questions for crew memory after the first experiment: cross-workspace memory, reviewer and pilot experiments, automatic promotion, and what prior work on agent reflection suggests."
 tags: [crew-memory]
-paths: ["crates/orbit-core/src/app/crew_memory/**"]
+paths: ["crates/orbit-core/src/application/crew_memory/**"]
 related_features: [experiments, agent-scorecards]
 related_artifacts: [ORB-23105]
 ---
@@ -62,9 +61,9 @@ Nothing here is proven yet.
 
 - [Crew Memory — Design](./2_design.md)
 - [Outcome-checked memory consolidation (proposal)](./specs/consolidation.md)
-- [Experiments scope](../experiments/1_overview.md)
+- [Experiments scope](../experiments/1_scope.md)
 - [Agent Scorecards — Design](../agent-scorecards/2_design.md)
-- [Project Learnings — Decisions](../_archived/project-learnings/4_decisions.md)
+- [Project Learnings — Decisions](../project-learnings/4_decisions.md)
 
 **External**
 

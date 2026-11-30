@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "subject": "claimed-review artifacts through the run coordinator",
-  "procedure": "docs/runbooks/RB-03-claimed-review-artifacts.md",
+  "procedure": "docs/runbooks/claimed-review-artifacts.md",
   "status": "NOT_VERIFIED",
   "candidate": {
     "commit": "NOT_VERIFIED",

@@ -1,8 +1,10 @@
-//! The edge rules (`docs/design/condition-triggers/2_design.md` §3, §8): one
+//! The edge rules (`docs/design/condition-triggers/1_scope.md` §3, §8): one
 //! pass over observed subjects moves each subject between armed and fired,
 //! applies holds, continuity, cooldown, caps and the storm, chain and
 //! oscillation guards, and records new fires as intents. Pure: the caller
 //! supplies the observations and commits the result.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::workflow::automation::{
@@ -12,7 +14,6 @@ use orbit_types::workflow::automation::{
     ConditionState, ConditionSubject, ConditionTrigger, MAX_CONDITION_CHAIN_DEPTH,
 };
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
 
 use super::evaluate::{SelfFacts, Truth};
 use crate::AutomationError;
@@ -68,36 +69,6 @@ pub struct PassOutcome {
     /// The pass's headline: `fired`, `baselined`, `armed`, `holding`,
     /// `waiting`, or a stall reason.
     pub reason: &'static str,
-}
-
-/// Counts skips by reason and keeps the latest.
-struct Skips<'a> {
-    state: &'a mut ConditionState,
-    now: DateTime<Utc>,
-}
-
-impl Skips<'_> {
-    fn record(&mut self, reason: &str, subject: Option<&str>, detail: Option<String>) {
-        *self
-            .state
-            .skip_counts
-            .entry(reason.to_string())
-            .or_default() += 1;
-        self.state.last_skip = Some(ConditionSkip {
-            at: self.now,
-            reason: reason.to_string(),
-            subject: subject.map(str::to_owned),
-            detail,
-        });
-    }
-}
-
-struct FireMeta<'a> {
-    epoch: &'a str,
-    now: DateTime<Utc>,
-    depth: u32,
-    state: ConditionFireState,
-    detail: Option<String>,
 }
 
 /// The longest observation gap a hold survives.
@@ -178,6 +149,28 @@ fn negate(truth: &Truth) -> Truth {
         Truth::True => Truth::False,
         Truth::False => Truth::True,
         Truth::Unknown(reason) => Truth::Unknown(reason.clone()),
+    }
+}
+
+/// Counts skips by reason and keeps the latest.
+struct Skips<'a> {
+    state: &'a mut ConditionState,
+    now: DateTime<Utc>,
+}
+
+impl Skips<'_> {
+    fn record(&mut self, reason: &str, subject: Option<&str>, detail: Option<String>) {
+        *self
+            .state
+            .skip_counts
+            .entry(reason.to_string())
+            .or_default() += 1;
+        self.state.last_skip = Some(ConditionSkip {
+            at: self.now,
+            reason: reason.to_string(),
+            subject: subject.map(str::to_owned),
+            detail,
+        });
     }
 }
 
@@ -633,6 +626,14 @@ pub fn advance_pass(
         fired,
         reason,
     })
+}
+
+struct FireMeta<'a> {
+    epoch: &'a str,
+    now: DateTime<Utc>,
+    depth: u32,
+    state: ConditionFireState,
+    detail: Option<String>,
 }
 
 fn new_fire(

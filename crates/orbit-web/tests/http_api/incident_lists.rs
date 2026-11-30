@@ -1,7 +1,6 @@
 //! Regressions for bounded incident evidence and complete message recovery.
 
-use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::telemetry::incident::FailureIncidentQuery;
+use orbit_core::{AuditEventStatus, FailureIncidentQuery};
 use serde_json::{Value, json};
 
 use super::audit;
@@ -35,15 +34,14 @@ fn incident_message_recovers_a_complete_copy_outside_the_evidence_preview() {
                     } else {
                         cut.clone()
                     });
-                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                    fixture.runtime.record_audit_event(&event).unwrap();
                 }
                 cases.push((run, cut, complete));
             }
-            let report = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
-                &FailureIncidentQuery::default(),
-            )
-            .unwrap();
+            let report = fixture
+                .runtime
+                .audit_failure_incidents(&FailureIncidentQuery::default())
+                .unwrap();
             let server = fixture.server(false);
             let payload =
                 json_ok(server.get("/api/audit/incidents?since=24h&workspace=ws_http_fixture"));
@@ -119,14 +117,13 @@ fn incident_list_bounds_repeated_evidence_and_keeps_exact_raw_drilldown() {
                     } else {
                         message.clone()
                     });
-                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+                    fixture.runtime.record_audit_event(&event).unwrap();
                 }
             }
-            let report = orbit_core::app::audit::audit_failure_incidents(
-                &fixture.runtime,
-                &FailureIncidentQuery::default(),
-            )
-            .unwrap();
+            let report = fixture
+                .runtime
+                .audit_failure_incidents(&FailureIncidentQuery::default())
+                .unwrap();
             assert_eq!(report.incidents.len(), 2);
             let server = fixture.server(false);
             let payload = json_ok(server.get("/api/audit/incidents?since=24h&class=unexpected&limit=50&workspace=ws_http_fixture"));

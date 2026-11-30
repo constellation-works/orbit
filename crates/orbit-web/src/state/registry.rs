@@ -1,7 +1,7 @@
+use super::*;
+
 use orbit_cmd::registry_runtime;
 use orbit_types::workspace::WorkspaceRegistry;
-
-use super::*;
 
 /// Where a refresh reloads the servable workspace set from. Present only in the
 /// registry-backed mode built by [`crate::serve::build_state`].
@@ -82,6 +82,10 @@ impl CheckoutFingerprint {
             config_stat: FileFingerprint::read(&entry.orbit_dir.join("config.yaml")),
         }
     }
+}
+
+pub(super) fn checkout_fingerprints(entries: &[WsEntry]) -> Vec<CheckoutFingerprint> {
+    entries.iter().map(CheckoutFingerprint::read).collect()
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -196,10 +200,6 @@ impl RegistrySource {
             failure.warn();
         }
     }
-}
-
-pub(super) fn checkout_fingerprints(entries: &[WsEntry]) -> Vec<CheckoutFingerprint> {
-    entries.iter().map(CheckoutFingerprint::read).collect()
 }
 
 /// Best-effort default for `cwd` when serving globally: the `Active` registered

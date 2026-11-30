@@ -2,16 +2,16 @@
 //! the same effective configuration as its replacement, warns by name, and
 //! keeps the layer that decided it.
 
-use orbit_config::ConfigRoots;
-use orbit_config::ConfigValueSourceKind;
-use orbit_config::OperationLayerSource;
-use orbit_config::ResolvedConfig;
-use orbit_config::load_effective_config;
 use tempfile::tempdir;
 
 use super::isolated;
 use super::operation::{capture_logs, warned_deprecated};
 use super::review_layers_write_config;
+use orbit_config::ConfigRoots;
+use orbit_config::ConfigValueSourceKind;
+use orbit_config::OperationLayerSource;
+use orbit_config::ResolvedConfig;
+use orbit_config::load_effective_config;
 
 /// One config pair written as files: the global then the workspace body.
 struct Layers {
@@ -32,8 +32,7 @@ fn effective(
     review_layers_write_config(global.path(), layers.global);
     review_layers_write_config(workspace.path(), layers.workspace);
     let roots = ConfigRoots::new(global.path(), workspace.path());
-    let (config, logs) =
-        capture_logs(|| load_effective_config(&orbit_common::Env::capture(), &roots));
+    let (config, logs) = capture_logs(|| load_effective_config(&roots));
     let rows = config
         .unwrap_or_else(|error| panic!("{} / {} loads: {error}", layers.global, layers.workspace))
         .values()
@@ -48,12 +47,9 @@ fn load_error(global_body: &str, workspace_body: &str) -> String {
     let workspace = tempdir().expect("workspace tempdir");
     review_layers_write_config(global.path(), global_body);
     review_layers_write_config(workspace.path(), workspace_body);
-    ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect_err("the load is refused")
-    .to_string()
+    ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect_err("the load is refused")
+        .to_string()
 }
 
 #[test]
@@ -227,12 +223,9 @@ fn a_workspace_stating_only_an_undeciding_half_keeps_the_lower_layer() {
         let workspace = tempdir().expect("workspace tempdir");
         review_layers_write_config(global.path(), global_body);
         review_layers_write_config(workspace.path(), workspace_body);
-        ResolvedConfig::load(
-            &orbit_common::Env::capture(),
-            &ConfigRoots::new(global.path(), workspace.path()),
-        )
-        .expect("config loads")
-        .operation
+        ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+            .expect("config loads")
+            .operation
     };
 
     let built_in = load("", "[review]\nbefore_landing = false\n");
@@ -290,10 +283,7 @@ fn deprecated_spellings_that_cannot_merge_are_refused_with_the_keys_named() {
         workspace.path(),
         "[operation]\nreview_crew = \"grok\"\n\n[workflow.purpose_crews]\nreview = \"sol\"\n",
     );
-    let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("config loads");
+    let config = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect("config loads");
     assert_eq!(config.operation.review_crew.value, ["sol"]);
 }

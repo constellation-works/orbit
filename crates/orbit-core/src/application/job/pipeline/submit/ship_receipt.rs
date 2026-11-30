@@ -40,7 +40,7 @@ impl OrbitRuntime {
             run_id: invoke.run_id.clone(),
             state: if invoke.queued { "queued" } else { "submitted" },
             submitted_at: invoke.submitted_at.clone(),
-            review: crate::app::port::JobReview(self)
+            review: self
                 .captured_review_admission(&invoke.run_id)?
                 .as_ref()
                 .map_or(

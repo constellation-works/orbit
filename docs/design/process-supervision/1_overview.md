@@ -1,8 +1,7 @@
 ---
 title: Process Supervision — Overview
 owner: claude
-created_date: 2026-10-12
-updated_date: 2026-11-22
+last_updated: 2026-11-22
 last_validated: 2026-11-22
 status: Draft
 stage: shipped
@@ -12,7 +11,7 @@ doc_role: overview
 type: design
 summary: Record of converging Orbit's child-process supervisors (orbit-common's bounded runner, orbit-exec's SupervisedChild, the engine CLI runner, and two ad-hoc loops) onto one kill-on-drop supervisor in orbit-common, with the caller inventory and the seven-step migration, now landed.
 tags: [process-supervision, code-health, architecture]
-paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/app/automation/source/command.rs"]
+paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/application/automation/source/command.rs"]
 related_features: [process-supervision, policy-sandbox, executors]
 related_artifacts: [ORB-15722]
 ---
@@ -83,7 +82,7 @@ capture policies and signal interception remain distinct on the shared superviso
 | Shared supervisor (`SupervisedChild`, kill-on-drop, signal fan-out), moved from exec — the survivor | [process/supervisor/wait.rs](../../../crates/orbit-common/src/process/supervisor/wait.rs) | [ORB-15828] |
 | Engine provider supervisor (rolling capture, progress, build-budget deadline) | [supervisor/spawn.rs](../../../crates/orbit-engine/src/activity_job/cli_runner/supervisor/spawn.rs) | [ORB-15830] |
 | Plugin build phases, on the shared supervisor | [build_sandbox/supervise.rs](../../../crates/orbit-exec/src/build_sandbox/supervise.rs) | [ORB-15831] |
-| Automation source commands, on the shared supervisor | [source/command.rs](../../../crates/orbit-core/src/app/automation/source/command.rs) | [ORB-15832] |
+| Automation source commands, on the shared supervisor | [source/command.rs](../../../crates/orbit-core/src/application/automation/source/command.rs) | [ORB-15832] |
 | Owned process-group child handle | [process/owned_child.rs](../../../crates/orbit-common/src/process/owned_child.rs) | [ORB-15826], [ORB-15827] |
 | Caller inventory, capability matrix, target API, migration order | [2_design.md](./2_design.md) | [ORB-15722] |
 | Current caller inventory after source migration | [2_design.md §1.4](./2_design.md#14-build-and-source-supervisor-adapters) | [ORB-15917] |

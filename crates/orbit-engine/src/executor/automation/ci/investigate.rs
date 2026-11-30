@@ -1,12 +1,9 @@
 //! Job-bound diagnostic and checkout evidence for current CI failures.
 
 use orbit_tools::github_cli::strip_ansi_sequences;
-use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
-use super::collect::{
-    Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
-};
+use super::collect::{Bounds, investigation_slots, push_retryable_error};
 use super::log_signature::{StepBinding, step_binding};
 use super::partition::{
     CONCURRENCY_CANCELLATION_FIELD, job_concurrency_cancellation, job_is_inconclusive_cancellation,
@@ -90,23 +87,6 @@ fn sorted_failed_jobs(view: &Value) -> Vec<Value> {
     jobs
 }
 
-/// Whether a failed job's failing step is an aggregate wait on sibling jobs
-/// (the CI gate's `Await ...` step), whose log carries no diagnostic of its own.
-fn job_is_aggregate_waiter(job: &Value) -> bool {
-    job.get("failed_steps")
-        .and_then(Value::as_array)
-        .is_some_and(|steps| {
-            !steps.is_empty()
-                && steps.iter().all(|step| {
-                    step.get("name")
-                        .and_then(Value::as_str)
-                        .is_some_and(|name| {
-                            name.trim_start().to_ascii_lowercase().starts_with("await ")
-                        })
-                })
-        })
-}
-
 /// Inspect each failed job independently. The row keeps run freshness metadata,
 /// but all diagnostic and checkout fields belong only to its named job.
 /// `cached_view` is this run's view when collection already fetched it.
@@ -122,8 +102,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
         push_retryable_error(
             retryable_errors,
-            CiErrorStage::Registration,
-            CiErrorOperation::RunIdentity,
+            "registration",
+            "run_identity",
             None,
             "current failure has no numeric run_id",
         );
@@ -134,8 +114,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 retryable_errors,
-                CiErrorStage::Investigation,
-                CiErrorOperation::RunView,
+                "investigation",
+                "run_view",
                 failure.get("run_id"),
                 &error.to_string(),
             );
@@ -150,22 +130,19 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
             return vec![inconclusive_cancellation_finding(failure, None)];
         }
         if run_is_completed(failure) {
-            push_typed_retryable_error(
+            push_retryable_error(
                 retryable_errors,
-                CiRetryableError::new(
-                    CiErrorStage::Registration,
-                    CiErrorOperation::RunView,
-                    "failed run returned no failed jobs",
-                )
-                .with_run_id(failure.get("run_id"))
-                .with_gap(CiErrorGap::NoFailedJobs),
+                "registration",
+                "run_view",
+                failure.get("run_id"),
+                "failed run returned no failed jobs",
             );
         }
         return vec![failure.clone()];
     }
 
     let mut findings = Vec::new();
-    let mut actionable: Vec<Value> = Vec::new();
+    let mut actionable = Vec::new();
     for job in jobs {
         if job_is_inconclusive_cancellation(&job) {
             findings.push(inconclusive_cancellation_finding(failure, Some(&job)));
@@ -177,22 +154,20 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         return findings;
     }
 
-    // An aggregate waiter's own log only names the sibling that failed; the
-    // sibling's log holds the diagnostic. Under a bounded budget the leaf jobs
-    // take the reads first, so a waiter is never collected while its leaf is
-    // deferred. The sort is stable, keeping `job_id` order within each group.
-    actionable.sort_by_key(job_is_aggregate_waiter);
-    let leaf_count = actionable
-        .iter()
-        .filter(|job| !job_is_aggregate_waiter(job))
-        .count();
     let remaining_reads = bounds.max_job_log_reads.saturating_sub(*job_log_reads);
-    let selected = leaf_first_slots(
-        actionable.len(),
-        leaf_count,
-        remaining_reads,
-        bounds.investigation_cursor,
-    );
+    let selected = if remaining_reads == 1 {
+        // Runs reserve a single slot for integration priority. Within a run,
+        // equally relevant failed jobs must rotate even with only one read.
+        std::collections::BTreeSet::from([
+            (bounds.investigation_cursor % actionable.len() as u64) as usize
+        ])
+    } else {
+        investigation_slots(
+            actionable.len(),
+            remaining_reads,
+            bounds.investigation_cursor,
+        )
+    };
     for (index, job) in actionable.into_iter().enumerate() {
         let mut finding = failure.clone();
         finding["job_id"] = job.get("job_id").cloned().unwrap_or(Value::Null);
@@ -201,8 +176,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         if !selected.contains(&index) {
             push_retryable_error(
                 &mut errors,
-                CiErrorStage::Investigation,
-                CiErrorOperation::JobLogBudget,
+                "investigation",
+                "job_log_budget",
                 failure.get("run_id"),
                 "job evidence was not collected because max_job_log_reads was exhausted",
             );
@@ -220,8 +195,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         } else {
             push_retryable_error(
                 &mut errors,
-                CiErrorStage::Registration,
-                CiErrorOperation::JobIdentity,
+                "registration",
+                "job_identity",
                 failure.get("run_id"),
                 "failed job has no numeric job_id",
             );
@@ -281,8 +256,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log_belongs_to_job(&log, job_id) {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Registration,
-                    CiErrorOperation::LogJobIdentity,
+                    "registration",
+                    "log_job_identity",
                     failure.get("run_id"),
                     "log source does not belong to the requested failed job",
                 );
@@ -294,8 +269,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log.source_complete || (log.truncated && diagnostic.is_none()) {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Investigation,
-                    CiErrorOperation::JobLogTruncated,
+                    "investigation",
+                    "job_log_truncated",
                     failure.get("run_id"),
                     "job log source or display is incomplete and no actionable bound diagnostic evidence is available",
                 );
@@ -316,8 +291,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if log.text.trim().is_empty() {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Investigation,
-                    CiErrorOperation::RunLogs,
+                    "investigation",
+                    "run_logs",
                     failure.get("run_id"),
                     &with_fallback_cause("query returned no failed-step log text", &log),
                 );
@@ -326,8 +301,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 retryable_errors,
-                CiErrorStage::Investigation,
-                CiErrorOperation::RunLogs,
+                "investigation",
+                "run_logs",
                 failure.get("run_id"),
                 &error.to_string(),
             );
@@ -353,8 +328,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         if retryable_errors.is_empty() {
             push_retryable_error(
                 retryable_errors,
-                CiErrorStage::Registration,
-                CiErrorOperation::CheckoutEvidence,
+                "registration",
+                "checkout_evidence",
                 failure.get("run_id"),
                 "the complete recovered job log contained no actual checkout SHA; the same job remains eligible for a later sweep",
             );
@@ -365,8 +340,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         failure["checkout_evidence_scope"] = json!("skipped_budget_exhausted");
         push_retryable_error(
             retryable_errors,
-            CiErrorStage::Investigation,
-            CiErrorOperation::CheckoutEvidenceBudget,
+            "investigation",
+            "checkout_evidence_budget",
             failure.get("run_id"),
             "actual checkout SHA was not collected because max_checkout_log_reads was exhausted",
         );
@@ -387,8 +362,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log_belongs_to_job(&log, job_id) {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Registration,
-                    CiErrorOperation::CheckoutJobIdentity,
+                    "registration",
+                    "checkout_job_identity",
                     failure.get("run_id"),
                     "checkout log source does not belong to the requested failed job",
                 );
@@ -401,16 +376,16 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log.checkout_evidence_complete {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Registration,
-                    CiErrorOperation::CheckoutEvidence,
+                    "registration",
+                    "checkout_evidence",
                     failure.get("run_id"),
                     "checkout evidence scan reached its hard limit; actual checkout identity is incomplete",
                 );
             } else if log.checkout_commits.is_empty() {
                 push_retryable_error(
                     retryable_errors,
-                    CiErrorStage::Registration,
-                    CiErrorOperation::CheckoutEvidence,
+                    "registration",
+                    "checkout_evidence",
                     failure.get("run_id"),
                     &with_fallback_cause("run logs contained no actual checkout SHA", &log),
                 );
@@ -420,8 +395,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             failure["checkout_evidence_scope"] = json!("unavailable");
             push_retryable_error(
                 retryable_errors,
-                CiErrorStage::Investigation,
-                CiErrorOperation::RunLogsAll,
+                "investigation",
+                "run_logs_all",
                 failure.get("run_id"),
                 &error.to_string(),
             );
@@ -539,38 +514,4 @@ pub(super) fn bound_diagnostic(
     unit["job_id"] = json!(job_id);
     unit["step"] = json!(step);
     Some(unit)
-}
-
-/// Read slots for a failed run whose leaf jobs occupy `0..leaf_count` and
-/// aggregate waiters `leaf_count..candidates`. Leaf jobs take every read first,
-/// rotating strictly among themselves when they outnumber the budget; waiters
-/// only share the reads left over once every leaf job is covered.
-fn leaf_first_slots(
-    candidates: usize,
-    leaf_count: usize,
-    reads: usize,
-    cursor: u64,
-) -> std::collections::BTreeSet<usize> {
-    if leaf_count == 0 || reads == 0 {
-        return pool_slots(candidates, reads, cursor);
-    }
-    if reads <= leaf_count {
-        return pool_slots(leaf_count, reads, cursor);
-    }
-    let mut slots: std::collections::BTreeSet<usize> = (0..leaf_count).collect();
-    slots.extend(
-        pool_slots(candidates - leaf_count, reads - leaf_count, cursor)
-            .into_iter()
-            .map(|index| leaf_count + index),
-    );
-    slots
-}
-
-/// Slots within one pool of equally relevant jobs. Runs reserve a single slot
-/// for integration priority, so with one read the jobs must still rotate.
-fn pool_slots(pool: usize, reads: usize, cursor: u64) -> std::collections::BTreeSet<usize> {
-    if reads == 1 && pool > 0 {
-        return std::collections::BTreeSet::from([(cursor % pool as u64) as usize]);
-    }
-    investigation_slots(pool, reads, cursor)
 }

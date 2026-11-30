@@ -1,8 +1,5 @@
-use orbit_types::workflow::{
-    FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
-};
+use orbit_types::workflow::FinalRecoveryDecision;
 
-use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
 use crate::executor::automation::vcs::git::git_output;
 
 use super::super::*;
@@ -16,9 +13,6 @@ pub(super) struct RecoveryDispatch {
     pub(super) model: Option<String>,
     /// The provider observed running the judge, never the agent's claim.
     pub(super) judge: Option<String>,
-    /// The resume's `repair_evidence`, held until the engine admits the resume
-    /// step and any repair commit ([`persist_repair_evidence`]).
-    pub(super) repair_evidence: Option<Value>,
 }
 
 /// Dispatch the activity under its configured crew.
@@ -55,18 +49,31 @@ pub(super) fn dispatch_final_recovery(
     persist_dispatch_invocation(ctx, &activity.name, input, &dispatch);
     if dispatch.success {
         let mut payload = decision_payload(&dispatch.output);
-        let repair_evidence = payload
+        if let Some(evidence) = payload
             .as_object_mut()
-            .and_then(|object| object.remove("repair_evidence"));
-        if repair_evidence.is_some() {
-            // Only a well-formed, fault-attributed resume may carry evidence. The
-            // write itself waits for admission: a resume the engine refuses must
-            // not replace the task's summary or attach artifacts.
-            let (decision, _fault) = FinalRecoveryDecision::parse_attributed(&payload)
+            .and_then(|object| object.remove("repair_evidence"))
+        {
+            // Evidence has no task selector. Only a well-formed decision reaches
+            // the host's writer, using the engine's admitted task and worktree.
+            // The decision's fault fields ride beside it; parsing them is
+            // the caller's.
+            let decision = FinalRecoveryDecision::parse(&payload)
                 .map_err(|error| format!("invalid final recovery decision: {error}"))?;
             if !matches!(decision, FinalRecoveryDecision::Resume { .. }) {
                 return Err("evidence handoff requires a repair resume decision".into());
             }
+            let task = input["task_id"].as_str().ok_or("missing recovery task")?;
+            let workspace = input["workspace_path"]
+                .as_str()
+                .ok_or("missing recovery worktree")?;
+            ctx.host
+                .persist_final_recovery_evidence(
+                    &ctx.run_id,
+                    task,
+                    std::path::Path::new(workspace),
+                    &evidence,
+                )
+                .map_err(|error| format!("persist final recovery evidence: {error}"))?;
         }
         let judge = dispatch
             .output
@@ -77,33 +84,12 @@ pub(super) fn dispatch_final_recovery(
             payload,
             model: recovery_model,
             judge,
-            repair_evidence,
         })
     } else {
         Err(dispatch
             .message
             .unwrap_or_else(|| "the activity reported failure without a diagnostic".to_string()))
     }
-}
-
-/// Hand a resume's `repair_evidence` to the host for the admitted task. The
-/// caller runs this only after the resume's step and any repair commit have
-/// passed their gates, and before the decision is recorded: the host writes
-/// evidence only to a recovery that is still undecided.
-pub(super) fn persist_repair_evidence(
-    ctx: &ExecCtx<'_>,
-    task: &str,
-    workspace: &str,
-    evidence: &Value,
-) -> Result<(), String> {
-    ctx.host
-        .persist_final_recovery_evidence(
-            &ctx.run_id,
-            task,
-            std::path::Path::new(workspace),
-            evidence,
-        )
-        .map_err(|error| format!("persist final recovery evidence: {error}"))
 }
 
 /// The agent's own answer inside an activity output.
@@ -191,95 +177,6 @@ pub(super) fn admit_resume_step(
     }
 }
 
-/// An interrupted final-recovery replay with retained publication history
-/// must start at the admitted phase. A replay that checkpointed the way
-/// through publication to completion can continue using those checkpoints.
-pub(in crate::activity_job::job_executor) fn final_recovery_replay_from(
-    job: &JobV2,
-    state: &PipelineState,
-) -> Option<usize> {
-    let checkpoint = state.final_recovery.as_ref()?;
-    if checkpoint.repair_commit.is_some() {
-        return None;
-    }
-    let context = checkpoint.resume_context.as_ref()?;
-    let from = job
-        .steps
-        .iter()
-        .position(|step| step.id == context.step_id)?;
-    let retained_history = PUBLISHED_REPLAY_STEPS.iter().all(|(id, _)| {
-        state.pipeline.get(*id).is_some_and(|output| {
-            state.step_outputs.iter().any(|(index, recorded)| {
-                recorded == output && state.step_states.get(index) == Some(&JobRunState::Success)
-            })
-        })
-    });
-    let reached_completion = checkpoint.outcome == Some(FinalRecoveryCheckpointOutcome::Resume)
-        && implementation_replay_reached_completion(job, state, from);
-    (retained_history && !reached_completion).then_some(from)
-}
-
-fn implementation_replay_reached_completion(
-    job: &JobV2,
-    state: &PipelineState,
-    from: usize,
-) -> bool {
-    // This phase lost its checkpoint when recovery was admitted. Its new
-    // success proves the replay started, so the cursor is from the replay
-    // rather than the pass that admitted it.
-    if PUBLISHED_REPLAY_STEPS
-        .iter()
-        .any(|(id, _)| *id == job.steps[from].id)
-    {
-        return false;
-    }
-    let frontier = job
-        .steps
-        .iter()
-        .enumerate()
-        .take(state.next_step_index as usize)
-        .take_while(|(index, _)| {
-            state.step_states.get(&(*index as u32)) == Some(&JobRunState::Success)
-        })
-        .count();
-    let is_action = |step: &JobV2Step, action: &str| {
-        matches!(&step.body, JobV2StepBody::Target(target)
-            if matches!(&target.spec, ActivityV2Spec::Deterministic(spec) if spec.action == action))
-    };
-    let publication = |id: &str, action: &str| {
-        job.steps[..frontier]
-            .iter()
-            .enumerate()
-            .skip(from + 1)
-            .find(|(index, step)| {
-                let index = *index as u32;
-                step.id == id
-                    && is_action(step, action)
-                    && !state.skipped_steps.contains(&index)
-                    && state.step_output(index).is_some_and(|output| {
-                        !output.is_null() && state.pipeline.get(id) == Some(output)
-                    })
-            })
-            .map(|(index, _)| index)
-    };
-    let (Some(push), Some(open)) = (
-        publication("push", "git_push"),
-        publication("pr_open", "pr_open"),
-    ) else {
-        return false;
-    };
-    // The completion round itself may be absent after a failure or rewind.
-    // Its normal head, task and review guards still authenticate the seeded
-    // publication before any completion mutation.
-    push < open
-        && job
-            .steps
-            .iter()
-            .take(frontier + 1)
-            .skip(open + 1)
-            .any(|step| is_action(step, "pr_complete"))
-}
-
 /// Keep only a complete, exact host publication chain. Incomplete or foreign
 /// history gets no continuation and still meets the immutable setup guard.
 pub(super) fn preserved_publication_steps(
@@ -288,7 +185,7 @@ pub(super) fn preserved_publication_steps(
     task: &str,
     worktree: &types::RunWorktree,
 ) -> Vec<u32> {
-    use crate::executor::automation::vcs::published_candidate_matches;
+    use crate::executor::automation::vcs::{PUBLISHED_REPLAY_STEPS, published_candidate_matches};
     let Some(state) = ctx.host.read_run_state(&ctx.run_id).ok().flatten() else {
         return Vec::new();
     };
@@ -296,24 +193,10 @@ pub(super) fn preserved_publication_steps(
     let Some(pin) = &worktree.base_sha else {
         return Vec::new();
     };
-    let Ok(head) = git_output(
-        &ctx.host.process_env(),
-        root,
-        &["rev-parse", "--verify", "HEAD^{commit}"],
-    ) else {
+    let Ok(head) = git_output(root, &["rev-parse", "--verify", "HEAD^{commit}"]) else {
         return Vec::new();
     };
-    if !published_candidate_matches(
-        &ctx.host.process_env(),
-        &state,
-        &ctx.run_id,
-        task,
-        root,
-        pin,
-        &head,
-    )
-    .unwrap_or(false)
-    {
+    if !published_candidate_matches(&state, &ctx.run_id, task, root, pin, &head).unwrap_or(false) {
         return Vec::new();
     }
     PUBLISHED_REPLAY_STEPS

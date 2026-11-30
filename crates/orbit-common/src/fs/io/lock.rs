@@ -37,42 +37,6 @@ impl Drop for HeldLockPath {
     }
 }
 
-/// An exclusive advisory lock held for as long as the guard
-/// [`hold_exclusive_file_lock_options`] returns, rather than for one closure.
-///
-/// For a holder that must release an enclosing lock and keep this one: the
-/// closure helpers can only release locks in the reverse order they took them.
-/// The guard is keyed and re-entrant exactly like
-/// [`with_exclusive_file_lock_options`], so while it lives nested lock calls
-/// on the same target on this thread run under it. The re-entrancy record is
-/// per thread, so the guard is not `Send`.
-#[must_use = "the advisory lock is released as soon as the guard is dropped"]
-pub struct HeldFileLock {
-    // Declared before `held`, so the lock is released before this thread
-    // stops recording it as held, as the closure helpers do.
-    lock: Option<crate::fs::file_lock::FileLockGuard>,
-    held: Option<HeldLockPath>,
-    not_send: std::marker::PhantomData<*const ()>,
-}
-
-impl HeldFileLock {
-    /// Whether this thread already held the lock when the guard was taken,
-    /// so dropping the guard releases nothing.
-    pub fn is_reentry(&self) -> bool {
-        self.held.is_none()
-    }
-}
-
-impl std::fmt::Debug for HeldFileLock {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("HeldFileLock")
-            .field("lock", &self.lock)
-            .field("reentry", &self.is_reentry())
-            .finish()
-    }
-}
-
 /// Registers `path` as held by this thread, or returns `None` when this thread
 /// already holds it (the caller then runs `op` under the outer lock).
 fn claim_lock_path(path: &Path) -> Option<HeldLockPath> {
@@ -201,6 +165,42 @@ where
     op().map(Some)
 }
 
+/// An exclusive advisory lock held for as long as the guard
+/// [`hold_exclusive_file_lock_options`] returns, rather than for one closure.
+///
+/// For a holder that must release an enclosing lock and keep this one: the
+/// closure helpers can only release locks in the reverse order they took them.
+/// The guard is keyed and re-entrant exactly like
+/// [`with_exclusive_file_lock_options`], so while it lives nested lock calls
+/// on the same target on this thread run under it. The re-entrancy record is
+/// per thread, so the guard is not `Send`.
+#[must_use = "the advisory lock is released as soon as the guard is dropped"]
+pub struct HeldFileLock {
+    // Declared before `held`, so the lock is released before this thread
+    // stops recording it as held, as the closure helpers do.
+    lock: Option<crate::fs::file_lock::FileLockGuard>,
+    held: Option<HeldLockPath>,
+    not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl HeldFileLock {
+    /// Whether this thread already held the lock when the guard was taken,
+    /// so dropping the guard releases nothing.
+    pub fn is_reentry(&self) -> bool {
+        self.held.is_none()
+    }
+}
+
+impl std::fmt::Debug for HeldFileLock {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HeldFileLock")
+            .field("lock", &self.lock)
+            .field("reentry", &self.is_reentry())
+            .finish()
+    }
+}
+
 /// Take the exclusive lock [`with_exclusive_file_lock_options`] takes for
 /// `target_path`, held until the returned guard drops. A request made while
 /// this thread already holds that lock returns a guard that releases nothing.
@@ -278,13 +278,13 @@ where
     F: FnOnce() -> Result<T, E>,
     E: From<io::Error>,
 {
-    let Some(parent) = validated_existing_lock_parent(target_path) else {
+    let Some(parent) = crate::fs::path::parent_dir_or_current(target_path) else {
         return op();
     };
     if !parent.is_dir() {
         return op();
     }
-    let lock_path = resolved_lock_path_in_parent(target_path, &parent)?;
+    let lock_path = resolved_lock_path(target_path)?;
     let Some(_held) = claim_lock_path(&lock_path) else {
         return op();
     };
@@ -304,46 +304,6 @@ where
     };
 
     op()
-}
-
-/// Resolve `target_path`'s parent directory to its canonical form when it
-/// already exists.
-///
-/// Shared locks never materialize a missing parent directory, and a missing
-/// parent means no writer can hold a lock inside it. Canonicalizing the parent
-/// before checking whether it is a directory confines both the check and the
-/// sibling lock file to the resolved directory while still accepting a trusted
-/// parent alias (such as a checkout projection symlink).
-fn validated_existing_lock_parent(target_path: &Path) -> Option<PathBuf> {
-    crate::fs::path::parent_dir_or_current(target_path)?
-        .canonicalize()
-        .ok()
-}
-
-fn resolved_lock_path_in_parent(
-    target_path: &Path,
-    canonical_parent: &Path,
-) -> io::Result<PathBuf> {
-    let file_name = target_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("path '{}' has no file name", target_path.display()),
-            )
-        })?;
-    let lock_path = canonical_parent.join(format!(".{file_name}.lock"));
-    if !lock_path.starts_with(canonical_parent) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "lock path for '{}' escapes its parent directory",
-                target_path.display()
-            ),
-        ));
-    }
-    Ok(lock_path)
 }
 
 /// The lock path to open and to key re-entrancy on, resolved through symlinks

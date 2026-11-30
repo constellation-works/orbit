@@ -1,8 +1,9 @@
 //! Relative path filters: globs that admit paths, and `!`-prefixed globs that
 //! exclude them.
 
-use super::path_glob::RelativePathGlob;
 use crate::OrbitError;
+
+use super::path_glob::RelativePathGlob;
 
 /// A list of [`RelativePathGlob`] patterns in which a pattern written with a
 /// leading `!` excludes what it matches. A path passes when some including

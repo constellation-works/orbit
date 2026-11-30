@@ -1,6 +1,6 @@
 //! Bounded session observability through the runtime's public event boundary.
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use orbit_core::runtime::event_bus::SESSION_EVENT_CAPACITY;
 use orbit_types::record::OrbitEvent;
 
@@ -53,7 +53,7 @@ fn session_events_retain_newest_at_capacity_and_limit_reads() {
     }
 
     // Direct EventLog callers retain the chronological snapshot contract.
-    let snapshot = reader.event_log().snapshot();
+    let snapshot = reader.event_log.snapshot();
     assert_eq!(snapshot.len(), SESSION_EVENT_CAPACITY);
     assert_eq!(
         snapshot.first(),

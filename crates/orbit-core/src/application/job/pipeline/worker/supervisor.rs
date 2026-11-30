@@ -15,62 +15,17 @@
 //! must not own — so its failure paths can be exercised against a store alone.
 //! [`OrbitRuntime`] keeps its worker methods as thin delegations.
 
-/// A rendezvous on the startup observer's thread around reaping and the
-/// durable exit record, for deterministic teardown and reconciliation races.
-#[cfg(feature = "test-support")]
-pub(crate) mod worker_reap_hook {
-    use std::sync::{Mutex, PoisonError};
-
-    static HOOK: Mutex<Option<(WorkerReapPhase, Hook)>> = Mutex::new(None);
-
-    /// Where the observer stops around reaping its worker.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum WorkerReapPhase {
-        /// Before any wait can reap the child, including an already-exited child.
-        BeforeReap,
-        /// Before the exit is recorded: reconciliation finds no exit record.
-        BeforeExitRecorded,
-        /// After the exit is recorded, before the run is settled.
-        AfterExitRecorded,
-    }
-
-    type Hook = Box<dyn FnOnce(&str) + Send>;
-
-    /// Run `hook` with the run ID the next time any observer in this process
-    /// reaches `phase`. One hook at a time; the last install wins.
-    pub fn install_worker_reap_hook<F>(phase: WorkerReapPhase, hook: F)
-    where
-        F: FnOnce(&str) + Send + 'static,
-    {
-        *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some((phase, Box::new(hook)));
-    }
-
-    pub(crate) fn run(phase: WorkerReapPhase, run_id: &str) {
-        let hook = {
-            let mut slot = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
-            match slot.as_ref() {
-                Some((installed, _)) if *installed == phase => slot.take(),
-                _ => None,
-            }
-        };
-        if let Some((_, hook)) = hook {
-            hook(run_id);
-        }
-    }
-}
-
-use orbit_common::env_vars;
 use std::sync::Arc;
 
 use chrono::DateTime;
-use orbit_store::Store;
+use orbit_store::contracts::{AuditEventStoreBackend, JobRunStoreBackend};
 
 use super::command::WorkerCommandConfig;
 use super::exit::note_exit_after_reconciliation;
 use super::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use super::*;
 use crate::application::job::pipeline::wait::announce_worker_exit;
-use crate::application::job::run::audit_record::{self, PipelineAuditRow, SupervisedRuns};
+use crate::application::job::run::audit_record::{self, PipelineAuditRow};
 use crate::application::job::run::worker_exit::{
     WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit,
 };
@@ -104,6 +59,27 @@ impl WorkerLaunchError {
             Self::NotStarted(error) | Self::Uncertain(error) => error,
         }
     }
+}
+
+/// Transfer ownership to the observer, stopping and reaping an unobserved
+/// child if the channel closed. Even a stopped child may already have run.
+pub(super) fn handoff_worker(
+    sender: mpsc::SyncSender<Child>,
+    child: Child,
+) -> Result<(), WorkerLaunchError> {
+    sender.send(child).map_err(|error| {
+        let cause =
+            OrbitError::Execution(format!("hand pipeline worker to startup observer: {error}"));
+        stop_unobserved_worker(error.0, cause)
+    })
+}
+
+fn stop_unobserved_worker(mut child: Child, error: OrbitError) -> WorkerLaunchError {
+    let stopped = child.kill().and_then(|()| child.wait().map(|_| ()));
+    if let Err(stop_error) = stopped {
+        tracing::error!(worker_pid = child.id(), %stop_error, "could not stop and reap unobserved pipeline worker");
+    }
+    WorkerLaunchError::Uncertain(error)
 }
 
 /// The run-lifecycle steps worker supervision delegates back to its host.
@@ -147,7 +123,7 @@ pub(crate) trait PipelineRunHost: Send + Sync {
 
 impl PipelineRunHost for OrbitRuntime {
     fn worker_bound(&self) -> bool {
-        self.role().is_worker()
+        self.worker_invocation().is_some()
     }
     fn register_worker_process(&self, pid: u32) -> Result<(), OrbitError> {
         crate::runtime::RuntimeKernel::register_worker_process(self, pid)
@@ -202,8 +178,8 @@ impl PipelineRunHost for OrbitRuntime {
 /// thread: it outlives the spawning call and must carry its own handles.
 #[derive(Clone)]
 pub(crate) struct PipelineWorkerSupervisor {
-    runs: Arc<dyn SupervisedRuns>,
-    store: Store,
+    runs: Arc<dyn JobRunStoreBackend>,
+    audit_events: Arc<dyn AuditEventStoreBackend>,
     paths: WorkspacePaths,
     event_log: EventLog,
     command: WorkerCommandConfig,
@@ -212,8 +188,8 @@ pub(crate) struct PipelineWorkerSupervisor {
 
 impl PipelineWorkerSupervisor {
     pub(crate) fn new(
-        runs: Arc<dyn SupervisedRuns>,
-        store: Store,
+        runs: Arc<dyn JobRunStoreBackend>,
+        audit_events: Arc<dyn AuditEventStoreBackend>,
         paths: WorkspacePaths,
         event_log: EventLog,
         command: WorkerCommandConfig,
@@ -221,7 +197,7 @@ impl PipelineWorkerSupervisor {
     ) -> Self {
         Self {
             runs,
-            store,
+            audit_events,
             paths,
             event_log,
             command,
@@ -238,12 +214,8 @@ impl PipelineWorkerSupervisor {
     /// Launch a detached worker for `run_id` and start watching its startup.
     pub(crate) fn spawn(&self, run_id: &str, actor: Option<&str>) -> Result<(), WorkerLaunchError> {
         let mut command = self.command.build(self.workspace(), run_id)?;
-        let worker_log = configure_pipeline_worker_stdio(
-            &mut command,
-            &self.paths.logs_dir,
-            run_id,
-            self.command.env(),
-        )?;
+        let worker_log =
+            configure_pipeline_worker_stdio(&mut command, &self.paths.logs_dir, run_id)?;
         self.spawn_process(run_id, actor, command, worker_log)
             .map(|_| ())
     }
@@ -306,7 +278,7 @@ impl PipelineWorkerSupervisor {
             })?;
 
         if self.host.worker_bound() {
-            command.env(env_vars::ORBIT_WORKER_CONTEXT_REQUIRED, "1");
+            command.env("ORBIT_WORKER_CONTEXT_REQUIRED", "1");
         }
         let child = command
             .spawn()
@@ -316,16 +288,6 @@ impl PipelineWorkerSupervisor {
             return Err(stop_unobserved_worker(child, error));
         }
         handoff_worker(sender, child)?;
-        // The parent publishes the launch once the observer owns the child.
-        // The child runs independently, so its identity handshake may land
-        // before or after this point; the record does not wait for it, and a
-        // fixture can wait for this launch's exit either way.
-        #[cfg(feature = "test-support")]
-        crate::application::job::pipeline::wait::record_worker_spawn(
-            self.workspace(),
-            run_id,
-            child_pid,
-        );
         Ok(child_pid)
     }
 
@@ -678,7 +640,9 @@ impl PipelineWorkerSupervisor {
         exit_status: &str,
         actor: Option<&str>,
     ) -> Result<bool, OrbitError> {
-        let Some(request_id) = active_cancellation_request(&self.store, &run.run_id)? else {
+        let Some(request_id) =
+            active_cancellation_request(self.audit_events.as_ref(), &run.run_id)?
+        else {
             return Ok(false);
         };
         self.record_audit(
@@ -731,7 +695,7 @@ impl PipelineWorkerSupervisor {
             return Ok(true);
         }
         #[cfg(unix)]
-        if active_cancellation_request(&self.store, &run.run_id)?.is_some() {
+        if active_cancellation_request(self.audit_events.as_ref(), &run.run_id)?.is_some() {
             return Ok(true);
         }
         if !self.host.providers_stopped(&run.run_id) {
@@ -893,7 +857,7 @@ impl PipelineWorkerSupervisor {
         error_message: Option<String>,
     ) -> Result<(), OrbitError> {
         audit_record::pipeline_audit(
-            &self.store,
+            self.audit_events.as_ref(),
             self.workspace(),
             PipelineAuditRow {
                 tool_name,
@@ -908,25 +872,48 @@ impl PipelineWorkerSupervisor {
     }
 }
 
-/// Transfer ownership to the observer, stopping and reaping an unobserved
-/// child if the channel closed. Even a stopped child may already have run.
-pub(super) fn handoff_worker(
-    sender: mpsc::SyncSender<Child>,
-    child: Child,
-) -> Result<(), WorkerLaunchError> {
-    sender.send(child).map_err(|error| {
-        let cause =
-            OrbitError::Execution(format!("hand pipeline worker to startup observer: {error}"));
-        stop_unobserved_worker(error.0, cause)
-    })
-}
+/// A rendezvous on the startup observer's thread around reaping and the
+/// durable exit record, for deterministic teardown and reconciliation races.
+#[cfg(feature = "test-support")]
+pub(crate) mod worker_reap_hook {
+    use std::sync::{Mutex, PoisonError};
 
-fn stop_unobserved_worker(mut child: Child, error: OrbitError) -> WorkerLaunchError {
-    let stopped = child.kill().and_then(|()| child.wait().map(|_| ()));
-    if let Err(stop_error) = stopped {
-        tracing::error!(worker_pid = child.id(), %stop_error, "could not stop and reap unobserved pipeline worker");
+    /// Where the observer stops around reaping its worker.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum WorkerReapPhase {
+        /// Before any wait can reap the child, including an already-exited child.
+        BeforeReap,
+        /// Before the exit is recorded: reconciliation finds no exit record.
+        BeforeExitRecorded,
+        /// After the exit is recorded, before the run is settled.
+        AfterExitRecorded,
     }
-    WorkerLaunchError::Uncertain(error)
+
+    type Hook = Box<dyn FnOnce(&str) + Send>;
+
+    static HOOK: Mutex<Option<(WorkerReapPhase, Hook)>> = Mutex::new(None);
+
+    /// Run `hook` with the run ID the next time any observer in this process
+    /// reaches `phase`. One hook at a time; the last install wins.
+    pub fn install_worker_reap_hook<F>(phase: WorkerReapPhase, hook: F)
+    where
+        F: FnOnce(&str) + Send + 'static,
+    {
+        *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some((phase, Box::new(hook)));
+    }
+
+    pub(crate) fn run(phase: WorkerReapPhase, run_id: &str) {
+        let hook = {
+            let mut slot = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
+            match slot.as_ref() {
+                Some((installed, _)) if *installed == phase => slot.take(),
+                _ => None,
+            }
+        };
+        if let Some((_, hook)) = hook {
+            hook(run_id);
+        }
+    }
 }
 
 #[cfg(unix)]

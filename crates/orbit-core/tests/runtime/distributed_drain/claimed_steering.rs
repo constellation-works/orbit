@@ -11,7 +11,6 @@
 //! delivers the same comment again.
 
 use super::*;
-use orbit_engine::Dispatch;
 
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::SteeringGateReading;
@@ -118,8 +117,8 @@ impl BoundLeaf {
     }
 
     fn prompt(&self, task: &str) -> Value {
-        Dispatch::task_context_for_agent_input(
-            &orbit_core::test_support::EngineHost::new(&self.bound),
+        RuntimeHost::task_context_for_agent_input(
+            &self.bound,
             &self.run,
             "implement_one",
             &json!({ "task_id": task }),
@@ -129,12 +128,7 @@ impl BoundLeaf {
     }
 
     fn gate(&self, task: &str) -> Result<SteeringGateReading, OrbitError> {
-        Dispatch::steering_gate(
-            &orbit_core::test_support::EngineHost::new(&self.bound),
-            &self.run,
-            task,
-            None,
-        )
+        RuntimeHost::steering_gate(&self.bound, &self.run, task, None)
     }
 }
 
@@ -184,14 +178,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     );
     let found = outstanding(second.gate(&task).unwrap());
     assert_eq!(found, vec![steer], "the inherited baseline");
-    Dispatch::admit_steering_round(
-        &orbit_core::test_support::EngineHost::new(&second.bound),
-        &second.run,
-        &task,
-        &found,
-        None,
-    )
-    .unwrap();
+    RuntimeHost::admit_steering_round(&second.bound, &second.run, &task, &found, None).unwrap();
     let steered = second.prompt(&task);
     let block = steered["steering"]["comments"].as_str().unwrap();
     assert!(block.contains("STEER: rename the flag"), "{block}");
@@ -229,7 +216,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
     // latest claim's watermark: the delivered comment stays delivered, and
     // one no leaf carried is outstanding.
     let gap = operator_comment(&owner, &task, "GAP: written after the leaf's last prompt.");
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -249,13 +236,7 @@ fn a_claimed_leaf_records_steering_on_its_owner_and_settlement_keeps_it() {
         &PipelineState::new(later.run_id.clone(), later.job_id, json!({})),
     )
     .unwrap();
-    let reading = Dispatch::steering_gate(
-        &orbit_core::test_support::EngineHost::new(&owner),
-        &later.run_id,
-        &task,
-        None,
-    )
-    .unwrap();
+    let reading = RuntimeHost::steering_gate(&owner, &later.run_id, &task, None).unwrap();
     assert_eq!(outstanding(reading), vec![gap]);
 }
 
@@ -278,14 +259,7 @@ fn an_operator_comment_under_a_live_claim_is_the_leafs_outstanding_steering() {
         vec![steer],
         "the claimed leaf's outstanding steering"
     );
-    Dispatch::admit_steering_round(
-        &orbit_core::test_support::EngineHost::new(&leaf.bound),
-        &leaf.run,
-        &task,
-        &found,
-        None,
-    )
-    .unwrap();
+    RuntimeHost::admit_steering_round(&leaf.bound, &leaf.run, &task, &found, None).unwrap();
     let block = leaf.prompt(&task)["steering"]["comments"]
         .as_str()
         .unwrap()

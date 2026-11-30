@@ -7,7 +7,7 @@ use super::super::persist::stale_task;
 use super::super::validation_tools::{self, ImplementationLane};
 use super::super::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
-    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
+    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts,
     normalize_evidence_gaps, post_deploy, required_machine, required_os, user_facing_ui,
     validate_recommendations,
 };
@@ -37,35 +37,6 @@ pub(super) fn assess_with(
             "dropped_self_reference": task_id,
             "note": format!("warning: dropped self-reference {task_id} from blocked_by"),
         }));
-    }
-    // Notes add to the assessment and decide nothing: each is checked and kept
-    // or dropped on its own, and no outcome here depends on one.
-    crate::application::task::pilot::note::settle_notes(&mut assessment, context.pilot_notes);
-    // A clean model assessment still holds when the text relies on a rejected
-    // or archived task. The activity prompt asks for the same entry. The
-    // lookup stays in this function: a new function taking `&OrbitRuntime`
-    // would raise the architecture ratchet.
-    if let Some(current) = pre_current {
-        named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
-            let task = match context.runtime.get_task(id) {
-                Ok(task) => task,
-                Err(error) => {
-                    tracing::debug!(%error, %id, "named step task was not readable");
-                    return None;
-                }
-            };
-            let note = match context.runtime.get_task_history(id) {
-                Ok(history) => named_step::closure_note(&history, task.status),
-                Err(error) => {
-                    tracing::debug!(%error, %id, "named step history was not readable");
-                    None
-                }
-            };
-            Some(named_step::NamedStepTask {
-                status: task.status,
-                note,
-            })
-        });
     }
     let recommended = validate_recommendations(action, task_id, &assessment)
         .map_err(refused(task_id, "invalid"))?;
@@ -114,13 +85,8 @@ pub(super) fn assess_with(
         user_facing_ui(action, task_id, &assessment).map_err(refused(task_id, "invalid"))?;
     // A host-computed comment-hygiene batch that came up empty has no work, not
     // a no-diff deliverable.
-    let automation = crate::app::port::TaskAutomation(context.runtime);
-    let source = context.source.map(|_| automation.bounded_source());
+    let source = context.source.map(|_| context.runtime.bounded_source());
     let no_diff_expected = snapshot.comment_hygiene_batch.is_none()
-        && !crate::application::task::pilot::corpus_mapping::blocks_no_diff(
-            &current.tags,
-            snapshot.agent_corpus_mapping.as_ref(),
-        )
         && VerifiedNoDiff::expects_no_repository_diff(
             &assessment,
             &scope.after,
@@ -146,14 +112,6 @@ pub(super) fn assess_with(
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
     validation_tools::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
-    crate::application::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(
-        &mut assessment,
-        &current,
-    );
-    crate::application::task::pilot::corpus_mapping::drop_unestablished_mapping_warnings(
-        &mut assessment,
-        snapshot.agent_corpus_mapping.as_ref(),
-    );
     // An operator-only tool the pilot classified as the change's subject is
     // no validation the lane must run, so its reserved-operation finding goes.
     validation_tools::drop_subject_operator_warnings(&mut assessment, &lane, &current);

@@ -2,24 +2,15 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::pr_auto_fix_pushes;
 use serde_json::Value;
 
-use crate::context::RunLifecycle;
+use crate::context::RuntimeHost;
 
 use super::super::delivery::DeliveryPin;
 use super::{admission, ledger};
 
-/// Nested `failed_step_input` field the conflict-recovery provider compares
-/// to `git rev-parse ORIG_HEAD`.
-///
-/// Admission recomputes [`recovery_published_head`] and must not read this
-/// field. A rendered value can only make the provider refuse.
-pub(crate) const AUTHENTICATED_PUBLISHED_HEAD_SHA: &str = "authenticated_published_head_sha";
-
 /// Pin the contiguous heads this execution or its authenticated retry
 /// ancestors published for the same pull request. Branch and review pins
 /// remain enforced by completion on every provider read.
-pub(in crate::executor::automation::vcs::pr) fn adopt_published_repairs<
-    H: RunLifecycle + ?Sized,
->(
+pub(in crate::executor::automation::vcs::pr) fn adopt_published_repairs<H: RuntimeHost + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
     pr_number: &str,
@@ -40,7 +31,7 @@ pub(in crate::executor::automation::vcs::pr) fn adopt_published_repairs<
 /// contiguous, host-recorded push chain the watcher adopts. Provider input
 /// and the live branch cannot supply a replacement head or retry authority.
 pub(crate) fn recovery_published_head(
-    host: &(impl RunLifecycle + ?Sized),
+    host: &dyn RuntimeHost,
     run_id: &str,
     task_id: &str,
     pr_number: &str,
@@ -57,6 +48,13 @@ pub(crate) fn recovery_published_head(
     Ok(head)
 }
 
+/// Nested `failed_step_input` field the conflict-recovery provider compares
+/// to `git rev-parse ORIG_HEAD`.
+///
+/// Admission recomputes [`recovery_published_head`] and must not read this
+/// field. A rendered value can only make the provider refuse.
+pub(crate) const AUTHENTICATED_PUBLISHED_HEAD_SHA: &str = "authenticated_published_head_sha";
+
 /// The publication pin a conflict-recovery provider may trust.
 ///
 /// `pr_complete` walks the same contiguous, host-recorded push chain as
@@ -66,7 +64,7 @@ pub(crate) fn recovery_published_head(
 /// resolved the way admission resolves them, rather than guessing. The raw
 /// publication fields are not modified.
 pub(crate) fn provider_authenticated_published_head(
-    host: &(impl RunLifecycle + ?Sized),
+    host: &dyn RuntimeHost,
     run_id: &str,
     recovery_input: &Value,
     failed_step_input: &Value,
@@ -99,7 +97,7 @@ pub(crate) fn provider_authenticated_published_head(
 /// a caller-supplied pin so the provider cannot trust one the host did not
 /// authenticate.
 pub(crate) fn apply_authenticated_published_head(
-    host: &(impl RunLifecycle + ?Sized),
+    host: &dyn RuntimeHost,
     run_id: &str,
     recovery_input: &mut Value,
 ) {

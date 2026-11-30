@@ -10,14 +10,12 @@
 use orbit_core::application::task::TaskAddParams;
 use std::collections::BTreeSet;
 
-use orbit_common::OrbitError;
-use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::job::JobRunListParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::HostEnvironment;
+use orbit_core::{
+    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus,
+};
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
@@ -54,7 +52,7 @@ fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -82,9 +80,9 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
 }
 
 fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = runtime
+        .workspace_auto_readiness(&[], None, 50, &[])
+        .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -98,8 +96,8 @@ fn ship(
     runtime: &OrbitRuntime,
     task: &str,
     operator_override: bool,
-) -> Result<orbit_core::application::job::PipelineInvokeResult, OrbitError> {
-    runtime.submit_ship_run(orbit_core::application::job::ShipRunRequest {
+) -> Result<orbit_core::PipelineInvokeResult, OrbitError> {
+    runtime.submit_ship_run(orbit_core::ShipRunRequest {
         mode: ShipMode::Local,
         base_branch: Some("main"),
         task_ids: &[task.to_string()],
@@ -117,7 +115,7 @@ fn ship(
 
 /// `orbit.workflow.ship` as an operator session calls it.
 fn ship_tool(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    runtime.run_tool_with_context(
         "orbit.workflow.ship",
         input,
         ToolContext {

@@ -1,9 +1,8 @@
 //! Evidence fixtures exercise the public host handoff while task tools stay closed.
 
 use super::*;
-use orbit_engine::{HostEnvironment, Recovery};
 
-pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value {
+pub(super) fn repair_evidence_output(fixture: &Fixture) -> Value {
     let asset = load_activity_asset(
         &std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,8 +29,8 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
         .to_string();
     for task in [&fixture.task_id, &other] {
         for tool in ["orbit.task.update", "orbit.task.artifact.put"] {
-            let error = HostEnvironment::run_tool_with_context(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            let error = RuntimeHost::run_tool_with_context(
+                &fixture.runtime,
                 tool,
                 json!({"id": task, "model": "codex"}),
                 ToolContext {
@@ -52,8 +51,8 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
     });
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let persist = |task: &str, value: &Value| {
-        Recovery::persist_final_recovery_evidence(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        RuntimeHost::persist_final_recovery_evidence(
+            &fixture.runtime,
             run,
             task,
             &fixture.repo,
@@ -123,28 +122,6 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
             original_summary
         );
     }
-    json!({"decision": "resume", "fault": "implementer", "fault_evidence": "run fixture: the candidate failed its check", "step_id": step_id,
+    json!({"decision": "resume", "fault": "implementer", "fault_evidence": "run fixture: the candidate failed its check", "step_id": "review_gate_settle",
         "rationale": "repaired and verified candidate", "repair_evidence": evidence})
-}
-
-/// The same resume without its fault attribution. The engine must escalate it
-/// before the evidence reaches the host, so the task keeps its prior summary
-/// and artifacts.
-pub(super) fn unattributed_repair_output(fixture: &Fixture) -> Value {
-    let mut output = repair_evidence_output(fixture, "review_gate_settle");
-    let object = output.as_object_mut().unwrap();
-    object.remove("fault");
-    object.remove("fault_evidence");
-    output
-}
-
-/// A valid resume whose evidence batch ends with an artifact the host refuses
-/// after the engine has admitted the resume and its repair commit.
-pub(super) fn refused_artifact_output(fixture: &Fixture) -> Value {
-    let mut output = repair_evidence_output(fixture, "review_gate_settle");
-    output["repair_evidence"]["task_artifacts"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"path": "recovery/absent.log", "source_path": ".orbit/tmp/absent.log"}));
-    output
 }

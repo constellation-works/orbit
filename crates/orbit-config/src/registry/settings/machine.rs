@@ -1,37 +1,10 @@
-use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::resolve::{
-    resolve_machine_id, resolve_machine_name, resolve_task_prefix, resolve_web_trusted_hosts,
-    resolve_web_trusted_logins,
-};
+use orbit_common::OrbitError;
+
+use super::resolve::{resolve_machine_id, resolve_machine_name, resolve_task_prefix};
 use crate::config_document;
 use crate::memory_limit::MemoryLimit;
-
-/// Maximum forecast non-reclaimable memory as a share of host memory.
-///
-/// The former `machine.auto_concurrency.admit_memory_percent` default, fixed when the key was removed [ORB-22808].
-pub const AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT: u8 = 75;
-
-/// Number of recent completed deliveries retained per profile key.
-///
-/// The former `machine.auto_concurrency.profile_window` default, fixed when the key was removed [ORB-22808].
-pub const AUTO_CONCURRENCY_PROFILE_WINDOW: u32 = 50;
-
-/// Maximum forecast horizon for a candidate, in minutes.
-///
-/// The former `machine.auto_concurrency.horizon_cap_minutes` default, fixed when the key was removed [ORB-22808].
-pub const AUTO_CONCURRENCY_HORIZON_CAP_MINUTES: u32 = 120;
-
-/// Maximum time the queue head may wait before it blocks backfilling, in minutes.
-///
-/// The former `machine.auto_concurrency.head_max_wait_minutes` default, fixed when the key was removed [ORB-22808].
-pub const AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES: u32 = 30;
-
-/// Consecutive protected passes without a better miss before the queue head is reported stuck.
-///
-/// The former `machine.auto_concurrency.head_stuck_passes` default, fixed when the key was removed [ORB-22808].
-pub const AUTO_CONCURRENCY_HEAD_STUCK_PASSES: u32 = 20;
 
 /// Resource limits for each detached pipeline worker (`machine.worker_*`).
 ///
@@ -54,47 +27,6 @@ pub struct WorkerContainmentSettings {
     /// `machine.worker_cpu_quota` — CPU ceiling as a percentage of one core;
     /// 0 sets no CPU limit.
     pub cpu_quota_percent: u32,
-}
-
-/// `[machine.web]`, admitted on its own: the dashboard's trusted hosts and
-/// public origin.
-///
-/// `orbit web serve` reads only these keys, so an unrelated problem elsewhere
-/// in the global file (or one a workspace layer masks) does not stop the
-/// dashboard. Values go through the registry rows' own resolvers.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct MachineWebSettings {
-    /// `machine.web.public_url` — normalized HTTP or HTTPS dashboard origin.
-    pub public_url: Option<String>,
-    /// `machine.web.trusted_hosts` — lowercase DNS names.
-    pub trusted_hosts: Vec<String>,
-    /// `machine.web.trusted_logins` — Tailscale login names.
-    pub trusted_logins: Vec<String>,
-}
-
-impl MachineWebSettings {
-    /// Admit `[machine.web]` from one already-parsed document.
-    pub(crate) fn admit(document: &toml::Value, config_path: &Path) -> Result<Self, OrbitError> {
-        Ok(Self {
-            public_url: super::resolve::resolve_web_public_url(
-                config_document::read_typed_config_value(
-                    document,
-                    "machine.web.public_url",
-                    config_path,
-                )?,
-            )?,
-            trusted_hosts: resolve_web_trusted_hosts(config_document::read_typed_config_value(
-                document,
-                "machine.web.trusted_hosts",
-                config_path,
-            )?)?,
-            trusted_logins: resolve_web_trusted_logins(config_document::read_typed_config_value(
-                document,
-                "machine.web.trusted_logins",
-                config_path,
-            )?)?,
-        })
-    }
 }
 
 /// The `[machine]` table, admitted on its own.
@@ -201,6 +133,31 @@ pub struct AutoConcurrencySettings {
     /// Minimum completed deliveries a profile key needs before use without fallback.
     pub min_profile_deliveries: u32,
 }
+
+/// Maximum forecast non-reclaimable memory as a share of host memory.
+///
+/// The former `machine.auto_concurrency.admit_memory_percent` default, fixed when the key was removed [ORB-22808].
+pub const AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT: u8 = 75;
+
+/// Number of recent completed deliveries retained per profile key.
+///
+/// The former `machine.auto_concurrency.profile_window` default, fixed when the key was removed [ORB-22808].
+pub const AUTO_CONCURRENCY_PROFILE_WINDOW: u32 = 50;
+
+/// Maximum forecast horizon for a candidate, in minutes.
+///
+/// The former `machine.auto_concurrency.horizon_cap_minutes` default, fixed when the key was removed [ORB-22808].
+pub const AUTO_CONCURRENCY_HORIZON_CAP_MINUTES: u32 = 120;
+
+/// Maximum time the queue head may wait before it blocks backfilling, in minutes.
+///
+/// The former `machine.auto_concurrency.head_max_wait_minutes` default, fixed when the key was removed [ORB-22808].
+pub const AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES: u32 = 30;
+
+/// Consecutive protected passes without a better miss before the queue head is reported stuck.
+///
+/// The former `machine.auto_concurrency.head_stuck_passes` default, fixed when the key was removed [ORB-22808].
+pub const AUTO_CONCURRENCY_HEAD_STUCK_PASSES: u32 = 20;
 
 impl AutoConcurrencySettings {
     pub(crate) fn validate_memory_high_percent(

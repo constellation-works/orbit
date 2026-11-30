@@ -19,27 +19,11 @@
 //! claimed output carries, and the pipeline resumes after that step, as the
 //! no-diff fixture does. Every other step is the shipped one.
 
-#[path = "landing_worker.rs"]
-mod worker;
-
-#[path = "landing_retry.rs"]
-mod retry;
-
-#[path = "requeued_claim.rs"]
-mod requeued;
-
-#[path = "owner_repair_fallback.rs"]
-mod owner_fallback;
-
-#[cfg(unix)]
-#[path = "landing_waiting.rs"]
-mod waiting;
-
 use super::*;
-use orbit_core::unit::landing;
-use orbit_engine::ReviewGate;
 use std::io::Write;
 
+#[path = "landing_worker.rs"]
+mod worker;
 use worker::LandingWorkers;
 
 use orbit_types::tool::WorkerInvocation;
@@ -330,8 +314,8 @@ fn a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_b
         )
     };
     let spent = |owner: &OwnerLocal, task: &str| {
-        ReviewGate::handoff_landing_context(
-            &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
+        RuntimeHost::handoff_landing_context(
+            &owner.pair.wire.owner,
             &owner.dispatched_handoff(task),
         )
         .expect("landing context")
@@ -464,27 +448,7 @@ fn a_ui_repair_waits_for_a_verified_browser_kit() {
     let verified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     super::super::host_ui_routing::write_kit(verified.path(), true);
     let unverified = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    super::super::host_ui_routing::write_kit(unverified.path(), true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let shell = orbit_exec::browser_kit::KitLayout::for_home(unverified.path())
-            .browsers()
-            .join("chromium_headless_shell-1248/chrome-headless-shell");
-        // Root may execute a file with any execute bit.
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        let denied_mode = if unsafe { libc::geteuid() } == 0 {
-            0o000
-        } else {
-            0o001
-        };
-        std::fs::set_permissions(shell, std::fs::Permissions::from_mode(denied_mode)).unwrap();
-    }
-    #[cfg(not(unix))]
-    std::fs::remove_file(
-        orbit_exec::browser_kit::KitLayout::for_home(unverified.path()).verification_file(),
-    )
-    .unwrap();
+    super::super::host_ui_routing::write_kit(unverified.path(), false);
 
     host(&mut owner, verified.path());
     let first = owner.handed_off_leaf(|checkout, _| {
@@ -626,7 +590,7 @@ impl OwnerLocal {
                 owner_machine_id: None,
                 checkout_role: None,
                 repo_root: repo.clone(),
-                ship_mode: orbit_core::app::run::ShipMode::Local,
+                ship_mode: orbit_core::ShipMode::Local,
                 base_branch: Some("main".to_string()),
             },
         )
@@ -637,16 +601,15 @@ impl OwnerLocal {
         // refuses a host whose crews have no launchable provider.
         launchable_providers(&owner);
         let wire = to_itself(&owner);
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             owner.sqlite_store().unwrap(),
             workspace_id.clone(),
         );
-        let follower = owner.clone().with_drain_owner_transport(wire.clone());
         let pair = Pair {
             _root: Arc::new(root),
+            follower: owner.clone().with_drain_owner_transport(wire.clone()),
             wire,
             owner_repo: repo.clone(),
-            follower,
             follower_repo: repo,
             follower_jobs: jobs,
             destination: json!({
@@ -758,22 +721,15 @@ impl OwnerLocal {
         );
         let audit = V2AuditWriter::with_disk_sinks(
             &pair.owner_repo.join(".orbit/tmp/pipeline-audit").join(leaf),
-            bound.stores().host_store().clone(),
+            bound.v2_audit_store().unwrap(),
             bound.workspace_id().unwrap(),
             leaf,
             "landing-repair-fixture",
             Some(&pair.owner_repo),
         )
         .unwrap();
-        let outcome = execute_job_with_resume(
-            &job,
-            input,
-            leaf,
-            audit,
-            &orbit_core::test_support::EngineHost::new(&bound),
-            Some(&resume),
-        )
-        .unwrap();
+        let outcome =
+            execute_job_with_resume(&job, input, leaf, audit, &bound, Some(&resume)).unwrap();
         assert!(outcome.success, "{outcome:#?}");
         let ClaimMutation::AcceptHandoff(_) = pair.admission(leaf).settlement.unwrap() else {
             panic!("the shipped leaf records a typed handoff")
@@ -814,7 +770,8 @@ impl OwnerLocal {
             handoff_id,
             job_run_id,
             ..
-        } = landing::landing_attempts(owner)
+        } = owner
+            .landing_attempts()
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -824,7 +781,7 @@ impl OwnerLocal {
         let job_run_id = job_run_id.expect("acceptance submitted the landing job");
         self.own_landing_worker(&job_run_id);
         orbit_engine::execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(owner),
+            owner,
             "handoff_land",
             &json!({}),
             &json!({"handoff_id": handoff_id, "task_id": task, "run_id": job_run_id}),
@@ -894,7 +851,7 @@ impl OwnerLocal {
             .unwrap();
         assert_eq!(
             observed.results[0].status,
-            orbit_core::application::job::PipelineWaitStatus::from(terminal),
+            orbit_core::PipelineWaitStatus::from(terminal),
             "{observed:?}"
         );
         assert_eq!(
@@ -939,7 +896,10 @@ impl OwnerLocal {
     }
 
     fn accepted(&self, claim_id: &str) -> AcceptedHandoff {
-        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, claim_id)
+        self.pair
+            .wire
+            .owner
+            .accepted_task_handoff(claim_id)
             .expect("accepted handoff")
     }
 
@@ -960,7 +920,10 @@ impl OwnerLocal {
 
     /// The handoff of `task`'s dispatched landing attempt.
     fn dispatched_handoff(&self, task: &str) -> String {
-        landing::landing_attempts(&self.pair.wire.owner)
+        self.pair
+            .wire
+            .owner
+            .landing_attempts()
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -979,7 +942,8 @@ impl OwnerLocal {
         evidence: &str,
     ) -> String {
         let runtime = &self.pair.wire.owner;
-        let attempt = landing::landing_attempts(runtime)
+        let attempt = runtime
+            .landing_attempts()
             .unwrap()
             .into_iter()
             .find(|attempt| {
@@ -988,8 +952,8 @@ impl OwnerLocal {
             .unwrap_or_else(|| panic!("no landing dispatched for {task}"));
         let handoff_id = attempt.handoff_id.clone();
         self.own_landing_worker(attempt.job_run_id.as_deref().expect("landing job"));
-        ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(runtime),
+        RuntimeHost::record_handoff_landing(
+            runtime,
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: handoff_id.clone(),
                 step,
@@ -1016,7 +980,7 @@ impl Drop for OwnerLocal {
     fn drop(&mut self) {
         let cleanup = || -> Result<(), OrbitError> {
             let runtime = &self.pair.wire.owner;
-            for attempt in landing::landing_attempts(runtime)? {
+            for attempt in runtime.landing_attempts()? {
                 for number in 1..=attempt.attempt {
                     let Some(run) = self.pair.follower_jobs.automation_job_for_key(&format!(
                         "landing:{}:{number}",
@@ -1104,7 +1068,11 @@ fn owner_landing_refusal(reason: &str, sentinel: &str) -> String {
 }
 
 fn attempt_evidence(owner: &OwnerLocal, handoff_id: &str) -> Option<String> {
-    landing::landing_attempt_record(&owner.pair.wire.owner, handoff_id, 1)
+    owner
+        .pair
+        .wire
+        .owner
+        .landing_attempt_record(handoff_id, 1)
         .unwrap()
         .expect("landing attempt")
         .evidence
@@ -1122,7 +1090,7 @@ fn landing_stopped_notes(task: &Value) -> Vec<String> {
 
 fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(host),
+        host,
         action,
         &json!({}),
         input,
@@ -1163,3 +1131,16 @@ crate::scenario_table!(
     a_spent_repair_whose_candidate_fails_its_check_returns_to_the_backlog_until_blocked,
     a_ui_repair_waits_for_a_verified_browser_kit
 );
+
+#[path = "landing_retry.rs"]
+mod retry;
+
+#[path = "requeued_claim.rs"]
+mod requeued;
+
+#[path = "owner_repair_fallback.rs"]
+mod owner_fallback;
+
+#[cfg(unix)]
+#[path = "landing_waiting.rs"]
+mod waiting;

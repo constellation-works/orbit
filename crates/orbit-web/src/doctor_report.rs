@@ -1,7 +1,7 @@
 //! The dashboard's `orbit doctor` report: run on demand, bounded and cached.
 //!
 //! The report runs the same read-only probes as `orbit doctor`
-//! ([`orbit_core::app::doctor::doctor_report_probes`]), never with `--deep` and never a
+//! ([`orbit_cmd::doctor_report_probes`]), never with `--deep` and never a
 //! repair. Some probes take seconds (the state-directory permission walk
 //! visits every directory under the Orbit roots), so the dashboard never runs
 //! the report on its poll: a run happens when no recent report is cached, or
@@ -9,17 +9,14 @@
 //! time bound, and the whole run under a budget below the forward's upstream
 //! timeout, so a wedged probe costs one row, not the panel.
 
-use chrono::{DateTime, Utc};
-use orbit_common::Env;
-use orbit_core::Core;
-use orbit_core::app::doctor::{
-    self, DoctorProbe, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
-    doctor_row_json,
-};
-use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use orbit_cmd::{DoctorProbe, WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use orbit_core::OrbitRuntime;
+use serde_json::{Value, json};
 
 /// Upper bound on one probe. The slowest probe on a large host, the
 /// state-directory permission walk, takes several seconds.
@@ -58,7 +55,7 @@ struct Slot {
 }
 
 struct Cached {
-    runtime: Weak<Core>,
+    runtime: Weak<OrbitRuntime>,
     started: Instant,
     finished: Instant,
     report: Arc<Report>,
@@ -82,8 +79,7 @@ impl DoctorReports {
     /// with nothing cached.
     pub(crate) async fn read(
         &self,
-        runtime: &Arc<Core>,
-        env: &Env,
+        runtime: &Arc<OrbitRuntime>,
         read: DoctorRead,
     ) -> Option<(Arc<Report>, Instant)> {
         let requested = Instant::now();
@@ -105,7 +101,7 @@ impl DoctorReports {
             return Some(hit);
         }
         let started = Instant::now();
-        let report = Arc::new(run_bounded(Arc::clone(runtime), env.clone()).await);
+        let report = Arc::new(run_bounded(Arc::clone(runtime)).await);
         let finished = Instant::now();
         *slot.report.lock().unwrap_or_else(PoisonError::into_inner) = Some(Cached {
             runtime: Arc::downgrade(runtime),
@@ -116,7 +112,7 @@ impl DoctorReports {
         Some((report, finished))
     }
 
-    fn slot(&self, runtime: &Arc<Core>) -> Arc<Slot> {
+    fn slot(&self, runtime: &Arc<OrbitRuntime>) -> Arc<Slot> {
         let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         // A report for a runtime that has since been rebuilt or evicted can
         // never be served again; drop it unless a caller still holds the slot.
@@ -137,7 +133,7 @@ impl DoctorReports {
 impl Slot {
     fn hit(
         &self,
-        runtime: &Arc<Core>,
+        runtime: &Arc<OrbitRuntime>,
         usable: impl Fn(&Cached) -> bool,
     ) -> Option<(Arc<Report>, Instant)> {
         let guard = self.report.lock().unwrap_or_else(PoisonError::into_inner);
@@ -166,19 +162,18 @@ impl Report {
             "failures": count(WorkspaceDoctorStatus::Error),
             "warnings": count(WorkspaceDoctorStatus::Warning),
             "check_timeout_ms": elapsed_ms_of(CHECK_TIMEOUT),
-            "checks": self.rows.iter().map(doctor_row_json).collect::<Vec<_>>(),
+            "checks": self.rows.iter().map(orbit_cmd::doctor_row_json).collect::<Vec<_>>(),
         })
     }
 }
 
 /// Run every report probe in order, each under [`CHECK_TIMEOUT`] and all
 /// under [`RUN_BUDGET`]. Always `deep = false`.
-async fn run_bounded(runtime: Arc<Core>, env: Env) -> Report {
+async fn run_bounded(runtime: Arc<OrbitRuntime>) -> Report {
     let ran_at = Utc::now();
     let started = Instant::now();
-    let host = orbit_cmd::doctor_host();
     let mut rows = Vec::new();
-    for probe in doctor_report_probes() {
+    for probe in orbit_cmd::doctor_report_probes() {
         let remaining = RUN_BUDGET.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             rows.push(not_run_row(probe));
@@ -186,33 +181,10 @@ async fn run_bounded(runtime: Arc<Core>, env: Env) -> Report {
         }
         let bound = CHECK_TIMEOUT.min(remaining);
         let probe_runtime = Arc::clone(&runtime);
-        let probe_env = env.clone();
-        let probe_host = Arc::clone(&host);
         let probe_copy = *probe;
-        let run = tokio::task::spawn_blocking(move || {
-            doctor::exec(
-                &probe_runtime,
-                doctor::Command::Probe {
-                    probe: probe_copy,
-                    env: probe_env,
-                    host: probe_host,
-                },
-            )
-        });
+        let run = tokio::task::spawn_blocking(move || probe_copy.run(&probe_runtime, false));
         match tokio::time::timeout(bound, run).await {
-            Ok(Ok(Ok(doctor::Outcome::Probed(probe_rows)))) => rows.extend(probe_rows),
-            Ok(Ok(Ok(_))) => rows.push(unfinished_row(
-                probe,
-                WorkspaceDoctorStatus::Error,
-                "the check answered another outcome".to_string(),
-                bound,
-            )),
-            Ok(Ok(Err(error))) => rows.push(unfinished_row(
-                probe,
-                WorkspaceDoctorStatus::Error,
-                format!("the check could not run: {error}"),
-                bound,
-            )),
+            Ok(Ok(probe_rows)) => rows.extend(probe_rows),
             Ok(Err(join_error)) => rows.push(unfinished_row(
                 probe,
                 WorkspaceDoctorStatus::Error,

@@ -1,13 +1,11 @@
-use orbit_core::app::InvocationAuditScope;
-
-use super::resolved::Resolved;
+use crate::audit_middleware;
 use crate::command;
 use crate::output;
-use crate::output::common::sink::{OutputMode, OutputSink};
+use crate::output::sink::{OutputMode, OutputSink};
 
 /// Refuse this invocation if a plugin backend is the caller [ORB-12876].
 ///
-/// The root is the one the command itself will use (`resolved`), so `--root` cannot pick a
+/// The root is the one the command itself will use, so `--root` cannot pick a
 /// different Orbit to be judged against than the one about to be read. A root
 /// that does not resolve is not skipping the gate: the command has no Orbit
 /// state to read either, and `main` fails it a few lines below.
@@ -16,10 +14,9 @@ use crate::output::common::sink::{OutputMode, OutputSink};
 /// rather than from anything the child controls.
 pub(super) fn refuse_plugin_child_cli(
     audit_meta: &Option<command::operation::CommandMeta>,
-    resolved: &Resolved,
-    env: &orbit_common::Env,
-) -> Result<(), orbit_common::OrbitError> {
-    let Ok(root) = resolved.generation_root() else {
+    root_override: Option<&std::path::Path>,
+) -> Result<(), orbit_core::OrbitError> {
+    let Ok(root) = orbit_core::runtime::resolve_generation_root(root_override) else {
         return Ok(());
     };
     let invocation = audit_meta
@@ -28,20 +25,20 @@ pub(super) fn refuse_plugin_child_cli(
             Some(subcommand) => format!("{} {subcommand}", meta.command),
             None => meta.command.clone(),
         });
-    orbit_core::app::plugin::refuse_plugin_child_cli_command(env, root, invocation.as_deref())
+    orbit_core::adapter::command::refuse_plugin_child_cli_command(&root, invocation.as_deref())
 }
 
 /// Render what the command returned, or report why it failed.
 ///
 /// This is the only place a command's records reach stdout: `dispatch` hands
-/// back a payload and `output::common::render` projects it into the mode the sink
+/// back a payload and `output::render` projects it into the mode the sink
 /// resolved (spec §3). A rendering failure is a command failure — a payload
 /// that could not be serialized must not exit `0`.
 pub(super) fn finish_command(
     result: command::CommandOut,
     sink: &OutputSink,
     json_error_preference: Option<bool>,
-    audit: Option<InvocationAuditScope>,
+    mut guard: Option<audit_middleware::AuditGuard<'_>>,
 ) {
     let exit_code = result
         .as_ref()
@@ -53,19 +50,14 @@ pub(super) fn finish_command(
         .and_then(command::CommandOutput::audit_message)
         .map(str::to_owned);
     let rendered = result.and_then(|output| {
-        output::common::pipe::catch_closed_stdout(|| output::common::render::emit(output, sink))
+        output::pipe::catch_closed_stdout(|| output::render::emit(output, sink))
     });
+    if let Some(guard) = guard.as_mut() {
+        guard.mark_result(&rendered, exit_code, audit_message.as_deref());
+    }
     // logging::exit uses process::exit, which does not run destructors. Persist
     // the complete render/stream outcome and duration before any exit below.
-    if let Some(audit) = audit
-        && let Err(failure) = audit.settle(
-            rendered.as_ref().copied(),
-            exit_code,
-            audit_message.as_deref(),
-        )
-    {
-        eprintln!("{failure}");
-    }
+    drop(guard);
     if let Err(err) = rendered {
         print_error(&err, sink, json_error_preference);
         orbit_common::observability::logging::exit(1);
@@ -90,21 +82,21 @@ pub(super) fn finish_command(
 /// one, and otherwise the sink's mode — `--format json` on a command with no
 /// `--json` flag of its own still gets a machine-readable failure.
 pub(super) fn print_error(
-    error: &orbit_common::OrbitError,
+    error: &orbit_core::OrbitError,
     sink: &OutputSink,
     tool_run_json_output: Option<bool>,
 ) {
     if let Some(pretty) = json_error_format(sink, tool_run_json_output) {
-        let payload = crate::output::common::json::error_payload(error);
-        if let Ok(rendered) = crate::output::common::json::render(&payload, pretty) {
+        let payload = crate::output::json::error_payload(error);
+        if let Ok(rendered) = crate::output::json::render(&payload, pretty) {
             eprintln!("{rendered}");
             return;
         }
     }
 
     match error {
-        orbit_common::OrbitError::InvalidInput(message)
-        | orbit_common::OrbitError::InvalidInputDiagnostic { message, .. }
+        orbit_core::OrbitError::InvalidInput(message)
+        | orbit_core::OrbitError::InvalidInputDiagnostic { message, .. }
             if message.starts_with("unknown config key '") =>
         {
             eprintln!("error: {error}");
@@ -113,7 +105,7 @@ pub(super) fn print_error(
             }
             eprintln!("List valid keys with `orbit config keys`.");
         }
-        orbit_common::OrbitError::DecisionRefused { code, message }
+        orbit_core::OrbitError::DecisionRefused { code, message }
             if code.as_str() == "request_not_found" =>
         {
             eprintln!("error: {message}");

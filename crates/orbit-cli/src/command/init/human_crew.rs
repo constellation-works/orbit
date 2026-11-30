@@ -3,18 +3,17 @@
 //! operator answers or passes `--human-name`. `orbit-config` owns the write;
 //! the terminal side lives here.
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::Path;
 
-use orbit_common::Env;
-use orbit_common::OrbitError;
 use orbit_config::{
     AgentCrewNames, HumanCrewSeedOutcome, human_crew_seed_collides, normalize_human_crew_name,
     os_user_human_crew_name, seed_operator_human_crew,
 };
+use orbit_core::OrbitError;
 
 use super::prompt_stdin;
-use crate::output::common::sink;
+use crate::output::sink;
 
 const MAX_HUMAN_CREW_NAME_ATTEMPTS: usize = 4;
 
@@ -37,16 +36,13 @@ pub(super) fn reject_unusable_human_name(
     force: bool,
     non_interactive: bool,
     requested: Option<&str>,
-    env: &Env,
 ) -> Result<(), OrbitError> {
     let (name, flag) = match requested {
         Some(raw) => (
             Some(normalize_human_crew_name(raw).ok_or_else(|| unusable_name(raw))?),
             true,
         ),
-        None if non_interactive || !sink::stdin_is_terminal() => {
-            (os_user_human_crew_name(env), false)
-        }
+        None if non_interactive || !sink::stdin_is_terminal() => (os_user_human_crew_name(), false),
         None => return Ok(()),
     };
     let Some(name) = name else {
@@ -69,10 +65,9 @@ pub(super) fn ensure_human_crew_for_init(
     config_path: &Path,
     non_interactive: bool,
     requested: Option<String>,
-    env: &Env,
 ) -> Result<HumanCrewReport, OrbitError> {
     let flag = requested.clone();
-    let outcome = seed_operator_human_crew(env, config_path, |agent_crews| {
+    let outcome = seed_operator_human_crew(config_path, |agent_crews| {
         if let Some(raw) = flag {
             let name = normalize_human_crew_name(&raw).ok_or_else(|| unusable_name(&raw))?;
             if agent_crews.contains(&name) {
@@ -80,13 +75,13 @@ pub(super) fn ensure_human_crew_for_init(
             }
             return Ok(name);
         }
-        let default = os_user_human_crew_name(env);
+        let default = os_user_human_crew_name();
         if !non_interactive && sink::stdin_is_terminal() {
             let prompt = match default.as_deref() {
                 Some(name) => format!("Human crew name for your own work [{name}]: "),
                 None => "Human crew name for your own work: ".to_string(),
             };
-            let stderr = crate::output::common::sink::stderr();
+            let stderr = io::stderr();
             let mut output = stderr.lock();
             return collect_human_crew_name(
                 &prompt,

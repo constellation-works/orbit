@@ -5,7 +5,8 @@
 //! changed merged head only on an accepted review reconciliation. `review`
 //! owns all of that, and it also drives task writes, so a direct call from
 //! here would close a cycle. This port is the way in: `review` implements it
-//! on a runtime-backed adapter bound in `app::port`.
+//! on [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds
+//! it.
 
 use orbit_common::OrbitError;
 use orbit_types::task::{ArtifactManifestFileV2, Task};
@@ -15,38 +16,13 @@ use serde_json::Value;
 
 use super::HandoffPullRequest;
 
-/// Whether a blocked task's owner-question hold still owes Linux host
-/// evidence [ORB-29978].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OwnerQuestionEvidence {
-    /// No current owner-question hold.
-    Absent,
-    /// The hold is current and a Linux host result is still missing.
-    Pending,
-    /// The hold is current and every held result is recorded.
-    Ready,
-}
-
 /// The review-evidence operations task code calls, implemented by `review`.
-pub(crate) trait TaskReviewPort {
-    /// The authenticated, accepted and complete review's final candidate, if any.
-    fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError>;
-
+pub(in crate::application) trait TaskReviewPort {
     /// The current effective review admission, before any per-run request.
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError>;
 
     /// Whether every current or captured pre-landing review covers this exact handoff head.
     fn handoff_landing_review_ready(
-        &self,
-        task: &Task,
-        head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
-    ) -> Result<bool, OrbitError>;
-
-    /// Observational counterpart of [`Self::handoff_landing_review_ready`]:
-    /// uses the already-loaded manifest and settled bundle reads without
-    /// entering the task-commit boundary.
-    fn observe_handoff_landing_review_ready(
         &self,
         task: &Task,
         head: Option<&str>,
@@ -64,10 +40,6 @@ pub(crate) trait TaskReviewPort {
     /// Resume the review evidence hold of in-progress task `task_id` once
     /// the evidence it waited for is attached.
     fn resume_review_evidence(&self, task_id: &str) -> Result<(), OrbitError>;
-
-    /// The owner-question host hold on blocked `task_id`, if that hold is
-    /// still the certificate's question for this attempt and candidate.
-    fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError>;
 
     /// Why the merged head of `pull_request`, which differs from the
     /// handed-off candidate, cannot complete `task`; `None` when an accepted

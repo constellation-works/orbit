@@ -9,10 +9,9 @@
 //! drain runs.
 
 use chrono::{Duration, Utc};
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_store::contract::InvocationInsertParams;
-use orbit_types::task::TaskStatus;
+use orbit_core::TaskStatus;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_store::contracts::InvocationInsertParams;
 use orbit_types::telemetry::{InvocationTrace, ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{
     PROVIDER_FAILURE_HOLD_EVENT, PROVIDER_FAILURE_HOLD_MARKER, ProviderFailureClass,
@@ -216,13 +215,9 @@ fn mixed_account_auth_failure(run_crew: &str, account: Option<&str>, excluded: &
         "the run's healthy account can take the held task"
     );
 
-    let store = fx.runtime.sqlite_store().unwrap();
-    let outages = store
-        .read()
-        .unwrap()
-        .provider_limit()
-        .list_outages(Utc::now())
-        .unwrap();
+    let store =
+        orbit_store::compose::provider_limit_store_from_store(fx.runtime.sqlite_store().unwrap());
+    let outages = store.provider_crew_outages(Utc::now()).unwrap();
     let mut outage_crews = outages
         .iter()
         .map(|outage| outage.crew.as_str())
@@ -243,7 +238,7 @@ fn mixed_account_auth_failure(run_crew: &str, account: Option<&str>, excluded: &
 
     // Remove the task hold from admission: later tasks must still avoid
     // the failing account because its outage is stored on this host.
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    fx.runtime
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -283,7 +278,7 @@ fn a_hold_stored_before_accounts_were_named_applies_as_written() {
             Some(legacy),
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        fx.runtime
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {

@@ -1,5 +1,7 @@
 //! MCP machine-local discovery definitions and execution.
 
+use std::collections::BTreeSet;
+
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::tool::{
@@ -9,7 +11,6 @@ use orbit_types::tool::{
 use orbit_types::workspace::{Workspace, WorkspaceRegistry, WorkspaceStatus, redact_git_remote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 /// Private wire name used by the federated mux to inspect every local checkout.
 ///
@@ -19,9 +20,6 @@ use std::collections::BTreeSet;
 /// exact private request without adding it to the advertised tool surface.
 pub const FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL: &str =
     "orbit_federated_destination_workspace_list";
-
-/// `include` value that attaches each workspace's effective crews to its row.
-pub const WORKSPACE_LIST_INCLUDE_CREWS: &str = "crews";
 
 /// What a destination says about itself on every discovery envelope.
 ///
@@ -89,6 +87,9 @@ pub(crate) fn workspace_for_discovery(mut workspace: Workspace) -> Workspace {
     workspace
 }
 
+/// `include` value that attaches each workspace's effective crews to its row.
+pub const WORKSPACE_LIST_INCLUDE_CREWS: &str = "crews";
+
 pub(super) fn discovery_tool_definitions() -> Result<Vec<McpToolDefinition>, McpToolDefinitionError>
 {
     let definitions = vec![workspace_list_definition()];
@@ -103,7 +104,6 @@ pub fn workspace_list_include_param() -> ToolParam {
         description: "`[\"crews\"]` adds each workspace's crews.".to_string(),
         param_type: "string_list".to_string(),
         required: false,
-        enum_values: Vec::new(),
     }
 }
 

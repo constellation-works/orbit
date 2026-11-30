@@ -85,13 +85,6 @@
       "path": null,
       "shadowed_by": []
     },
-    "decision_channel.notice_after": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
     "execution.codex.approval_policy": {
       "scope": "built-in",
       "state": "unset",
@@ -221,27 +214,6 @@
       "scope": "built-in",
       "state": "unset",
       "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.web.public_url": {
-      "scope": "built-in",
-      "state": "unset",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.web.trusted_hosts": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.web.trusted_logins": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
       "path": null,
       "shadowed_by": []
     },

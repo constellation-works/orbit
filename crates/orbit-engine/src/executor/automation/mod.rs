@@ -10,23 +10,12 @@ pub(crate) mod vcs;
 
 pub(crate) use shell::dispatch_local_shell;
 
-#[cfg(feature = "test-support")]
-pub use ci::collect_ci_evidence;
-#[cfg(feature = "test-support")]
-pub use shell::local_shell;
-#[cfg(feature = "test-support")]
-pub use task_update::task_complete;
-#[cfg(feature = "test-support")]
-pub use vcs::{git_commit, handoff_land, push_batch_changes};
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{DeterministicAction, EngineDeterministicAction};
 use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
 
 #[derive(Debug, Clone, Default)]
 pub struct StateExecutionContext {
@@ -43,7 +32,13 @@ pub struct StateExecutionContext {
     pub fs_profile: Option<String>,
 }
 
-pub fn execute_action<H: RuntimeHost + ?Sized>(
+pub fn execute_action<
+    H: crate::context::RuntimeHost
+        + crate::context::RuntimeHost
+        + crate::context::RuntimeHost
+        + Sync
+        + ?Sized,
+>(
     host: &H,
     action: &str,
     config: &Value,
@@ -60,7 +55,13 @@ pub fn execute_action<H: RuntimeHost + ?Sized>(
     execute_engine_action(host, action, config, input, state_context)
 }
 
-pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
+pub(crate) fn execute_engine_action<
+    H: crate::context::RuntimeHost
+        + crate::context::RuntimeHost
+        + crate::context::RuntimeHost
+        + Sync
+        + ?Sized,
+>(
     host: &H,
     action: EngineDeterministicAction,
     config: &Value,
@@ -132,14 +133,13 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
             // [ORB-16385] Parked tasks age from their status change, by
             // the host's configured window; an unrepresentable window keeps
             // every parked worktree rather than failing the sweep.
-            let run_settings = host.run_settings();
-            let parked_older_than = run_settings
-                .worktree_parked_reclaim_after_hours
+            let parked_older_than = host
+                .worktree_parked_reclaim_after_hours()
                 .and_then(|hours| i64::try_from(hours).ok())
                 .and_then(chrono::Duration::try_hours)
                 .and_then(|age| chrono::Utc::now().checked_sub_signed(age));
             let runs = host.list_job_runs_for_gc()?;
-            let repo_root = run_settings.repo_root()?.to_owned();
+            let repo_root = host.repo_root()?;
             let result = vcs::collect_worktrees(
                 std::path::Path::new(&repo_root),
                 &runs,
@@ -157,7 +157,7 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
                     older_than,
                     estimate_bytes: false,
                     target_only: false,
-                    reclaim_patterns: Some(run_settings.worktree_reclaim_patterns.clone()),
+                    reclaim_patterns: Some(host.worktree_reclaim_patterns()),
                     reclaim_kept: true,
                     // [ORB-15613] A settled run's dirty worktree goes once its
                     // candidate is recoverable; it no longer leaks for good.

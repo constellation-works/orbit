@@ -6,9 +6,10 @@
     reason = "compiled under test-support outside cfg(test), where the crate-root deny applies; this fixture writes a new gh script into a caller-owned temporary directory, where atomic replacement guards nothing, and its --warm-up probe runs only that script, which exits at once, so no deadline or process group is needed"
 )]
 
-use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use orbit_common::OrbitError;
 
 /// A `gh` script in its own directory that logs every call to `calls`, answers
 /// `api rate_limit` with an empty object, and answers every other call with

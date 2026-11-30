@@ -1,10 +1,7 @@
 use super::*;
 
-use crate::app::gc;
 use crate::application::job::run::definition::run_definition_snapshot_path;
-use crate::application::job::{
-    JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, crew_pools, delivery,
-};
+use crate::application::job::{JobAutoConcurrencyPort, ReviewAdmissionHook, crew_pools, delivery};
 
 use crate::application::job::catalog::check_auto_task_job;
 
@@ -160,17 +157,17 @@ impl OrbitRuntime {
             delivery::normalize_delivery_input(spec, &mut input)?;
         }
         let reuse_admission = resume.is_some() && !source_repair;
-        crate::app::port::JobAutoConcurrency(self).install_auto_concurrency(
+        self.install_auto_concurrency(
             job_name,
             &mut input,
             reuse_admission || replay_source_run_id.is_some(),
         )?;
-        gc::reclaim_worktrees_on_admission(self);
+        self.reclaim_worktrees_on_admission();
         // [ORB-11333] The review admission follows the same discipline: a
         // child inherits its parent's snapshot, an ordinary delivery
         // submission captures the effective policy once, and ordinary input
         // naming the key is refused.
-        crate::app::port::JobReview(self).install_review_admission(
+        self.install_review_admission(
             job_name,
             &mut input,
             admission.map(|admission| admission.parent_run_id.as_str()),
@@ -196,7 +193,7 @@ impl OrbitRuntime {
             // task lock as scope updates and pilot reassessment. The submitted
             // selection then reserves the task before setup binds job_run_id.
             let locked_task = crew_pools::crew_admission_task_id(job_name, &input)
-                .filter(|_| !self.stored().task().held_by_owner())
+                .filter(|_| self.worker_invocation().is_none())
                 .map(ToOwned::to_owned);
             let mut persist = || -> Result<PipelineCrewAdmission, OrbitError> {
                 // A task an auto-task job step minted starts only while its
@@ -556,7 +553,12 @@ impl OrbitRuntime {
                 ));
             }
         };
-        crate::app::port::JobAutoTask(self).freeze_job_auto_task_run(run_id, &yaml, submitted_at)
+        crate::application::auto_tasks::job_step::freeze_auto_task_run(
+            self,
+            run_id,
+            &yaml,
+            submitted_at,
+        )
     }
 
     /// Refuse to start a task an auto-task job step minted while its step no
@@ -566,9 +568,11 @@ impl OrbitRuntime {
         let Ok(task) = self.get_task(task_id) else {
             return Ok(());
         };
-        match crate::app::port::JobAutoTask(self)
-            .step_bound_start_hold(&task, &|| self.get_task_history(task_id))
-        {
+        match crate::application::auto_tasks::job_step::step_bound_admission_hold(
+            self,
+            &task,
+            &|| self.get_task_history(task_id),
+        ) {
             Some(hold) => Err(OrbitError::InvalidInput(format!(
                 "{task_id} is held: {hold}; nothing was submitted"
             ))),

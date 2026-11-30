@@ -6,9 +6,9 @@
 use std::os::unix::fs::PermissionsExt;
 
 use orbit_common::OrbitError;
-use orbit_core::app::automation::pin_attempt_source;
+use orbit_core::application::automation::pin_attempt_source;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_store::contract::KeyedJobRunAdmission;
+use orbit_store::contracts::KeyedJobRunAdmission;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ChildDispatch, ExecutorDef, ExecutorSandboxKind, JobRunState};
@@ -124,7 +124,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
 /// claim: `state_automation` plus every member's task id. Prepare accepts
 /// that claim only from this run. Returns the run and its input.
 fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, Value) {
-    let store = workspace.runtime.sqlite_store().unwrap();
+    let store = workspace.runtime.automation_store().unwrap();
     let state = workspace.routine_state();
     let members = tasks
         .iter()
@@ -153,11 +153,7 @@ fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, V
     let mut claimed = state.clone();
     claimed.generation += 1;
     claimed.members.as_mut().unwrap().active = Some(attempt.clone());
-    assert!(
-        store
-            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &claimed, None))
-            .unwrap()
-    );
+    assert!(store.automation_commit(&state, &claimed, None).unwrap());
 
     let input = json!({
         "state_automation": attempt,
@@ -181,12 +177,7 @@ fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, V
     acknowledged.members.as_mut().unwrap().active = Some(attempt.clone());
     assert!(
         store
-            .write(|tx| orbit_automation::checkpoint::commit_state(
-                tx,
-                &claimed,
-                &acknowledged,
-                None
-            ))
+            .automation_commit(&claimed, &acknowledged, None)
             .unwrap()
     );
     pin_attempt_source(&workspace.runtime, &attempt).unwrap();

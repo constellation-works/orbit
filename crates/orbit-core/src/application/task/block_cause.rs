@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
-use orbit_store::contract::{ClaimFailedNote, ClaimSettlementEvidence};
+use orbit_store::contracts::{ClaimFailedNote, ClaimSettlementEvidence};
 use orbit_types::identity::all_agent_families;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -19,45 +19,18 @@ use orbit_types::workflow::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Status events that put a task in `blocked` because a run judged the work:
-/// the failure is attributed to the task's footprint unless its text names an
-/// infrastructure cause. A before-PR review gate's escalation judged the
-/// candidate too.
-const RUN_BLOCK_EVENTS: &[&str] = &[
-    "workflow_run_failed",
-    "task_blocked_by_agent",
-    "final_recovery_escalated",
-    "review_gate_escalation",
-];
-const RUN_INTERRUPTED_EVENT: &str = "workflow_run_interrupted";
-/// A claimed leaf's failure settlement, recorded on its owner.
-const CLAIM_FAILED_EVENT: &str = "claim_failed";
-/// The failure handoff of a run whose candidate could not be carried onto
-/// its moved base, with the conflicting paths it recorded.
-const CONFLICT_BLOCKED_EVENT: &str = "pr_conflict_blocked";
-/// A run's failure handoff; a base conflict when the step that failed was
-/// `sync_base`, a failure of the work otherwise.
-const FAILURE_HANDOFF_EVENT: &str = "pr_failure_handoff";
-/// Required validation could not find a tool: the host, not the candidate.
-const VALIDATION_ENVIRONMENT_EVENT: &str = "validation_environment_blocked";
-/// Status writes an operator, agent session or automation made by hand.
-const MANUAL_BLOCK_EVENTS: &[&str] = &["status_changed", "claim_revoked", "forced"];
-/// How far a claim settlement's time may stand from the `claim_failed` entry
-/// it explains: both are stamped in the same owner commit.
-const SETTLEMENT_MATCH_SECONDS: i64 = 300;
-
 /// A footprint entry: a workspace-relative path and whether it names a
 /// directory (`dir:` selector) rather than a file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(crate) struct Anchor {
-    pub(crate) path: String,
-    pub(crate) dir: bool,
+pub(in crate::application) struct Anchor {
+    pub(in crate::application) path: String,
+    pub(in crate::application) dir: bool,
 }
 
 impl Anchor {
     /// Parse a context selector (`file:`, `dir:`, `symbol:`) or a bare
     /// reservation path. Module and command selectors carry no path.
-    pub(crate) fn parse(raw: &str) -> Option<Self> {
+    pub(in crate::application) fn parse(raw: &str) -> Option<Self> {
         let raw = raw.trim();
         if raw.is_empty() {
             return None;
@@ -86,7 +59,7 @@ impl Anchor {
 
 /// Why a task entered `blocked`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BlockCause {
+pub(in crate::application) enum BlockCause {
     /// An infrastructure failure the run failure classification names; never
     /// counted against the task's files.
     Infra(&'static str),
@@ -104,43 +77,36 @@ pub(crate) enum BlockCause {
     Unclassified,
 }
 
-/// What a claimed leaf's failure settlement recorded: from its owner's
-/// `claim_failed` note, or for an entry older than that note, from the
-/// claim's settlement record.
-#[derive(Debug, Clone)]
-pub(crate) struct SettledFailure {
-    /// Set when the settlement was matched by time rather than read off the
-    /// entry; the entry it explains is the nearest.
-    settled_at: Option<DateTime<Utc>>,
-    evidence: String,
-    failure_class: Option<ClaimFailureClass>,
-    leaf_run: bool,
-    reason: String,
-}
-
-impl SettledFailure {
-    /// A failed claim's settlement as its settlement record reads, settled at
-    /// `settled_at`; matched to the `claim_failed` entry nearest in time.
-    pub(crate) fn from_settlement_record(
-        settled_at: DateTime<Utc>,
-        evidence: String,
-        failure_class: Option<ClaimFailureClass>,
-        leaf_run: bool,
-        reason: String,
-    ) -> Self {
-        Self {
-            settled_at: Some(settled_at),
-            evidence,
-            failure_class,
-            leaf_run,
-            reason,
-        }
-    }
-}
+/// Status events that put a task in `blocked` because a run judged the work:
+/// the failure is attributed to the task's footprint unless its text names an
+/// infrastructure cause. A before-PR review gate's escalation judged the
+/// candidate too.
+const RUN_BLOCK_EVENTS: &[&str] = &[
+    "workflow_run_failed",
+    "task_blocked_by_agent",
+    "final_recovery_escalated",
+    "review_gate_escalation",
+];
+const RUN_INTERRUPTED_EVENT: &str = "workflow_run_interrupted";
+/// A claimed leaf's failure settlement, recorded on its owner.
+const CLAIM_FAILED_EVENT: &str = "claim_failed";
+/// The failure handoff of a run whose candidate could not be carried onto
+/// its moved base, with the conflicting paths it recorded.
+const CONFLICT_BLOCKED_EVENT: &str = "pr_conflict_blocked";
+/// A run's failure handoff; a base conflict when the step that failed was
+/// `sync_base`, a failure of the work otherwise.
+const FAILURE_HANDOFF_EVENT: &str = "pr_failure_handoff";
+/// Required validation could not find a tool: the host, not the candidate.
+const VALIDATION_ENVIRONMENT_EVENT: &str = "validation_environment_blocked";
+/// Status writes an operator, agent session or automation made by hand.
+const MANUAL_BLOCK_EVENTS: &[&str] = &["status_changed", "claim_revoked", "forced"];
+/// How far a claim settlement's time may stand from the `claim_failed` entry
+/// it explains: both are stamped in the same owner commit.
+const SETTLEMENT_MATCH_SECONDS: i64 = 300;
 
 /// A history entry only a job run writes: worktree setup moving the task to
 /// `in-progress`, or a run outcome naming its run.
-pub(crate) fn entry_marks_run(entry: &TaskHistoryEntry) -> bool {
+pub(in crate::application) fn entry_marks_run(entry: &TaskHistoryEntry) -> bool {
     entry.event == "started"
         || entry.to_status == Some(TaskStatus::InProgress)
         || entry.note.as_deref().is_some_and(names_run)
@@ -158,6 +124,40 @@ fn names_run(note: &str) -> bool {
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         })
     })
+}
+
+/// What a claimed leaf's failure settlement recorded: from its owner's
+/// `claim_failed` note, or for an entry older than that note, from the
+/// claim's settlement record.
+#[derive(Debug, Clone)]
+pub(in crate::application) struct SettledFailure {
+    /// Set when the settlement was matched by time rather than read off the
+    /// entry; the entry it explains is the nearest.
+    settled_at: Option<DateTime<Utc>>,
+    evidence: String,
+    failure_class: Option<ClaimFailureClass>,
+    leaf_run: bool,
+    reason: String,
+}
+
+impl SettledFailure {
+    /// A failed claim's settlement as its settlement record reads, settled at
+    /// `settled_at`; matched to the `claim_failed` entry nearest in time.
+    pub(in crate::application) fn from_settlement_record(
+        settled_at: DateTime<Utc>,
+        evidence: String,
+        failure_class: Option<ClaimFailureClass>,
+        leaf_run: bool,
+        reason: String,
+    ) -> Self {
+        Self {
+            settled_at: Some(settled_at),
+            evidence,
+            failure_class,
+            leaf_run,
+            reason,
+        }
+    }
 }
 
 /// The settlement behind a `claim_failed` entry: the note it carries, else
@@ -189,7 +189,7 @@ fn settled_failure(
 /// Orbit automation (`system`, `system:*`), an unattributed write, or else a
 /// person (`human:<user>`, `operator`, an `ORBIT_ACTOR` label, or the
 /// machine of an operator's claim recovery).
-pub(crate) fn actor_kind(by: &str) -> &'static str {
+pub(in crate::application) fn actor_kind(by: &str) -> &'static str {
     let by = by.trim();
     if all_agent_families().contains(&by) {
         "agent"
@@ -206,7 +206,7 @@ pub(crate) fn actor_kind(by: &str) -> &'static str {
 /// fields and, where no typed field names the cause, its note. The note of a
 /// run failure carries the run's `error_code` and error text, which the run
 /// failure classification reads.
-pub(crate) fn classify_block(
+pub(in crate::application) fn classify_block(
     entry: &TaskHistoryEntry,
     settlements: &[SettledFailure],
 ) -> BlockCause {

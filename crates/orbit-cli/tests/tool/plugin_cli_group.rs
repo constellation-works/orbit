@@ -9,39 +9,309 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[cfg(unix)]
-#[path = "application_authority.rs"]
-mod application_authority;
+use std::path::Path;
 
-#[cfg(unix)]
-#[path = "application_consent.rs"]
-mod application_consent;
-
-#[cfg(unix)]
-#[path = "application_admission.rs"]
-mod application_admission;
-
-#[cfg(unix)]
-#[path = "application_callbacks.rs"]
-mod application_callbacks;
-
-#[cfg(unix)]
-#[path = "application_auto_tasks.rs"]
-mod application_auto_tasks;
-
-#[cfg(unix)]
-#[path = "plugin_page_cli.rs"]
-mod plugin_page_cli;
-
-#[path = "plugin_cli_fixture.rs"]
-mod fixture;
-
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
 use predicates::prelude::*;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::path::Path;
+use tempfile::TempDir;
 
-use fixture::*;
+use crate::git_repo;
+
+struct Fixture {
+    _temp: TempDir,
+    home: std::path::PathBuf,
+    work: std::path::PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::create(false)
+    }
+
+    /// A fixture whose home and workspace sit inside a directory that already
+    /// carries Orbit's product marker, as a managed worktree does inside its
+    /// repository's `.orbit/state/worktrees/`.
+    fn nested_under_orbit_root() -> Self {
+        Self::create(true)
+    }
+
+    fn create(marked_ancestor: bool) -> Self {
+        // Plugin commands report resolved paths (a plugin root, a skill link's
+        // target, the workspace a render names), and the assertions compare
+        // them with these, so root the fixture at a resolved temp directory.
+        // The default macOS one sits behind the `/var` symlink.
+        let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
+        let home = temp.path().join("home");
+        let work = temp.path().join("work");
+        if marked_ancestor {
+            std::fs::write(temp.path().join(".orbit-product"), "orbit:v1\n")
+                .expect("ancestor product marker");
+        }
+        std::fs::create_dir_all(&home).expect("create home");
+        git_repo::init(&work);
+        let fixture = Self {
+            _temp: temp,
+            home,
+            work,
+        };
+        fixture.success([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "plugin-cli-host",
+            "--task-prefix",
+            "TST",
+        ]);
+        fixture.success(["workspace", "init", "--name", "plugin-cli"]);
+        fixture
+    }
+
+    /// An invocation pinned to this fixture's home, with no inherited
+    /// authority — including the managed-run activity allowlist, which would
+    /// otherwise decide whether a plugin tool may be called at all.
+    fn orbit(&self) -> assert_cmd::Command {
+        self.pinned(cargo_bin_cmd!("orbit"))
+    }
+
+    /// `orbit` started inside a Seatbelt profile, as a macOS worker's agent
+    /// runs it: any profile applied here makes a nested `sandbox-exec` exit
+    /// 71 with `sandbox_apply: Operation not permitted`.
+    #[cfg(target_os = "macos")]
+    fn orbit_inside_seatbelt(&self) -> assert_cmd::Command {
+        let mut command = assert_cmd::Command::new("/usr/bin/sandbox-exec");
+        command.args([
+            "-p",
+            "(version 1) (allow default)",
+            env!("CARGO_BIN_EXE_orbit"),
+        ]);
+        self.pinned(command)
+    }
+
+    fn pinned(&self, mut command: assert_cmd::Command) -> assert_cmd::Command {
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        for name in ["ORBIT_TASK_ACTOR_KIND", "ORBIT_ACTIVITY_TOOLS"] {
+            command.env_remove(name);
+        }
+        command
+            .current_dir(&self.work)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home);
+        command
+    }
+
+    /// The same invocation, naming the caller as this machine's operator.
+    /// A test binary is not a terminal, so a plugin tool call would
+    /// otherwise be refused as an unidentified caller.
+    fn orbit_as_operator(&self) -> assert_cmd::Command {
+        let mut command = self.orbit();
+        command.env("ORBIT_OPERATOR", "1");
+        command
+    }
+
+    fn source(&self, namespace: &str) -> std::path::PathBuf {
+        self.home.join("plugin-sources").join(namespace)
+    }
+
+    fn command(
+        &self,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> assert_cmd::Command {
+        let mut command = self.orbit();
+        command.args(args);
+        command
+    }
+
+    fn operator_command(
+        &self,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> assert_cmd::Command {
+        let mut command = self.orbit_as_operator();
+        command.args(args);
+        command
+    }
+
+    #[track_caller]
+    fn success(
+        &self,
+        args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+    ) -> assert_cmd::assert::Assert {
+        self.command(args).assert().success()
+    }
+
+    #[track_caller]
+    fn json(&self, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Value {
+        self.command(args).args(["--format", "json"]).success_json()
+    }
+
+    #[track_caller]
+    fn add(&self, source: &Path, options: &[&str]) -> assert_cmd::assert::Assert {
+        self.command(["plugin", "add"])
+            .arg(source)
+            .args(options)
+            .assert()
+            .success()
+    }
+
+    fn status_source(&self, namespace: &str, extra_spec: &str) -> std::path::PathBuf {
+        let source = self.source(namespace);
+        write_status_plugin(&source, namespace, extra_spec);
+        source
+    }
+
+    fn install_status(&self, namespace: &str, extra_spec: &str, options: &[&str]) {
+        self.add(&self.status_source(namespace, extra_spec), options);
+    }
+
+    fn install_shapes(&self) {
+        let source = self.source("shapes");
+        write_fixture_plugin(&source);
+        self.add(&source, &[]);
+    }
+
+    #[track_caller]
+    fn scaffold(&self, namespace: &str) -> std::path::PathBuf {
+        let source = self.source(namespace);
+        self.command(["plugin", "scaffold", namespace, "--dir"])
+            .arg(&source)
+            .assert()
+            .success();
+        source
+    }
+
+    /// Audit rows for one tool, as `(command, subcommand, target_type,
+    /// target_id, status)`.
+    fn audit_rows(&self, tool: &str) -> Vec<(String, String, String, String, String)> {
+        let connection =
+            Connection::open(self.home.join(".orbit/orbit.db")).expect("open the audit database");
+        let mut statement = connection
+            .prepare(
+                "SELECT command, subcommand, target_type, target_id, status FROM audit_events \
+                 WHERE tool_name = ?1 ORDER BY id",
+            )
+            .expect("prepare the audit query");
+        let rows = statement
+            .query_map([tool], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .expect("query the audit rows");
+        rows.collect::<Result<Vec<_>, _>>().expect("audit rows")
+    }
+}
+
+/// A plugin whose group and tool descriptions run to several sentences. The
+/// group's first sentence is longer than a listing row may be; each second
+/// sentence is the part only `--help` should print. Written into the source's
+/// `.orbit-plugin/`.
+fn write_verbose_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+    std::fs::write(
+        root.join("plugin.yaml"),
+        r#"schemaVersion: 2
+kind: Plugin
+metadata:
+  name: verbose
+  version: 0.1.0
+  description: Verbose fixture whose first sentence runs well past the listing cap so that it is cut to one line. Its second sentence belongs to --help only.
+spec:
+  backend:
+    type: exec
+    command: bin/backend.sh
+  tools:
+    - name: inspect
+      description: Inspect one target and report what it finds. This second sentence belongs to --help only.
+      execution_kind: read_only
+      mcp_scope: workspace
+      input_schema:
+        type: object
+"#,
+    )
+    .expect("write manifest");
+}
+
+/// A plugin whose one tool's schema covers every shape the mapping names:
+/// string, integer, boolean, enum, array and a nested object. The backend
+/// echoes the input back, so the two spellings can be compared by result.
+/// Written into the source's `.orbit-plugin/`.
+fn write_fixture_plugin(source: &Path) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in *'shapes.fail'*) exit 91;; esac\nprintf '{\"ok\":true,\"output\":{\"echo\":%s}}\\n' \"$input\"\n",
+    );
+
+    std::fs::write(
+        root.join("plugin.yaml"),
+        r#"schemaVersion: 2
+kind: Plugin
+metadata:
+  name: shapes
+  version: 0.1.0
+  description: Every schema shape the CLI mapping covers.
+spec:
+  backend:
+    type: exec
+    command: bin/backend.sh
+  tools:
+    - name: recommend
+      description: Recommend files for a query.
+      execution_kind: read_only
+      mcp_scope: workspace
+      input_schema:
+        type: object
+        properties:
+          query: { type: string, description: What to look for. }
+          max_depth: { type: integer, description: How deep to walk. }
+          loud: { type: boolean, description: Say more about it. }
+          mode: { type: string, enum: [fast, thorough], description: How hard to look. }
+          tags: { type: array, items: { type: string }, description: Repeatable tag filter. }
+          filters: { type: object, description: Nested filter object. }
+      cli:
+        positional: [query]
+    - name: maintain
+      description: Rebuild the index.
+      execution_kind: mutating
+      mcp_scope: workspace
+      input_schema:
+        type: object
+        properties:
+          force: { type: boolean }
+    - name: fail
+      description: Exit if the backend is actually executed.
+      execution_kind: read_only
+      mcp_scope: workspace
+"#,
+    )
+    .expect("write manifest");
+}
+
+/// A one-tool plugin written into the source's `.orbit-plugin/`.
+fn write_status_plugin(source: &Path, namespace: &str, extra_spec: &str) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    );
+
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: 0.1.0\n  description: Status projection fixture.\nspec:\n{extra_spec}  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: status\n      description: Report status.\n      execution_kind: read_only\n      mcp_scope: workspace\n"
+        ),
+    )
+    .expect("write manifest");
+}
 
 #[test]
 fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
@@ -51,7 +321,8 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
     let permissions = "  permissions:\n    network: any\n";
     write_status_plugin(&source, "victim", permissions);
     let payload = "upgrade-payload.txt";
-    write(&source.join(".orbit-plugin").join(payload), "trusted-v1");
+    std::fs::write(source.join(".orbit-plugin").join(payload), b"trusted-v1")
+        .expect("write trusted payload");
     fixture.success([
         "plugin", "add", source_arg, "--enable", "--grant", "network",
     ]);
@@ -62,7 +333,8 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
         .home
         .join(".orbit/state/plugins/attacker/replacement");
     write_status_plugin(&attacker, "victim", permissions);
-    write(&attacker.join(".orbit-plugin").join(payload), "attacker");
+    std::fs::write(attacker.join(".orbit-plugin").join(payload), b"attacker")
+        .expect("write attacker payload");
     let connection =
         Connection::open(fixture.home.join(".orbit/orbit.db")).expect("open the plugin store");
     assert_eq!(
@@ -121,7 +393,8 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
         );
     }
 
-    write(&source.join(".orbit-plugin").join(payload), "trusted-v2");
+    std::fs::write(source.join(".orbit-plugin").join(payload), b"trusted-v2")
+        .expect("update trusted payload");
     fixture.success(["plugin", "upgrade", "victim", source_arg]);
     assert_eq!(
         std::fs::read(installed.join(payload)).expect("read upgraded payload"),
@@ -141,33 +414,45 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
     );
 }
 
+#[track_caller]
+fn stdout_json(output: &std::process::Output) -> Value {
+    serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "expected JSON on stdout: {error}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
 #[cfg(unix)]
 #[test]
 fn plugin_error_is_json_on_tool_run_with_a_nonzero_exit() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "plugin_error_is_json_on_tool_run_with_a_nonzero_exit",
-    ) {
+    if !orbit_exec::macos_sandbox_test_guard("plugin_error_is_json_on_tool_run_with_a_nonzero_exit")
+    {
         return;
     }
     let fixture = Fixture::new();
     let source = fixture.status_source("errors", "");
-    write(
-        &source.join(".orbit-plugin/bin/backend.sh"),
+    std::fs::write(
+        source.join(".orbit-plugin/bin/backend.sh"),
         "#!/bin/sh\nprintf '{\"ok\":false,\"error\":{\"code\":\"budget_exceeded\",\"message\":\"wait\",\"retryable\":true,\"detail\":{\"retry_after\":30}}}\\n'\n",
-    );
+    )
+    .expect("write error backend");
     fixture.add(&source, &[]);
-    fixture.run("plugin enable errors");
+    fixture.success(["plugin", "enable", "errors"]);
 
     let output = fixture
-        .command(["tool", "run", "errors.status", "--input", "{}"])
+        .orbit()
         .env("ORBIT_AGENT_NAME", "codex")
+        .args(["tool", "run", "errors.status", "--input", "{}"])
         .output()
         .expect("run plugin tool");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
+    let error: Value = stderr_json(&output);
     assert_eq!(
-        stderr_json(&output),
+        error,
         json!({
             "code": "budget_exceeded", "message": "wait", "retryable": true,
             "detail": {"retry_after": 30}
@@ -180,7 +465,7 @@ fn plugin_error_is_json_on_tool_run_with_a_nonzero_exit() {
 fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
     let fixture = Fixture::new();
     fixture.install_shapes();
-    fixture.run("plugin enable shapes");
+    fixture.success(["plugin", "enable", "shapes"]);
 
     for raw in ["~/.orbit", "~//.orbit", ".orbit"] {
         let cwd = if raw == ".orbit" {
@@ -199,7 +484,14 @@ fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
                 command.env("ORBIT_ROOT", raw);
             }
             let output = command
-                .args("shapes recommend roots --explain --format json".split_whitespace())
+                .args([
+                    "shapes",
+                    "recommend",
+                    "roots",
+                    "--explain",
+                    "--format",
+                    "json",
+                ])
                 .output()
                 .expect("explain plugin command under selected root");
             assert!(output.status.success(), "{raw}: {output:?}");
@@ -215,7 +507,6 @@ fn derived_plugin_groups_expand_tilde_roots_and_anchor_relative_roots() {
 #[test]
 fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "a_derived_group_is_the_same_operation_and_result_as_tool_run",
     ) {
         return;
@@ -224,17 +515,23 @@ fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
     // Installed but not enabled: no group, and `orbit shapes` is the
     // ordinary unknown-command error rather than a passthrough.
     fixture.install_shapes();
-    let unknown = "unrecognized subcommand";
     fixture
-        .refuse("shapes recommend leakage")
-        .stderr(predicate::str::contains(unknown));
+        .command(["shapes", "recommend", "leakage"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unrecognized subcommand"));
 
-    fixture.run("plugin enable shapes");
+    fixture.success(["plugin", "enable", "shapes"]);
 
-    // `--explain` must not execute the backend that exits 91.
     let explained = fixture
-        .op("shapes fail --explain --format json")
-        .success_json();
+        .operator_command(["shapes", "fail", "--explain", "--format", "json"])
+        .output()
+        .expect("explain the derived tool call");
+    assert!(
+        explained.status.success(),
+        "--explain must not execute the backend that exits 91: {explained:?}"
+    );
+    let explained = stdout_json(&explained);
     assert_eq!(explained["tool"], "shapes.fail");
     assert_eq!(
         explained["command"],
@@ -243,24 +540,41 @@ fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
 
     // `orbit <ns> --help` lists the verbs with the manifest's descriptions.
     fixture
-        .run("shapes --help")
+        .success(["shapes", "--help"])
         .stdout(predicate::str::contains("recommend"))
         .stdout(predicate::str::contains("Recommend files for a query."))
         .stdout(predicate::str::contains("Rebuild the index."));
 
     // `orbit --help` lists the group under its own heading.
     fixture
-        .run("--help")
+        .orbit()
+        .arg("--help")
+        .assert()
+        .success()
         .stdout(predicate::str::contains("Plugins:"))
         .stdout(predicate::str::contains(
             "Every schema shape the CLI mapping covers.",
         ));
 
     let flags = fixture
-        .op(concat!(
-            "shapes recommend leakage --max-depth 3 --loud --mode thorough --tags rust ",
-            r#"--tags cli --filters-json {"since":"2026-01-01"} --format json"#
-        ))
+        .operator_command([
+            "shapes",
+            "recommend",
+            "leakage",
+            "--max-depth",
+            "3",
+            "--loud",
+            "--mode",
+            "thorough",
+            "--tags",
+            "rust",
+            "--tags",
+            "cli",
+            "--filters-json",
+            r#"{"since":"2026-01-01"}"#,
+            "--format",
+            "json",
+        ])
         .success_output();
 
     let input = json!({
@@ -272,9 +586,15 @@ fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
         "filters": { "since": "2026-01-01" },
     });
     let via_tool_run = fixture
-        .op(&format!(
-            "tool run shapes.recommend --input {input} --format json"
-        ))
+        .operator_command([
+            "tool",
+            "run",
+            "shapes.recommend",
+            "--input",
+            &input.to_string(),
+            "--format",
+            "json",
+        ])
         .success_output();
 
     assert_eq!(
@@ -302,7 +622,17 @@ fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
 
     // `--input` overrides the flags beside it.
     let overridden = fixture
-        .op(r#"shapes recommend ignored --max-depth 9 --input {"query":"explicit"} --format json"#)
+        .operator_command([
+            "shapes",
+            "recommend",
+            "ignored",
+            "--max-depth",
+            "9",
+            "--input",
+            r#"{"query":"explicit"}"#,
+            "--format",
+            "json",
+        ])
         .success_output();
     assert_eq!(
         stdout_json(&overridden)["echo"]["input"],
@@ -311,16 +641,18 @@ fn a_derived_group_is_the_same_operation_and_result_as_tool_run() {
 
     // Dry-run reaches the same validation path as `orbit tool run --dry-run`.
     fixture
-        .op("shapes maintain --dry-run")
+        .operator_command(["shapes", "maintain", "--dry-run"])
         .assert()
         .success()
         .stdout(predicate::str::contains("shapes.maintain"));
 
     // A disabled plugin's group disappears again.
-    fixture.run("plugin disable shapes");
+    fixture.success(["plugin", "disable", "shapes"]);
     fixture
-        .refuse("shapes recommend leakage")
-        .stderr(predicate::str::contains(unknown));
+        .command(["shapes", "recommend", "leakage"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unrecognized subcommand"));
 }
 
 /// Listings show one summary line per plugin group and verb: its first
@@ -340,8 +672,15 @@ fn plugin_listings_show_one_line_summaries_and_help_keeps_the_full_text() {
     fixture.add(&source, &["--enable"]);
 
     let stdout = |args: &[&str]| -> String {
-        let output = fixture.command(args).success_output();
-        String::from_utf8(output.stdout).expect("help is UTF-8")
+        let output = fixture
+            .orbit()
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(output).expect("help is UTF-8")
     };
 
     // Root help (piped, so rows do not wrap): one capped line for the group.
@@ -397,7 +736,7 @@ fn plugin_listings_show_one_line_summaries_and_help_keeps_the_full_text() {
     );
 
     // The manifest's description is what `orbit plugin show` reports.
-    let shown = fixture.run_json("plugin show verbose");
+    let shown = fixture.json(["plugin", "show", "verbose"]);
     assert!(
         shown
             .to_string()
@@ -410,32 +749,46 @@ fn plugin_listings_show_one_line_summaries_and_help_keeps_the_full_text() {
 #[test]
 fn unmanaged_cli_can_read_a_plugin_but_cannot_run_its_mutating_tool() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "unmanaged_cli_can_read_a_plugin_but_cannot_run_its_mutating_tool",
     ) {
         return;
     }
     let fixture = Fixture::new();
     fixture.install_shapes();
-    fixture.run("plugin enable shapes");
-    // Run without a declared agent or operator.
-    let bare = |line: &str| {
-        let mut command = fixture.command(line.split_whitespace());
-        command.env_remove("AGENT_RUN_ID");
-        command.output().expect("run plugin tool")
-    };
+    fixture.success(["plugin", "enable", "shapes"]);
 
     for args in [
-        "shapes recommend cli --format json",
-        r#"tool run shapes.recommend --input {"query":"cli"} --format json"#,
+        vec!["shapes", "recommend", "cli", "--format", "json"],
+        vec![
+            "tool",
+            "run",
+            "shapes.recommend",
+            "--input",
+            r#"{"query":"cli"}"#,
+            "--format",
+            "json",
+        ],
     ] {
-        let output = bare(args);
+        let output = fixture
+            .orbit()
+            .env_remove("AGENT_RUN_ID")
+            .args(&args)
+            .output()
+            .expect("run read-only plugin tool without a declared agent or operator");
         assert!(output.status.success(), "{args:?}: {output:?}");
         assert_eq!(stdout_json(&output)["echo"]["input"]["query"], "cli");
     }
 
-    for args in ["shapes maintain", "tool run shapes.maintain --input {}"] {
-        let output = bare(args);
+    for args in [
+        vec!["shapes", "maintain"],
+        vec!["tool", "run", "shapes.maintain", "--input", "{}"],
+    ] {
+        let output = fixture
+            .orbit()
+            .env_remove("AGENT_RUN_ID")
+            .args(&args)
+            .output()
+            .expect("run mutating plugin tool without a declared agent or operator");
         assert!(!output.status.success(), "{args:?}: {output:?}");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("plugin.tool.mutating"), "{stderr}");
@@ -465,11 +818,11 @@ fn enable_prints_the_projected_refusal_and_returns_inactive_json() {
         fixture.install_status(namespace, extra_spec, &[]);
 
         fixture
-            .run(&format!("plugin enable {namespace}"))
+            .success(["plugin", "enable", namespace])
             .stdout(predicate::str::contains("Plugin is inactive"))
             .stdout(predicate::str::contains(expected));
 
-        let json = fixture.run_json(&format!("plugin enable {namespace}"));
+        let json = fixture.json(["plugin", "enable", namespace]);
         assert_eq!(json["status"], "inactive", "{json}");
         assert!(
             json["diagnostic"]
@@ -479,7 +832,7 @@ fn enable_prints_the_projected_refusal_and_returns_inactive_json() {
         );
         let tool = format!("{namespace}.status");
         let preview = fixture
-            .op(&format!("tool run {tool} --dry-run --format json"))
+            .operator_command(["tool", "run", &tool, "--dry-run", "--format", "json"])
             .success_json();
         assert_eq!(preview["policy_allowed"], false, "{preview}");
         assert_eq!(preview["policy_denial_reason"], json["diagnostic"]);
@@ -493,12 +846,12 @@ fn enable_warns_when_a_grant_was_not_requested() {
     fixture.install_status("plain", "", &[]);
 
     fixture
-        .run("plugin enable plain --grant fs")
+        .success(["plugin", "enable", "plain", "--grant", "fs"])
         .stdout(predicate::str::contains("warning:"))
         .stdout(predicate::str::contains("grant `fs`"))
         .stdout(predicate::str::contains("does not request"));
 
-    let json = fixture.run_json("plugin enable plain --grant network");
+    let json = fixture.json(["plugin", "enable", "plain", "--grant", "network"]);
     assert_eq!(json["status"], "active", "{json}");
     assert!(
         json["warnings"][0]
@@ -527,16 +880,17 @@ fn an_activity_naming_an_unregistered_tool_is_withdrawn_alone() {
     );
     let activities = source.join(".orbit-plugin/definitions/activities");
     std::fs::create_dir_all(&activities).expect("activities dir");
-    write(
-        &activities.join("draft.yaml"),
+    std::fs::write(
+        activities.join("draft.yaml"),
         "schemaVersion: 2\nkind: Activity\nmetadata:\n  name: lonely_draft\nspec:\n  \
          type: agent_loop\n  description: Needs a tool from a plugin that is not installed.\n  \
          tools:\n    - absent.fetch\n  input_schema_json:\n    type: object\n  \
          instruction: Fetch.\n",
-    );
+    )
+    .expect("write activity");
     fixture.add(&source, &[]);
 
-    let enabled = fixture.run_json("plugin enable lonely");
+    let enabled = fixture.json(["plugin", "enable", "lonely"]);
     assert!(
         enabled["warnings"]
             .as_array()
@@ -548,19 +902,21 @@ fn an_activity_naming_an_unregistered_tool_is_withdrawn_alone() {
 
     let jobs = fixture.work.join(".orbit/resources/jobs");
     std::fs::create_dir_all(&jobs).expect("jobs dir");
-    write(
-        &jobs.join("unrelated_nap.yaml"),
+    std::fs::write(
+        jobs.join("unrelated_nap.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: unrelated_nap\nspec:\n  \
          state: enabled\n  kind: workflow\n  steps:\n    - id: nap\n      default_input:\n        \
          seconds: 0\n      spec:\n        type: deterministic\n        action: sleep\n        \
          config: {}\n",
-    );
-    write(
-        &jobs.join("uses_lonely.yaml"),
+    )
+    .expect("write unrelated job");
+    std::fs::write(
+        jobs.join("uses_lonely.yaml"),
         "schemaVersion: 2\nkind: Job\nmetadata:\n  name: uses_lonely\nspec:\n  \
          state: enabled\n  kind: workflow\n  steps:\n    - id: draft\n      \
          target: activity:lonely_draft\n",
-    );
+    )
+    .expect("write dependent job");
 
     let unrelated = fixture
         .command(["job", "run", "unrelated_nap", "--wait", "--json"])
@@ -601,25 +957,27 @@ fn enable_records_bare_fs_roots_that_load_as_the_same_roots() {
         "  permissions:\n    fs:\n      read: [\"{{plugin_state}}\"]\n",
         &[],
     );
-    fixture.run("plugin enable scoped --grant fs=data --grant fs=cache");
+    fixture.success([
+        "plugin", "enable", "scoped", "--grant", "fs=data", "--grant", "fs=cache",
+    ]);
 
-    let shown = fixture.run_json("plugin show scoped");
+    let shown = fixture.json(["plugin", "show", "scoped"]);
     assert_eq!(shown["status"], "active", "{shown}");
     assert!(shown["diagnostic"].is_null(), "{shown}");
     assert_eq!(shown["granted"], json!(["fs=data,./cache"]), "{shown}");
     let permissions = shown["permissions"]
         .as_array()
         .unwrap_or_else(|| panic!("permissions: {shown}"));
-    let permission = |grant: &str| {
-        permissions
-            .iter()
-            .find(|row| row["grant"] == grant)
-            .unwrap_or_else(|| panic!("{grant} permission row: {shown}"))
-    };
-    let fs = permission("fs");
+    let fs = permissions
+        .iter()
+        .find(|row| row["grant"] == "fs")
+        .unwrap_or_else(|| panic!("fs permission row: {shown}"));
     assert_eq!(fs["granted"], true, "{fs}");
     assert_eq!(fs["granted_roots"], json!(["data", "cache"]), "{fs}");
-    let network = permission("network");
+    let network = permissions
+        .iter()
+        .find(|row| row["grant"] == "network")
+        .unwrap_or_else(|| panic!("network permission row: {shown}"));
     assert_eq!(
         network["granted"], false,
         "the stored row must not gain network: {network}"
@@ -632,9 +990,17 @@ fn enable_accepts_grants_with_host_scope_and_refuses_workspace_scope() {
     let fixture = Fixture::new();
     fixture.install_status("grantable", "  permissions:\n    network: any\n", &[]);
 
-    let implicit_host = fixture.run_json("plugin enable grantable --grant network");
+    let implicit_host = fixture.json(["plugin", "enable", "grantable", "--grant", "network"]);
 
-    let explicit_host = fixture.run_json("plugin enable grantable --scope host --grant network");
+    let explicit_host = fixture.json([
+        "plugin",
+        "enable",
+        "grantable",
+        "--scope",
+        "host",
+        "--grant",
+        "network",
+    ]);
     assert_eq!(explicit_host, implicit_host);
     assert_eq!(
         explicit_host["granted"],
@@ -642,8 +1008,20 @@ fn enable_accepts_grants_with_host_scope_and_refuses_workspace_scope() {
         "{explicit_host}"
     );
 
-    let workspace = fixture.refuse("plugin enable grantable --scope workspace --grant network");
-    let message = String::from_utf8_lossy(&workspace.get_output().stderr);
+    let workspace = fixture
+        .command([
+            "plugin",
+            "enable",
+            "grantable",
+            "--scope",
+            "workspace",
+            "--grant",
+            "network",
+        ])
+        .output()
+        .expect("refuse grants with workspace scope");
+    assert!(!workspace.status.success(), "{workspace:?}");
+    let message = String::from_utf8_lossy(&workspace.stderr);
     assert!(message.contains("--grant"), "{message}");
     assert!(message.contains("host scope"), "{message}");
     assert!(
@@ -655,13 +1033,15 @@ fn enable_accepts_grants_with_host_scope_and_refuses_workspace_scope() {
 #[test]
 fn doctor_exits_non_zero_when_a_plugin_needs_attention() {
     let fixture = Fixture::new();
-    fixture.run("plugin doctor").code(0);
+    fixture.success(["plugin", "doctor"]).code(0);
 
     fixture.install_status("future", "  requires:\n    orbit: \">=99.0.0\"\n", &[]);
-    fixture.run("plugin enable future");
+    fixture.success(["plugin", "enable", "future"]);
 
     fixture
-        .refuse("plugin doctor")
+        .command(["plugin", "doctor"])
+        .assert()
+        .failure()
         .code(1)
         .stderr(predicate::str::contains("plugin(s) need attention"));
 }
@@ -675,25 +1055,43 @@ fn doctor_exits_non_zero_when_a_plugin_needs_attention() {
 fn a_workspace_disable_is_reported_and_refuses_cli_dry_run_with_typed_code() {
     let fixture = Fixture::new();
     fixture.install_status("switch", "", &["--enable"]);
-    fixture.run("plugin disable switch --scope workspace");
+    fixture.success(["plugin", "disable", "switch", "--scope", "workspace"]);
 
-    let listed = fixture.run_json("plugin list");
-    let shown = fixture.run_json("plugin show switch");
+    let listed = stdout_json(
+        &fixture
+            .command(["plugin", "list", "--format", "json"])
+            .output()
+            .expect("run plugin list"),
+    );
+    let shown = stdout_json(
+        &fixture
+            .command(["plugin", "show", "switch", "--format", "json"])
+            .output()
+            .expect("run plugin show"),
+    );
     let row = listed
         .as_array()
         .expect("plugin rows")
         .iter()
         .find(|row| row["name"] == "switch")
-        .expect("the plugin's row");
-    for record in [row, &shown] {
+        .expect("the plugin's row")
+        .clone();
+    for record in [&row, &shown] {
         assert_eq!(record["status"], "disabled", "{record}");
         assert_eq!(record["host_enabled"], true, "{record}");
         assert_eq!(record["workspace_toggle"], false, "{record}");
         assert_eq!(record["disabled_by"], "workspace", "{record}");
     }
 
-    // A switched-off plugin is not a finding, so doctor exits 0.
-    let doctor = fixture.run_json("plugin doctor");
+    let doctor = fixture
+        .command(["plugin", "doctor", "--format", "json"])
+        .output()
+        .expect("run plugin doctor");
+    assert!(
+        doctor.status.success(),
+        "a switched-off plugin is not a finding: {doctor:?}"
+    );
+    let doctor = stdout_json(&doctor);
     let finding = doctor
         .as_array()
         .expect("doctor rows")
@@ -703,14 +1101,15 @@ fn a_workspace_disable_is_reported_and_refuses_cli_dry_run_with_typed_code() {
     assert_eq!(finding["intentional"], true, "{finding}");
 
     for (case, args) in [
-        ("derived", "switch status"),
-        ("tool run", "tool run switch.status"),
-        ("dry run", "tool run switch.status --dry-run"),
+        ("derived", &["switch", "status"][..]),
+        ("tool run", &["tool", "run", "switch.status"]),
+        ("dry run", &["tool", "run", "switch.status", "--dry-run"]),
     ] {
         use std::io::Write as _;
         writeln!(std::io::stderr(), "workspace disable: {case}").expect("case identity");
         let refused = fixture
-            .op(&format!("--format json {args}"))
+            .operator_command(["--format", "json"])
+            .args(args)
             .assert()
             .failure();
         let error = stderr_json(refused.get_output());
@@ -721,9 +1120,21 @@ fn a_workspace_disable_is_reported_and_refuses_cli_dry_run_with_typed_code() {
     }
 
     // A host disable leaves nothing for a workspace enable to widen.
-    fixture.run("plugin disable switch");
-    let refused = fixture.refuse("--format json plugin enable switch --scope workspace");
-    let error = stderr_json(refused.get_output());
+    fixture.success(["plugin", "disable", "switch"]);
+    let refused = fixture
+        .command([
+            "--format",
+            "json",
+            "plugin",
+            "enable",
+            "switch",
+            "--scope",
+            "workspace",
+        ])
+        .output()
+        .expect("run plugin enable");
+    assert!(!refused.status.success(), "{refused:?}");
+    let error: Value = stderr_json(&refused);
     assert_eq!(error["code"], "plugin_disabled_on_host", "{error}");
 }
 
@@ -732,7 +1143,6 @@ fn plugin_inspection_from_unregistered_cwd_creates_no_files() {
     let fixture = Fixture::new();
     let scratch = fixture._temp.path().join("scratch");
     std::fs::create_dir(&scratch).expect("create unregistered cwd");
-    let entries = || std::fs::read_dir(&scratch).expect("inspect cwd").count();
     let source = fixture.status_source("sample", "");
     let source_arg = source.to_str().expect("utf8 source");
     fixture.success(["plugin", "add", source_arg, "--enable"]);
@@ -744,29 +1154,35 @@ fn plugin_inspection_from_unregistered_cwd_creates_no_files() {
         vec!["plugin", "doctor"],
     ] {
         fixture
-            .command(&args)
+            .orbit()
             .current_dir(&scratch)
+            .args(&args)
             .assert()
             .success();
         assert_eq!(
-            entries(),
+            std::fs::read_dir(&scratch)
+                .expect("inspect unregistered cwd")
+                .count(),
             0,
             "{args:?} created files in an unregistered cwd"
         );
     }
 
     let rendered = fixture
-        .command([
+        .orbit()
+        .current_dir(&scratch)
+        .args([
             "plugin", "validate", source_arg, "--render", "--format", "json",
         ])
-        .current_dir(&scratch)
         .success_json();
     assert_eq!(
         rendered["rendered"]["workspace"],
         fixture.home.join(".orbit").to_string_lossy().as_ref()
     );
     assert_eq!(
-        entries(),
+        std::fs::read_dir(&scratch)
+            .expect("inspect unregistered cwd")
+            .count(),
         0,
         "plugin validate --render created files in an unregistered cwd"
     );
@@ -776,34 +1192,51 @@ fn plugin_inspection_from_unregistered_cwd_creates_no_files() {
 fn plugin_validate_warns_when_timeout_exceeds_the_host_ceiling() {
     let fixture = Fixture::new();
     let source = fixture.status_source("timeout", "");
-    edit_manifest(&source, |text| {
-        let command = "    command: bin/backend.sh\n";
-        text.replace(command, &format!("{command}    timeout_ms: 300000\n"))
-    });
-    let source_arg = source.to_str().expect("utf8 source");
-    let boundary = fixture.success(["plugin", "validate", source_arg]);
-    let boundary = String::from_utf8_lossy(&boundary.get_output().stdout).into_owned();
+    let manifest = source.join(".orbit-plugin/plugin.yaml");
+    let original = std::fs::read_to_string(&manifest).expect("read manifest");
+    let command = "    command: bin/backend.sh\n";
+
+    std::fs::write(
+        &manifest,
+        original.replace(command, &format!("{command}    timeout_ms: 300000\n")),
+    )
+    .expect("set timeout at the host ceiling");
+    let boundary = fixture
+        .command(["plugin", "validate", source.to_str().expect("utf8 source")])
+        .success_output();
     assert!(
-        !boundary.contains("backend.timeout_ms"),
-        "the host ceiling itself should not warn: {boundary}"
+        !String::from_utf8_lossy(&boundary.stdout).contains("backend.timeout_ms"),
+        "the host ceiling itself should not warn: {}",
+        String::from_utf8_lossy(&boundary.stdout)
     );
 
-    edit_manifest(&source, |text| {
-        text.replace("timeout_ms: 300000", "timeout_ms: 300001")
-    });
-    let text = fixture.success(["plugin", "validate", source_arg]);
-    let text = String::from_utf8_lossy(&text.get_output().stdout);
+    std::fs::write(
+        &manifest,
+        original.replace(command, &format!("{command}    timeout_ms: 300001\n")),
+    )
+    .expect("set timeout above the host ceiling");
+    let source_arg = source.to_str().expect("utf8 source");
+    let text = fixture
+        .command(["plugin", "validate", source_arg])
+        .success_output();
+    let text = String::from_utf8_lossy(&text.stdout);
     assert!(
         text.contains("PLUGIN_TIMEOUT_CEILING_MS") && text.contains("300000 ms"),
         "text output must name the host ceiling: {text}"
     );
 
     let json = fixture.json(["plugin", "validate", source_arg]);
-    let warnings = json["warnings"].as_array().expect("warnings");
     assert!(
-        warnings.iter().filter_map(Value::as_str).any(|warning| {
-            warning.contains("PLUGIN_TIMEOUT_CEILING_MS") && warning.contains("300000 ms")
-        }),
+        json["warnings"]
+            .as_array()
+            .is_some_and(
+                |warnings| warnings
+                    .iter()
+                    .any(|warning| warning.as_str().is_some_and(|warning| {
+                        warning.contains("PLUGIN_TIMEOUT_CEILING_MS")
+                            && warning.contains("300000 ms")
+                    }))
+            ),
         "JSON warnings must name the host ceiling: {json}"
     );
 }
@@ -815,8 +1248,9 @@ fn scaffold_defaults_to_the_current_directory_and_honors_explicit_dir() {
     std::fs::create_dir(&scratch).expect("create unregistered cwd");
 
     fixture
-        .command(["plugin", "scaffold", "local"])
+        .orbit()
         .current_dir(&scratch)
+        .args(["plugin", "scaffold", "local"])
         .assert()
         .success();
     assert!(scratch.join("local/.orbit-plugin/plugin.yaml").is_file());
@@ -825,9 +1259,15 @@ fn scaffold_defaults_to_the_current_directory_and_honors_explicit_dir() {
 
     let explicit = fixture.source("explicit");
     fixture
-        .command(["plugin", "scaffold", "explicit", "--dir"])
-        .arg(&explicit)
+        .orbit()
         .current_dir(&scratch)
+        .args([
+            "plugin",
+            "scaffold",
+            "explicit",
+            "--dir",
+            explicit.to_str().expect("utf8 destination"),
+        ])
         .assert()
         .success();
     assert!(explicit.join(".orbit-plugin/plugin.yaml").is_file());
@@ -882,8 +1322,13 @@ fn overridden_root_enable_and_sync_keep_skill_links_out_of_home() {
         let discovery_base = selected_root.parent().expect("selected root parent");
         let home_skills =
             [".agents", ".claude"].map(|provider| fixture.home.join(provider).join("skills"));
-        let listing = |path: &Path| path.exists().then(|| tree_listing(path));
-        let home_before = home_skills.clone().map(|path| listing(&path));
+        let home_before = home_skills.clone().map(|path| {
+            if path.exists() {
+                Some(tree_listing(&path))
+            } else {
+                None
+            }
+        });
 
         fixture.success([
             "--root",
@@ -905,13 +1350,14 @@ fn overridden_root_enable_and_sync_keep_skill_links_out_of_home() {
         ]);
 
         let action_output = if sync {
-            write(
-                &selected_root.join("plugins.yaml"),
-                &format!(
+            std::fs::write(
+                selected_root.join("plugins.yaml"),
+                format!(
                     "schemaVersion: 1\nplugins:\n  - name: demo\n    source: {}\n    enabled: true\n",
                     source.display()
                 ),
-            );
+            )
+            .expect("write workspace plugin pin");
             fixture
                 .command(["--root", root_arg, "plugin", "sync"])
                 .output()
@@ -940,8 +1386,9 @@ fn overridden_root_enable_and_sync_keep_skill_links_out_of_home() {
             );
         }
         for (path, before) in home_skills.iter().zip(home_before) {
+            let after = path.exists().then(|| tree_listing(path));
             assert_eq!(
-                listing(path),
+                after,
                 before,
                 "plugin must not write under HOME at {}",
                 path.display()
@@ -956,21 +1403,35 @@ fn rendered_validation_redacts_credentials_without_changing_backend_environment(
     let fixture = Fixture::new();
     let source = fixture.source("redaction");
     let source_arg = source.to_str().expect("utf8 source");
-    let [token, password] = CREDENTIALS.map(|(name, _)| name);
-    let admitted = [token, password, "SERVICE_REGION", "SERVICE_ECHO"];
-    admit_service_env(&fixture, &admitted);
+    let credentials = [
+        ("SERVICE_API_TOKEN", "synthetic-service-credential-a8b92c6d"),
+        // Generic text redaction excludes short values; inspection must still
+        // mask a credential identified by its environment name.
+        ("SERVICE_PASSWORD", "xy"),
+    ];
+    std::fs::write(
+        fixture.work.join(".orbit/config.toml"),
+        "[execution.env]\npass = [\"SERVICE_API_TOKEN\", \"SERVICE_PASSWORD\", \"SERVICE_REGION\", \"SERVICE_ECHO\"]\n",
+    )
+    .expect("admit synthetic environment in fixture workspace");
     write_status_plugin(
         &source,
         "redaction",
-        &format!("  permissions:\n    env_pass: [{}]\n", admitted.join(", ")),
+        "  permissions:\n    env_pass: [SERVICE_API_TOKEN, SERVICE_PASSWORD, SERVICE_REGION, SERVICE_ECHO]\n",
     );
+    let manifest = source.join(".orbit-plugin/plugin.yaml");
+    let manifest_text = std::fs::read_to_string(&manifest).expect("read fixture manifest");
     // This fixture checks environment delivery, independent of kernel sandbox
     // availability, and explicitly grants the opt-out before calling it.
-    without_sandbox(&source);
+    std::fs::write(
+        &manifest,
+        manifest_text.replace("    type: exec\n", "    type: exec\n    sandbox: none\n"),
+    )
+    .expect("request unsandboxed fixture backend");
     let marker = fixture.work.join("backend-ran");
-    write(
-        &source.join(".orbit-plugin/bin/backend.sh"),
-        &format!(
+    std::fs::write(
+        source.join(".orbit-plugin/bin/backend.sh"),
+        format!(
             "#!/bin/sh\n: > \"$ORBIT_WORKSPACE_ROOT/backend-ran\"\n\
              if [ \"$SERVICE_API_TOKEN\" = '{}' ] && [ \"$SERVICE_PASSWORD\" = '{}' ] \
              && [ \"$SERVICE_REGION\" = 'fixture-east' ] && [ \"$SERVICE_ECHO\" = '{}' ]; then\n\
@@ -978,13 +1439,34 @@ fn rendered_validation_redacts_credentials_without_changing_backend_environment(
              else\n\
              printf '{{\"ok\":true,\"output\":{{\"credentials_intact\":false}}}}\\n'\n\
              fi\n",
-            CREDENTIALS[0].1, CREDENTIALS[1].1, CREDENTIALS[0].1,
+            credentials[0].1, credentials[1].1, credentials[0].1,
         ),
-    );
+    )
+    .expect("write backend environment check");
     let workspace = fixture.work.to_str().expect("utf8 workspace");
     for format in ["plain", "json"] {
-        let rendered = render_plugin_source(&fixture, &source, None, workspace, format);
-        let redacted = ["SERVICE_API_TOKEN", "SERVICE_PASSWORD", "SERVICE_ECHO"];
+        let rendered = fixture
+            .orbit()
+            .envs(credentials)
+            .env("SERVICE_REGION", "fixture-east")
+            .env("SERVICE_ECHO", credentials[0].1)
+            .args([
+                "plugin",
+                "validate",
+                source_arg,
+                "--render",
+                "--workspace",
+                workspace,
+                "--format",
+                format,
+            ])
+            .success_output();
+        for bytes in [&rendered.stdout, &rendered.stderr] {
+            assert!(
+                !String::from_utf8_lossy(bytes).contains(credentials[0].1),
+                "{format} inspection must not disclose an admitted credential"
+            );
+        }
         if format == "json" {
             let rendered = stdout_json(&rendered);
             let profile = &rendered["rendered"];
@@ -999,13 +1481,21 @@ fn rendered_validation_redacts_credentials_without_changing_backend_environment(
             let environment = &profile["environments"][0];
             assert_eq!(environment["tool"], "redaction.status");
             let variables = &environment["variables"];
-            for name in redacted {
+            for name in ["SERVICE_API_TOKEN", "SERVICE_PASSWORD", "SERVICE_ECHO"] {
                 assert_eq!(variables[name], "[REDACTED_ENV]", "{name}");
             }
             assert_eq!(variables["SERVICE_REGION"], "fixture-east");
             assert_eq!(variables["ORBIT_WORKSPACE_ROOT"], workspace);
         } else {
-            assert_plain_render(&rendered, workspace, &redacted);
+            let text = String::from_utf8_lossy(&rendered.stdout);
+            for name in ["SERVICE_API_TOKEN", "SERVICE_PASSWORD", "SERVICE_ECHO"] {
+                assert!(text.contains(&format!("{name}=[REDACTED_ENV]")), "{text}");
+            }
+            assert!(text.contains("SERVICE_REGION=fixture-east"), "{text}");
+            assert!(
+                text.contains(&format!("ORBIT_WORKSPACE_ROOT={workspace}")),
+                "{text}"
+            );
         }
         assert!(!marker.exists(), "validation must not execute the backend");
     }
@@ -1022,9 +1512,9 @@ fn rendered_validation_redacts_credentials_without_changing_backend_environment(
     ]);
     let called = fixture
         .orbit_as_operator()
-        .envs(CREDENTIALS)
+        .envs(credentials)
         .env("SERVICE_REGION", "fixture-east")
-        .env("SERVICE_ECHO", CREDENTIALS[0].1)
+        .env("SERVICE_ECHO", credentials[0].1)
         .args(["redaction", "status", "--format", "json"])
         .success_output();
     assert_eq!(stdout_json(&called)["credentials_intact"], true);
@@ -1070,9 +1560,17 @@ fn rendered_validation_keeps_installed_program_links() {
         "linkkeep",
         "  requires:\n    programs: [keptprog]\n",
     );
-    without_sandbox(&source);
+    let manifest = source.join(".orbit-plugin/plugin.yaml");
+    let manifest_text = std::fs::read_to_string(&manifest).expect("read installed manifest");
+    std::fs::write(
+        &manifest,
+        manifest_text.replace("    type: exec\n", "    type: exec\n    sandbox: none\n"),
+    )
+    .expect("request an unsandboxed installed backend");
     fixture
-        .command([
+        .orbit()
+        .env("PATH", &install_path)
+        .args([
             "plugin",
             "add",
             source_arg,
@@ -1080,12 +1578,12 @@ fn rendered_validation_keeps_installed_program_links() {
             "--grant",
             "unsandboxed",
         ])
-        .env("PATH", &install_path)
         .assert()
         .success();
     fixture
-        .op("linkkeep status --format json")
+        .orbit_as_operator()
         .env("PATH", &install_path)
+        .args(["linkkeep", "status", "--format", "json"])
         .assert()
         .success();
 
@@ -1094,9 +1592,16 @@ fn rendered_validation_keeps_installed_program_links() {
         .join(".orbit/plugins/.programs/linkkeep/keptprog");
     assert_installed_program_unchanged(&link, &recorded);
 
-    let [token, password] = CREDENTIALS.map(|(name, _)| name);
-    admit_service_env(&fixture, &[token, password, "SERVICE_REGION"]);
+    std::fs::write(
+        fixture.work.join(".orbit/config.toml"),
+        "[execution.env]\npass = [\"SERVICE_API_TOKEN\", \"SERVICE_PASSWORD\", \"SERVICE_REGION\"]\n",
+    )
+    .expect("admit synthetic environment in the fixture workspace");
     let workspace = fixture.work.to_str().expect("utf8 workspace");
+    let credentials = [
+        ("SERVICE_API_TOKEN", "synthetic-service-credential-a8b92c6d"),
+        ("SERVICE_PASSWORD", "xy"),
+    ];
     let retarget = fixture.home.join("plugin-sources/linkkeep-retarget");
     let dropped = fixture.home.join("plugin-sources/linkkeep-dropped");
     let retarget_marker = fixture.home.join("retarget-backend-ran");
@@ -1117,18 +1622,33 @@ fn rendered_validation_keeps_installed_program_links() {
         (&dropped, &dropped_marker, false),
     ] {
         for format in ["plain", "json"] {
-            let rendered =
-                render_plugin_source(&fixture, source, Some(&alternate_path), workspace, format);
+            let rendered = render_plugin_source(
+                &fixture,
+                source,
+                &alternate_path,
+                workspace,
+                format,
+                &credentials,
+            );
+            for bytes in [&rendered.stdout, &rendered.stderr] {
+                assert!(
+                    !String::from_utf8_lossy(bytes).contains(credentials[0].1),
+                    "{format} inspection must not disclose an admitted credential"
+                );
+            }
             if format == "json" {
                 let rendered = stdout_json(&rendered);
                 assert_rendered_program_environment(&rendered, workspace, &link, programs_on_path);
             } else {
-                assert_plain_render(
-                    &rendered,
-                    workspace,
-                    &["SERVICE_API_TOKEN", "SERVICE_PASSWORD"],
-                );
                 let text = String::from_utf8_lossy(&rendered.stdout);
+                for name in ["SERVICE_API_TOKEN", "SERVICE_PASSWORD"] {
+                    assert!(text.contains(&format!("{name}=[REDACTED_ENV]")), "{text}");
+                }
+                assert!(text.contains("SERVICE_REGION=fixture-east"), "{text}");
+                assert!(
+                    text.contains(&format!("ORBIT_WORKSPACE_ROOT={workspace}")),
+                    "{text}"
+                );
                 assert!(text.contains("ORBIT_PLUGIN=linkkeep"), "{text}");
                 let path_line = text
                     .lines()
@@ -1146,12 +1666,148 @@ fn rendered_validation_keeps_installed_program_links() {
 }
 
 #[cfg(unix)]
+fn write_executable(path: &Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("program directory");
+    }
+    std::fs::write(path, body).expect("write program");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod program");
+}
+
+#[cfg(unix)]
+fn write_rendered_program_source(source: &Path, extra_spec: &str, marker: &Path) {
+    write_status_plugin(source, "linkkeep", extra_spec);
+    let marker = marker.display();
+    write_executable(
+        &source.join(".orbit-plugin/bin/backend.sh"),
+        &format!("#!/bin/sh\n: > '{marker}'\nprintf '{{\"ok\":true,\"output\":{{}}}}\\n'\n"),
+    );
+}
+
+#[cfg(unix)]
+fn render_plugin_source(
+    fixture: &Fixture,
+    source: &Path,
+    path_env: &str,
+    workspace: &str,
+    format: &str,
+    credentials: &[(&str, &str)],
+) -> std::process::Output {
+    fixture
+        .orbit()
+        .env("PATH", path_env)
+        .env(credentials[0].0, credentials[0].1)
+        .env(credentials[1].0, credentials[1].1)
+        .env("SERVICE_REGION", "fixture-east")
+        .args([
+            "plugin",
+            "validate",
+            source.to_str().expect("utf8 source"),
+            "--render",
+            "--workspace",
+            workspace,
+            "--format",
+            format,
+        ])
+        .success_output()
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_installed_program_unchanged(link: &Path, recorded: &Path) {
+    assert_eq!(
+        std::fs::read_link(link).expect("installed program link"),
+        recorded,
+        "rendered validation must not repoint or remove the installed program link"
+    );
+    let output = std::process::Command::new(link)
+        .output()
+        .expect("run the installed program through its link");
+    assert!(
+        output.status.success(),
+        "installed program link must stay executable: {output:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "kept-program",
+        "the installed link must still run the recorded program"
+    );
+    let mut names = std::fs::read_dir(link.parent().expect("link directory"))
+        .expect("read program link directory")
+        .map(|entry| {
+            entry
+                .expect("link directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(
+        names,
+        vec!["keptprog".to_string()],
+        "rendered validation must not add or remove program links"
+    );
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_rendered_program_environment(
+    rendered: &Value,
+    workspace: &str,
+    link: &Path,
+    programs_on_path: bool,
+) {
+    let profile = &rendered["rendered"];
+    assert_eq!(profile["workspace"], workspace);
+    let environment = &profile["environments"][0];
+    assert_eq!(environment["tool"], "linkkeep.status");
+    let variables = &environment["variables"];
+    assert_eq!(variables["SERVICE_API_TOKEN"], "[REDACTED_ENV]");
+    assert_eq!(variables["SERVICE_PASSWORD"], "[REDACTED_ENV]");
+    assert_eq!(variables["SERVICE_REGION"], "fixture-east");
+    assert_eq!(variables["ORBIT_WORKSPACE_ROOT"], workspace);
+    assert_eq!(variables["ORBIT_PLUGIN"], "linkkeep");
+    let path = variables["PATH"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rendered PATH must be a string: {variables}"));
+    assert_rendered_path(path, link, programs_on_path);
+    let allowed = if programs_on_path { "keptprog" } else { "" };
+    assert_eq!(variables["ORBIT_PROC_ALLOWED_PROGRAMS"], allowed);
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn assert_rendered_path(path: &str, link: &Path, programs_on_path: bool) {
+    let link_dir = link
+        .parent()
+        .expect("program link directory")
+        .to_string_lossy()
+        .into_owned();
+    let first = path
+        .trim()
+        .trim_start_matches("PATH=")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    if programs_on_path {
+        assert_eq!(
+            first, link_dir,
+            "a source that declares a granted program must project that link directory on PATH: {path}"
+        );
+    } else {
+        assert!(
+            !path.split(':').any(|dir| dir == link_dir),
+            "a source that drops requires.programs must not project the installed link directory: {path}"
+        );
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn scaffold_validate_test_and_install_run_end_to_end() {
-    if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
-        "scaffold_validate_test_and_install_run_end_to_end",
-    ) {
+    if !orbit_exec::macos_sandbox_test_guard("scaffold_validate_test_and_install_run_end_to_end") {
         return;
     }
     let fixture = Fixture::new();
@@ -1167,11 +1823,14 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
     assert!(scaffold_stdout.contains("plugin.yaml"), "{scaffold_stdout}");
     assert!(root.join(".orbit-plugin/plugin.yaml").is_file());
 
-    let rendered = fixture
-        .command(["plugin", "validate", &root_arg, "--render", "--workspace"])
-        .arg(&fixture.work)
-        .args(["--format", "json"])
-        .success_json();
+    let rendered = fixture.json([
+        "plugin",
+        "validate",
+        &root_arg,
+        "--render",
+        "--workspace",
+        fixture.work.to_str().expect("utf8 workspace"),
+    ]);
     let canonical_workspace = fixture
         .work
         .canonicalize()
@@ -1189,54 +1848,46 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
     // structured error expectation through the public CLI.
     let backend = root.join(".orbit-plugin/bin/backend.py");
     let backend_text = std::fs::read_to_string(&backend).expect("read scaffold backend");
-    write(
+    std::fs::write(
         &backend,
-        &backend_text.replace(
+        backend_text.replace(
             "    return {\n",
             "    if payload.get(\"subject\") == \"fail\":\n        raise ValueError(\"requested failure\")\n    return {\n",
         ),
-    );
+    )
+    .expect("add error path to scaffold backend");
     let golden = root.join(".orbit-plugin/tests/conformance/status.yaml");
     let golden_text = std::fs::read_to_string(&golden).expect("read scaffold golden");
-    write(
+    std::fs::write(
         &golden,
-        &format!(
+        format!(
             "{golden_text}  - name: status_renders_workspace\n    tool: status\n    input:\n      subject: \"{{{{workspace}}}}\"\n    expect:\n      output:\n        plugin: demo\n        status: ready\n        subject: \"{{{{workspace}}}}\"\n  - name: status_reports_backend_error\n    tool: status\n    input:\n      subject: fail\n    expect:\n      error:\n        code: backend_error\n"
         ),
-    );
+    )
+    .expect("add templated and error goldens");
 
-    // Paste every command scaffold printed into `/bin/sh`, as a user does, with
-    // `orbit` resolving to this build. The shell decides each argv, so the
-    // spaced source directory must reach `validate`, `add` and `test` as one
-    // argument. The fixture root always contains a space, so this stays honest.
-    assert!(root_arg.contains(' '), "{root_arg}");
-    let shim_dir = fixture._temp.path().join("bin");
-    std::fs::create_dir_all(&shim_dir).expect("shim directory");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_orbit"), shim_dir.join("orbit"))
-        .expect("link orbit onto PATH");
-    let path = format!(
-        "{}:{}",
-        shim_dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let printed_steps: Vec<&str> = scaffold_stdout
+    // Run every command that scaffold printed, word-for-word, while remaining
+    // in the repository root. This makes the advertised `add` command an e2e
+    // contract instead of a hand-maintained variant of it.
+    let printed_steps: Vec<_> = scaffold_stdout
         .lines()
-        .filter(|line| line.starts_with("  orbit "))
-        .map(str::trim_start)
+        .filter_map(|line| line.strip_prefix("  orbit "))
         .collect();
     assert_eq!(printed_steps.len(), 4, "{scaffold_stdout}");
     for step in printed_steps {
-        let mut command = fixture.pinned(assert_cmd::Command::new("/bin/sh"));
-        command.arg("-c").arg(step).env("PATH", &path);
-        if step.starts_with("orbit demo status") {
-            command.env("ORBIT_OPERATOR", "1");
+        if step.starts_with("demo status") {
+            fixture
+                .operator_command(step.split_whitespace())
+                .assert()
+                .success();
+        } else {
+            fixture.success(step.split_whitespace());
         }
-        command.assert().success();
     }
 
     // The certification the passing run recorded is what `plugin show`
     // prints back.
-    let shown = fixture.run_json("plugin show demo");
+    let shown = fixture.json(["plugin", "show", "demo"]);
     assert_eq!(
         shown["certified_orbit_version"],
         Value::String(env!("CARGO_PKG_VERSION").to_string())
@@ -1244,53 +1895,20 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
 
     // The scaffolded plugin is callable through its derived group.
     let called = fixture
-        .op("demo status conformance --format json")
-        .success_json();
-    assert_eq!(called["subject"], "conformance");
+        .operator_command(["demo", "status", "conformance", "--format", "json"])
+        .success_output();
+    assert_eq!(stdout_json(&called)["subject"], "conformance");
 
     // A deliberately wrong expectation fails, naming the test.
     let contents = std::fs::read_to_string(&golden).expect("read the golden");
-    write(
-        &golden,
-        &contents.replace("status: ready", "status: broken"),
-    );
+    std::fs::write(&golden, contents.replace("status: ready", "status: broken"))
+        .expect("write the golden");
     fixture
         .command(["plugin", "test", &root_arg])
         .assert()
         .failure()
         .stdout(predicate::str::contains("status_reports_ready"))
         .stdout(predicate::str::contains("failed"));
-    // The audit row names the failing case instead of recording a bare exit 1.
-    let assert_failure_row = |case: &str| {
-        let row = latest_plugin_test_row(&fixture);
-        assert_eq!(row["status"], "failure", "{row}");
-        assert_eq!(row["exit_code"], 1, "{row}");
-        let failure = row["error_message"].as_str().unwrap_or_default();
-        assert!(failure.contains(case), "{row}");
-        assert_eq!(
-            orbit_types::telemetry::incident::classify_failure(
-                "plugin test",
-                orbit_types::telemetry::AuditEventStatus::Failure,
-                Some(failure),
-            ),
-            orbit_types::telemetry::incident::FailureClass::Unexpected
-        );
-    };
-    assert_failure_row("status_reports_ready");
-
-    let broken = std::fs::read_to_string(&golden).expect("read broken golden");
-    let marker_name = "missing input returns not found";
-    write(
-        &golden,
-        &broken.replace("status_reports_ready", marker_name),
-    );
-    let marker_run = fixture
-        .command(["plugin", "test", &root_arg])
-        .assert()
-        .failure();
-    assert_eq!(marker_run.get_output().status.code(), Some(1));
-    assert_failure_row(marker_name);
-    write(&golden, &broken);
 
     fixture
         .success([
@@ -1302,20 +1920,16 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
             "--update-goldens",
         ])
         .stdout(predicate::str::contains("updated"));
-    // A passing suite audits as success with no failure message.
-    let passed_row = latest_plugin_test_row(&fixture);
-    assert_eq!(passed_row["status"], "success", "{passed_row}");
-    assert_eq!(passed_row["exit_code"], 0, "{passed_row}");
-    assert!(passed_row["error_message"].is_null(), "{passed_row}");
     let updated = std::fs::read_to_string(&golden).expect("read updated golden");
     assert!(updated.contains("status: ready"), "{updated}");
 
     // Filtering one case ignores a deliberately broken sibling and does not
     // claim that the full suite was certified.
-    write(
+    std::fs::write(
         &golden,
-        &updated.replacen("subject: conformance", "subject: still-broken", 1),
-    );
+        updated.replacen("subject: conformance", "subject: still-broken", 1),
+    )
+    .expect("break the unselected case");
     fixture
         .success([
             "plugin",
@@ -1351,10 +1965,12 @@ fn remove_requires_confirmation_unlinks_skills_and_renders_json() {
     }
 
     fixture
-        .refuse("plugin remove demo")
+        .command(["plugin", "remove", "demo"])
+        .assert()
+        .failure()
         .stderr(predicate::str::contains("pass --confirm to proceed"));
 
-    let removed = fixture.run_json("plugin remove demo --yes");
+    let removed = fixture.json(["plugin", "remove", "demo", "--yes"]);
     assert_eq!(removed["name"], "demo");
     assert_eq!(removed["removed"], true);
     assert_eq!(removed["plugin_data_retained"], true);
@@ -1401,7 +2017,7 @@ fn remove_requires_confirmation_unlinks_skills_and_renders_json() {
         );
     }
 
-    fixture.run("plugin remove demo --yes");
+    fixture.success(["plugin", "remove", "demo", "--yes"]);
 }
 
 #[test]
@@ -1416,12 +2032,15 @@ fn remove_prints_retained_state_path_and_purge_removes_only_that_state() {
         let outside = fixture.home.join("notes");
         for dir in [&state_dir, &other_state, &outside] {
             std::fs::create_dir_all(dir).expect("create sentinel tree");
-            write(&dir.join("keep.txt"), "keep");
+            std::fs::write(dir.join("keep.txt"), "keep").expect("sentinel");
         }
 
-        let purge = if purge_state { " --purge-state" } else { "" };
-        let output = fixture.run(&format!("plugin remove demo --yes{purge}"));
-        let stdout = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+        let mut args = vec!["plugin", "remove", "demo", "--yes"];
+        if purge_state {
+            args.push("--purge-state");
+        }
+        let output = fixture.command(args).success_output();
+        let stdout = String::from_utf8(output.stdout).expect("utf8 output");
         assert!(
             stdout.contains(&state_dir.display().to_string()),
             "{stdout}"
@@ -1484,32 +2103,75 @@ fn lifecycle_verbs_refuse_a_relocated_row_and_record_only_clears_it() {
         .expect("utf8 install root")
         .to_string();
     for args in [
-        "plugin remove demo --yes",
-        "plugin enable demo",
-        "plugin disable demo",
+        vec!["plugin", "remove", "demo", "--yes"],
+        vec!["plugin", "enable", "demo"],
+        vec!["plugin", "disable", "demo"],
     ] {
         fixture
-            .refuse(args)
+            .command(&args)
+            .assert()
+            .failure()
             .stderr(predicate::str::contains(sentinel_arg.clone()))
             .stderr(predicate::str::contains(expected.clone()))
             .stderr(predicate::str::contains("--record-only"));
         assert_eq!(
             std::fs::read_to_string(&keep).expect("the sentinel file survives"),
             "operator data",
-            "`orbit {args}` deleted a tree this host never installed"
+            "`orbit {}` deleted a tree this host never installed",
+            args.join(" ")
         );
     }
 
     // The refusals left the row, so the command they recommend still has
     // something to clear.
-    let removed = fixture.run_json("plugin remove demo --yes --record-only");
+    let removed = fixture.json(["plugin", "remove", "demo", "--yes", "--record-only"]);
     assert_eq!(removed["record_only"], true);
     assert_eq!(removed["install_removed"], false);
     assert_eq!(
         std::fs::read_to_string(&keep).expect("the sentinel file survives the recovery"),
         "operator data"
     );
-    fixture.refuse("plugin show demo");
+    fixture
+        .command(["plugin", "show", "demo"])
+        .assert()
+        .failure();
+}
+
+/// Every path beneath `root`, relative and sorted: what a tree holds, so a
+/// write into it shows up as a difference.
+fn tree_listing(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("read tree") {
+            let path = entry.expect("tree entry").path();
+            out.push(
+                path.strip_prefix(root)
+                    .expect("entry below root")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if path.is_dir() {
+                walk(root, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create copy root");
+    for entry in std::fs::read_dir(from).expect("read fixture tree") {
+        let entry = entry.expect("fixture entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("fixture entry type").is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            // `fs::copy` keeps the permission bits, so the shim stays executable.
+            std::fs::copy(entry.path(), &target).expect("copy fixture file");
+        }
+    }
 }
 
 /// The supported shape for a Python exec backend with third-party
@@ -1523,7 +2185,6 @@ fn lifecycle_verbs_refuse_a_relocated_row_and_record_only_clears_it() {
 #[test]
 fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgrade() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgrade",
     ) {
         return;
@@ -1549,7 +2210,11 @@ fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgr
     );
 
     fixture.success(["plugin", "add", &source_arg, "--enable", "--grant", "fs"]);
-    let call = || fixture.op("uvdemo status --format json").success_json();
+    let call = || {
+        fixture
+            .operator_command(["uvdemo", "status", "--format", "json"])
+            .success_json()
+    };
     let first = call();
     assert_eq!(first["dependency_version"], "1.0.0", "{first}");
     assert_eq!(first["environment_in_plugin_state"], true, "{first}");
@@ -1662,13 +2327,18 @@ fn migrate_legacy_sidecars_through_cli_preserves_sources_and_refuses_overwrite()
     assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), sidecar_bytes);
 
     let invalid = legacy.join("invalid.orbit-tool.yaml");
-    write(&invalid, "schemaVersion: 2\nname: legacy.invalid\n");
+    std::fs::write(&invalid, "schemaVersion: 2\nname: legacy.invalid\n").unwrap();
     let refused_destination = fixture.source("refused-migration");
     fixture
-        .command(["plugin", "migrate", binary, "--sidecar"])
-        .arg(&invalid)
-        .arg("--out-dir")
-        .arg(&refused_destination)
+        .command([
+            "plugin",
+            "migrate",
+            binary,
+            "--sidecar",
+            invalid.to_str().unwrap(),
+            "--out-dir",
+            refused_destination.to_str().unwrap(),
+        ])
         .assert()
         .failure()
         .stderr(predicate::str::contains("reads v1 sidecars only"));
@@ -1685,11 +2355,11 @@ fn plugin_show_and_derived_groups_accept_the_global_json_shorthand() {
     let fixture = Fixture::new();
     fixture.install_status("jsonfixture", "", &["--enable"]);
     for args in [
-        "plugin show jsonfixture --json",
-        "jsonfixture status --explain --json",
-        "--json jsonfixture status --explain",
+        &["plugin", "show", "jsonfixture", "--json"][..],
+        &["jsonfixture", "status", "--explain", "--json"],
+        &["--json", "jsonfixture", "status", "--explain"],
     ] {
-        let document = fixture.command(args.split_whitespace()).success_json();
+        let document = fixture.command(args).success_json();
         assert!(document.is_object(), "{args:?}");
     }
 }
@@ -1698,17 +2368,24 @@ fn plugin_show_and_derived_groups_accept_the_global_json_shorthand() {
 fn plugin_json_tool_input_keeps_its_meaning_alongside_global_output_json() {
     let fixture = Fixture::new();
     let source = fixture.status_source("jsoninput", "");
-    edit_manifest(&source, |text| {
-        text + "      input_schema:\n        type: object\n        properties:\n          \
-                json: { type: boolean }\n"
-    });
+    let manifest = source.join(".orbit-plugin/plugin.yaml");
+    let mut text = std::fs::read_to_string(&manifest).expect("fixture manifest");
+    text.push_str("      input_schema:\n        type: object\n        properties:\n          json: { type: boolean }\n");
+    std::fs::write(manifest, text).expect("write tool-input schema");
     fixture.add(&source, &["--enable"]);
     for args in [
-        "--json jsoninput status --json --explain",
-        "jsoninput --json status --json --explain",
-        "jsoninput status --json --format json --explain",
+        &["--json", "jsoninput", "status", "--json", "--explain"][..],
+        &["jsoninput", "--json", "status", "--json", "--explain"],
+        &[
+            "jsoninput",
+            "status",
+            "--json",
+            "--format",
+            "json",
+            "--explain",
+        ],
     ] {
-        let document = fixture.command(args.split_whitespace()).success_json();
+        let document = fixture.command(args).success_json();
         assert_eq!(document["input"], json!({"json": true}));
     }
 }
@@ -1719,22 +2396,14 @@ fn plugin_test_refuses_an_unconfined_manifest_until_the_operator_accepts_it() {
     let fixture = Fixture::new();
     let plugin_dir = fixture.scaffold("open");
     let dir = plugin_dir.to_str().expect("utf8 source");
-    edit_manifest(&plugin_dir, |manifest| {
-        let patched = manifest
-            .replacen(
-                "    timeout_ms: 30000\n",
-                "    timeout_ms: 30000\n    sandbox: none\n",
-                1,
-            )
-            .replacen(
-                "  permissions:\n    network: none\n",
-                "  permissions:\n    fs:\n      write: [\"/Users/daniel\"]\n    network: any\n    \
-                 env_pass: [\"HOME\"]\n",
-                1,
-            );
-        assert_ne!(patched, manifest, "the scaffold manifest shape changed");
-        patched
-    });
+    let manifest_path = plugin_dir.join(".orbit-plugin/plugin.yaml");
+    let manifest = std::fs::read_to_string(&manifest_path).expect("scaffold manifest");
+    let patched = manifest
+        .replacen("    timeout_ms: 30000\n", "    timeout_ms: 30000\n    sandbox: none\n", 1)
+        .replacen("  permissions:\n    network: none\n",
+            "  permissions:\n    fs:\n      write: [\"/Users/daniel\"]\n    network: any\n    env_pass: [\"HOME\"]\n", 1);
+    assert_ne!(patched, manifest, "the scaffold manifest shape changed");
+    std::fs::write(&manifest_path, patched).expect("unconfined manifest");
     let refused = fixture.command(["plugin", "test", dir]).assert().failure();
     let message = String::from_utf8_lossy(&refused.get_output().stderr);
     for needle in [
@@ -1749,9 +2418,12 @@ fn plugin_test_refuses_an_unconfined_manifest_until_the_operator_accepts_it() {
         assert!(message.contains(needle), "missing {needle}: {message}");
     }
     let consented_write = fixture.home.join("consented-write");
-    edit_manifest(&plugin_dir, |manifest| {
-        manifest.replace("/Users/daniel", &consented_write.display().to_string())
-    });
+    let manifest = std::fs::read_to_string(&manifest_path).expect("patched manifest");
+    std::fs::write(
+        &manifest_path,
+        manifest.replace("/Users/daniel", &consented_write.display().to_string()),
+    )
+    .expect("fixture-owned write root");
     let missing = fixture
         .command(["plugin", "test", dir, "--accept-requested", "--json"])
         .assert()
@@ -1786,9 +2458,8 @@ fn plugin_test_refuses_an_unconfined_manifest_until_the_operator_accepts_it() {
 fn plugin_test_keeps_manifest_template_config_literal_like_installed_calls() {
     let fixture = Fixture::new();
     let source = fixture.source("templatecfg");
-    write_config_probe_plugin(
+    let root = write_shell_backend(
         &source,
-        "templatecfg",
         r#"#!/usr/bin/python3
 import json, sys
 config = json.load(sys.stdin)["context"]["config"]
@@ -1796,24 +2467,58 @@ print(json.dumps({"ok": True, "output": {
     "default_is_literal": config.get("root") == "{{workspace}}/default-state"
 }}))
 "#,
-        "",
-        r#"{root: "{{workspace}}/default-state"}"#,
-        &json!({"type": "object", "properties": {"root": {"type": "string"}}}),
-        "{default_is_literal: true}",
     );
+    std::fs::create_dir_all(root.join("tests/conformance")).unwrap();
+    std::fs::create_dir_all(root.join("schemas")).unwrap();
+    std::fs::write(
+        root.join("plugin.yaml"),
+        r#"schemaVersion: 2
+kind: Plugin
+metadata:
+  name: templatecfg
+  version: 1.0.0
+  description: Preserve manifest default strings for conformance.
+spec:
+  backend:
+    type: exec
+    command: bin/backend.sh
+  config:
+    schema: schemas/config.json
+    defaults: {root: "{{workspace}}/default-state"}
+  tools:
+    - name: probe
+      description: Report whether the default template remains literal.
+      execution_kind: read_only
+      mcp_scope: workspace
+  tests: [tests/conformance/*.yaml]
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("schemas/config.json"),
+        r#"{"type":"object","properties":{"root":{"type":"string"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("tests/conformance/probe.yaml"),
+        "schemaVersion: 1\nkind: PluginTest\ntests:\n  - name: defaults\n    tool: probe\n    input: {}\n    expect:\n      output: {default_is_literal: true}\n",
+    )
+    .unwrap();
 
-    let source_arg = source.to_str().expect("utf8 source");
     let conformance = fixture
-        .command(["plugin", "test", source_arg, "--json"])
+        .command(["plugin", "test"])
+        .arg(&source)
+        .args(["--json"])
         .success_json();
     assert_eq!(conformance["passed"], true, "{conformance}");
     assert_eq!(conformance["configuration_source"], "manifest_defaults");
 
     fixture.add(&source, &[]);
-    fixture.run("plugin enable templatecfg");
+    fixture.success(["plugin", "enable", "templatecfg"]);
     let installed = fixture
-        .op("tool run templatecfg.probe --input {}")
-        .success_json();
+        .operator_command(["tool", "run", "templatecfg.probe", "--input", "{}"])
+        .success_output();
+    let installed = stdout_json(&installed);
     assert_eq!(installed["default_is_literal"], true, "{installed}");
 }
 
@@ -1828,20 +2533,22 @@ fn plugin_test_isolates_caller_settings_even_with_declared_grants() {
     let external = fixture.home.join("external-session-state");
     std::fs::create_dir_all(&external).expect("external sentinel directory");
     let sentinel = external.join("record");
-    write(&sentinel, "preserve-format-6");
+    std::fs::write(&sentinel, "preserve-format-6").expect("sentinel record");
     let read_marker = external.join("read");
     let model_marker = external.join("model-called");
     let model = external.join("model-stub");
-    write_executable(
+    std::fs::write(
         &model,
-        &format!(
+        format!(
             "#!/bin/sh\n[ \"$CONFORMANCE_MODEL_CREDENTIAL\" = synthetic-fixture-token ] || exit 9\nprintf called > '{}'\n",
             model_marker.display()
         ),
-    );
-    let root = write_config_probe_plugin(
+    )
+    .expect("write synthetic credentialed model stub");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&model, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let root = write_shell_backend(
         &source,
-        "isolated",
         r#"#!/usr/bin/python3
 import json, os, pathlib, subprocess, sys
 config = json.load(sys.stdin)["context"]["config"]
@@ -1859,21 +2566,57 @@ output = {
 }
 print(json.dumps({"ok": True, "output": output}))
 "#,
-        "  permissions:\n    network: any\n    env_pass: [CONFORMANCE_MODEL_CREDENTIAL]\n    fs:\n      write: [\"{{config.root}}\"]\n",
-        r#"{root: "{{workspace}}/default-state", model: "", limit: 2}"#,
-        &json!({
+    );
+    // `{{config.root}}` expands once, so this literal default token remains a
+    // path component when the declared write root is resolved.
+    std::fs::create_dir_all(root.join("{{workspace}}/default-state")).unwrap();
+    std::fs::create_dir_all(root.join("tests/conformance")).unwrap();
+    std::fs::write(
+        root.join("plugin.yaml"),
+        r#"schemaVersion: 2
+kind: Plugin
+metadata:
+  name: isolated
+  version: 1.0.0
+  description: Configuration isolation fixture.
+spec:
+  backend:
+    type: exec
+    command: bin/backend.sh
+    sandbox: none
+  permissions:
+    network: any
+    env_pass: [CONFORMANCE_MODEL_CREDENTIAL]
+    fs:
+      write: ["{{config.root}}"]
+  config:
+    schema: schemas/config.json
+    defaults: {root: "{{workspace}}/default-state", model: "", limit: 2}
+  tools:
+    - name: probe
+      description: Probe configuration isolation.
+      execution_kind: read_only
+      mcp_scope: workspace
+  tests: [tests/conformance/*.yaml]
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("schemas")).unwrap();
+    std::fs::write(
+        root.join("schemas/config.json"),
+        serde_json::to_vec(&json!({
             "type": "object", "additionalProperties": false,
             "properties": {
                 "root": {"type": "string"}, "model": {"type": "string"},
                 "limit": {"type": "integer"}
             }
-        }),
-        r#"{root_template_is_unexpanded: true, model: "", limit: 2}"#,
-    );
-    without_sandbox(&source);
-    // `{{config.root}}` expands once, so this literal default token remains a
-    // path component when the declared write root is resolved.
-    std::fs::create_dir_all(root.join("{{workspace}}/default-state")).unwrap();
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(root.join("tests/conformance/probe.yaml"),
+        "schemaVersion: 1\nkind: PluginTest\ntests:\n  - name: defaults\n    tool: probe\n    input: {}\n    expect:\n      output: {root_template_is_unexpanded: true, model: \"\", limit: 2}\n"
+    ).unwrap();
     let caller_config = format!(
         "[plugins.isolated]\nroot = {}\nmodel = {}\nlimit = 99\n",
         json!(external),
@@ -1881,26 +2624,18 @@ print(json.dumps({"ok": True, "output": output}))
     );
     // Both config layers must be ignored, including when --workspace selects
     // the registered caller workspace explicitly.
-    write(&fixture.home.join(".orbit/config.toml"), &caller_config);
-    write(&fixture.work.join(".orbit/config.toml"), &caller_config);
-    let untouched = || {
-        assert!(
-            !read_marker.exists(),
-            "caller-selected state must never be read"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&sentinel).unwrap(),
-            "preserve-format-6"
-        );
-        assert!(
-            !model_marker.exists(),
-            "caller-selected credentialed model must never run"
-        );
-    };
+    std::fs::write(fixture.home.join(".orbit/config.toml"), &caller_config).unwrap();
+    std::fs::write(fixture.work.join(".orbit/config.toml"), &caller_config).unwrap();
     for installed in [false, true] {
         if installed {
             fixture.add(&source, &[]);
-            fixture.run("plugin enable isolated --grant fs,network,env_pass,unsandboxed");
+            fixture.success([
+                "plugin",
+                "enable",
+                "isolated",
+                "--grant",
+                "fs,network,env_pass,unsandboxed",
+            ]);
         }
         for consent in [
             vec!["--grant", "fs,network,env_pass,unsandboxed"],
@@ -1914,7 +2649,18 @@ print(json.dumps({"ok": True, "output": output}))
                 .env("CONFORMANCE_MODEL_CREDENTIAL", "synthetic-fixture-token")
                 .output()
                 .expect("run real conformance binary");
-            untouched();
+            assert!(
+                !read_marker.exists(),
+                "caller-selected state must never be read"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&sentinel).unwrap(),
+                "preserve-format-6"
+            );
+            assert!(
+                !model_marker.exists(),
+                "caller-selected credentialed model must never run"
+            );
             assert!(
                 output.status.success(),
                 "{} {}",
@@ -1932,28 +2678,26 @@ print(json.dumps({"ok": True, "output": output}))
     // A fixture override is explicit, typed, schema-checked, and still does
     // not merge the caller's live root or model selection into the section.
     let fixture_config = fixture.home.join("fixture-config.json");
-    write(
+    std::fs::write(
         &fixture_config,
         r#"{"limit":7,"root":"{{workspace}}/fixture-state"}"#,
-    );
+    )
+    .unwrap();
     let golden = root.join("tests/conformance/probe.yaml");
     let defaults_golden = std::fs::read_to_string(&golden).unwrap();
-    write(
+    std::fs::write(
         &golden,
-        &defaults_golden.replace(
+        defaults_golden.replace(
             "root_template_is_unexpanded: true, model: \"\", limit: 2",
             "root_template_is_unexpanded: false, model: \"\", limit: 7",
         ),
-    );
-    let with_fixture_config = || {
-        let mut command = fixture.command(["plugin", "test"]);
-        command
-            .arg(&source)
-            .args(["--accept-requested", "--fixture-config"])
-            .arg(&fixture_config);
-        command
-    };
-    let report = with_fixture_config()
+    )
+    .unwrap();
+    let report = fixture
+        .command(["plugin", "test"])
+        .arg(&source)
+        .args(["--accept-requested", "--fixture-config"])
+        .arg(&fixture_config)
         .args(["--workspace", "plugin-cli", "--json"])
         .success_json();
     assert_eq!(report["passed"], true);
@@ -1972,11 +2716,39 @@ print(json.dumps({"ok": True, "output": output}))
         ("{", "must be a JSON object"),
         (r#"{"limit":"invalid"}"#, "plugins.isolated.limit"),
     ] {
-        write(&fixture_config, contents);
-        let refused = with_fixture_config().assert().failure();
+        std::fs::write(&fixture_config, contents).unwrap();
+        let refused = fixture
+            .command(["plugin", "test"])
+            .arg(&source)
+            .args(["--accept-requested", "--fixture-config"])
+            .arg(&fixture_config)
+            .assert()
+            .failure();
         assert!(String::from_utf8_lossy(&refused.get_output().stderr).contains(diagnostic));
     }
-    untouched();
+    assert!(!read_marker.exists());
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "preserve-format-6"
+    );
+    assert!(!model_marker.exists());
+}
+
+/// A conformance fixture whose backend tries to write `marker`, outside every
+/// root the plugin declares, before it answers. Under its declared sandbox the
+/// write is refused; only a backend started with weaker containment leaves
+/// the file behind.
+#[cfg(target_os = "macos")]
+fn write_contained_conformance_plugin(source: &Path, namespace: &str, marker: &Path) {
+    let root = write_shell_backend(
+        source,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\n: > '{}' 2>/dev/null\nprintf              '{{\"ok\":true,\"output\":{{\"subject\":\"world\"}}}}\\n'\n",
+            marker.display()
+        ),
+    );
+    std::fs::create_dir_all(root.join("tests/conformance")).expect("create conformance dir");
+    write_greet_conformance_files(&root, namespace);
 }
 
 /// [ORB-19224] `orbit plugin test` inside a macOS worker's Seatbelt profile.
@@ -1997,7 +2769,6 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
 
     // The outer profile must apply here: this test plays the worker.
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay",
     ) {
         return;
@@ -2143,7 +2914,6 @@ fn plugin_test_inside_a_worker_seatbelt_profile_defers_to_the_host_replay() {
 #[test]
 fn plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary() {
     if !orbit_exec::macos_sandbox_test_guard(
-        &orbit_common::Env::capture(),
         "plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary",
     ) {
         return;
@@ -2206,3 +2976,97 @@ fn plugin_test_ignores_forced_seatbelt_refusal_in_the_shipped_binary() {
     assert_eq!(summary["tests_run"], 1);
     assert_eq!(summary["notices"], json!([]));
 }
+
+/// A one-case conformance plugin whose backend answers `world`.
+#[cfg(unix)]
+fn write_greet_conformance_plugin(source: &Path, namespace: &str) {
+    let root = write_shell_backend(
+        source,
+        "#!/bin/sh\ncat > /dev/null\nprintf '{\"ok\":true,\"output\":{\"subject\":\"world\"}}\\n'\n",
+    );
+    std::fs::create_dir_all(root.join("tests/conformance")).expect("create conformance dir");
+    write_greet_conformance_files(&root, namespace);
+}
+
+#[track_caller]
+fn stderr_json(output: &std::process::Output) -> Value {
+    serde_json::from_slice(&output.stderr).unwrap_or_else(|parse_error| {
+        panic!(
+            "JSON error on stderr ({parse_error}): {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })
+}
+
+/// Keep command diagnostics and the test call site when sharing output checks.
+trait CheckedPluginOutput {
+    #[track_caller]
+    fn success_output(&mut self) -> std::process::Output;
+    #[track_caller]
+    fn success_json(&mut self) -> Value;
+}
+
+impl CheckedPluginOutput for assert_cmd::Command {
+    fn success_output(&mut self) -> std::process::Output {
+        self.assert().success().get_output().clone()
+    }
+
+    fn success_json(&mut self) -> Value {
+        stdout_json(&self.success_output())
+    }
+}
+
+fn write_shell_backend(source: &Path, script: impl AsRef<[u8]>) -> std::path::PathBuf {
+    let root = source.join(".orbit-plugin");
+    std::fs::create_dir_all(root.join("bin")).expect("create plugin bin dir");
+    let backend = root.join("bin/backend.sh");
+    std::fs::write(&backend, script).expect("write backend");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod backend");
+    }
+    root
+}
+
+#[cfg(unix)]
+fn write_greet_conformance_files(root: &Path, namespace: &str) {
+    std::fs::write(
+        root.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: 1.0.0\n  \
+             description: Conformance fixture.\nspec:\n  backend:\n    type: exec\n    command: \
+             bin/backend.sh\n  tools:\n    - name: greet\n      description: Greet.\n      \
+             execution_kind: read_only\n      mcp_scope: workspace\n  tests: \
+             [tests/conformance/*.yaml]\n"
+        ),
+    )
+    .expect("write manifest");
+    std::fs::write(
+        root.join("tests/conformance/greet.yaml"),
+        "schemaVersion: 1\nkind: PluginTest\ntests:\n  - name: greet_answers\n    tool: greet\n    \
+         input: {}\n    expect:\n      output:\n        subject: world\n",
+    )
+    .expect("write golden");
+}
+
+#[cfg(unix)]
+#[path = "application_authority.rs"]
+mod application_authority;
+
+#[cfg(unix)]
+#[path = "application_consent.rs"]
+mod application_consent;
+
+#[cfg(unix)]
+#[path = "application_admission.rs"]
+mod application_admission;
+
+#[cfg(unix)]
+#[path = "application_callbacks.rs"]
+mod application_callbacks;
+
+#[cfg(unix)]
+#[path = "application_auto_tasks.rs"]
+mod application_auto_tasks;

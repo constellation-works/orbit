@@ -2,9 +2,9 @@
 //! session minted, and only for the workspaces that session read.
 
 use orbit_common::OrbitError;
+use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::app::attention::AttentionWaitStatus;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::application::attention::AttentionWaitStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 
@@ -108,8 +108,8 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     let cursor = response["cursor"]["next"].as_str().unwrap().to_owned();
 
     // A new open friction record is a delta.
-    use orbit_store::contract::FrictionAddParams;
-    orbit_core::runtime::stored::friction::store_for(&runtime)
+    use orbit_store::contracts::FrictionAddParams;
+    orbit_core::runtime::friction::store_for(&runtime)
         .unwrap()
         .add(FrictionAddParams {
             model: "test".into(),

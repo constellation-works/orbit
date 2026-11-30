@@ -5,7 +5,6 @@
 //! task and then claims it whatever machine runs the test.
 
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::Dispatch;
 use orbit_types::task::HostOs;
 
 use super::*;
@@ -178,7 +177,7 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
             )
             .unwrap();
     }
-    let local = orbit_core::test_support::EngineHost::new(owner)
+    let local = owner
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -273,7 +272,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     ] {
         assert!(wait.contains(detail), "{wait}");
     }
-    let local = orbit_core::test_support::EngineHost::new(owner)
+    let local = owner
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -290,9 +289,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         .unwrap();
     assert_eq!(exclusion["reason"], "host_labels_missing");
     assert_eq!(exclusion["detail"], wait);
-    let ready =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
-            .unwrap();
+    let ready = owner.workspace_auto_readiness(&[], None, 50, &[]).unwrap();
     let row = ready["tasks"]
         .as_array()
         .unwrap()
@@ -326,7 +323,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
             .task_placement_wait(&owner.get_task(&task).unwrap())
             .is_none()
     );
-    let eligible = orbit_core::test_support::EngineHost::new(&matching_owner)
+    let eligible = matching_owner
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -435,7 +432,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         .clone()
         .with_browser_kit_home(kit_home.path())
         .with_machine_labels(vec!["image-export".into()]);
-    let discovered = orbit_core::test_support::EngineHost::new(&plain_owner)
+    let discovered = plain_owner
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -532,14 +529,9 @@ fn tag_derived_labels_judge_follower_readiness_evidence() {
         .with_browser_kit_home(kit_home.path())
         .with_machine_labels(vec!["image-export".into()]);
     let readiness_row = |task: &str| -> Value {
-        let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &linux_owner,
-            &[],
-            None,
-            50,
-            &[],
-        )
-        .unwrap();
+        let ready = linux_owner
+            .workspace_auto_readiness(&[], None, 50, &[])
+            .unwrap();
         ready["tasks"]
             .as_array()
             .unwrap()

@@ -12,6 +12,12 @@
 //! session hanging a later call (ORB-11023, ORB-24631) and a parked runtime
 //! holding the destination against a fresh one.
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
 use orbit_common::OrbitError;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
@@ -19,11 +25,6 @@ use orbit_mcp::federated::{
 };
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
 
 const CHILD: &str = "ORBIT_SSH_POOL_FIXTURE";
 const MODE: &str = "ORBIT_SSH_POOL_MODE";

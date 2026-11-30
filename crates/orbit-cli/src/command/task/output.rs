@@ -1,27 +1,25 @@
-use orbit_core::app::task::Written;
-use orbit_types::task::TaskHistoryEntry;
-use serde_json::Value;
 use std::fmt::Write as _;
 
-use crate::output::common::color::Domain;
-use crate::output::common::timestamp::short_utc_str;
+use chrono::{DateTime, SecondsFormat, Utc};
+use orbit_core::application::task::{
+    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
+    task_write_response_json,
+};
+use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_types::task::TaskHistoryEntry;
+use serde_json::Value;
 
-/// Which columns the caller filtered on, and so must keep even when the filter
-/// left them carrying a single value.
-#[derive(Clone, Copy, Default)]
-pub(super) struct TaskTableFilters {
-    pub(super) status: bool,
-    pub(super) priority: bool,
-    pub(super) task_type: bool,
-    pub(super) runs_on: bool,
-    pub(super) scheduled: bool,
-}
+use crate::output::color::Domain;
 
 /// Legacy bare `commented` history entries duplicate the authoritative Comments
 /// list, so human-facing history rendering omits them (ORB-10311). Raw JSON/MCP
 /// history projections keep every event for backward compatibility.
 pub(crate) fn is_human_visible_history_event(event: &str) -> bool {
     event != "commented"
+}
+
+pub(super) fn format_task_show_timestamp(value: DateTime<Utc>) -> String {
+    value.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
@@ -36,6 +34,22 @@ pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
     }
 }
 
+pub(crate) fn task_to_json_for_runtime(
+    runtime: &OrbitRuntime,
+    task: &orbit_core::Task,
+) -> Result<Value, OrbitError> {
+    let document = task_write_response_json(
+        runtime,
+        task,
+        &TaskWriteResponsePolicy::FullRecord,
+        &TaskWriteMetadata::default(),
+    )?;
+    if let Some(doc) = document.as_object() {
+        warn_unresolved_crew(doc);
+    }
+    Ok(document)
+}
+
 /// A crew this host cannot resolve is a configuration gap, not a corrupt
 /// task, so the record still renders (ORB-10968); the reason also goes to
 /// stderr rather than being swallowed.
@@ -47,29 +61,38 @@ pub(super) fn warn_unresolved_crew(doc: &serde_json::Map<String, Value>) {
 }
 
 /// A task write's document: the shared full-record projection of the
-/// stored task, carrying the write's metadata. Rendering stays here: each
-/// warning is also printed to stderr so a text-mode caller sees it, as is
-/// an unresolved crew.
-pub(super) fn task_write_json(written: Written) -> (Value, orbit_types::task::Task) {
-    let Written {
-        document,
-        task,
-        warnings,
-        context_files_unverified,
-    } = written;
-    for warning in &warnings {
+/// stored task, carrying the tool answer's write metadata. Rendering
+/// stays here: each warning is also printed to stderr so a text-mode
+/// caller sees it, as is an unresolved crew.
+pub(super) fn task_write_json(
+    runtime: &OrbitRuntime,
+    answer: &Value,
+) -> Result<(Value, orbit_core::Task), OrbitError> {
+    let (document, task, metadata) = task_write_response_from_tool_answer(runtime, answer)?;
+    for warning in &metadata.warnings {
         eprintln!("warning: {warning}");
     }
-    if !context_files_unverified.is_empty() {
+    if !metadata.context_files_unverified.is_empty() {
         eprintln!(
             "warning: context selectors stored without a verified target: {}",
-            context_files_unverified.join(", ")
+            metadata.context_files_unverified.join(", ")
         );
     }
     if let Some(doc) = document.as_object() {
         warn_unresolved_crew(doc);
     }
-    (document, task)
+    Ok((document, task))
+}
+
+/// Which columns the caller filtered on, and so must keep even when the filter
+/// left them carrying a single value.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TaskTableFilters {
+    pub(super) status: bool,
+    pub(super) priority: bool,
+    pub(super) task_type: bool,
+    pub(super) runs_on: bool,
+    pub(super) scheduled: bool,
 }
 
 /// Build the list view for `orbit task list` from the tool's task records.
@@ -106,8 +129,8 @@ pub(super) fn task_table(
     tasks: &[Value],
     full: bool,
     filtered: TaskTableFilters,
-) -> crate::output::common::table::Table {
-    use crate::output::common::table::Column;
+) -> crate::output::table::Table {
+    use crate::output::table::Column;
     use comfy_table::Cell;
     let show_tools = tasks.iter().any(|task| {
         ["required_tools", "granted_tools"].iter().any(|key| {
@@ -159,16 +182,16 @@ pub(super) fn task_table(
             Column::new("UPDATED_AT").fixed(),
         ]);
     }
-    let mut table = crate::output::common::table::Table::new(columns)
+    let mut table = crate::output::table::Table::new(columns)
         .empty_message("no tasks matching the given filters");
     for task in tasks {
         let field = |key: &str| task.get(key).and_then(Value::as_str).unwrap_or_default();
         let mut row = vec![
             Cell::new(field("id")),
             Cell::new(field("title")),
-            crate::output::common::color::cell(field("status"), Domain::TaskStatus),
-            crate::output::common::color::cell(field("priority"), Domain::Priority),
-            crate::output::common::color::cell(field("type"), Domain::TaskType),
+            crate::output::color::cell(field("status"), Domain::TaskStatus),
+            crate::output::color::cell(field("priority"), Domain::Priority),
+            crate::output::color::cell(field("type"), Domain::TaskType),
             Cell::new(runs_on_cell(task, field("crew").is_empty())),
         ];
         if show_schedule {
@@ -187,8 +210,8 @@ pub(super) fn task_table(
                         .and_then(Value::as_str)
                         .unwrap_or("-"),
                 ),
-                Cell::new(short_utc_str(field("created_at"))),
-                Cell::new(short_utc_str(field("updated_at"))),
+                Cell::new(format_task_table_timestamp(field("created_at"))),
+                Cell::new(format_task_table_timestamp(field("updated_at"))),
             ]);
         }
         table.add_row(row);
@@ -288,4 +311,18 @@ fn json_str_list(value: &Value) -> String {
                 .join(", ")
         })
         .unwrap_or_default()
+}
+
+fn format_task_table_timestamp(value: &str) -> String {
+    parse_timestamp(value).map_or_else(
+        || value.to_string(),
+        |at| at.format("%Y-%m-%d %H:%M").to_string(),
+    )
+}
+
+/// A record timestamp as the tool serializes it (RFC 3339).
+pub(super) fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
 }

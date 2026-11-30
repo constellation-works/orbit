@@ -1,21 +1,19 @@
 //! Deterministic stop-time interleavings: work persisted by the selected
 //! drain before its stop is confirmed must not escape forced cancellation.
 
-use crate::application::contracts::EngineHostPort;
 use crate::application::job::JobRunCancelOutcome;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_store::contract::{
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_store::contracts::{
     AdmissionReceipt, AdmissionRequest, AdmissionRunContext, AdmissionShipContract,
     AdmissionTaskSummary, ClaimMutation, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
     LocalPullAdmission, LocalPullMutation, LocalPullPhase, PullDestination,
 };
-use orbit_store::contract::{TaskCreateParams, TaskReservationReleaseReason};
+use orbit_store::contracts::{TaskCreateParams, TaskReservationReleaseReason};
 use orbit_tools::{DrainOwnerTransport, OwnerCoordinator};
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::tool::ToolSessionContext;
@@ -24,63 +22,15 @@ use serde_json::{Value, json};
 
 use super::super::actions::CancellationRequest;
 use super::super::state_write::set_run_state_write_hook;
-use super::run::{
+use super::{
     assert_worker_checkpoint_preserved, insert_pending_run, running_run_without_state,
     test_runtime, worker_checkpoint,
 };
 use crate::OrbitRuntime;
 use crate::application::task::TaskRecords;
 use crate::application::test_support::{admission_receipt, admission_request};
-use crate::application::tests::application::run_isolated_test;
+use crate::application::tests::run_isolated_test;
 use crate::task_params_test_support::task_create_params;
-
-/// State at the owner transport boundary: a received Release removes the
-/// claim. Retain receipts to exercise an admission whose reply was lost.
-#[derive(Default)]
-struct Owner {
-    receipts: Mutex<BTreeMap<String, AdmissionReceipt>>,
-    claims: Mutex<BTreeSet<String>>,
-}
-
-impl DrainOwnerTransport for Owner {
-    fn call(&self, _selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
-        match name {
-            "orbit.drain.receipt.lookup" => {
-                let receipts = self.receipts.lock().unwrap();
-                let receipt = receipts.get(input["request_id"].as_str().unwrap()).unwrap();
-                Ok(json!({"outcome": "found", "receipt": receipt}))
-            }
-            "orbit.drain.claim.settle" => {
-                let settlement: ClaimMutation =
-                    serde_json::from_value(input["settlement"].clone()).unwrap();
-                assert!(matches!(settlement, ClaimMutation::Release(_)), "{input}");
-                assert!(
-                    self.claims
-                        .lock()
-                        .unwrap()
-                        .remove(input["claim_id"].as_str().unwrap()),
-                    "only a live claim can be released: {input}"
-                );
-                Ok(json!({"phase": "revoked"}))
-            }
-            _ => panic!("unexpected owner call: {name}"),
-        }
-    }
-
-    fn show_task(&self, _: &str, _: Value) -> Result<Value, OrbitError> {
-        panic!("cancellation does not read an owner task")
-    }
-
-    fn worker_coordinator(&self) -> Arc<dyn OwnerCoordinator> {
-        Arc::new(Self::default())
-    }
-}
-
-impl OwnerCoordinator for Owner {
-    fn call(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
-        panic!("no worker starts in the stop-time interleaving")
-    }
-}
 
 #[test]
 fn graceful_cancel_initialization_preserves_worker_checkpoint_and_merges_control() {
@@ -219,6 +169,54 @@ fn graceful_cancel_initialization_refuses_concurrent_terminalization() {
     }
 }
 
+/// State at the owner transport boundary: a received Release removes the
+/// claim. Retain receipts to exercise an admission whose reply was lost.
+#[derive(Default)]
+struct Owner {
+    receipts: Mutex<BTreeMap<String, AdmissionReceipt>>,
+    claims: Mutex<BTreeSet<String>>,
+}
+
+impl DrainOwnerTransport for Owner {
+    fn call(&self, _selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
+        match name {
+            "orbit.drain.receipt.lookup" => {
+                let receipts = self.receipts.lock().unwrap();
+                let receipt = receipts.get(input["request_id"].as_str().unwrap()).unwrap();
+                Ok(json!({"outcome": "found", "receipt": receipt}))
+            }
+            "orbit.drain.claim.settle" => {
+                let settlement: ClaimMutation =
+                    serde_json::from_value(input["settlement"].clone()).unwrap();
+                assert!(matches!(settlement, ClaimMutation::Release(_)), "{input}");
+                assert!(
+                    self.claims
+                        .lock()
+                        .unwrap()
+                        .remove(input["claim_id"].as_str().unwrap()),
+                    "only a live claim can be released: {input}"
+                );
+                Ok(json!({"phase": "revoked"}))
+            }
+            _ => panic!("unexpected owner call: {name}"),
+        }
+    }
+
+    fn show_task(&self, _: &str, _: Value) -> Result<Value, OrbitError> {
+        panic!("cancellation does not read an owner task")
+    }
+
+    fn worker_coordinator(&self) -> Arc<dyn OwnerCoordinator> {
+        Arc::new(Self::default())
+    }
+}
+
+impl OwnerCoordinator for Owner {
+    fn call(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+        panic!("no worker starts in the stop-time interleaving")
+    }
+}
+
 fn destination() -> PullDestination {
     PullDestination {
         owner_machine_id: "owner".into(),
@@ -262,7 +260,6 @@ pub(super) fn in_progress_task(runtime: &OrbitRuntime, run: &JobRun) -> String {
         })
         .expect("create task");
     runtime
-        .engine_host()
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -543,7 +540,7 @@ fn forced_pull_cancel_releases_admissions_persisted_during_stop_and_keeps_inheri
         json!({"destination": destination()}),
     );
     assert_eq!(
-        crate::unit::distributed::pull_drain_admissions(&runtime, &selected.run_id).unwrap(),
+        runtime.pull_drain_admissions(&selected.run_id).unwrap(),
         vec![inherited]
     );
 
@@ -619,7 +616,8 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
     );
     let theirs = admission(&runtime, &owner, &other, LocalPullPhase::Launching);
     assert!(
-        crate::unit::distributed::pull_drain_admissions(&runtime, &selected.run_id)
+        runtime
+            .pull_drain_admissions(&selected.run_id)
             .unwrap()
             .is_empty()
     );

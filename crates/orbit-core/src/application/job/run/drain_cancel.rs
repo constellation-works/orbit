@@ -31,7 +31,7 @@
 use chrono::Utc;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_store::contract::{
+use orbit_store::contracts::{
     ClaimMutation, LocalPullAdmission, LocalPullPhase, TaskReservationReleaseReason,
 };
 use orbit_types::record::OrbitEvent;
@@ -232,10 +232,8 @@ impl OrbitRuntime {
         );
         // Settlements already recorded go out now; the drain releases its
         // own unlaunched claims on its next pass.
-        result.pull_settlements =
-            crate::app::port::JobPullSettlement(self).settle_workspace_pulls();
-        result.waiting_leaves =
-            crate::app::port::JobDrain(self).drain_claimed_leaves(&run.run_id)?;
+        result.pull_settlements = self.settle_workspace_pulls();
+        result.waiting_leaves = self.drain_claimed_leaves(&run.run_id)?;
         Ok(result)
     }
 
@@ -325,7 +323,7 @@ impl OrbitRuntime {
     where
         F: FnOnce(&JobRun) -> Result<String, OrbitError>,
     {
-        let carried = crate::app::port::JobDrain(self)
+        let carried = self
             .drain_carried_admissions(&run.run_id)?
             .into_iter()
             .map(|record| (record.destination, record.request.request_id))
@@ -400,8 +398,7 @@ impl OrbitRuntime {
         // Whatever never launched goes back to the owner's backlog under the
         // same cause; recorded settlements, the releases above among them,
         // are delivered.
-        result.pull_settlements = crate::app::port::JobPullSettlement(self)
-            .settle_carried_pulls(still_carried()?, &cause);
+        result.pull_settlements = self.settle_carried_pulls(still_carried()?, &cause);
         Ok(result)
     }
 
@@ -434,7 +431,7 @@ impl OrbitRuntime {
                 "not stopped: {why}; its claim stays with the owner"
             ));
         }
-        let settling = crate::app::port::JobPullSettlement(self)
+        let settling = self
             .record_stopped_leaf_release(
                 record,
                 leaf,

@@ -1,6 +1,5 @@
 //! Public refusal and reconciliation controls for completion mutation provenance.
 use super::*;
-use orbit_engine::{Recovery, RunLifecycle};
 
 pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
     use orbit_types::task::TaskHistoryEntry;
@@ -53,7 +52,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
                 .to_string()
             }
         };
-        orbit_core::test_support::EngineHost::new(&f.runtime)
+        f.runtime
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -66,8 +65,6 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
                         to_status: None,
                         operation_id: None,
                         decision: None,
-                        surface: None,
-                        caller: None,
                     }],
                     ..Default::default()
                 },
@@ -80,7 +77,8 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
         }
         admit(&f);
         let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
-        let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let refusal = f
+            .runtime
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap_err();
         assert!(
@@ -117,7 +115,7 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
 pub(crate) fn expired_completion_budget_never_merges() {
     let (f, checkout) = fixture();
     let calls = tail_forge(&f, "lost_read");
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .completion_deadline(&f.source.run_id, "17", 1)
         .unwrap();
     let before = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
@@ -126,7 +124,7 @@ pub(crate) fn expired_completion_budget_never_merges() {
         "head":f.branch,"published_head_sha":f.head,"base":"main","max_wait_seconds":60});
     for _ in 0..2 {
         let failure = execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &f.runtime,
             "pr_complete",
             &json!({}),
             &input,

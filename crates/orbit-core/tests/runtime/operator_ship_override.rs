@@ -9,15 +9,13 @@
 
 use std::collections::BTreeSet;
 
-use orbit_common::OrbitError;
-use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::HostEnvironment;
+use orbit_core::{
+    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus,
+};
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
@@ -58,7 +56,7 @@ fn task(
 }
 
 fn deterministic(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -85,7 +83,7 @@ fn excluded_reason(output: &Value, task: &str) -> Value {
 fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(), OrbitError> {
     // The fixture's worker cannot start, so an admitted submission persists
     // its run and then reports the failed spawn.
-    match runtime.submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    match runtime.submit_ship_run(orbit_core::ShipRunRequest {
         mode: ShipMode::Local,
         base_branch: Some("main"),
         task_ids: &[task.to_string()],
@@ -106,7 +104,7 @@ fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(
 
 /// `orbit.workflow.ship` as an operator session calls it.
 fn ship_tool(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    runtime.run_tool_with_context(
         "orbit.workflow.ship",
         json!({"task_ids": [task], "mode": "local"}),
         ToolContext {

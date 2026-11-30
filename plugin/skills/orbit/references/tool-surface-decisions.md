@@ -4,7 +4,6 @@ Contents:
 
 - [Decision requests](#decision-requests)
 - [Raising a decision](#raising-a-decision)
-- [Plugin-raised requests](#plugin-raised-requests)
 
 ## Decision requests
 
@@ -44,11 +43,9 @@ retryable refusal: retry the same submission unchanged; it consumes nothing.
 **Digest.** `orbit_decision_digest` takes one `channel`. For every proposed task
 without an open `proposed_approval` request, and every review task without an
 open `review_approval` request, it raises one open request per (task, gate,
-binding), with answers `approve` and `reject` and `raised_by` `digest`. A proposed
-or review task with an open plugin request is skipped: the digest raises no
-approval request for it. A plugin the channel is not bound to is refused
-`channel_not_registered`; an unregistered or revoked channel is refused with
-`channel_not_registered` or `channel_revoked`.
+binding), with answers `approve` and `reject` and `raised_by` `digest`. A plugin
+the channel is not bound to is refused `channel_not_registered`; an unregistered
+or revoked channel is refused with `channel_not_registered` or `channel_revoked`.
 
 - `proposed_approval` binds to the task's description and acceptance criteria
   plus its proposed status.
@@ -56,52 +53,10 @@ approval request for it. A plugin the channel is not bound to is refused
 - Either request reads `superseded` once its binding stops matching.
 
 The result carries `requests` (the digest), `raised` (what this call raised)
-and `expiring` (every still-open request expiring within 24 hours, except legacy
-`model_answer_review` requests and approval requests on a task with an open
-plugin request). Repeated calls reuse requests for unchanged task bindings,
-while newly eligible tasks can add requests. A task with an open plugin request
-is skipped for approval requests.
-With the decision channel disabled in this workspace, the call raises
-nothing, writes nothing and returns no requests or notice list.
-
-When enabled, the result can also include `notices`, ordered oldest first
-(notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
-workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
-(whole seconds since opening). Only readable,
-effective-open `warn` notices in this workspace or globally qualify; operator-
-authored notices and resident status-line notices are excluded. A notice must
-have been open for `notice_after` (60 minutes by default). The list includes
-notices that still stand whether or not the transport has already notified the
-human. The field is omitted when none qualify, when `notice_after` is `off`, or
-when the decision channel is disabled.
-
-`orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
-requests on held work (or all with `include_closed`), filtered by `gate`,
-`task_id` or exact `topic`; each request names its task, gate, allowed answers,
-expiry and derived effective state (`open`, `answered`, `superseded` or
-`expired`). Seeing a request never answers it.
-
-For past answers, pass `state` (repeatable: `open`, `answered`, `superseded`,
-`expired`), repeatable `gate`, `q` (every term must appear, case-insensitively,
-in the question, topic, answer labels and consequences, note, request id or
-task id) and `projection: "summary"` for one compact row per request (its
-chosen `answer`, `answered_by`, `answered_at`, `has_note` and
-`off_recommendation`, without options or binding). A listing that includes a
-closed state is newest first and returns at most `limit` requests (50 by
-default, 200 at most) from `offset`; `total` counts every match and
-`truncated` says more remain. Read one request in full with action `show`. An
-earlier answer is evidence, never a rule.
-
-Channel administration (`orbit decision channel register|list|revoke|rotate-key`)
-is operator CLI only (refused from agent envelopes and plugin callbacks):
-`register` generates the channel key, mirrors it to the bound plugin's
-`channel_key` secret; a new channel name starts at key epoch 1. An active name
-cannot be registered again; revoke it first (or use `rotate-key` to replace its
-key). Re-registering a revoked name uses the previous epoch + 1. Registration
-also accepts optional `require_dkim_verification`. `revoke` immediately stops
-verifying outstanding tokens (`channel_revoked`); `rotate-key` generates and
-mirrors a fresh key and bumps the key epoch, invalidating tokens minted under
-prior epochs.
+and `expiring` (every still-open request expiring within 24 hours). Repeated calls
+reuse requests for unchanged task bindings, while newly eligible tasks can add
+requests. With the decision channel disabled in this workspace, the call raises
+nothing, writes nothing and returns no requests.
 
 ## Raising a decision
 
@@ -133,8 +88,7 @@ crew's, the call is refused with the reason and nothing is written; answering a
 request frees its slot.
 
 Answering stays the operator's (`orbit decision answer`, the dashboard or a
-registered channel), except for a resident cycle granted `answer_triage` on a
-low-risk, reversible final-recovery triage request, and except when the request's `topic` names a `file/rule`, or a
+registered channel), except when the request's `topic` names a `file/rule`, or a
 rule id that appears in exactly one decision file, and that rule is a current
 corpus rule the operator marked `auto` with an option you offered. That match
 answers immediately.
@@ -158,80 +112,3 @@ A weekly consolidation proposes rule edits as a pull request and never edits
 a rule outside that pull request; a human merge is what makes a rule current.
 An answer that changes lasting behaviour or policy is carried by the task it
 unblocks into the doc, config or code that owns it, in that task's PR.
-
-## Plugin-raised requests
-
-An installed and enabled plugin can call `orbit.decision.plugin_raise` from an
-authenticated callback session with `permissions.orbit_tools` consent for that
-tool. Granting the callback does not expose it over MCP. The apply tool must
-belong to the plugin and declare `execution_kind: mutating`,
-`agent_callable: false` and `mcp_scope: none`.
-
-The apply tool must also be on this host's apply-tool allowlist. Only the
-operator can add it, from the interactive CLI; agent envelopes and plugin
-callbacks are refused:
-
-```
-orbit decision apply-tool allow <ns>.<verb>
-orbit decision apply-tool revoke <ns>.<verb>
-orbit decision apply-tool list [--json]
-```
-
-`allow` checks that the installed plugin declares the tool in that shape and
-records the plugin's manifest digest, the operator and the time. A raise for
-a tool that is not allowed, including before any tool has been allowed, is
-refused `caller_not_allowed` and writes nothing. When a plugin upgrade changes
-the manifest digest, the entry is suspended: `list` shows it as `suspended`,
-and raises are refused `plugin_unavailable` until the operator allows the tool
-again. `revoke` takes effect immediately. A workspace preset can never declare
-or grant an allowlist entry.
-
-Send `subject`, `summary`, `answers` and `apply`. Each answer has `id`, `label`
-and `consequence`. Supply two to four unique ids matching
-`[a-z][a-z0-9_]{0,31}`, with a one-line label and consequence of up to 240
-characters. Optional `recommended` names an answer id. The gate and all
-answers carry the `authority` tier.
-
-`apply` carries `tool`, `revision` and `input`. The revision and subject are
-opaque strings of 1–128 printable characters. The input is a JSON object of
-at most 8 KiB with the top-level key `decision` reserved. Keep credentials
-out of the input because the decision record includes it.
-
-Supply `task_id` for an open task in the callback's workspace or omit it for
-the plugin's `someday` holder task. Coordination writes require the owner host.
-A repeat raise for the same task, plugin, subject and revision reuses the open
-request. A new revision supersedes it. A changed installed manifest digest or
-a closed task also supersedes the request. The workspace holds up to 50 open
-plugin requests, with up to 20 per plugin. To withdraw, send `subject` and
-`withdraw: true`, with the same optional `task_id`.
-
-Read the request and its `plugin_apply` metadata with `orbit.decision` action
-`list` or `show`. `orbit attention` folds a task-form request onto an
-existing task item when one is present. A standalone item starts at low
-severity. An approve-proposed drain holds the task as `decision_pending`
-while its plugin request is open.
-
-Only a human answers a plugin request, from `orbit decision answer`, a
-dashboard operator session or `orbit.decision.submit`. Precedent and
-automation writers are refused. Answering applies in two steps. First the
-answer is recorded with an `apply` block in state `pending`, and it is
-final. If the plugin is no longer installed and enabled, is turned off in
-this workspace, or its apply tool is revoked or suspended, the answer is
-refused `plugin_unavailable` and nothing is written. On a host that does
-not own the task it is refused `host_not_owner`. Then the apply tool runs
-once, with the operator's authority bounded by the plugin's grants. Its
-input is the pinned `input` plus a reserved `decision` object:
-`request_id`, `answer`, `revision`, `answered_by`, `via` and `note`. The
-plugin re-checks `revision` against its live object. Its writes and its
-audit rows keep the plugin's provenance, plus a `decision` field
-`{request_id, answered_by, via}`, and never the human's label.
-
-The answered request reports `apply_state`: `pending`, `applied`, `failed`
-(with the plugin's own error code as `apply_code`) or `unknown`. `unknown`
-means the call timed out (recorded at once), its process exited before recording an outcome,
-or it stayed pending past the plugin call ceiling plus one minute. The
-plugin's one-line `summary` output, or its error, is `apply_summary`.
-`show`, `list`, the CLI, the dashboard and the `orbit.decision.submit`
-response carry these fields. Nothing retries a `failed` or `unknown` apply:
-inspect it, and the plugin may raise a fresh request. Older Orbit binaries
-do not list plugin requests in mixed-version fleets.

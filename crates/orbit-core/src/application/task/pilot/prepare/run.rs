@@ -13,10 +13,9 @@ use super::super::persist::source_superseded;
 use super::super::source::{SourceSnapshot, resolve_source_snapshot};
 use super::super::validation_tools::ImplementationLane;
 use super::super::{
-    AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
-    CONTEXT_CREATION_IDENTITY, CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES,
-    REQUIRED_EXISTING_SELECTORS, VALIDATION_TOOL_WARNINGS, comment_hygiene, corpus_mapping,
-    requested_base_branch,
+    COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES, CONTEXT_CREATION_IDENTITY,
+    CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, VALIDATION_TOOL_WARNINGS,
+    comment_hygiene, requested_base_branch,
 };
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
@@ -45,7 +44,7 @@ pub(crate) fn prepare(
     input: &Value,
 ) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime, action, input)?;
-    let claim = crate::app::port::TaskAutomation(runtime)
+    let claim = runtime
         .state_claim(input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
@@ -82,7 +81,7 @@ pub(crate) fn prepare(
     let explicit_mode = !explicit_task_ids.is_empty();
     let recheck_request = repilot::recheck_request(action, input)?;
     let run_id = repilot::pilot_run_id(input);
-    let mut active_preparations = crate::app::port::TaskAutomation(runtime)
+    let mut active_preparations = runtime
         .pilot_preparation_holders()
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // A retried prepare is not held by its own run.
@@ -92,14 +91,14 @@ pub(crate) fn prepare(
             !holders.is_empty()
         });
     }
-    let policy = crate::app::port::TaskAutomation(runtime)
+    let policy = runtime
         .claim_preparation_policy(claim.as_ref())
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // A claimed task the branch already changed under is not piloted against
     // the frozen source: it settles superseded, and its member is claimed
     // afresh at the head [ORB-14476]. Apply carries these outcomes.
     let superseded = match &claim {
-        Some(claim) => crate::app::port::TaskAutomation(runtime)
+        Some(claim) => runtime
             .stale_claimed_tasks(
                 claim,
                 &policy,
@@ -157,7 +156,7 @@ pub(crate) fn prepare(
             .map(|task| (task.id.as_str(), task))
             .collect::<BTreeMap<_, _>>();
         let mut seen = BTreeSet::new();
-        let mut excluded = ExcludedEvidence::explicit();
+        let mut excluded = ExcludedEvidence::default();
         let selected = explicit_task_ids
             .iter()
             .map(|task_id| {
@@ -175,6 +174,24 @@ pub(crate) fn prepare(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // Check every named task before exclusions or reservations. An invalid
+        // sibling must not spend agent budget, even when another pilot holds
+        // it or a routine's frozen source would supersede it. Apply still owns
+        // status changes after valid preparation and their audited outcomes.
+        let unsupported = selected
+            .iter()
+            .filter(|task| !super::super::pilot_assessable_status(task.status))
+            .map(|task| format!("{} (status {})", task.id, task.status))
+            .collect::<Vec<_>>();
+        if !unsupported.is_empty() {
+            return Err(DispatchError::action_failed(
+                action,
+                format!(
+                    "explicit task-pilot selection refuses {}; only proposed and backlog tasks may be assessed",
+                    unsupported.join(", ")
+                ),
+            ));
+        }
         // A child pilot is named like an explicit request, but its host
         // trigger says otherwise. An assessment an explicit or routine pilot
         // already certified is reused, not assessed again. Operator explicit
@@ -186,15 +203,6 @@ pub(crate) fn prepare(
             .into_iter()
             .filter(|task| !superseded.contains_key(&task.id))
         {
-            if !crate::application::task::pilot::pilot_assessable_status(task.status) {
-                excluded.record_with_status(
-                    &task.id,
-                    "status_not_eligible",
-                    task.status,
-                    &active_preparations,
-                );
-                continue;
-            }
             let reason = if runtime.is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
@@ -426,26 +434,11 @@ pub(crate) fn prepare(
                 source.as_ref(),
             );
         }
-        if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
-            snapshot[AGENT_CORPUS_MAPPING] = corpus_mapping::effective_mapping(
-                runtime.tag_instruction_settings().agent_corpus(),
-            );
-        }
         let creation = runtime
             .context_creation_state(&task)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
         snapshot[CONTEXT_CREATION_SELECTORS] = json!(creation.selectors());
         snapshot[CONTEXT_CREATION_IDENTITY] = json!(creation.identity());
-        let required_existing = super::required_existing::required_existing_selectors(
-            action,
-            &task,
-            creation.selectors(),
-            &workspace_root,
-            source.as_ref(),
-        )?;
-        if !required_existing.is_empty() {
-            snapshot[REQUIRED_EXISTING_SELECTORS] = json!(required_existing);
-        }
         // Only an explicit request re-pilots an assessed task, so only it
         // may re-check a held assessment instead of piloting in full.
         if explicit_mode {
@@ -463,7 +456,7 @@ pub(crate) fn prepare(
         }
 
         if let Some(source) = &source {
-            let fingerprints = crate::app::port::TaskAutomation(runtime)
+            let fingerprints = runtime
                 .task_pilot_fingerprints(&task, &source.source_revision, &policy)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
             // Each task is checked against the batch member that claimed it.
@@ -509,7 +502,7 @@ pub(crate) fn prepare(
     // Selection read the holders before any work. This re-check and this
     // run's reservation are one critical section of the commit boundary, so
     // of two runs preparing one task at once exactly one keeps it.
-    let reservation = crate::app::port::TaskAutomation(runtime)
+    let reservation = runtime
         .reserve_pilot_tasks(
             run_id,
             &retained
@@ -594,30 +587,31 @@ pub(crate) fn prepare(
             if let Some(signal) = signal {
                 partition[super::super::auto_effort::AUTO_EFFORT_SIGNAL] = signal.clone();
             }
-            if let Some(operator_tools) =
-                partition_task_entries(ids, &task_snapshots, OPERATOR_TOOL_CANDIDATES, false)
-            {
+            let operator_tools = ids
+                .iter()
+                .filter_map(|id| {
+                    task_snapshots
+                        .iter()
+                        .find(|snapshot| snapshot["task_id"].as_str() == Some(id.as_str()))
+                        .and_then(|snapshot| snapshot.get(OPERATOR_TOOL_CANDIDATES))
+                        .map(|candidates| (id.clone(), candidates.clone()))
+                })
+                .collect::<serde_json::Map<_, _>>();
+            if !operator_tools.is_empty() {
                 partition[OPERATOR_TOOL_CANDIDATES] = Value::Object(operator_tools);
             }
-            if let Some(comment_hygiene_batches) =
-                partition_task_entries(ids, &task_snapshots, COMMENT_HYGIENE_BATCH, false)
-            {
+            let comment_hygiene_batches = ids
+                .iter()
+                .filter_map(|id| {
+                    task_snapshots
+                        .iter()
+                        .find(|snapshot| snapshot["task_id"].as_str() == Some(id.as_str()))
+                        .and_then(|snapshot| snapshot.get(COMMENT_HYGIENE_BATCH))
+                        .map(|batch| (id.clone(), batch.clone()))
+                })
+                .collect::<serde_json::Map<_, _>>();
+            if !comment_hygiene_batches.is_empty() {
                 partition[COMMENT_HYGIENE_BATCHES] = Value::Object(comment_hygiene_batches);
-            }
-            if let Some(agent_corpus_mappings) =
-                partition_task_entries(ids, &task_snapshots, AGENT_CORPUS_MAPPING, false)
-            {
-                partition[AGENT_CORPUS_MAPPINGS] = Value::Object(agent_corpus_mappings);
-            }
-            if let Some(creation_selectors) =
-                partition_task_entries(ids, &task_snapshots, CONTEXT_CREATION_SELECTORS, true)
-            {
-                partition[CONTEXT_CREATION_SELECTORS] = Value::Object(creation_selectors);
-            }
-            if let Some(required_existing) =
-                partition_task_entries(ids, &task_snapshots, REQUIRED_EXISTING_SELECTORS, true)
-            {
-                partition[REQUIRED_EXISTING_SELECTORS] = Value::Object(required_existing);
             }
             if let Some(rechecks) =
                 super::super::recheck::partition_rechecks(ids.iter(), &task_snapshots)
@@ -675,30 +669,6 @@ pub(crate) fn prepare(
             .then(|| forge.require(runtime).err().map(|error| error.to_string()))
             .flatten(),
     }))
-}
-
-/// Collect per-task snapshot field `key` into a partition map, skipping tasks
-/// that omit it (and empty arrays when `skip_empty_array` is true).
-fn partition_task_entries(
-    ids: &[String],
-    snapshots: &[Value],
-    key: &str,
-    skip_empty_array: bool,
-) -> Option<serde_json::Map<String, Value>> {
-    let entries = ids
-        .iter()
-        .filter_map(|id| {
-            snapshots
-                .iter()
-                .find(|snapshot| snapshot["task_id"].as_str() == Some(id.as_str()))
-                .and_then(|snapshot| snapshot.get(key))
-                .filter(|value| {
-                    !skip_empty_array || value.as_array().is_some_and(|items| !items.is_empty())
-                })
-                .map(|value| (id.clone(), value.clone()))
-        })
-        .collect::<serde_json::Map<_, _>>();
-    (!entries.is_empty()).then_some(entries)
 }
 
 /// Runs once between the selection read and hydration, so a test can land a

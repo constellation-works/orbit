@@ -1,18 +1,16 @@
 //! Config store ownership, locking and atomic persistence.
 
+use std::path::{Path, PathBuf};
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, with_exclusive_file_lock};
 use orbit_common::security::redaction::redact_home_dir;
-use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
 
 use crate::ConfigRoots;
 use crate::config_io::{config_store_path_error, read_config_file, validated_config_store_path};
 use crate::layering::{strip_workspace_refused_keys, validate_staged_workspace_document};
 use crate::plugin_enablement::{PLUGIN_ENABLEMENT_TABLE, workspace_config_sets_policy};
-
-/// Label the config write lock reports in contention diagnostics.
-const CONFIG_WRITE_LOCK_LABEL: &str = "config.toml write";
 
 /// Which physical `config.toml` file a [`ConfigStore`] is bound to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +50,6 @@ pub enum WorkspaceInitMode {
 /// An in-memory, surgically-editable view of one `config.toml` file, plus
 /// the machinery to validate an edit and atomically persist it.
 pub struct ConfigStore {
-    pub(super) env: orbit_common::Env,
     pub(super) scope: ConfigScope,
     pub(super) path: PathBuf,
     /// The global config path used when this workspace store was opened for
@@ -65,19 +62,18 @@ pub struct ConfigStore {
     opened: String,
 }
 
+/// Label the config write lock reports in contention diagnostics.
+const CONFIG_WRITE_LOCK_LABEL: &str = "config.toml write";
+
 impl ConfigStore {
     /// Open `path` for the given scope, reading its current content if it
     /// exists on disk. A missing file is not an error: it opens as an empty
     /// document, matching how [`ResolvedConfig::load`](crate::ResolvedConfig::load) treats a missing
     /// config (every setting falls back to its default).
-    pub fn open(
-        env: &orbit_common::Env,
-        scope: ConfigScope,
-        path: impl Into<PathBuf>,
-    ) -> Result<Self, OrbitError> {
+    pub fn open(scope: ConfigScope, path: impl Into<PathBuf>) -> Result<Self, OrbitError> {
         let path = path.into();
         let content = read_optional(&path)?;
-        Self::from_content(env, scope, path, &content, content.clone())
+        Self::from_content(scope, path, &content, content.clone())
     }
 
     /// Run `op` holding the exclusive write lock of the `config.toml` at
@@ -120,7 +116,6 @@ impl ConfigStore {
     /// exist, `mode` decides whether to seed it from the global file, start
     /// fresh, or refuse.
     pub fn open_for_workspace_set(
-        env: &orbit_common::Env,
         workspace_config_path: impl Into<PathBuf>,
         global_config_path: &Path,
         mode: WorkspaceInitMode,
@@ -131,18 +126,18 @@ impl ConfigStore {
         {
             let roots = ConfigRoots::new(global_root, workspace_root);
             if !roots.has_workspace_layer() {
-                validate_staged_workspace_document(env, &roots, &path, "")?;
+                validate_staged_workspace_document(&roots, &path, "")?;
             }
         }
         // A file holding only `[plugin_enablement]` is not a policy layer
         // yet, so the first real setting written into it gets the same
         // fail-closed choice as a missing file; the toggles are carried over.
         if workspace_config_sets_policy(&path) {
-            let mut store = Self::open(env, ConfigScope::Workspace, path)?;
+            let mut store = Self::open(ConfigScope::Workspace, path)?;
             store.global_config_path = Some(global_config_path.to_path_buf());
             return Ok(store);
         }
-        let mut existing = Self::open(env, ConfigScope::Workspace, path.clone())?;
+        let mut existing = Self::open(ConfigScope::Workspace, path.clone())?;
         let toggles = existing.doc.remove(PLUGIN_ENABLEMENT_TABLE);
         let content = match mode {
             WorkspaceInitMode::RequireExisting => {
@@ -163,7 +158,7 @@ impl ConfigStore {
             WorkspaceInitMode::Fresh => String::new(),
         };
         let mut store =
-            Self::from_content(env, ConfigScope::Workspace, path, &content, existing.opened)?;
+            Self::from_content(ConfigScope::Workspace, path, &content, existing.opened)?;
         store.global_config_path = Some(global_config_path.to_path_buf());
         if mode == WorkspaceInitMode::SeedFromGlobal {
             // Global-only keys (`[machine]`, crew env) are rejected in
@@ -179,7 +174,6 @@ impl ConfigStore {
     }
 
     fn from_content(
-        env: &orbit_common::Env,
         scope: ConfigScope,
         path: PathBuf,
         content: &str,
@@ -192,7 +186,6 @@ impl ConfigStore {
             ))
         })?;
         Ok(Self {
-            env: env.clone(),
             scope,
             path,
             global_config_path: None,

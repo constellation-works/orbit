@@ -106,7 +106,7 @@ jobs:
 
   build-bundled-bwrap:
     # Static Bubblewrap for Linux hosts whose own bwrap is missing or lacks
-    # --bind-fd (docs/runbooks/RB-11-linux-sandbox.md). Built natively per
+    # --bind-fd (docs/runbooks/linux-sandbox.md). Built natively per
     # architecture inside a digest-pinned Alpine image, so the result is musl
     # and fully static; scripts/build-bundled-bwrap.sh pins the sources. The
     # build runs through `docker run` rather than a job container because

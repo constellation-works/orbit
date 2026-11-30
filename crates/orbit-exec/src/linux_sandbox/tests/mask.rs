@@ -1,7 +1,6 @@
 //! Security invariant: injected mount tables exercise alias identity checks
 //! without privileged host mounts; the public compiler reads /proc mountinfo.
-
-use super::linux_sandbox::*;
+use super::*;
 
 fn entry(device: &str, root: &Path, mount_point: &Path) -> MountEntry {
     MountEntry {

@@ -4,9 +4,44 @@
 //  and writers that run open-to-save under the write lock serialize, each
 //  validating and persisting the version that includes the other's edit.
 
+struct Roots {
+    global: tempfile::TempDir,
+    workspace: tempfile::TempDir,
+}
+
+impl Roots {
+    fn new() -> Self {
+        let roots = Self {
+            global: tempfile::tempdir().expect("global tempdir"),
+            workspace: tempfile::tempdir().expect("workspace tempdir"),
+        };
+        std::fs::write(roots.workspace_config(), "").expect("empty workspace config");
+        roots
+    }
+
+    fn workspace_config(&self) -> PathBuf {
+        self.workspace.path().join("config.toml")
+    }
+
+    fn global_config(&self) -> PathBuf {
+        self.global.path().join("config.toml")
+    }
+
+    fn config_roots(&self) -> ConfigRoots {
+        ConfigRoots::new(self.global.path(), self.workspace.path())
+    }
+
+    fn load(&self) -> ResolvedConfig {
+        ResolvedConfig::load(&self.config_roots()).expect("final config loads")
+    }
+
+    fn toggles(&self) -> std::collections::BTreeMap<String, bool> {
+        load_workspace_plugin_enablement(&self.config_roots()).expect("toggles load")
+    }
+}
+
 fn open(path: &Path) -> ConfigStore {
-    ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, path)
-        .expect("open workspace store")
+    ConfigStore::open(ConfigScope::Workspace, path).expect("open workspace store")
 }
 
 fn set_key(store: &mut ConfigStore, global_root: &Path, key: &str, value: &str) {
@@ -32,7 +67,6 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
     let global_path = roots.global.path().join("config.toml");
     let before = std::fs::read(&workspace_path).expect("read initial workspace config");
     let mut store = ConfigStore::open_for_workspace_set(
-        &orbit_common::Env::capture(),
         &workspace_path,
         &global_path,
         WorkspaceInitMode::RequireExisting,
@@ -216,6 +250,62 @@ fn writers_under_the_write_lock_serialize_and_keep_both_edits() {
     );
     assert_eq!(config.workflow_base_branch, "agent-main");
     assert_eq!(roots.toggles().get("alpha"), Some(&false));
+}
+
+mod admission {
+    use orbit_common::OrbitError;
+    use orbit_config::{ConfigScope, ConfigStore};
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn config_path(dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join("config.toml")
+    }
+
+    #[test]
+    fn set_rejects_invalid_value_and_leaves_file_byte_identical() {
+        let dir = tempdir().expect("tempdir");
+        let path = config_path(dir.path());
+        let original = "[execution.codex]\nsandbox = \"workspace-write\"\n";
+        fs::write(&path, original).expect("write config");
+
+        let mut store = ConfigStore::open(ConfigScope::Workspace, &path).expect("open store");
+        store
+            .set_value("execution.codex.sandbox", "not-a-real-mode")
+            .expect("set_value only mutates the in-memory document");
+
+        let error = store
+            .validate()
+            .expect_err("invalid sandbox mode must fail validation");
+        assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
+
+        // `set_value`/`validate` never touch disk; only `save` (which the
+        // caller must not call after a failed `validate`) does. Confirm the
+        // file on disk is untouched, byte for byte.
+        let after = fs::read(&path).expect("read config after failed validate");
+        assert_eq!(after, original.as_bytes());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_refuses_a_symlinked_config_file() {
+        let dir = tempdir().expect("tempdir");
+        let real = dir.path().join("real.toml");
+        fs::write(&real, "[workflow]\nbase_branch = \"agent-main\"\n").expect("write real config");
+        let link = config_path(dir.path());
+        std::os::unix::fs::symlink(&real, &link).expect("symlink config leaf");
+
+        let error = match ConfigStore::open(ConfigScope::Workspace, &link) {
+            Err(error) => error,
+            Ok(_) => panic!("a symlinked config file must be refused"),
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("config path must not be a symlink"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

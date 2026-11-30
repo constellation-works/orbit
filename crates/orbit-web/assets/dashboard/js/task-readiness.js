@@ -103,10 +103,8 @@ export function buildActiveTriageBadges(task) {
 
 function deliveryAttentionLabel(attention) {
   if (!attention) return null;
-  const kind = attention.stalled_kind || attention.blocker;
-  if (kind === "failed_checks") return "CI failed";
-  if (kind === "conflict") return "conflict";
-  if (kind === "landing_stopped") return "delivery stuck";
+  if (attention.blocker === "failed_checks") return "CI failed";
+  if (attention.blocker === "conflict") return "conflict";
   if (attention.blocker) return String(attention.blocker).replaceAll("_", " ");
   if (attention.run_state) return "run failed";
   return "delivery stuck";
@@ -217,10 +215,7 @@ export function buildPilotWarnings(task, detail, context) {
       list,
     ]));
   } else {
-    content.appendChild(el("p", {
-      class: "task-attention-body",
-      text: "The drain holds this task while these warnings remain. An unenforced prerequisite warning clears automatically when its named task finishes or a dependency edge enforces it. If warnings remain, editing its description, acceptance criteria or context files re-pilots it automatically; a comment does not. An operator can also re-pilot it explicitly.",
-    }));
+    content.appendChild(el("p", { class: "task-attention-body", text: "The drain holds this task until an operator approves it. Editing its description, acceptance criteria or context files re-pilots it automatically; a comment does not. An operator can also re-pilot it explicitly." }));
     content.appendChild(list);
   }
   return el("section", { class: "task-attention warning pilot-warnings", "aria-label": "Pilot warnings" }, [
@@ -432,7 +427,6 @@ const PILOT_HOLD_REASONS = new Set([
   "pilot_assessment_stale",
   "pilot_duplicate",
   "pilot_already_landed",
-  "pilot_footprint_unresolved",
   "operator_validation_handoff",
   "native_os_required",
 ]);
@@ -736,25 +730,6 @@ function buildReadinessWaiver(task, readiness, context) {
   return wrap;
 }
 
-// `no_drain_exclusion` appends this sentence after the hold parenthetical.
-// The CLI readiness string stays that full detail; the task detail's Hold
-// field already shows the reason, release condition or missing-record state.
-const NO_DRAIN_ADMISSION =
-  "no automatic drain or follower admits it; run it explicitly with `orbit run ship <id>`, claim it interactively, or remove the tag to make it eligible again";
-
-// Drop the repeated hold clause when this detail already shows the Hold field.
-// Any other readiness line, including a detail that does not match the
-// exclusion sentence, is left unchanged.
-function readinessMessageForDetail(task, text) {
-  const tagged = task && Array.isArray(task.tags) && task.tags.includes("no-drain");
-  const prefix = "tagged `no-drain` (";
-  const marker = `): ${NO_DRAIN_ADMISSION}`;
-  if (!tagged || !text.startsWith(prefix)) return text;
-  const end = text.lastIndexOf(marker);
-  if (end < prefix.length || end + marker.length !== text.length) return text;
-  return `tagged \`no-drain\`: ${NO_DRAIN_ADMISSION}`;
-}
-
 // The Readiness card leads with the pool, then links every reported blocker.
 // Without an entry it says whether a read is pending, failed or found nothing,
 // and never claims a pool.
@@ -807,9 +782,7 @@ function buildDrainReadiness(drain, workspace, task, context) {
   for (const selector of badge.selectors) {
     wrap.appendChild(line("Overlap", [el("span", { class: "mono", text: `${selector.requested}${selector.held ? ` overlaps ${selector.held}` : ""}` })]));
   }
-  for (const text of badge.detail.split("\n").filter(Boolean)) {
-    wrap.appendChild(el("div", { class: "readiness-message", text: readinessMessageForDetail(task, text) }));
-  }
+  for (const text of badge.detail.split("\n").filter(Boolean)) wrap.appendChild(el("div", { class: "readiness-message", text }));
   if (drainReason(entry) === HOST_OPERATIONAL_REASON) wrap.appendChild(buildHostOperationalRemedy(task, context));
   else if (pilotHeld(task, entry)) wrap.appendChild(buildSkipPilot(task, context));
   return wrap;
@@ -858,14 +831,12 @@ export function buildReadinessBlock(readiness, drain, workspace, task = null, co
   wrap.appendChild(el("span", { class: "readiness-gap-count", text: `${gaps.length} ${gaps.length === 1 ? "gap" : "gaps"}` }));
   for (const gap of gaps) {
     const severity = gap.waived === true ? "waived" : gap.severity === "blocking" ? "blocking" : "advisory";
-    // The severity badge opens the message inline, so the message and Fix lines
-    // run across the full width of the value column.
     wrap.appendChild(el("div", { class: "readiness-gap" }, [
-      el("div", { class: "readiness-message" }, [
-        el("span", { class: "badge", "data-tone": severity === "blocking" ? "warning" : "muted", text: severity }),
-        gap.message || gap.code,
+      el("span", { class: "badge", "data-tone": severity === "blocking" ? "warning" : "muted", text: severity }),
+      el("div", { class: "readiness-gap-body" }, [
+        el("div", { class: "readiness-message", text: gap.message || gap.code }),
+        ...(gap.fix ? [el("div", { class: "readiness-fix", text: `Fix: ${gap.fix}` })] : []),
       ]),
-      ...(gap.fix ? [el("div", { class: "readiness-fix", text: `Fix: ${gap.fix}` })] : []),
     ]));
   }
   if (waiver) wrap.appendChild(waiver);

@@ -3,8 +3,7 @@ summary: "Agent Families — Decisions"
 type: design
 title: "Agent Families — Decisions"
 owner: grok
-created_date: 2026-05-15
-updated_date: 2026-11-16
+last_updated: 2026-11-16
 last_validated: 2026-10-15
 status: Draft
 feature: agent-families

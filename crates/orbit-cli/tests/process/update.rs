@@ -12,6 +12,16 @@
 //! exported entry points directly, against the shell-script installation and
 //! signed mirror in `release_fixture`.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use serde_json::Value;
+use tempfile::tempdir;
+
+// Integration-test crate roots resolve modules beside `tests/`, not in a
+// directory named after the test file, so the path is explicit.
 #[cfg(unix)]
 mod bundled_bwrap;
 #[cfg(unix)]
@@ -23,17 +33,6 @@ mod local_candidate;
 mod local_candidate_inputs;
 #[cfg(unix)]
 mod release_fixture;
-
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
-use tempfile::tempdir;
-
-// Integration-test crate roots resolve modules beside `tests/`, not in a
-// directory named after the test file, so the path is explicit.
 
 fn orbit(cwd: &Path, home: &Path, mirror: &Path) -> assert_cmd::Command {
     fixture_env(cargo_bin_cmd!("orbit"), cwd, home, mirror)
@@ -339,8 +338,7 @@ fn update_and_preflight_admit_against_the_same_overridden_root(executable: &Path
     initialize_root(&repo, &home, mirror.path(), &scratch, "scratch");
 
     let digest = executable_generation(executable).expect("installed digest");
-    let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &scratch, &digest)
-        .expect("live pin on override");
+    let _client = GenerationGuard::acquire(&scratch, &digest).expect("live pin on override");
     let before = fs::read(executable).expect("installed bytes");
     let scratch_arg = scratch.to_string_lossy();
 
@@ -474,8 +472,7 @@ fn a_live_host_global_pin_refuses_an_overridden_root_update_in_either_spelling(e
     );
 
     let digest = executable_generation(executable).expect("installed digest");
-    let _client = GenerationGuard::acquire(&orbit_common::Env::capture(), &host_global, &digest)
-        .expect("live host-global pin");
+    let _client = GenerationGuard::acquire(&host_global, &digest).expect("live host-global pin");
     let before = fs::read(executable).expect("installed bytes");
 
     // Request the installed version: the update downloads nothing and goes

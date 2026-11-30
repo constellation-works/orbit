@@ -4,8 +4,7 @@
 //! state, which a retry or a resumed run reads, and a timed window that has
 //! expired, a stop or a cancel never gains it.
 
-use orbit_core::application::job::DrainAdmissionsStopRequest;
-use orbit_engine::Dispatch;
+use orbit_core::DrainAdmissionsStopRequest;
 
 use super::*;
 
@@ -45,7 +44,7 @@ fn bound_follower(pair: &Pair) -> (OrbitRuntime, String) {
         owner_machine_id: None,
         checkout_role: None,
         repo_root: pair.follower_repo.clone(),
-        ship_mode: orbit_core::app::run::ShipMode::Local,
+        ship_mode: orbit_core::ShipMode::Local,
         base_branch: Some("main".to_string()),
     };
     let follower = calm_host(
@@ -155,18 +154,18 @@ fn run_single_pass_drain(
     // The job and its activities as `orbit init` deploys them.
     install_pull_job_assets(pair);
     let (follower, selector) = bound_follower(pair);
-    let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
-        &follower,
-        orbit_core::unit::distributed::WorkspacePullRequest {
-            selector: &selector,
-            for_seconds,
-            max_active_leaf_runs: Some(slots),
-            allowed_crews,
-            actor: None,
-        },
-        orbit_types::workflow::JobRunTrigger::cli(),
-    )
-    .expect("the replica submits its pull drain");
+    let submitted = follower
+        .submit_workspace_pull_run(
+            orbit_core::WorkspacePullRequest {
+                selector: &selector,
+                for_seconds,
+                max_active_leaf_runs: Some(slots),
+                allowed_crews,
+                actor: None,
+            },
+            orbit_types::workflow::JobRunTrigger::cli(),
+        )
+        .expect("the replica submits its pull drain");
     let run_id = submitted.run_id;
     // These fixtures test outcomes, not poll cadence: an idle owner ends the
     // pass at once. A pass that waits on a leaf still sleeps one second.
@@ -485,19 +484,19 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     let release = pair._root.path().join("release");
     crate::worker_fixture::install(&release, "created");
     let (follower, selector) = bound_follower(&pair);
-    let source = orbit_core::unit::distributed::submit_workspace_pull_run(
-        &follower,
-        orbit_core::unit::distributed::WorkspacePullRequest {
-            selector: &selector,
-            for_seconds: None,
-            max_active_leaf_runs: Some(1),
-            allowed_crews: &[],
-            actor: Some("review-test"),
-        },
-        orbit_types::workflow::JobRunTrigger::cli(),
-    )
-    .expect("submit a zero-window source run")
-    .run_id;
+    let source = follower
+        .submit_workspace_pull_run(
+            orbit_core::WorkspacePullRequest {
+                selector: &selector,
+                for_seconds: None,
+                max_active_leaf_runs: Some(1),
+                allowed_crews: &[],
+                actor: Some("review-test"),
+            },
+            orbit_types::workflow::JobRunTrigger::cli(),
+        )
+        .expect("submit a zero-window source run")
+        .run_id;
 
     // This is the shape of a checkpoint written before pull_single_pass was
     // added: the open-window step has completed, but no pass marker exists.
@@ -542,7 +541,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         "the legacy checkpoint remains marker-free"
     );
 
-    let pass = orbit_core::test_support::EngineHost::new(&follower)
+    let pass = follower
         .run_deterministic(
             "pull_refill",
             &json!({}),
@@ -604,7 +603,7 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         .unwrap();
     let replayed = replay.run_id;
     assert_eq!(replay.retry_source_run_id.as_deref(), Some(source.as_str()));
-    let replayed_pass = orbit_core::test_support::EngineHost::new(&follower)
+    let replayed_pass = follower
         .run_deterministic(
             "pull_refill",
             &json!({}),

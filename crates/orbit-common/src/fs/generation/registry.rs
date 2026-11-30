@@ -16,14 +16,15 @@
 //! it at their safe points; newcomers of any other identity are refused until
 //! it resolves.
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use fs2::FileExt;
-use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 
 use super::identity::{Access, CompatibilityIdentity};
 use super::paths::validated_generation_root;
@@ -91,18 +92,14 @@ impl fmt::Display for ParticipantRole {
 /// One live participant, as its own record describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParticipantRecord {
-    /// PID recorded by the participant. The record lock establishes liveness.
     pub pid: u32,
-    /// Role reported to an updater deciding how to wait for this participant.
     pub role: ParticipantRole,
     /// When this process image joined the authority. Participants join
     /// before bootstrap, so this is the start of the running image.
     pub started_at: DateTime<Utc>,
-    /// Access mode under which the process joined the authority.
     pub access: Access,
     /// SHA-256 of the executable image.
     pub digest: String,
-    /// Compatibility identity declared by the running executable.
     pub identity: CompatibilityIdentity,
     /// The resume capability this process hands over with once a candidate
     /// is renamed over its executable; `None` when it cannot hand over.
@@ -155,43 +152,6 @@ impl Drop for Registration {
         // the same description cannot keep a withdrawn record alive.
         let _ = FileExt::unlock(&self.file);
         let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-/// A generation switch waiting for the live participants to yield.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingSwitch {
-    /// The waiting process.
-    pub pid: u32,
-    /// Role of the requester waiting for exclusive admission.
-    pub role: ParticipantRole,
-    /// Executable digest of the waiting binary.
-    pub digest: String,
-    /// The identity it will record once admitted.
-    pub target: CompatibilityIdentity,
-    /// UTC instant at which the waiter registered the pending switch.
-    pub requested_at: DateTime<Utc>,
-    /// When the waiter gives up and refuses.
-    pub deadline: DateTime<Utc>,
-    /// Set by an updater that renames nothing: it asks the long-lived
-    /// participants already running `digest` as `target` to hand over to
-    /// their own installed executable, so the generation is proven free of
-    /// every other holder before it is re-pinned. Builds that predate it read
-    /// the record without the field, as a switch to their own identity.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub refresh: bool,
-}
-
-/// The waiter's hold on the pending record. Dropping it clears the switch.
-pub(super) struct PendingClaim {
-    file: File,
-}
-
-impl Drop for PendingClaim {
-    fn drop(&mut self) {
-        let _ = self.file.set_len(0);
-        let _ = crate::fs::io::sync_file_data(&self.file);
-        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -377,6 +337,41 @@ fn read_record<T: for<'de> Deserialize<'de>>(file: &mut File) -> Option<T> {
     file.seek(SeekFrom::Start(0)).ok()?;
     file.read_to_string(&mut raw).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+/// A generation switch waiting for the live participants to yield.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSwitch {
+    /// The waiting process.
+    pub pid: u32,
+    pub role: ParticipantRole,
+    /// Executable digest of the waiting binary.
+    pub digest: String,
+    /// The identity it will record once admitted.
+    pub target: CompatibilityIdentity,
+    pub requested_at: DateTime<Utc>,
+    /// When the waiter gives up and refuses.
+    pub deadline: DateTime<Utc>,
+    /// Set by an updater that renames nothing: it asks the long-lived
+    /// participants already running `digest` as `target` to hand over to
+    /// their own installed executable, so the generation is proven free of
+    /// every other holder before it is re-pinned. Builds that predate it read
+    /// the record without the field, as a switch to their own identity.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
+}
+
+/// The waiter's hold on the pending record. Dropping it clears the switch.
+pub(super) struct PendingClaim {
+    file: File,
+}
+
+impl Drop for PendingClaim {
+    fn drop(&mut self) {
+        let _ = self.file.set_len(0);
+        let _ = crate::fs::io::sync_file_data(&self.file);
+        let _ = FileExt::unlock(&self.file);
+    }
 }
 
 /// Record `switch` as pending. Call with exclusive admission held, after

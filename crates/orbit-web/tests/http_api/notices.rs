@@ -1,9 +1,8 @@
 //! `GET /api/notices`: complete aggregate reads and retained-history visibility.
 
 use chrono::{Duration, Utc};
-use orbit_common::OrbitError;
-use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::application::notice::{NoticeCaller, NoticePostRequest, NoticeSelector};
+use orbit_core::{OrbitError, OrbitRuntime};
 use orbit_types::record::NoticeKind;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceStatus};
@@ -21,7 +20,6 @@ fn operator_caller() -> NoticeCaller {
     NoticeCaller {
         session,
         scope_task_id: None,
-        activity: None,
         scope_run_id: None,
         orchestrator: None,
         model: None,
@@ -29,26 +27,26 @@ fn operator_caller() -> NoticeCaller {
 }
 
 fn post(runtime: &OrbitRuntime, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
-    orbit_core::app::notice::post_notice(
-        runtime,
-        &operator_caller(),
-        NoticePostRequest {
-            kind,
-            title: title.to_string(),
-            body: None,
-            scope: None,
-            dedupe_key: Some(dedupe_key.to_string()),
-            linked_task: None,
-            close_on_linked_done: None,
-            evidence: Vec::new(),
-            hosts: Vec::new(),
-            expires_in_hours: None,
-            expires_at: None,
-        },
-    )
-    .unwrap()
-    .notice
-    .id
+    runtime
+        .post_notice(
+            &operator_caller(),
+            NoticePostRequest {
+                kind,
+                title: title.to_string(),
+                body: None,
+                scope: None,
+                dedupe_key: Some(dedupe_key.to_string()),
+                linked_task: None,
+                close_on_linked_done: None,
+                evidence: Vec::new(),
+                hosts: Vec::new(),
+                expires_in_hours: None,
+                expires_at: None,
+            },
+        )
+        .unwrap()
+        .notice
+        .id
 }
 
 /// Seed at least 200 retained closed incidents, then one open maintenance.
@@ -60,13 +58,10 @@ fn seed_saturated_history(fixture: &Fixture) -> String {
             &format!("saturated incident {index}"),
             &format!("saturated-incident-{index}"),
         );
-        orbit_core::app::notice::close_notice(
-            &fixture.runtime,
-            &operator_caller(),
-            NoticeSelector::Id(id),
-            "resolved",
-        )
-        .unwrap();
+        fixture
+            .runtime
+            .close_notice(&operator_caller(), NoticeSelector::Id(id), "resolved")
+            .unwrap();
     }
     post(
         &fixture.runtime,
@@ -188,10 +183,12 @@ fn seed_second_workspace(fixture: &Fixture) -> (PathBuf, String) {
     workspace.name = "second".into();
     workspace.status = WorkspaceStatus::Active;
     let checkout = WorkspaceCheckout::owner(workspace.id.clone(), repo, work.clone());
-    let runtime =
-        orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
-            .map(orbit_core::composition::Opening::into_runtime)
-            .unwrap();
+    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
+        &fixture.global,
+        &workspace,
+        &checkout,
+    )
+    .unwrap();
     let notice_id = post(&runtime, NoticeKind::Incident, "second incident", "second");
     registry.workspaces.push(workspace);
     registry.checkouts.push(checkout);
@@ -342,13 +339,14 @@ fn aggregate_notices_resolve_cold_registered_workspaces() {
                 "resolved info",
                 "closed",
             );
-            orbit_core::app::notice::close_notice(
-                &fixture.runtime,
-                &operator_caller(),
-                NoticeSelector::Id(closed.clone()),
-                "resolved",
-            )
-            .unwrap();
+            fixture
+                .runtime
+                .close_notice(
+                    &operator_caller(),
+                    NoticeSelector::Id(closed.clone()),
+                    "resolved",
+                )
+                .unwrap();
             let (_, second) = seed_second_workspace(&fixture);
             let server = fixture.server(false);
             // /healthz is the harness readiness probe; no workspace route

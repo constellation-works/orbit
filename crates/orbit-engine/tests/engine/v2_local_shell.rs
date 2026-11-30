@@ -10,126 +10,17 @@
 //!
 //! Runs under `cargo nextest run -p orbit-engine --test engine -E 'test(/^v2_local_shell::/)'`.
 
-use orbit_engine::test_support::impl_test_host;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use orbit_agent::loop_engine::InMemorySink;
-use orbit_engine::RuntimeHostRunSettings;
 use orbit_engine::activity_job::load_activity_asset;
 use orbit_engine::{
-    DispatchError, DispatchOutcome, ResolvedShellExecutor, V2AuditWriter, V2DispatchInput,
-    V2SqliteSink, dispatch_v2_activity,
+    DispatchError, DispatchOutcome, ResolvedShellExecutor, RuntimeHost, V2AuditWriter,
+    V2DispatchInput, V2SqliteSink, dispatch_v2_activity,
 };
 use orbit_types::workflow::activity_job::{V2AuditEvent, V2AuditEventKind};
 use serde_json::{Value, json};
-
-struct AuditedDispatch {
-    result: Result<DispatchOutcome, DispatchError>,
-    events: Vec<V2AuditEvent>,
-}
-
-struct ShellHost {
-    root: PathBuf,
-    sandbox: Option<orbit_engine::ResolvedSandbox>,
-    observed: std::sync::Mutex<Vec<(String, Option<String>)>>,
-}
-
-impl ShellHost {
-    fn new(root: &Path) -> Self {
-        Self {
-            root: root.to_path_buf(),
-            sandbox: None,
-            observed: std::sync::Mutex::new(Vec::new()),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn with_sandbox(mut self, sandbox: orbit_engine::ResolvedSandbox) -> Self {
-        self.sandbox = Some(sandbox);
-        self
-    }
-
-    fn observed_executor(&self) -> Option<String> {
-        self.observed
-            .lock()
-            .expect("lock")
-            .first()
-            .map(|(executor, _)| executor.clone())
-    }
-
-    fn observed_fs_profile(&self) -> Option<String> {
-        self.observed
-            .lock()
-            .expect("lock")
-            .first()
-            .and_then(|(_, profile)| profile.clone())
-    }
-}
-
-impl_test_host! {
-    impl Dispatch for ShellHost {
-        fn resolve_local_shell_executor(
-            &self,
-            _executor: &str,
-        ) -> Result<ResolvedShellExecutor, DispatchError> {
-            Ok(ResolvedShellExecutor::default())
-        }
-
-        fn resolve_executor_sandbox(
-            &self,
-            provider: &str,
-            fs_profile: Option<&str>,
-            _subprocess_cwd: Option<&Path>,
-        ) -> Result<Option<orbit_engine::ResolvedSandbox>, DispatchError> {
-            self.observed
-                .lock()
-                .expect("lock")
-                .push((provider.to_string(), fs_profile.map(ToOwned::to_owned)));
-            Ok(self.sandbox.clone())
-        }
-    }
-}
-
-impl_test_host! {
-    impl HostEnvironment for ShellHost {
-        fn agent_subprocess_environment(
-            &self,
-            _required_env_vars: &[&str],
-        ) -> Vec<(String, String)> {
-            vec![
-                (
-                    "PATH".to_string(),
-                    std::env::var("PATH").unwrap_or_default(),
-                ),
-                ("ORBIT_BASELINE".to_string(), "from-policy".to_string()),
-            ]
-        }
-    }
-}
-
-impl_test_host! {
-    impl RuntimeHostRunSettings for ShellHost {
-        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
-            std::sync::Arc::new(orbit_engine::RunSettings {
-                orbit_registry_root: Some("/authoritative/registry".to_string()),
-                orbit_workspace_selector: Some("ws_owner".to_string()),
-                repo_root: Some(self.root.to_string_lossy().into_owned()),
-                ..orbit_engine::RunSettings::default()
-            })
-        }
-    }
-}
-
-impl_test_host! { impl RunLifecycle for ShellHost {} }
-
-impl_test_host! { impl Recovery for ShellHost {} }
-
-impl_test_host! { impl ReviewGate for ShellHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ShellHost {}
-}
 
 fn a_nonzero_exit_fails_the_activity_and_is_audited() {
     let repo = tempfile::tempdir().expect("tempdir");
@@ -271,8 +162,8 @@ fn the_activity_fs_profile_reaches_sandbox_resolution() {
 fn a_shell_step_gets_only_the_policy_baseline_and_its_explicit_env() {
     let repo = tempfile::tempdir().expect("tempdir");
     let host = ShellHost::new(repo.path());
-    assert!(host.run_settings().orbit_registry_root.is_some());
-    assert!(host.run_settings().orbit_workspace_selector.is_some());
+    assert!(host.orbit_registry_root().is_some());
+    assert!(host.orbit_workspace_selector().is_some());
     assert!(
         std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
         "the probe needs an ambient variable cargo exports to test processes"
@@ -295,104 +186,9 @@ fn a_shell_step_gets_only_the_policy_baseline_and_its_explicit_env() {
     );
 }
 
-#[cfg(target_os = "linux")]
-fn with_managed_linux_bwrap(body: impl FnOnce()) {
-    if orbit_exec::probe_bwrap().available {
-        body();
-    } else {
-        orbit_engine::test_support::with_post_run_guard_without_user_namespace(body);
-    }
-}
-
-/// A managed Linux worktree permits non-subtree `denyModify` patterns (such as
-/// `**/.env`) because Bubblewrap compilation takes a post-run guard. A
-/// `local_shell` step creating a newly matching path must fail even on a zero
-/// exit or with `allow_nonzero_exit: true`, while allowed writes succeed.
-#[cfg(target_os = "linux")]
-fn managed_linux_post_run_guard_rejects_new_deny_modify_match() {
-    with_managed_linux_bwrap(|| {
-        let repo = tempfile::tempdir().expect("tempdir");
-        let workspace = repo.path().canonicalize().expect("canonical workspace");
-        let sandbox = orbit_engine::ResolvedSandbox {
-            kind: orbit_types::workflow::ExecutorSandboxKind::LinuxBwrap,
-            fs_profile: orbit_types::policy::ResolvedFsProfile {
-                name: "implementer".to_string(),
-                read: vec!["/**".to_string()],
-                modify: vec![
-                    format!("{}/**", workspace.display()),
-                    format!("!{}/**/.env", workspace.display()),
-                ],
-            },
-            allow_fallback: false,
-            managed_worktree: true,
-            runtime_write_authority: Vec::new(),
-            mask: None,
-        };
-        let host = ShellHost::new(&workspace).with_sandbox(sandbox);
-
-        let allowed = dispatch(
-            &shell_activity(json!({ "shell": "/bin/sh", "script": "printf ok > allowed.txt" })),
-            json!({}),
-            &host,
-        )
-        .expect("allowed write in managed worktree succeeds");
-        assert_eq!(allowed.output["success"], json!(true));
-        assert!(workspace.join("allowed.txt").is_file());
-
-        let audited = dispatch_with_audit(
-            &shell_activity(json!({ "shell": "/bin/sh", "script": "printf secret > .env" })),
-            json!({}),
-            &host,
-        );
-        let error = audited
-            .result
-            .expect_err("new denyModify match must fail local_shell");
-        match &error {
-            DispatchError::DeterministicActionFailed { action, message } => {
-                assert_eq!(action, "local_shell");
-                assert!(
-                    message.contains("denyModify"),
-                    "guard failure must name denyModify: {message}"
-                );
-            }
-            other => panic!("unexpected dispatch error: {other:?}"),
-        }
-        let finished: Vec<&V2AuditEvent> = audited
-            .events
-            .iter()
-            .filter(|event| {
-                matches!(
-                    &event.kind,
-                    V2AuditEventKind::ActivityFinished { activity_name, .. }
-                        if activity_name == "local_shell_case"
-                )
-            })
-            .collect();
-        assert_eq!(finished.len(), 1);
-        assert!(
-            matches!(
-                &finished[0].kind,
-                V2AuditEventKind::ActivityFinished { outcome, .. } if outcome == "error"
-            ),
-            "guard rejection must be audited as error: {:?}",
-            finished[0]
-        );
-
-        let bypassed = dispatch(
-            &shell_activity(json!({
-                "shell": "/bin/sh",
-                "script": "mkdir -p nested && printf secret > nested/.env; exit 1",
-                "allow_nonzero_exit": true,
-            })),
-            json!({}),
-            &host,
-        )
-        .expect_err("allow_nonzero_exit must not mask a denyModify post-run guard failure");
-        assert!(
-            bypassed.to_string().contains("denyModify"),
-            "guard failure must name denyModify: {bypassed}"
-        );
-    });
+struct AuditedDispatch {
+    result: Result<DispatchOutcome, DispatchError>,
+    events: Vec<V2AuditEvent>,
 }
 
 fn dispatch(yaml: &str, input: Value, host: &ShellHost) -> Result<DispatchOutcome, DispatchError> {
@@ -406,7 +202,7 @@ fn dispatch_with_audit(yaml: &str, input: Value, host: &ShellHost) -> AuditedDis
     std::fs::create_dir_all(&blob_dir).expect("create blob dir");
     let sink = Arc::new(InMemorySink::new(blob_dir));
     let envelope = Arc::new(V2SqliteSink::for_audit_root(
-        orbit_store::Store::open_in_memory().expect("audit store"),
+        Arc::new(orbit_store::Store::open_in_memory().expect("audit store")),
         "ws_local_shell",
         "jrun-local-shell",
         audit_root.path(),
@@ -448,6 +244,82 @@ fn shell_activity_with_profile(config: Value, fs_profile: Option<&str>) -> Strin
     serde_json::to_string(&asset).expect("serialize activity asset")
 }
 
+struct ShellHost {
+    root: PathBuf,
+    observed: std::sync::Mutex<Vec<(String, Option<String>)>>,
+}
+
+impl ShellHost {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            observed: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn observed_executor(&self) -> Option<String> {
+        self.observed
+            .lock()
+            .expect("lock")
+            .first()
+            .map(|(executor, _)| executor.clone())
+    }
+
+    fn observed_fs_profile(&self) -> Option<String> {
+        self.observed
+            .lock()
+            .expect("lock")
+            .first()
+            .and_then(|(_, profile)| profile.clone())
+    }
+}
+
+impl orbit_engine::test_support::NullRuntimeHost for ShellHost {
+    fn repo_root(&self) -> Result<String, orbit_common::OrbitError> {
+        Ok(self.root.to_string_lossy().into_owned())
+    }
+
+    // A host bound to a registered workspace. A CLI agent launched from it
+    // would receive both of these; a shell step must not.
+    fn orbit_registry_root(&self) -> Option<String> {
+        Some("/authoritative/registry".to_string())
+    }
+
+    fn orbit_workspace_selector(&self) -> Option<String> {
+        Some("ws_owner".to_string())
+    }
+
+    fn agent_subprocess_environment(&self, _required_env_vars: &[&str]) -> Vec<(String, String)> {
+        vec![
+            (
+                "PATH".to_string(),
+                std::env::var("PATH").unwrap_or_default(),
+            ),
+            ("ORBIT_BASELINE".to_string(), "from-policy".to_string()),
+        ]
+    }
+
+    fn resolve_local_shell_executor(
+        &self,
+        _executor: &str,
+    ) -> Result<ResolvedShellExecutor, DispatchError> {
+        Ok(ResolvedShellExecutor::default())
+    }
+
+    fn resolve_executor_sandbox(
+        &self,
+        provider: &str,
+        fs_profile: Option<&str>,
+        _subprocess_cwd: Option<&Path>,
+    ) -> Result<Option<orbit_engine::ResolvedSandbox>, DispatchError> {
+        self.observed
+            .lock()
+            .expect("lock")
+            .push((provider.to_string(), fs_profile.map(ToOwned::to_owned)));
+        Ok(None)
+    }
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn shell_dispatch_contracts_1() {
@@ -485,11 +357,6 @@ fn shell_dispatch_contracts_2() {
             (
                 "a_shell_step_gets_only_the_policy_baseline_and_its_explicit_env",
                 a_shell_step_gets_only_the_policy_baseline_and_its_explicit_env,
-            ),
-            #[cfg(target_os = "linux")]
-            (
-                "managed_linux_post_run_guard_rejects_new_deny_modify_match",
-                managed_linux_post_run_guard_rejects_new_deny_modify_match,
             ),
         ]);
     });

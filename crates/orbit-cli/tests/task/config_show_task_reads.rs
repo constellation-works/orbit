@@ -16,30 +16,20 @@ struct CommitLockAcquisitions(Arc<AtomicU64>);
 
 impl<S: tracing::Subscriber> Layer<S> for CommitLockAcquisitions {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
-        #[derive(Default)]
-        struct Fields {
-            lock_path: String,
-            message: String,
-        }
-        impl tracing::field::Visit for Fields {
+        struct LockPath(String);
+        impl tracing::field::Visit for LockPath {
             fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                match field.name() {
-                    "lock_path" => self.lock_path = format!("{value:?}"),
-                    "message" => self.message = format!("{value:?}"),
-                    _ => {}
+                if field.name() == "lock_path" {
+                    self.0 = format!("{value:?}");
                 }
             }
         }
         if event.metadata().target() != "orbit.common.fs.file_lock" {
             return;
         }
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        // Only the acquisition event marks an acquisition: the held-past-
-        // threshold and contention warnings share the target and `lock_path`.
-        if fields.message == "advisory file lock acquired"
-            && fields.lock_path.ends_with("/.task-commit.lock")
-        {
+        let mut path = LockPath(String::new());
+        event.record(&mut path);
+        if path.0.ends_with("/.task-commit.lock") {
             self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -55,10 +45,10 @@ fn acquisitions<T>(op: impl FnOnce() -> T) -> (T, u64) {
 }
 
 pub(crate) fn assert_one_config_show_takes_the_task_commit_lock_once(
-    runtime: &orbit_core::runtime::OrbitRuntime,
+    runtime: &orbit_core::OrbitRuntime,
 ) {
     let (view, taken) = acquisitions(|| {
-        orbit_core::app::review::review_switches_view(
+        orbit_core::application::review::review_switches_view(
             runtime,
             runtime.operation_policy(),
             Utc::now(),
@@ -76,7 +66,7 @@ pub(crate) fn assert_one_config_show_takes_the_task_commit_lock_once(
 
     // The dashboard's effective view embeds the same section.
     let (effective, taken) =
-        acquisitions(|| orbit_core::app::config::effective_view(runtime).unwrap());
+        acquisitions(|| orbit_core::application::config::effective_view(runtime).unwrap());
     assert!(effective["review"]["after_landing"]["health"].is_object());
     assert_eq!(taken, 1, "the effective config view takes the lock once");
 }

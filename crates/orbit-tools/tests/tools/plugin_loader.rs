@@ -1,8 +1,11 @@
 //! `orbit plugin validate` semantics against the design's manifest example
-//! and the documented rejections (docs/design/plugins/2_design.md §2), and the
+//! and the documented rejections (docs/design/plugins/1_scope.md §2), and the
 //! archive members a plugin source install refuses.
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use orbit_tools::plugin::{
     PluginLoadError, PluginSourceRequest, PluginValidationPolicy, load_plugin_dir,
@@ -12,25 +15,6 @@ use orbit_tools::plugin::{
 use orbit_types::plugin::{
     MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, PluginBackendType, PluginMcpScope, SemverRange,
 };
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
-const VALID_GOLDEN: &str = "\
-schemaVersion: 1
-kind: PluginTest
-tests:
-  - name: status_ok
-    tool: status
-    input: {}
-    expect:
-      output: {}
-";
-
-/// One zip member: a regular file, or a symbolic link to `target`.
-enum ZipMember<'a> {
-    File(&'a str),
-    Symlink(&'a str, &'a str),
-}
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -110,6 +94,17 @@ fn write_golden(root: &Path, body: &str) {
     std::fs::create_dir_all(&dir).expect("golden dir");
     std::fs::write(dir.join("golden.yaml"), body).expect("write golden");
 }
+
+const VALID_GOLDEN: &str = "\
+schemaVersion: 1
+kind: PluginTest
+tests:
+  - name: status_ok
+    tool: status
+    input: {}
+    expect:
+      output: {}
+";
 
 #[test]
 fn full_loader_reads_goldens_and_host_loader_skips_them() {
@@ -468,6 +463,12 @@ fn migrate_folds_the_orbit_graph_sidecars_into_one_v2_manifest() {
     }
 }
 
+/// One zip member: a regular file, or a symbolic link to `target`.
+enum ZipMember<'a> {
+    File(&'a str),
+    Symlink(&'a str, &'a str),
+}
+
 /// Write a `.zip` plugin source whose first member is a manifest, followed by
 /// `members`, and resolve it the way `orbit plugin add <path>` does.
 fn install_zip(members: &[ZipMember<'_>]) -> (tempfile::TempDir, Result<(), String>) {
@@ -499,14 +500,11 @@ fn install_zip(members: &[ZipMember<'_>]) -> (tempfile::TempDir, Result<(), Stri
     let archive = staging.path().join("plugin.zip");
     std::fs::write(&archive, bytes).expect("write zip");
     let source = archive.to_str().expect("utf-8 path").to_string();
-    let result = resolve_plugin_source(
-        &orbit_common::Env::capture(),
-        &PluginSourceRequest {
-            source: &source,
-            expected_digest: None,
-            digest_origin: "the test source",
-        },
-    )
+    let result = resolve_plugin_source(&PluginSourceRequest {
+        source: &source,
+        expected_digest: None,
+        digest_origin: "the test source",
+    })
     .map(|_| ())
     .map_err(|error| error.to_string());
     (staging, result)

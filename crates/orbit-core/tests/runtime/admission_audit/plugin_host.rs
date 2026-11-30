@@ -55,7 +55,6 @@ pub(super) fn record(global_root: &Path, name: &str) -> InstalledPlugin {
         first_party: false,
         certified_orbit_version: None,
         build: None,
-        page_digests: Default::default(),
         installed_at: String::new(),
         updated_at: String::new(),
     }
@@ -82,7 +81,7 @@ fn a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_ac
     let store = Store::open(&global_root.join("orbit.db")).expect("open store");
     for name in ["a", "b"] {
         store
-            .write(|tx| tx.plugin().put(&record(&global_root, name)))
+            .with_transaction(|tx| tx.upsert_plugin(&record(&global_root, name)))
             .expect("record the install");
     }
 
@@ -101,7 +100,6 @@ fn a_tampered_manifest_claiming_another_plugins_namespace_cannot_displace_its_ac
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -167,7 +165,7 @@ fn fs_write_covering_the_plugin_root_is_refused_at_registration() {
     let mut installed = record(&global_root, "wide");
     installed.grants = vec!["fs".to_string()];
     store
-        .write(|tx| tx.plugin().put(&installed))
+        .with_transaction(|tx| tx.upsert_plugin(&installed))
         .expect("record the install");
     record_authorized_grants(&global_root, "wide", true, &["fs".to_string()])
         .expect("authorize fs");
@@ -175,7 +173,6 @@ fn fs_write_covering_the_plugin_root_is_refused_at_registration() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
         &global_root,
         &orbit_dir,
         &store,
@@ -215,7 +212,7 @@ fn fs_write_traversal_to_a_protected_global_path_is_refused_at_registration() {
     let mut installed = record(&global_root, "traversal");
     installed.grants = vec!["fs".to_string()];
     store
-        .write(|tx| tx.plugin().put(&installed))
+        .with_transaction(|tx| tx.upsert_plugin(&installed))
         .expect("record the install");
     record_authorized_grants(&global_root, "traversal", true, &["fs".to_string()])
         .expect("authorize fs");
@@ -223,7 +220,6 @@ fn fs_write_traversal_to_a_protected_global_path_is_refused_at_registration() {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     let load = load_host_plugins(
-        &orbit_common::Env::capture(),
         &global_root,
         &orbit_dir,
         &store,

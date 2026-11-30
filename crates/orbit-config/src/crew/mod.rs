@@ -2,7 +2,7 @@
 
 pub(super) mod auto_effort;
 pub(super) mod pools;
-pub(super) mod task_type;
+pub(super) mod task_types;
 
 #[cfg(test)]
 mod tests;

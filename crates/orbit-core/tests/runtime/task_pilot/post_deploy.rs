@@ -5,20 +5,16 @@
 //! owed claim for any other criterion is refused.
 
 use chrono::Utc;
-use orbit_common::OrbitError;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
     TaskUpdateParams,
 };
-use orbit_engine::HostEnvironment;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskActivityUpdate;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_core::{OrbitError, Task, TaskComplexity, TaskStatus};
+use orbit_engine::{RuntimeHost, TaskActivityUpdate, TaskAutomationUpdate};
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest,
 };
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{JobRunState, OwedCriterion};
 use serde_json::{Value, json};
@@ -91,7 +87,8 @@ fn owed(criterion: usize, host: &str) -> OwedCriterion {
 
 fn in_review(workspace: &Workspace, task: &Task) {
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        orbit_core::test_support::EngineHost::new(&workspace.runtime)
+        workspace
+            .runtime
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -105,7 +102,7 @@ fn in_review(workspace: &Workspace, task: &Task) {
 
 fn complete(workspace: &Workspace, task: &Task) -> Value {
     orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &workspace.runtime,
         "task_complete",
         &json!({}),
         &json!({"run_id": RUN, "task_id": task.id}),
@@ -181,23 +178,12 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     // Only the criterion the pilot typed, on its host, may be owed. Every
     // other unmet criterion still fails the implementer's step.
     for refused in [vec![owed(1, HOST)], vec![owed(2, "another-host")]] {
-        let error = HostEnvironment::admit_owed_criteria(
-            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
-            &task.id,
-            RUN,
-            &refused,
-        )
-        .unwrap_err();
+        let error = RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, RUN, &refused)
+            .unwrap_err();
         assert!(matches!(error, OrbitError::PolicyDenied(_)), "{error}");
     }
     assert!(show(&workspace, &task).get("owed_criteria").is_none());
-    HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
-        &task.id,
-        RUN,
-        &[owed(2, HOST)],
-    )
-    .unwrap();
+    RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, RUN, &[owed(2, HOST)]).unwrap();
 
     let refused = workspace
         .runtime
@@ -283,8 +269,8 @@ fn a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation() {
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     in_review(&workspace, &task);
-    HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+    RuntimeHost::admit_owed_criteria(
+        &workspace.runtime,
         &task.id,
         "jrun-previous-delivery",
         &[owed(2, HOST)],
@@ -341,8 +327,8 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
         .with_note(Some(note.into()))
     })
     .collect();
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+    RuntimeHost::apply_task_automation_update(
+        &workspace.runtime,
         &task.id,
         TaskAutomationUpdate {
             append_history: history,
@@ -393,12 +379,8 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
         .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    RunLifecycle::admit_task_for_workflow(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
-        &task.id,
-        "worktree_setup",
-    )
-    .expect("an operator measurement owed after deploy must not hold candidate admission");
+    RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
+        .expect("an operator measurement owed after deploy must not hold candidate admission");
     let backlog = workspace.action("list_backlog_tasks", json!({"task_ids": [task.id]}));
     assert!(
         backlog["task_ids"]
@@ -428,12 +410,9 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
         .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let error = RunLifecycle::admit_task_for_workflow(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
-        &task.id,
-        "worktree_setup",
-    )
-    .expect_err("an ordinary operator requirement must still hold candidate admission");
+    let error =
+        RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
+            .expect_err("an ordinary operator requirement must still hold candidate admission");
     assert!(
         error
             .to_string()
@@ -496,13 +475,8 @@ fn stopped_delivery_owing_measurement(workspace: &Workspace) -> Task {
             Some("gpt-6.1-sol".into()),
         )
         .unwrap();
-    HostEnvironment::admit_owed_criteria(
-        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
-        &task.id,
-        &run.run_id,
-        &[owed(2, HOST)],
-    )
-    .unwrap();
+    RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, &run.run_id, &[owed(2, HOST)])
+        .unwrap();
     task
 }
 
@@ -563,8 +537,8 @@ fn attempt_completion(
                 )
                 .map(|_| ())
         }
-        CompletionBoundary::Activity => RunLifecycle::update_task_from_activity(
-            &orbit_core::test_support::EngineHost::new(runtime),
+        CompletionBoundary::Activity => RuntimeHost::update_task_from_activity(
+            runtime,
             &task.id,
             TaskActivityUpdate {
                 status: TaskStatus::Done,
@@ -578,8 +552,8 @@ fn attempt_completion(
             },
         )
         .map(|_| ()),
-        CompletionBoundary::Automation => RunLifecycle::apply_task_automation_update(
-            &orbit_core::test_support::EngineHost::new(runtime),
+        CompletionBoundary::Automation => RuntimeHost::apply_task_automation_update(
+            runtime,
             &task.id,
             TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
