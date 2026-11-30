@@ -853,10 +853,37 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
             "{error}"
         );
     }
-    let error = file("dir:crates/new/lib.rs", false)
-        .expect_err("wrong kind")
-        .to_string();
-    assert!(error.contains("does not resolve"), "{error}");
+    for selector in ["file:crates", "dir:crates/new/lib.rs"] {
+        for allow in [false, true] {
+            let error = file(selector, allow)
+                .expect_err("wrong kind on add")
+                .to_string();
+            assert!(error.contains("file/directory kind"), "{error}");
+            let error = run_tool_as_operator(
+                &runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task["id"], "context_files": [selector],
+                    "allow_missing_context": allow
+                }),
+            )
+            .expect_err("wrong kind on update")
+            .to_string();
+            assert!(error.contains("file/directory kind"), "{error}");
+        }
+    }
+    let id = task["id"].as_str().expect("task id");
+    assert!(
+        runtime
+            .get_task_history(id)
+            .expect("history")
+            .iter()
+            .all(|h| { h.event != "context_creation_authorized" })
+    );
+    assert_eq!(
+        runtime.get_task(id).expect("task").context_files,
+        ["dir:crates/new"]
+    );
 
     assert_eq!(repo.head().expect("head").target(), Some(old));
     assert_eq!(

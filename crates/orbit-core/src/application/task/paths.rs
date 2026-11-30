@@ -467,10 +467,12 @@ fn ensure_selector_resolves(
             } else {
                 TreeEntryKind::File
             };
-            if roots.base_entry_kind(&canonical) == Some(expected) {
-                Ok(())
-            } else {
-                Err(SelectorRejection::Missing { canonical, error })
+            match roots.base_entry_kind(&canonical) {
+                Some(kind) if kind == expected => Ok(()),
+                Some(_) => Err(SelectorRejection::Invalid(OrbitError::InvalidInput(
+                    format!("selector `{entry}` does not match the target's file/directory kind"),
+                ))),
+                None => Err(SelectorRejection::Missing { canonical, error }),
             }
         }
         other => other,
