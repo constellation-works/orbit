@@ -2,7 +2,7 @@
 
 The reason for each rule in [STD-08](STD-08.md), tied to the correction or incident behind it. This file adds no rules.
 
-The standard exists because of the owner's direction in session f09993e5 (2026-11-15): design with an economical mindset over thoroughness and verbosity, minimal especially in token use, and write a standard that prevents agents from producing verbose, cluttered comment output. The comment in question was an Orbit resident checkpoint: 273 words of JSON whose notes restated open PRs, still-open items and a "FOR DANIEL" list that the previous checkpoints had already carried, and which every later cycle reread.
+The standard exists because of the owner's direction in session f09993e5 (2026-11-15): design with an economical mindset over thoroughness and verbosity, minimal especially in token use, and write a standard that prevents agents from producing verbose, cluttered comment output. The comment in question was an Orbit resident checkpoint: 273 words of JSON whose notes restated open PRs, still-open items and a "for the owner" list that the previous checkpoints had already carried, and which every later cycle reread.
 
 ## Design
 
@@ -20,7 +20,7 @@ The standard exists because of the owner's direction in session f09993e5 (2026-1
 
 - **R6 (delta only).** The resident checkpoint retold standing state every cycle (open PRs, blocked tasks, items for the owner), so each record grew and most of it repeated the last one (ORB-25099).
 - **R7 (bookkeeping off the page).** The owner found the raw checkpoint comment too verbose and hard to read (ORB-25100).
-- **R8 (one channel per ask).** The resident's "FOR DANIEL" paragraph repeated the same asks in each checkpoint, while decision requests and notices existed for them; the owner asked for asks to go through notices (ORB-25095).
+- **R8 (one channel per ask).** The resident's "for the owner" paragraph repeated the same asks in each checkpoint, while decision requests and notices existed for them; the owner asked for asks to go through notices (ORB-25095).
 - **R9 (outcome first).** The owner runs agent sessions in a concise output style, leading with the result and giving no closing recap, because narration and recaps are what the owner skips.
 
 ## Errors, logs and audit

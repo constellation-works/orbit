@@ -3,7 +3,7 @@ id: STD-12-source-style
 title: Source style — names, vertical spacing, line width and the formatter gate, as a language-neutral core with one profile per language
 summary: Normative rules for how source code reads on the page — singular module and file names, blank lines between items, a line-width limit, named bindings, file order and the formatter as the CI gate plus checks for what it misses — as a core every language follows and a profile per language (Rust first) that names its formatter, lints and checks; follow them in every constellation code repository.
 tags: [standard, style, naming, formatting, rust]
-version: 6
+version: 7
 created_date: 2026-11-25
 updated_date: 2026-11-29
 last_validated: 2026-11-25
@@ -65,7 +65,7 @@ A MUST here is machine-checked: [`checks.md`](checks.md) names the CI gate for e
 - **R22.** *Order inside an inherent impl.* An inherent impl MUST list, in this order: associated constants and types; associated functions with no receiver, constructors first (a constructor returns `Self`); `with_*` methods, whatever their receiver; methods taking `&self`; methods taking `&mut self`; methods that take `self` by value. Within each of these groups, methods private to the module follow the ones visible outside it.
 - **R23.** *Struct literal field order.* A struct literal MUST list its fields in the order the struct declares them, whether a field is written in full or as a shorthand.
 - **R26.** *`super` reaches one level.* A path MUST NOT contain `super::super`; an item further away is named from `crate::`.
-- **R27.** *`use` items form four groups.* A Rust file's `use` items form four groups, each its own run separated from the next by a blank line, in this order: (1) imports from outside the crate (`std`, `core`, `alloc`, then other crates); (2) imports from inside the crate (`crate::`, `super::`, `self::` and child modules), cfg-gated private imports included; (3) re-exports (`pub use`, `pub(crate) use`); (4) re-exports gated on a test-only feature (`#[cfg(feature = "test-support")]`), last. A group with no items is omitted. rustfmt sorts within each blank-line-separated run, so each group MUST be its own run; a check script in CI enforces the grouping and the order, because rustfmt's `group_imports` is not available on the stable toolchain. The four groups together are R20's `use` group and R12's `use` block.
+- **R27.** *`use` items form four groups.* A Rust file's `use` items form four groups, each its own run separated from the next by a blank line, in this order: (1) imports from outside the crate (`std`, `core`, `alloc` and other crates, in the order rustfmt sorts them); (2) imports from inside the crate (`crate::`, `super::`, `self::` and child modules), cfg-gated private imports included; (3) re-exports (`pub use`, `pub(crate) use`); (4) re-exports gated on a test-only feature (`#[cfg(feature = "test-support")]`), last. A group with no items is omitted. rustfmt sorts within each blank-line-separated run, so each group MUST be its own run; a check script in CI enforces the grouping and the order, because rustfmt's `group_imports` is not available on the stable toolchain. The four groups together are R20's `use` group and R12's `use` block.
 
 ## Applies to
 
