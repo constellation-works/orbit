@@ -342,8 +342,10 @@ function grid(model, ctx, rows, hosts) {
     const state = availability(host);
     const status = state === 'down' ? ', unreachable' : state === 'offline' ? ', marked offline' : state === 'pending' ? ', not yet probed' : host.local ? ', local' : '';
     const label = compact ? shortName(host.name) : host.name;
+    // A marked-offline host says so in its header, so the mark is not color alone.
+    const mark = state === 'offline' ? el('span', { class: 'fleet-hostoffline', 'aria-hidden': 'true', text: 'offline' }) : el('span', { class: 'fleet-hostdot', 'aria-hidden': 'true' });
     const button = el('button', { type: 'button', 'aria-haspopup': 'dialog', 'aria-label': `${host.name}${status}. Open host details` }, [
-      el('span', { class: 'fleet-hostname', text: label }), el('span', { class: 'fleet-hostdot', 'aria-hidden': 'true' }),
+      el('span', { class: 'fleet-hostname', text: label }), mark,
     ]);
     // A shortened label reveals the full host name on hover, focus and touch.
     if (label !== host.name) button.dataset.full = host.name;
@@ -363,8 +365,11 @@ function grid(model, ctx, rows, hosts) {
     hosts.forEach((host, index) => {
       const state = row.cells.get(host.machine_id);
       const td = el('td', { class: hostClass(host, index).replace('fleet-hostcol', 'fleet-cellcol'), 'data-col': String(index) });
-      if (state === 'unknown') td.append(el('span', { class: 'visually-hidden', text: `${row.name} on ${host.name}: unknown` }));
-      else td.append(cellButton(row, host, state));
+      if (state === 'unknown') {
+        const hidden = el('span', { class: 'visually-hidden', text: `${row.name} on ${host.name}: unknown` });
+        // An unreachable column keeps its hatch; every other unknown cell shows the Unknown glyph.
+        td.append(availability(host) === 'down' ? hidden : el('span', { class: 'fleet-cell-unknown' }, [glyph('unknown'), hidden]));
+      } else td.append(cellButton(row, host, state));
       tr.append(td);
     });
     tr.append(el('td', { class: 'sum mono', text: String(row.carriers) }));

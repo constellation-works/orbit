@@ -1041,6 +1041,9 @@ checkouts across hosts.
   numbers. Hover a column to see its full name. The header, the workspace
   column and the counts stay in place while you scroll. A count of `?` means
   that host did not answer.
+- **A host marked offline** shows `offline` under its name. Its cells show the
+  unknown symbol unless it reported membership, as the cells of a host not yet
+  probed do.
 - **An unreachable host** shows a marked heading and a hatched column. Its
   probe error is only in its host drawer, under **Probe output**.
 
