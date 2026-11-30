@@ -65,10 +65,21 @@ impl Delivery {
             "job_run_id": run, "workspace_path": cli.repo, "pr_number": "42",
             "head": "orbit/candidate", "published_head_sha": "candidate-sha", "base": "agent-main"
         });
+        let run_record = orbit_core::app::run::show_job_run(&runtime, &run).unwrap();
+        let worktree_path = orbit_core::test_support::fixture_engine::run_worktree_paths(
+            &orbit_common::Env::capture(),
+            &cli.repo,
+            &run_record,
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("completion fixture worktree path");
+        crate::git_repo::init(&worktree_path);
         // The submitted run's identity is unavailable until admission allocated it.
         // Install the same worktree output that production checkpoint reuse carries.
         let mut state = PipelineState::new(run.clone(), JOB.into(), input.clone());
-        let worktree = json!({"job_run_id": run, "workspace_path": cli.repo});
+        let worktree = json!({"job_run_id": run, "workspace_path": worktree_path});
         state.record_step(0, JobRunState::Success, Some(worktree.clone()), None);
         state.record_pipeline_output("worktree", worktree);
         let implementation = json!({"implemented": true});

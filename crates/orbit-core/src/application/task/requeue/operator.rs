@@ -263,6 +263,10 @@ impl OrbitRuntime {
             held.durable_ref.is_some()
                 || held.machine_id.as_deref() == self.automation_machine_identity()
         });
+        let fresh_local = !discard && resume.is_none() && !held_owner_local && !owner_local;
+        if fresh_local {
+            self.guard_uncommitted_requeue(&task)?;
+        }
         let held_status_note = held.as_ref().map(|held| {
             format!(
                 "requeued onto the candidate its stopped run held (head {} on {}): {reason}",
@@ -278,6 +282,9 @@ impl OrbitRuntime {
                     "{id} changed while its requeue was being authenticated; nothing was \
                      changed, so requeue it again"
                 )));
+            }
+            if fresh_local {
+                self.guard_uncommitted_requeue(&current)?;
             }
             let now = Utc::now();
             let comment = TaskComment {

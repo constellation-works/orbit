@@ -13,6 +13,58 @@ use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
 
 impl OrbitRuntime {
+    /// Refuse a fresh requeue when the stopped local run recorded a worktree
+    /// whose uncommitted candidate has not been carried by a supported route.
+    pub(crate) fn guard_uncommitted_requeue(&self, task: &Task) -> Result<(), OrbitError> {
+        if !self.task_run_is_local(task) {
+            return Ok(());
+        }
+        let Some(run_id) = task.job_run_id.as_deref() else {
+            return Ok(());
+        };
+        let Some(state) = crate::app::port::TaskJob(self).stored_run_state(run_id)? else {
+            return Ok(());
+        };
+        let recorded = state
+            .failure_activity_checkpoint
+            .as_ref()
+            .and_then(|checkpoint| checkpoint.output.get("worktree"))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                state
+                    .pipeline
+                    .pointer("/worktree/workspace_path")
+                    .and_then(Value::as_str)
+            });
+        let Some(recorded) = recorded else {
+            return Ok(());
+        };
+        let run = crate::app::port::TaskJob(self).stored_job_run(run_id)?;
+        let candidate = self.retained_candidate(task, Some(run_id), run.as_ref());
+        let detail = match candidate {
+            crate::application::task::retained_candidate::RetainedCandidate::Present {
+                path,
+                changed_paths: Ok(paths),
+                omitted_paths,
+                changed_paths_truncated,
+            } if std::fs::canonicalize(&path)
+                .ok()
+                .zip(std::fs::canonicalize(recorded).ok())
+                .is_some_and(|(actual, recorded)| actual == recorded)
+                && paths.is_empty()
+                && omitted_paths == 0
+                && !changed_paths_truncated =>
+            {
+                return Ok(());
+            }
+            other => other.summary(),
+        };
+        Err(OrbitError::InvalidInput(format!(
+            "run `{run_id}` recorded worktree `{recorded}`; its uncommitted candidate may be stranded ({detail}). Nothing was changed. Inspect the worktree and stage the intended paths, save `git diff --cached --binary HEAD` as a patch under `.orbit/tmp/`, and attach it with `orbit task artifact put`, then name it in a task comment. To start fresh after saving or deliberately discarding it, use `orbit task requeue {} --discard-candidate --reason '<reason>'`.",
+            task.id
+        )))
+    }
+
     /// The pull request `task`'s current run's failure handoff published,
     /// when it published one.
     pub(crate) fn handoff_receipt(
@@ -97,7 +149,7 @@ impl OrbitRuntime {
     /// never enough to call the stopped run the keeper. A candidate the
     /// stopped run held, identified the same way, is what admission offers
     /// instead of an earlier claim settlement.
-    pub(super) fn kept_claim_requeue(
+    pub(crate) fn kept_claim_requeue(
         &self,
         task: &Task,
     ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
@@ -162,7 +214,7 @@ impl OrbitRuntime {
     /// offers while the task's specification is unchanged and no operator
     /// discarded it since it was held. A retired hold resumes nothing, as
     /// in `held_candidate_offer`.
-    pub(super) fn held_candidate_requeue(
+    pub(crate) fn held_candidate_requeue(
         &self,
         task: &Task,
     ) -> Result<Option<HeldCandidate>, OrbitError> {

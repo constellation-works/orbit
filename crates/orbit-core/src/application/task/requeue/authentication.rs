@@ -47,7 +47,10 @@ impl OrbitRuntime {
         }
         // A kept claim candidate the specification has outgrown is refused
         // the same way, as a requeue refuses it.
-        self.kept_claim_requeue_with(task, history, observational)?;
+        let kept = self.kept_claim_requeue_with(task, history, observational)?;
+        if kept.is_none() && self.held_candidate_requeue(task)?.is_none() {
+            self.guard_uncommitted_requeue(task)?;
+        }
         Ok(None)
     }
 
