@@ -390,9 +390,9 @@ fn admit_local_drain_for_receipt_rebuild(
 /// failure after admission: the persisted run input already carries the
 /// ceiling, so the receipt still returns the admitted run ID.
 fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    let (_root, runtime, _repo) = super::runtime();
-    let jobs = _root.path().join("home/.orbit/resources/jobs");
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
     orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
     let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
     orbit_common::fs::io::atomic_write_text(
@@ -400,6 +400,9 @@ fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
         include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
     )
     .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
 
     let invoke = admit_local_drain_for_receipt_rebuild(&runtime, Some(1));
 
@@ -435,15 +438,16 @@ fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
             .any(|note| note.starts_with("Task pilot is off:")),
         "single-slot explicit start adds no pilot-off note: {rendered:#}"
     );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
 }
 
 /// [ORB-31111] A notice-only slot lookup that fails after admission stays
 /// best-effort (STD-02 R31): the MCP start still succeeds, and the lookup
 /// failure is observable as a receipt warning (R32).
 fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    let (_root, runtime, _repo) = super::runtime();
-    let jobs = _root.path().join("home/.orbit/resources/jobs");
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
     orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
     let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
     orbit_common::fs::io::atomic_write_text(
@@ -451,6 +455,9 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
         include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
     )
     .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
 
     let invoke = admit_local_drain_for_receipt_rebuild(&runtime, None);
 
@@ -484,6 +491,7 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
             .contains("could not read recorded drain limit"),
         "Tool JSON must surface the lookup failure: {rendered:#}"
     );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
 }
 
 /// [ORB-31112] An omitted concurrency override inherits the catalog ceiling
