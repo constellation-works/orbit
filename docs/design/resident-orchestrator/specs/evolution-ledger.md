@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, evolution]
 related_features: [resident-orchestrator, routines, project-learnings]
 related_artifacts: [ORB-21229, ORB-21248, ORB-21249]
-last_updated: 2026-11-27
+last_updated: 2026-11-30
 ---
 
 # Spec: Evolution ledger
@@ -82,10 +82,23 @@ A new record kind, stored by the workspace owner beside friction but not as fric
 ### Implemented ledger boundary
 
 The owner stores evolution records and all cost occurrences in separate SQLite tables. A
-checkpoint's comment remains its recovery source. Both `orbit.resident.checkpoint` and a
-`resident.checkpoint` written through `orbit.task.update` ingest every cost after the comment
-commits. The key `(mandate, cycle, cost index)` makes ingestion replay idempotent, even for
-unsigned events. `OrbitRuntime::reconcile_evolution_checkpoint` repairs an interrupted ingestion explicitly.
+checkpoint's comment remains its recovery source.
+
+Production projects costs from each task write that appends a comment. `orbit.resident.checkpoint`
+and a `resident.checkpoint` written through `orbit.task.update` both append a checkpoint comment.
+After that comment commits, the task write calls `TaskEvolutionPort::project_task_checkpoint_costs`
+under the task lock, passing only the comments that write appended
+(`app/task/update/locked.rs`). The projection ingests the costs of each checkpoint among them. An
+error propagates to the caller, and the comment stays committed. The key
+`(mandate, cycle, cost index)` makes a repeated ingestion idempotent, even for unsigned events. No
+production entry point re-reads older comments, so an interrupted projection has no shipped repair.
+
+`reconcile_evolution_checkpoint` (`app::evolution`) is a free function that re-ingests every
+checkpoint comment of one task. It is re-exported only under the `test-support` feature and is
+`#[doc(hidden)]`. The pinned runtime test `tests/runtime/resident_authority.rs` calls it to show
+that a replay does not duplicate costs. It is not an `OrbitRuntime` method, and no shipped surface
+calls it.
+
 Refused checkpoint submissions leave both the assignment and the ledger unchanged.
 Signature keys are validated as normalized kebab-case; invalid keys are refused rather than
 silently grouped under a different key. Concurrent writers corroborate a signature under one
