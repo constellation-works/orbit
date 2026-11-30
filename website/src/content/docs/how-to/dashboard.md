@@ -1046,8 +1046,13 @@ checkouts across hosts.
 
 Select a cell to open its drawer at the side of the page. For a host that does
 not have the workspace, the drawer shows the `orbit workspace init --role
-replica …` command to run in that host's checkout, with **Copy**, and a form to
-register the replica from here.
+replica …` command to run in that host's checkout, with **Copy**, and the
+**Register here** form only when exactly one owner reports its base branch and
+ship mode and the row has no ownership conflict. A **Not here** cell alone
+does not guarantee that either is available. If the drawer says
+**Conflict**, resolve the owner claim first. If it says **Owner details
+unavailable**, make sure exactly one owner reports its base branch and ship
+mode, then reopen the cell.
 
 **Suggested registrations.** Fleet suggests registering a workspace on a host
 when the host is reachable, the workspace has exactly one owner, and either the

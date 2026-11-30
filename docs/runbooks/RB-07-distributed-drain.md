@@ -622,9 +622,14 @@ drain service and retry readiness. The other rows still report their results.
 
 The dashboard registers the same replica from **Observe › Fleet › Workspaces**:
 select the target host’s **Not here** or **Suggested** cell to open its drawer.
-The drawer’s form sends `POST /api/workspaces` to that host through the
-host forward (dry run first), and can add the host entry for the owner when
-given its SSH target. Route and refusals:
+**Not here** alone does not guarantee a **Register here** form. It appears only
+when exactly one owner reports its base branch and ship mode and the row has no
+ownership conflict. Resolve the owner claim if the drawer says **Conflict**. If
+it says **Owner details unavailable**, make sure exactly one owner reports its
+base branch and ship mode, then reopen the cell. When available, the drawer’s
+form sends `POST /api/workspaces` to that host through the host forward (dry run
+first), and can add the host entry for the owner when given its SSH target.
+Route and refusals:
 [host commands](../design/host-registry/specs/host-commands.md#replica-registration-and-the-owners-host-entry).
 
 `workspace init` and `workspace role` print the recorded role and owner
