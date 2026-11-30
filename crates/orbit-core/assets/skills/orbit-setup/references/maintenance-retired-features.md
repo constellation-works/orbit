@@ -34,6 +34,16 @@ cover renamed, ignored and fixed-bound keys and what each becomes.
 | Retired activity-backend repair | `orbit doctor --fix-retired-activity-backends` is gone. A schemaVersion 2 `agent_loop` activity file declaring scalar `spec.backend: http` or `spec.backend: auto` warns on `orbit doctor`, naming the file and value. | None; see [Retired activity backends](#retired-activity-backends). | No window stated; removed in 0.50.0. |
 | Executor type `cli_command` | `spec.executor_type: cli_command` in an Executor definition. Verify the change with `orbit doctor providers` (a subcommand of `orbit doctor`): it lists each executor and fails on a definition that does not load. | `spec.executor_type: local_shell`, the deterministic action; `command`, `args`, `env` and `timeout_seconds` are unchanged. | Not recognized: a definition with this value fails to load until the value changes. |
 
+### Workspace-agent corpus
+
+The workspace-agent corpus runtime is removed. Activity prompts no longer
+receive corpus guidance, corpus entries are no longer appended automatically,
+and `orbit decision consolidate` is gone. Existing `[workflow.agent_corpus]`
+tables still load with a deprecation warning. Only legacy workspace-local
+pilot audits that locate their issue corpus through this mapping still read it;
+there is no replacement for the removed runtime. See [deprecated-key cleanup](maintenance-deprecated-keys.md#deprecated-workflowagent_corpus)
+for removal and verification steps.
+
 ### Retired seeded routines
 
 These retired templates let Orbit recognize routines it seeded earlier.
