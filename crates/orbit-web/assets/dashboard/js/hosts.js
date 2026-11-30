@@ -66,6 +66,10 @@ export function initFleetView(context) {
       else fitTabs(body.querySelector(".fleet-tabs"));
     }).observe(body);
   }
+  // A webfont swap changes the tab labels' width while the pane keeps its size,
+  // so the observer above never sees it. Refit whenever a font load finishes:
+  // a one-time `fonts.ready` read would miss a load that starts after init.
+  document.fonts?.addEventListener("loadingdone", () => fitTabs(body?.querySelector(".fleet-tabs")));
   // Expire a displayed sample even while the next network read is pending.
   setInterval(() => {
     if (document.hidden || !document.querySelector('.tab-pane[data-tab="fleet"].active')) return;
