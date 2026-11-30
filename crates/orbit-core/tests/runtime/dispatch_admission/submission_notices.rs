@@ -540,6 +540,11 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
         ("\"3\"", true, "quoted three"),
         ("1", false, "numeric one"),
         ("\"1\"", false, "quoted one"),
+        // [ORB-31151] A present-but-empty catalog default is the admission
+        // default (five slots), so the pilot-off note matches the default.
+        ("null", true, "null default sentinel"),
+        ("\"\"", true, "empty-string default sentinel"),
+        ("\"   \"", true, "whitespace-only default sentinel"),
     ] {
         assert_eq!(
             tool_pilot_note_present(literal, None),
