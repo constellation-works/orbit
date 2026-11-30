@@ -935,17 +935,27 @@ def run_observed(command, environment):
     command owns a session so cleanup can stop descendants holding the pipes,
     even after the command exits. Its unreaped leader reserves the group id
     until the final group signal. SIGTERM also enters this cleanup
-    path when the surrounding executor stops the gate gracefully.
+    path when the surrounding executor stops the gate gracefully. The handler
+    only records the signal; the supervisor raises at its own checkpoints, so
+    the signal never interrupts a lock held inside a wait.
     """
     process = subprocess.Popen(
         command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, start_new_session=True)
     previous_sigterm = None
     started = []
+    stopped = []
+
+    def check_stopped():
+        if stopped:
+            raise SystemExit(128 + stopped[0])
+
     try:
         if threading.current_thread() is threading.main_thread():
             def interrupted(signum, frame):
-                raise SystemExit(128 + signum)
+                # Raising here could land inside Condition lock restoration
+                # and turn the stop into "release unlocked lock".
+                stopped.append(signum)
 
             previous_sigterm = signal.signal(signal.SIGTERM, interrupted)
         lines = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
@@ -979,11 +989,20 @@ def run_observed(command, environment):
             thread.start()
             started.append(thread)
         while any(thread.is_alive() for thread in started):
+            check_stopped()
             if failed.wait(0.05):
                 break
+        check_stopped()
         if errors:
             raise errors[0]
-        return process.wait(), lines.text().decode("utf-8", errors="replace")
+        while True:
+            try:
+                exit_code = process.wait(timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                check_stopped()
+        check_stopped()
+        result = exit_code, lines.text().decode("utf-8", errors="replace")
     except BaseException:
         # Cleanup must not replace the original relay error. Kill the group
         # after the grace, before reaping the leader: a descendant may ignore
@@ -1002,6 +1021,9 @@ def run_observed(command, environment):
             for pipe in (process.stdout, process.stderr):
                 with contextlib.suppress(OSError):
                     pipe.close()
+    # A stop recorded after the child was reaped still cancels the gate.
+    check_stopped()
+    return result
 
 
 def build_budget_command():
