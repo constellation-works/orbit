@@ -390,6 +390,28 @@ fn multi_host_manual_qa_holds_and_single_host_remains_feasible() {
         "{audit}"
     );
     assert_ne!(decision["classification"], "warnings", "{decision}");
+
+    let workspace = Workspace::new();
+    install_real_implement_activity(&workspace);
+    let task = ui_task(
+        &workspace,
+        vec![
+            concat!(
+                "On this host, use manual dashboard QA with the harness's simulated ",
+                "remote host and save a screenshot."
+            )
+            .into(),
+        ],
+    );
+    let (audit, decision) = apply(&workspace, &task, &[]);
+    assert!(
+        strings(&audit["assessment"]["utility_warnings"]).is_empty(),
+        "a harness-backed simulated remote host must remain feasible: {audit}"
+    );
+    assert_ne!(
+        decision["classification"], "warnings",
+        "the simulated remote host must not hold promotion: {decision}"
+    );
 }
 
 /// A criterion that describes the corrected behaviour or documentation of

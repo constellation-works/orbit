@@ -54,6 +54,7 @@ pub(super) fn attach_multi_host_qa_warnings(assessment: &mut Value, task: &Task)
             "mock host",
             "mocked host",
             "simulated host",
+            "simulated remote host",
             "fake host",
             "mock fleet pull",
             "mocked fleet pull",
