@@ -1,6 +1,8 @@
 //! `orbit run show` renders durations, step numbers, catalog layers and an
 //! interrupted run's steps for a human reader, while `--json` stays exact.
 
+use orbit_core::app::task;
+
 use super::*;
 
 const INTERRUPTED: &str = "jrun-20261008-0026";
@@ -1182,8 +1184,9 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
         OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
             .unwrap();
     let task = |title: &str, status: TaskStatus| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Drain leaf fixture.".into(),
                 acceptance_criteria: vec!["The warning follows the task.".into()],
@@ -1192,10 +1195,11 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
                 complexity: TaskComplexity::Low,
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let done = task("completed after the leaf failed", TaskStatus::Done);
     let readmitted = task("readmitted after the leaf failed", TaskStatus::InProgress);

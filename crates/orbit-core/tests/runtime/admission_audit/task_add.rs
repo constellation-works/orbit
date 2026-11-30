@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 
 use super::task_support::{enter_isolated_child, test_runtime};
@@ -21,16 +22,18 @@ fn task_add_redacts_secrets_in_stored_fields() {
 
     let sk_key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd";
     let bearer_token = "abc123def456ghi789SECRETTOKEN";
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: format!("Fix auth using {sk_key}"),
             description: format!("Header pasted: Authorization: Bearer {bearer_token}"),
             acceptance_criteria: vec![format!("no leak of {sk_key}")],
             plan: format!("call the API with {sk_key}"),
             comment: Some(format!("context: reproduce with {sk_key}")),
             ..Default::default()
-        })
-        .expect("task add succeeds");
+        },
+    )
+    .expect("task add succeeds");
 
     let check = |task: &orbit_types::task::Task, label: &str| {
         assert!(

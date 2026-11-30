@@ -1,13 +1,13 @@
 //! The `task.mutation` row a session's task write is owed.
 
-use std::time::Instant;
-
 use orbit_types::task::TaskWriteSurface;
 use orbit_types::telemetry::AuditEventStatus;
+use std::time::Instant;
 
 use super::{DashboardWrite, Outcome};
 use crate::app::exec::SessionAudit;
-use crate::application::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
+use crate::app::task;
+use crate::app::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
 
 /// The writer of `write`'s mutation row: its verb, target, caller and detail,
 /// with the role given or the one resolved for the model. A write that named
@@ -23,8 +23,9 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
     Box::new(move |core, result| {
         let runtime = core.runtime();
         let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-        let role = role
-            .unwrap_or_else(|| runtime.resolve_task_mutation_audit_role(None, model.as_deref()));
+        let role = role.unwrap_or_else(|| {
+            task::resolve_task_mutation_audit_role(runtime, None, model.as_deref())
+        });
         let (target_id, status, error_message) = match result {
             Ok(outcome) => (
                 written_id(outcome).or(named_target),
@@ -37,18 +38,21 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
                 Some(error.to_string()),
             ),
         };
-        runtime.record_task_mutation_audit(TaskMutationAudit {
-            verb,
-            target_id: target_id.as_deref(),
-            role: &role,
-            surface: TaskWriteSurface::Web,
-            caller: caller.as_deref(),
-            status,
-            duration_ms,
-            error_message,
-            detail,
-            session_context: None,
-        });
+        task::record_task_mutation_audit(
+            runtime,
+            TaskMutationAudit {
+                verb,
+                target_id: target_id.as_deref(),
+                role: &role,
+                surface: TaskWriteSurface::Web,
+                caller: caller.as_deref(),
+                status,
+                duration_ms,
+                error_message,
+                detail,
+                session_context: None,
+            },
+        );
     })
 }
 

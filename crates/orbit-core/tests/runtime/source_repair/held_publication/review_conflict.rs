@@ -5,6 +5,7 @@
 //! whose head moved, that is security-tagged, or that already reserved a
 //! resident recovery is refused with nothing written.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_types::workflow::{SOURCE_REPAIR_KEY, SourceRepairAdmission};
 
@@ -161,16 +162,16 @@ fn resident_review_delivery_refusals_write_nothing() {
     // A security task stays the operator's.
     {
         let (f, _forge) = conflicting_review_fixture();
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                TaskUpdateParams {
-                    tags: Some(vec!["security".into()]),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                tags: Some(vec!["security".into()]),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
         refused_without_writes(&f, "a security task requires an operator");
     }
     // A task that already reserved a resident recovery is refused, even when

@@ -155,8 +155,9 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         .expect("add text friction")
         .record
         .id;
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Complete through desktop".to_string(),
             description: format!("Exercise desktop completion replay; cites {text_friction}."),
             acceptance_criteria: vec!["Side effects finish once.".to_string()],
@@ -168,19 +169,20 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             plan: "1) implement 2) validate".to_string(),
             external_refs: vec![ExternalRef::github_pr("17").expect("PR reference")],
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    execution_summary: Some("Delivered.".to_string()),
-                    status: Some(status),
-                    ..Default::default()
-                },
-            )
-            .expect("advance task");
+        task::update_task(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                execution_summary: Some("Delivered.".to_string()),
+                status: Some(status),
+                ..Default::default()
+            },
+        )
+        .expect("advance task");
     }
     // #17 is the reviewed landing, kept open; #12 is an earlier stale one.
     let open_prs = [17, 12].map(|number| ForgePullRequest {

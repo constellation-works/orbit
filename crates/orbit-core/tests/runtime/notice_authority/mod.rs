@@ -7,6 +7,7 @@ mod managed_run;
 mod posting;
 
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -228,14 +229,16 @@ fn refused(result: Result<Value, String>, code: &str) {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn notice_audit(runtime: &OrbitRuntime, status: AuditEventStatus) -> usize {

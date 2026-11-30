@@ -49,7 +49,7 @@ Nothing is implemented. The table maps each concern to where the design settles 
 
 | Concern | Settled in | Existing code it rests on |
 |---------|-----------|---------------------------|
-| Whether Orbit can already run a task detached | [2_design.md §1](./2_design.md#1-the-shared-primitive) | [worktree/setup.rs](../../../crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs), [transitions/admission.rs](../../../crates/orbit-core/src/application/task/transitions/admission.rs), [task_context.rs](../../../crates/orbit-core/src/adapter/engine_host/actions/task_context.rs) |
+| Whether Orbit can already run a task detached | [2_design.md §1](./2_design.md#1-the-shared-primitive) | [worktree/setup.rs](../../../crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs), [transition/admission.rs](../../../crates/orbit-core/src/app/task/transition/admission.rs), [task_context.rs](../../../crates/orbit-core/src/adapter/engine_host/actions/task_context.rs) |
 | Replay: base commit and snapshot | [2_design.md §3](./2_design.md#3-replay-inputs-base-commit-and-snapshot) | [landed_diff_stats.rs](../../../crates/orbit-store/src/contract/landed_diff_stats.rs), [audit_envelope.rs](../../../crates/orbit-types/src/workflow/activity_job/audit_envelope.rs) |
 | Replay: leakage | [2_design.md §4](./2_design.md#4-replay-leakage) | [task_context.rs](../../../crates/orbit-core/src/adapter/engine_host/actions/task_context.rs) |
 | Replay: scoring, eval sets, readout | [2_design.md §5](./2_design.md#5-replay-outputs-and-scoring) to [§7](./2_design.md#7-replay-readout) | [experiment readout](../../../crates/orbit-core/src/app/experiment/readout), [model_prices.yaml](../../../crates/orbit-common/assets/model_prices.yaml) |

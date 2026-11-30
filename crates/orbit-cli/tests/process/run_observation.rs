@@ -43,6 +43,7 @@ mod waiting_blockers;
 use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use rusqlite::{Connection, params};
@@ -643,16 +644,17 @@ fn readiness_repeated_task_ids_are_counted_once_before_limit() {
     use orbit_types::task::TaskStatus;
 
     let fixture = Fixture::init();
-    let task_id = fixture
-        .runtime()
-        .add_task(task_params(
+    let task_id = task::add_task(
+        &fixture.runtime(),
+        task_params(
             "selected readiness task".into(),
             "Repeated IDs select this task once.".into(),
             TaskStatus::Backlog,
-        ))
-        .unwrap()
-        .id
-        .to_string();
+        ),
+    )
+    .unwrap()
+    .id
+    .to_string();
     let output = fixture
         .orbit()
         .args([
@@ -802,13 +804,15 @@ fn readiness_reports_total_and_notifies_only_when_backlog_is_truncated() {
     let fixture = Fixture::init();
     let runtime = fixture.runtime();
     for index in 0..3 {
-        runtime
-            .add_task(task_params(
+        task::add_task(
+            &runtime,
+            task_params(
                 format!("readiness candidate {index}"),
                 "Readiness total fixture".into(),
                 TaskStatus::Backlog,
-            ))
-            .unwrap();
+            ),
+        )
+        .unwrap();
     }
     let limited_text = fixture.text(&["run", "readiness", "--limit", "2"]);
     assert_eq!(
@@ -1548,7 +1552,7 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
                 params.acceptance_criteria = vec!["Delivery completes".into()];
                 params.plan = "Fixture plan".into();
                 params.context_files = vec![format!("file:{file}")];
-                runtime.add_task(params)
+                task::add_task(&runtime, params)
             }
             .unwrap()
             .id
@@ -2183,7 +2187,7 @@ fn a_surface_reservation_reaches_readiness_and_drain_run_show() {
         params.acceptance_criteria = vec!["Fixture task is observable.".to_string()];
         params.plan = "Fixture plan.".to_string();
         params.context_files = files.iter().map(|file| format!("file:{file}")).collect();
-        runtime.add_task(params).unwrap().id
+        task::add_task(&runtime, params).unwrap().id
     };
     add(
         "holder",
@@ -2407,7 +2411,7 @@ fn warnings_hold_findings_reach_run_show_and_readiness() {
         params.acceptance_criteria = vec!["The README change is observable.".into()];
         params.plan = "Edit README.md.".into();
         params.context_files = vec!["file:README.md".into()];
-        runtime.add_task(params)
+        task::add_task(&runtime, params)
     }
     .unwrap();
     let drain = "jrun-cli-warning-hold";

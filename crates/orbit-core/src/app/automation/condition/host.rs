@@ -3,8 +3,6 @@
 //! job through the keyed run path; both resolve a key to the action it
 //! already admitted, so a retry never admits a second one.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::condition::{
@@ -19,10 +17,12 @@ use orbit_types::workflow::automation::{
 };
 use orbit_types::workflow::{AutoTaskDefinition, DedupePolicy, RoutineDefinition, auto_task_tag};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::task;
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.
@@ -291,9 +291,8 @@ impl Host<'_> {
             if fire.revision.is_empty() { "-" } else { &fire.revision },
             fire.depth,
         ));
-        let task = self
-            .runtime
-            .add_task_admitted(params, None, None, Some(&fire.action_key))?;
+        let task =
+            task::add_task_admitted(self.runtime, params, None, None, Some(&fire.action_key))?;
         self.stamp_origin(&task.id, fire)?;
         Ok(task.id)
     }

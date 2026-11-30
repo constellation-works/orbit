@@ -5,6 +5,7 @@
 use orbit_core::app::doctor::{
     DoctorCommands, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskRelation, TaskRelationType};
@@ -37,17 +38,19 @@ fn allowed_relations() -> Vec<TaskRelation> {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Relation audit fixture.".to_string(),
             acceptance_criteria: vec!["Doctor reports unresolved edges.".to_string()],
             plan: "Audit canonical relations.".to_string(),
             relations,
             ..Default::default()
-        })
-        .expect("add task")
-        .id
+        },
+    )
+    .expect("add task")
+    .id
 }
 
 fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, String, bool)> {
@@ -90,7 +93,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     let mut relations = allowed_relations();
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
-    runtime.delete_task(&target).expect("delete target");
+    task::delete_task(&runtime, &target).expect("delete target");
     let workspace_id = runtime.workspace_id().expect("workspace id");
 
     // Deleting the target drops the generated rows that named it, so the
@@ -121,16 +124,16 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     }
     assert!(row.remediation.is_some());
 
-    runtime
-        .update_task_as_human(
-            &source,
-            TaskUpdateParams {
-                relations: Some(allowed_relations()),
-                ..Default::default()
-            },
-            "operator".to_string(),
-        )
-        .expect("drop the dangling edge");
+    task::update_task_as_human(
+        &runtime,
+        &source,
+        TaskUpdateParams {
+            relations: Some(allowed_relations()),
+            ..Default::default()
+        },
+        "operator".to_string(),
+    )
+    .expect("drop the dangling edge");
     assert!(audit(&runtime, &workspace_id).is_empty());
     assert_eq!(
         task_relations_row(&runtime).status,
@@ -280,8 +283,9 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
     let backlog = |title: &str, tag: &str| {
         let file = format!("{title}.txt");
         fs::write(runtime.paths().repo_root.join(&file), "fixture\n").expect("context file");
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: "Browser-kit routing fixture.".to_string(),
                 acceptance_criteria: vec!["Doctor names the wait.".to_string()],
@@ -291,9 +295,10 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
                 context_files: vec![format!("file:{file}")],
                 status: Some(orbit_types::task::TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .expect("add task")
-            .id
+            },
+        )
+        .expect("add task")
+        .id
     };
     let ui = backlog("ui", "ui");
     let topical = backlog("topical", "dashboard");

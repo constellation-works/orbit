@@ -6,6 +6,7 @@
 //! before landing.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -268,18 +269,17 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     );
     assert_eq!(git(&fixture.repo, &["rev-parse", "HEAD"]), candidate);
     // Assessed, so admission reaches the red-base check.
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let held = readiness(&fixture);
     assert_eq!(
         held["reason"], "baseline_red_hold",
@@ -505,18 +505,17 @@ pub(super) fn held_on_red_base() -> (Fixture, BaselineRedHold) {
     )
     .unwrap();
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     (fixture, hold)
 }
 

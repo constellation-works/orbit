@@ -286,18 +286,17 @@ fn owner_landing_host_replay_refuses_candidate_and_task_drift() {
         let (fixture, _bin) = fixture(PASS);
         fixture.put_report(&report(&fixture));
         if case == "meaning" {
-            fixture
-                .runtime
-                .update_task_with_identity(
-                    &fixture.task_id,
-                    orbit_core::application::task::TaskUpdateParams {
-                        description: Some("The operator changed the task's intent".into()),
-                        ..Default::default()
-                    },
-                    Some("codex".into()),
-                    None,
-                )
-                .unwrap();
+            orbit_core::app::task::update_task_with_identity(
+                &fixture.runtime,
+                &fixture.task_id,
+                orbit_core::application::task::TaskUpdateParams {
+                    description: Some("The operator changed the task's intent".into()),
+                    ..Default::default()
+                },
+                Some("codex".into()),
+                None,
+            )
+            .unwrap();
         } else {
             if case == "tree" {
                 std::fs::write(

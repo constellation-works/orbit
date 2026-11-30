@@ -1,4 +1,5 @@
 //! The stopped inline-publication/red-check/expired-budget recovery dead-end.
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_types::workflow::JobRun;
 
@@ -467,27 +468,27 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
     }
     let task = f.runtime.get_task(&f.task).unwrap();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A different scope".into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A different scope".into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     refused_without_effects(&f, f.request("inspect"), "changed specification");
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(task.description),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some(task.description),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     f.inspect();
 
     let current = orbit_core::app::run::show_job_run_observed(

@@ -96,27 +96,29 @@ fn terminal_worktree_at(
 
 fn local_done_task(pair: &Pair) -> String {
     let local = pair.follower.clone().with_coordination_write_owner(None);
-    let id = local
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let id = task::add_task(
+        &local,
+        orbit_core::application::task::TaskAddParams {
             title: "Historical local work".into(),
             description: "Completed before this checkout became a replica.".into(),
             acceptance_criteria: vec!["Work complete.".into()],
             plan: "Complete the work.".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    local
-        .force_update_task_with_identity(
-            &id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::force_update_task_with_identity(
+        &local,
+        &id,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     id
 }
 
@@ -344,17 +346,17 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             if stable_token {
                 // A terminal peer's unsettled task must still protect its
                 // committed work, even though this delivery's task is done.
-                runtime
-                    .force_update_task_with_identity(
-                        &other_task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            status: Some(orbit_types::task::TaskStatus::Backlog),
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                task::force_update_task_with_identity(
+                    &runtime,
+                    &other_task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        status: Some(orbit_types::task::TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
                 let delivered =
                     orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone())
                         .unwrap();
@@ -371,17 +373,17 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                 assert_eq!(report["task_status"], "backlog");
                 assert_eq!(git(&pair.follower_repo, &["rev-parse", &branch]), head);
                 assert!(worktree.join("retained.rs").exists());
-                runtime
-                    .force_update_task_with_identity(
-                        &other_task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            status: Some(orbit_types::task::TaskStatus::Done),
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                task::force_update_task_with_identity(
+                    &runtime,
+                    &other_task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        status: Some(orbit_types::task::TaskStatus::Done),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
             }
             let delivered =
                 orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input).unwrap();
@@ -870,17 +872,16 @@ fn park(pair: &Pair, task: &str) {
         )
         .expect("resolve the prerequisite hold before parking");
     }
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Someday),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Someday),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
 }
 
 /// [ORB-16385] A failed run's worktree whose task is parked in `someday` past

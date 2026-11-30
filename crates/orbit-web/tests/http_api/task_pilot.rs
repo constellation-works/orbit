@@ -1,4 +1,5 @@
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
@@ -17,23 +18,21 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             fixture.job("task_pilot_pipeline");
             fixture.job("task_auto_pipeline");
             let add = |title: &str, status: TaskStatus| {
-                fixture
-                    .runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
                         title: title.into(),
                         description: "run pilot refusal fixture".into(),
                         status: Some(status),
                         ..Default::default()
-                    })
-                    .unwrap()
+                    },
+                )
+                .unwrap()
             };
             let held = add("held by a pilot", TaskStatus::Proposed);
             let admitted = add("admitted to delivery", TaskStatus::Backlog);
             let retired = add("retired", TaskStatus::Proposed);
-            fixture
-                .runtime
-                .archive_task_as_operator(&retired.id, false)
-                .unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &retired.id, false).unwrap();
             let mut pilot = fixture.seed_run(
                 "jrun-pilot-live",
                 "task_pilot_pipeline",

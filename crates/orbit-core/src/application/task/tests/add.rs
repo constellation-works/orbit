@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// Fault injection: the crew provenance write after the insert fails once.
@@ -34,7 +35,14 @@ fn creation_provenance_failure_keeps_one_task() {
         };
         let before = runtime.list_tasks().expect("tasks").len();
         fail_next_update();
-        let id = match runtime.add_task_admitted_guarded(params.clone(), None, None, key, digest) {
+        let id = match task::add_task_admitted_guarded(
+            &runtime,
+            params.clone(),
+            None,
+            None,
+            key,
+            digest,
+        ) {
             Ok(task) => task.id,
             Err(OrbitError::DesktopWriteAccepted { task_id, .. }) if digest.is_some() => task_id,
             Err(error) => panic!("{key:?}: the committed create must be reported: {error}"),
@@ -53,8 +61,7 @@ fn creation_provenance_failure_keeps_one_task() {
         );
 
         if key.is_some() {
-            let retry = runtime
-                .add_task_admitted_guarded(params, None, None, key, digest)
+            let retry = task::add_task_admitted_guarded(&runtime, params, None, None, key, digest)
                 .expect("keyed retry replays");
             assert_eq!(retry.id, id, "{key:?}: the retry returns the original task");
             assert_eq!(runtime.list_tasks().expect("tasks").len(), before + 1);
@@ -86,8 +93,7 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
             ..Default::default()
         };
         let create = || {
-            runtime
-                .add_task_admitted_guarded(params.clone(), None, None, Some(key), digest)
+            task::add_task_admitted_guarded(&runtime, params.clone(), None, None, Some(key), digest)
                 .expect("keyed creation succeeds")
         };
         let task = create();
@@ -112,15 +118,15 @@ fn keyed_creation_lost_reply_replays_without_history_changes() {
             "ORB-14352: a lost-reply retry appends no history"
         );
 
-        let reassigned = runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    crew: Some(Some("orchestration".to_string())),
-                    ..Default::default()
-                },
-            )
-            .expect("operator reassigns crew");
+        let reassigned = task::update_task(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                crew: Some(Some("orchestration".to_string())),
+                ..Default::default()
+            },
+        )
+        .expect("operator reassigns crew");
         let history = runtime
             .get_task_history(&task.id)
             .expect("operator history");
@@ -169,13 +175,15 @@ fn filing_accepts_an_allowed_required_tool() {
     }
     let (_root, runtime) = test_runtime();
     seed_implement_activity(&runtime);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Allowed requirement".into(),
             required_tools: vec!["orbit.task.show".into()],
             ..Default::default()
-        })
-        .expect("an allowed tool is a valid requirement");
+        },
+    )
+    .expect("an allowed tool is a valid requirement");
     assert_eq!(task.required_tools, ["orbit.task.show"]);
 }
 
@@ -190,13 +198,15 @@ fn filing_refuses_an_unliftable_disallowed_required_tool() {
     }
     let (_root, runtime) = test_runtime();
     seed_implement_activity(&runtime);
-    let error = runtime
-        .add_task(TaskAddParams {
+    let error = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Disallowed mutating requirement".into(),
             required_tools: vec!["orbit.auto_task:update".into()],
             ..Default::default()
-        })
-        .expect_err("a disallowed mutating tool is refused at filing");
+        },
+    )
+    .expect_err("a disallowed mutating tool is refused at filing");
     let message = error.to_string();
     assert_unliftable_refusal(&message, "orbit.auto_task:update");
     assert!(message.contains("mutating"), "{message}");
@@ -229,13 +239,15 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
     )
     .expect("deny orbit.task.show");
 
-    let refused = runtime
-        .add_task(TaskAddParams {
+    let refused = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Denied until classified read-only".into(),
             required_tools: vec!["orbit.task.show".into()],
             ..Default::default()
-        })
-        .expect_err("the default classification of an unclassified tool is mutating");
+        },
+    )
+    .expect_err("the default classification of an unclassified tool is mutating");
     assert_unliftable_refusal(&refused.to_string(), "orbit.task.show");
 
     let _classification = crate::app::run::set_grant_classification_override(
@@ -245,14 +257,16 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
             effect: orbit_common::governance::authorization::GrantedToolEffect::ReadRepeatSafe,
         },
     );
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Liftable read-only requirement".into(),
             required_tools: vec!["orbit.task.show".into()],
             granted_tools: vec!["orbit.task.show".into()],
             ..Default::default()
-        })
-        .expect("a grant can lift an exact read/repeat-safe denial");
+        },
+    )
+    .expect("a grant can lift an exact read/repeat-safe denial");
     assert_eq!(task.required_tools, ["orbit.task.show"]);
     assert_eq!(task.granted_tools, ["orbit.task.show"]);
 }
@@ -275,25 +289,29 @@ fn filing_without_required_tools_survives_a_malformed_global_activity() {
         .join("resources/activities/malformed-activity.yaml");
     std::fs::write(&broken, "{{{\n  not: [valid, yaml\n").expect("write malformed activity");
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "No requirements to check".into(),
             ..Default::default()
-        })
-        .expect("an unreadable catalog must not block filing without required_tools");
+        },
+    )
+    .expect("an unreadable catalog must not block filing without required_tools");
     assert!(
         task.required_tools.is_empty(),
         "the filed task carries no requirements"
     );
 
     let before = runtime.list_tasks().expect("tasks").len();
-    let error = runtime
-        .add_task(TaskAddParams {
+    let error = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Requirement still needs the catalog".into(),
             required_tools: vec!["orbit.task.show".into()],
             ..Default::default()
-        })
-        .expect_err("a requirement cannot be checked while the catalog fails to load");
+        },
+    )
+    .expect_err("a requirement cannot be checked while the catalog fails to load");
     let message = error.to_string();
     assert!(
         message.contains("malformed-activity.yaml"),

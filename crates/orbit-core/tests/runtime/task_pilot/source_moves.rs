@@ -3,6 +3,7 @@
 //! head, never retried against the frozen source nor retired, and their
 //! disjoint siblings still apply.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ReservationOwnerContext;
@@ -15,9 +16,9 @@ fn disjoint_tasks(workspace: &Workspace) -> (Task, Task) {
     workspace.commit_file("a.rs", "fn a() {}\n", "add a");
     workspace.commit_file("b.rs", "fn b() {}\n", "add b");
     let task = |title: &str, selector: &str| {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -25,8 +26,9 @@ fn disjoint_tasks(workspace: &Workspace) -> (Task, Task) {
                 context_files: vec![selector.into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     (
         task("overlapping", "file:a.rs"),
@@ -426,17 +428,16 @@ fn editing_one_claimed_task_before_prepare_pilots_its_siblings_and_reclaims_it()
     evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
     let attempt = workspace.admitted_batch(&tasks.iter().collect::<Vec<_>>(), 2);
     let edited = &tasks[2];
-    workspace
-        .runtime
-        .update_task_as_human(
-            &edited.id,
-            TaskUpdateParams {
-                description: Some("Prepare the edited scope.".into()),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &edited.id,
+        TaskUpdateParams {
+            description: Some("Prepare the edited scope.".into()),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
 
     let prepared = prepare_claim(&workspace, &attempt);
     let siblings = tasks
@@ -555,17 +556,16 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             );
             "superseded_by_source"
         } else {
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &edited.id,
-                    TaskUpdateParams {
-                        context_files: Some(vec!["file:README.md".into()]),
-                        ..Default::default()
-                    },
-                    "fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &edited.id,
+                TaskUpdateParams {
+                    context_files: Some(vec!["file:README.md".into()]),
+                    ..Default::default()
+                },
+                "fixture".into(),
+            )
+            .unwrap();
             "material_changed"
         };
         let before = workspace.runtime.get_task(&edited.id).unwrap();
@@ -659,9 +659,9 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
     workspace.commit_file("src/a.rs", "fn a() {}\n", "add a");
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "nested".into(),
             description: "Prepare nested.".into(),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -669,8 +669,9 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
             context_files: vec!["file:src/a.rs".into()],
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let routine = pilot_routine();
     evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
     let attempt = workspace.admitted(&task, 2);
@@ -683,9 +684,9 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
     assert_eq!(output["superseded_count"], 0, "{output}");
 
     // An instruction file on the selector's path governs it.
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "governed".into(),
             description: "Prepare governed.".into(),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -693,8 +694,9 @@ fn an_instruction_edit_off_every_selector_path_is_ignored_by_default() {
             context_files: vec!["file:src/a.rs".into()],
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     finish_run(
         &workspace,
         &attempt,
@@ -751,10 +753,7 @@ fn deleting_a_pending_pilot_task_does_not_block_its_successor() {
         now + Duration::minutes(1),
     )
     .unwrap();
-    workspace
-        .runtime
-        .delete_task_guarded(&deleted.id, false)
-        .unwrap();
+    task::delete_task_guarded(&workspace.runtime, &deleted.id, false).unwrap();
 
     let due = now + Duration::minutes(3);
     let preview = evaluate_routine(&workspace.runtime, &routine, true, due).unwrap();
@@ -816,9 +815,9 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
     workspace.commit_file("ordinary.rs", "fn ordinary() {}\n", "add ordinary");
     workspace.commit_file("unrelated.rs", "fn unrelated() {}\n", "add unrelated");
     let task = |title: &str, selector: &str| {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -826,8 +825,9 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
                 context_files: vec![selector.into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let whitespace = task("whitespace", "file: leading.rs");
     let ordinary = task("ordinary", "file:ordinary.rs");
@@ -873,9 +873,9 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
     workspace.commit_file("b.rs", "fn b() {}\n", "add b");
     workspace.commit_file("other.rs", "fn other() {}\n", "add other");
     let task = |title: &str, selector: &str| {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -883,8 +883,9 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
                 context_files: vec![selector.into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let first = task("first", "file:a.rs");
     let second = task("second", "file:b.rs");

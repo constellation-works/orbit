@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::HostEnvironment;
 use orbit_types::task::TaskStatus;
@@ -9,37 +10,37 @@ use super::support::{Fixture, error_code, isolated, json_ok};
 const WS: &str = "?workspace=ws_http_fixture";
 
 fn plain_task(fixture: &Fixture, title: &str) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "operator record fixture".into(),
             acceptance_criteria: vec!["The fixture is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 fn seed_pilot_receipt(fixture: &Fixture, id: &str, audit: serde_json::Value) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            id,
-            TaskUpdateParams {
-                comment: Some(format!("operation_id={}\n{}", "a".repeat(64), audit)),
-                ..Default::default()
-            },
-            "task-pilot".to_string(),
-        )
-        .expect("record pilot receipt");
+    task::update_task_as_human(
+        &fixture.runtime,
+        id,
+        TaskUpdateParams {
+            comment: Some(format!("operation_id={}\n{}", "a".repeat(64), audit)),
+            ..Default::default()
+        },
+        "task-pilot".to_string(),
+    )
+    .expect("record pilot receipt");
 }
 
 fn held_task(fixture: &Fixture) -> String {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Held validation work".into(),
             description: "Repair the fixture.".into(),
             acceptance_criteria: vec![
@@ -47,9 +48,10 @@ fn held_task(fixture: &Fixture) -> String {
             ],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     seed_pilot_receipt(
         fixture,
         &id,
@@ -67,17 +69,18 @@ fn owed_task(fixture: &Fixture) -> String {
         "First criterion.".into(),
         "Measure p95 on the deployed build.".into(),
     ];
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Merged with owed criterion".into(),
             description: "operator record fixture".into(),
             acceptance_criteria: criteria.clone(),
             status: Some(TaskStatus::Review),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let digest = orbit_common::security::release::sha256_hex(
         serde_json::json!(criteria).to_string().as_bytes(),
     );

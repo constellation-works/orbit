@@ -3,6 +3,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_review_evidence_completion;
@@ -135,7 +136,8 @@ fn apply_findings_change(
 ) -> Result<(), OrbitError> {
     match change {
         "meaning" => {
-            runtime.update_task_as_human(
+            task::update_task_as_human(
+                runtime,
                 task_id,
                 TaskUpdateParams {
                     description: Some("An operator changed the task meaning".into()),

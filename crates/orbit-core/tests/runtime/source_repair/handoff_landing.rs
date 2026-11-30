@@ -806,28 +806,28 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
         "Operator reviewed and validated merged head {head}, merge {merge}, PR 17, published head {}.",
         f.head
     );
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                plan: Some("Verify the merged delivery.".into()),
-                execution_summary: Some(evidence),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Review),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            plan: Some("Verify the merged delivery.".into()),
+            execution_summary: Some(evidence),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     let operator = ToolSessionContext {
         effective_capabilities: BTreeSet::from([McpCapability::Operator]),
         ..Default::default()
@@ -854,16 +854,16 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
             .unwrap()
             .contains("not executed on another machine")
     );
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Done

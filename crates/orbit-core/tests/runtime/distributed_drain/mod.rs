@@ -94,6 +94,7 @@ use orbit_common::security::release::sha256_hex;
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
 };
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -629,16 +630,16 @@ fn backlog_task_with_input(
             json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
         )
         .expect("plan");
-    owner
-        .update_task_as_human(
-            &id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("human approval");
+    task::update_task_as_human(
+        owner,
+        &id,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("human approval");
     id
 }
 

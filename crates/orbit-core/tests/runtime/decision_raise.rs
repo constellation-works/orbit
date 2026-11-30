@@ -85,8 +85,9 @@ impl Fixture {
     }
 
     fn task_with(&self, title: &str, crew: &str, relations: Vec<TaskRelation>) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Fixture work".into(),
                 acceptance_criteria: vec!["Done".into()],
@@ -96,10 +97,11 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 relations,
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 
     /// An agent's `orbit.decision.raise` call.

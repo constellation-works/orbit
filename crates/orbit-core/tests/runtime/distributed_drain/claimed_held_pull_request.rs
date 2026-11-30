@@ -10,6 +10,7 @@
 //! beside it, so the engine's own provider adapter lists, creates, views and
 //! closes them.
 
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
@@ -239,20 +240,19 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
     );
 
     // The held candidate's summary, which the delivery gate reads.
-    owner
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                execution_summary: Some(
-                    "Outcome: success\nResumed the held candidate after its evidence arrived."
-                        .into(),
-                ),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &owner,
+        &leaf.task,
+        orbit_core::application::task::TaskUpdateParams {
+            execution_summary: Some(
+                "Outcome: success\nResumed the held candidate after its evidence arrived.".into(),
+            ),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     // The run's `push` and `pr_open`; its before-landing review follows.
     let head = git(&resumed.worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
         .trim()

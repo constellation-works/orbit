@@ -11,6 +11,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -171,9 +172,9 @@ impl Fixture {
         job_id: &str,
         held_since: Option<DateTime<Utc>>,
     ) -> (String, String) {
-        let task = self
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Forge hold fixture".to_string(),
                 description: "A task whose delivery push the forge refused.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -182,9 +183,10 @@ impl Fixture {
                 task_type: Some(TaskType::Bug),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         let input = json!({
             "task_ids": [task], "workspace_path": self._root.path().join("repo"),
         });

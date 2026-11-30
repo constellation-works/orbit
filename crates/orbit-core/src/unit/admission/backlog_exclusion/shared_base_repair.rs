@@ -709,34 +709,37 @@ fn file_decision_task(
     wait: &SharedBaseRepairWait,
     crew: &str,
 ) -> Result<Task, OrbitError> {
-    runtime.add_task(TaskAddParams {
-        title: format!(
-            "Choose who repairs the base failure {} and {} wait on",
-            wait.repair_task_id, wait.holding_task_id
-        ),
-        description: wait.decision_task_description(),
-        relations: vec![
-            TaskRelation {
-                relation_type: TaskRelationType::RelatedTo,
-                target: wait.repair_task_id.clone(),
-                regression: None,
-            },
-            TaskRelation {
-                relation_type: TaskRelationType::RelatedTo,
-                target: wait.holding_task_id.clone(),
-                regression: None,
-            },
-        ],
-        tags: vec![SHARED_BASE_REPAIR_DECISION_TAG.to_string()],
-        priority: TaskPriority::High,
-        complexity: TaskComplexity::Low,
-        task_type: Some(TaskType::Chore),
-        status: Some(TaskStatus::Backlog),
-        system_created: true,
-        crew: Some(crew.to_string()),
-        origin: Some(TaskOrigin::Automation),
-        ..TaskAddParams::default()
-    })
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!(
+                "Choose who repairs the base failure {} and {} wait on",
+                wait.repair_task_id, wait.holding_task_id
+            ),
+            description: wait.decision_task_description(),
+            relations: vec![
+                TaskRelation {
+                    relation_type: TaskRelationType::RelatedTo,
+                    target: wait.repair_task_id.clone(),
+                    regression: None,
+                },
+                TaskRelation {
+                    relation_type: TaskRelationType::RelatedTo,
+                    target: wait.holding_task_id.clone(),
+                    regression: None,
+                },
+            ],
+            tags: vec![SHARED_BASE_REPAIR_DECISION_TAG.to_string()],
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Chore),
+            status: Some(TaskStatus::Backlog),
+            system_created: true,
+            crew: Some(crew.to_string()),
+            origin: Some(TaskOrigin::Automation),
+            ..TaskAddParams::default()
+        },
+    )
 }
 
 /// The open decision task already filed for the wait `key`, found by its

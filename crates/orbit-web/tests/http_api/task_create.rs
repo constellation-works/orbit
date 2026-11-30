@@ -1,5 +1,6 @@
 //! Public proposed-only capture, retry and live authority guarantees.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::test_support::fixture_store;
 use orbit_types::workspace::WorkspaceCheckoutRole;
@@ -128,22 +129,21 @@ fn receipt_recovery_does_not_read_or_repair_damaged_sidecars() {
             assert_eq!(server.get(&detail).status().as_u16(), 500);
             assert_eq!(std::fs::read(&comments).unwrap(), damaged);
             std::fs::write(&comments, original).unwrap();
-            fixture
-                .runtime
-                .update_task_as_human(
-                    id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                            path: "receipt-evidence.txt".into(),
-                            media_type: "text/plain".into(),
-                            content: b"original evidence".to_vec(),
-                            created_by: None,
-                        }],
-                        ..Default::default()
-                    },
-                    "human".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                        path: "receipt-evidence.txt".into(),
+                        media_type: "text/plain".into(),
+                        content: b"original evidence".to_vec(),
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                "human".into(),
+            )
+            .unwrap();
             let manifest: orbit_types::task::ArtifactManifestV2 = serde_yaml::from_str(
                 &std::fs::read_to_string(binding.canonical_path.join("artifacts/manifest.yaml"))
                     .unwrap(),
@@ -352,17 +352,16 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
             assert_eq!(task["created_by"], "human");
             assert_eq!(task["complexity"], "low");
             assert_eq!(task["acceptance_criteria"], body["acceptance_criteria"]);
-            fixture
-                .runtime
-                .update_task_as_human(
-                    id,
-                    TaskUpdateParams {
-                        title: Some("Changed after original creation".into()),
-                        ..Default::default()
-                    },
-                    "human".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    title: Some("Changed after original creation".into()),
+                    ..Default::default()
+                },
+                "human".into(),
+            )
+            .unwrap();
             let mut changed = body.clone();
             changed["title"] = json!("Another task");
             assert!(!server.send("POST", ACTION, changed).status().is_success());
@@ -374,19 +373,18 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
                 "fixture",
                 orbit_types::workflow::JobRunState::Success,
             );
-            fixture
-                .runtime
-                .force_update_task_with_identity(
-                    id,
-                    TaskUpdateParams {
-                        status: Some(orbit_types::task::TaskStatus::Review),
-                        job_run_id: Some(Some("proposal-projection".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::force_update_task_with_identity(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    status: Some(orbit_types::task::TaskStatus::Review),
+                    job_run_id: Some(Some("proposal-projection".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
             let run_store = fixture.runtime.sqlite_store().unwrap();
             let connection = run_store.connection();
             connection.lock().unwrap().execute(

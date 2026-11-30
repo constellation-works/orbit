@@ -2,6 +2,7 @@
 //! query path against canonical selectors.
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::listing::TaskListQuery;
 
@@ -14,15 +15,17 @@ fn windows_style_query_paths_match_canonical_selectors() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Selector match".into(),
             description: "A task scoped to one source file.".into(),
             acceptance_criteria: vec!["Windows-style queries find it.".into()],
             context_files: vec!["file:src/a.rs".into()],
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
 
     for query in [".\\src\\a.rs", "\\src\\a.rs", "src\\a.rs"] {
         let page = runtime

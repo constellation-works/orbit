@@ -18,6 +18,7 @@ use super::candidate::{
 };
 use super::entry::settle_externally_merged_task_as;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{TaskReviewPort, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
@@ -178,7 +179,7 @@ pub fn land_task_pull_request(
     if let Some(handoff) = &candidate.revoked {
         return Err(landing_refused(id, handoff.handoff_landing_refusal()));
     }
-    rt.ensure_mutation_proposals_applied(&candidate.task)
+    task::ensure_mutation_proposals_applied(rt, &candidate.task)
         .map_err(|error| landing_refused(id, error))?;
 
     let (number, expected_base) = match open_delivery_pull_request(rt, &candidate)? {
@@ -282,8 +283,8 @@ pub(crate) fn preflight_handoff_landing(
             "the handoff pull request is not its delivery into its target branch",
         ));
     }
-    rt.ensure_mutation_proposals_applied(task)?;
-    rt.ensure_resolves_are_workspace_local(task)?;
+    task::ensure_mutation_proposals_applied(rt, task)?;
+    task::ensure_resolves_are_workspace_local(rt, task)?;
     Ok(())
 }
 

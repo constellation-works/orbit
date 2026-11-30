@@ -21,10 +21,9 @@ use orbit_types::workflow::{ResidentCheckpoint, ResidentComment};
 
 use super::{ResidentMandateState, resident_mandate_ended};
 use crate::OrbitRuntime;
-use crate::application::task::{
-    DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams,
-    task_status_transition_required_field,
-};
+use crate::app::task;
+use crate::app::task::task_status_transition_required_field;
+use crate::application::task::{DisabledCycleRoutine, ResidentMandateAttachment, TaskUpdateParams};
 
 /// The outcome a checkpoint names to hand the mandate to its human.
 const RESIDENT_HANDOFF_OUTCOME: &str = "handoff";
@@ -75,7 +74,8 @@ pub(super) fn activate_resident_assignment(rt: &OrbitRuntime, task_id: &str) -> 
 fn resident_assignment_to_in_progress(rt: &OrbitRuntime, task: &Task) -> Result<Task, OrbitError> {
     let needs_plan =
         task_status_transition_required_field(rt, task, TaskStatus::InProgress)? == Some("plan");
-    rt.update_task_as_system(
+    task::update_task_as_system(
+        rt,
         &task.id,
         TaskUpdateParams {
             plan: needs_plan.then(|| RESIDENT_ASSIGNMENT_PLAN.to_string()),
@@ -106,7 +106,8 @@ pub(super) fn move_resident_assignment_to_review(
     // Deterministic machinery: the lifecycle table still applies, but the
     // cycle's own run (finalize runs inside it) must not block the move.
     let moved = walked.and_then(|_| {
-        rt.update_task_as_system(
+        task::update_task_as_system(
+            rt,
             task_id,
             TaskUpdateParams {
                 execution_summary: summary,

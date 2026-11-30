@@ -10,6 +10,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -37,8 +38,9 @@ fn task(
         let file = selector.trim_start_matches("file:");
         std::fs::write(runtime.paths().repo_root.join(file), "fixture\n").unwrap();
     }
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -52,8 +54,9 @@ fn task(
                     .with_timezone(&chrono::Utc)
             }),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn deterministic(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
@@ -261,16 +264,16 @@ fn an_operator_ship_overrides_a_context_lock_conflict() {
         "the history names the holder: {notes:?}"
     );
 
-    runtime
-        .update_task_as_human(
-            &shipped.id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "fixture-operator".into(),
-        )
-        .expect("start the shipped task");
+    task::update_task_as_human(
+        &runtime,
+        &shipped.id,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "fixture-operator".into(),
+    )
+    .expect("start the shipped task");
     let later = task(
         &runtime,
         "later",

@@ -1,6 +1,7 @@
 //! The owner's `deliveries_landed` batches name the tasks handoff landings
 //! delivered [ORB-13894].
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, TaskAutomationUpdate};
@@ -286,27 +287,31 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     assert_eq!(pair.owner_status(&claimed), "review");
 
     // Promotion stamps an owner-run PR on the task it delivers.
-    let owner_run = owner
-        .add_task(TaskAddParams {
+    let owner_run = task::add_task(
+        owner,
+        TaskAddParams {
             title: "Owner-run delivery".into(),
             acceptance_criteria: vec!["Lands through a pull request.".into()],
             complexity: TaskComplexity::Low,
             external_refs: vec![ExternalRef::github_pr("7").unwrap()],
             ..TaskAddParams::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let owner_local = owner
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let owner_local = task::add_task(
+        owner,
+        TaskAddParams {
             title: "Owner-local claimed delivery".into(),
             acceptance_criteria: vec!["Lands by fast-forward.".into()],
             complexity: TaskComplexity::Low,
             ..TaskAddParams::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
 
     let repo = &pair.owner_repo;
     git(repo, &["init", "-q", "-b", "main"]);

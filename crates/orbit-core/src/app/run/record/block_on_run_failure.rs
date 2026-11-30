@@ -57,7 +57,7 @@
 //! Some failures are the host's, not the task's: dispatch could not find the
 //! provider launcher. That error is permanent for its run, but installing the
 //! launcher clears it, and nothing else would ever re-evaluate the block.
-//! `OrbitRuntime::infra_blocked_tasks` classifies those blocks from the
+//! `crate::app::task::infra_blocked_tasks` classifies those blocks from the
 //! failure note and re-resolves the launcher now, so `orbit doctor` can report
 //! cleared ones and `orbit task recheck-blocked --confirm` can return them to
 //! backlog. Every other block keeps the human decision described above.

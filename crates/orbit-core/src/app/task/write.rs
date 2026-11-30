@@ -21,22 +21,23 @@ use orbit_types::task::{
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-use crate::OrbitRuntime;
-use crate::app::resident;
-use crate::app::resident::ResidentActionTicket;
-use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
-use crate::application::task::{
-    ContextCreationAuthorization, ScreenedTaskWrite, TaskAddParams, TaskFieldProjection,
-    TaskUpdateAuthority, TaskUpdateIdentity, TaskUpdateParams, TaskWriteResponsePolicy,
-    TaskWriteScreen, is_operator_rescue_close, screened_task_write_response_json,
-};
-
 use super::ToolCaller;
+use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
     empty_string_to_none, optional_bool_alias, parse_artifacts, parse_assessed_task_complexity,
     parse_optional_not_before, parse_optional_task_origin, parse_relations, parse_task_priority,
     parse_task_status, parse_task_type,
 };
+use crate::app::resident;
+use crate::app::resident::ResidentActionTicket;
+use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
+use crate::app::task;
+use crate::app::task::{
+    ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
+    TaskWriteResponsePolicy, TaskWriteScreen, is_operator_rescue_close,
+    screened_task_write_response_json,
+};
+use crate::application::task::{ContextCreationAuthorization, TaskAddParams, TaskUpdateParams};
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -167,7 +168,8 @@ pub(super) fn add(
         }
         None => (tags, None),
     };
-    let written = runtime.add_task_screened(
+    let written = task::add_task_screened(
+        runtime,
         TaskAddParams {
             parent_id: optional_string(options, "parent_id")?,
             title,
@@ -284,7 +286,8 @@ pub(super) fn update(
                 };
                 // The locked audit already established that this proposal
                 // has a clean pilot. Approval needs no advisory read.
-                let task = runtime.transition_task_to_backlog_with_identity(
+                let task = task::transition_task_to_backlog_with_identity(
+                    runtime,
                     &id,
                     optional_string(input, "note")?,
                     Some(comment),
@@ -434,7 +437,8 @@ fn update_without_repilot(
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.clone()))?;
         if let Some(kind) = guarded_lifecycle_write(current.status, target, input, operator)? {
             let written = match kind {
-                GuardedLifecycleWrite::Approve => runtime.transition_task_to_backlog_screened(
+                GuardedLifecycleWrite::Approve => task::transition_task_to_backlog_screened(
+                    runtime,
                     &id,
                     optional_string(input, "note")?,
                     optional_string(input, "comment")?,
@@ -444,7 +448,8 @@ fn update_without_repilot(
                 GuardedLifecycleWrite::Start => {
                     let mut params = task_update_params_from_input(input, requested_status)?;
                     params.trusted_artifact_origin = origin.clone();
-                    runtime.start_task_screened(
+                    task::start_task_screened(
+                        runtime,
                         &id,
                         params,
                         &screen,
@@ -461,7 +466,7 @@ fn update_without_repilot(
     let mut params = task_update_params_from_input(input, requested_status)?;
     params.trusted_artifact_origin = origin;
     let written =
-        runtime.update_task_screened_for_tool(&id, params, &screen, agent, model, note)?;
+        task::update_task_screened_for_tool(runtime, &id, params, &screen, agent, model, note)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
@@ -486,7 +491,8 @@ fn cli_update(
     let note = optional_string(input, "note")?;
     if optional_bool_alias(options, &["approve"])?.unwrap_or(false) {
         reject_fields_for_approve(input)?;
-        let written = runtime.approve_task_screened(
+        let written = task::approve_task_screened(
+            runtime,
             &id,
             note,
             optional_string(input, "comment")?,
@@ -513,7 +519,8 @@ fn cli_update(
     } else {
         TaskUpdateAuthority::Lifecycle
     };
-    let written = runtime.update_task_screened_with_note(
+    let written = task::update_task_screened_with_note(
+        runtime,
         &id,
         params,
         &write_screen(
@@ -583,7 +590,8 @@ pub(super) fn artifact_put(
         caller.reservation_owner,
     );
     let written = if native_operator {
-        runtime.update_task_screened(
+        task::update_task_screened(
+            runtime,
             &id,
             params,
             &screen,
@@ -592,7 +600,8 @@ pub(super) fn artifact_put(
             caller.model,
         )?
     } else {
-        runtime.update_task_screened_for_tool(
+        task::update_task_screened_for_tool(
+            runtime,
             &id,
             params,
             &screen,

@@ -7,6 +7,7 @@
 //! exploration off: a fixed share of seeded draws would otherwise run another
 //! effort the bands name, on a seed that changes from run to run.
 
+use orbit_core::app::task;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, JobRunState};
@@ -23,9 +24,9 @@ const CONFIG: &str = "\
 [[workflow.auto_effort.bands.fixture]]\neffort = \"high\"\ncomplexity = [\"hard\"]\n";
 
 fn filed_low_task(workspace: &Workspace) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "auto effort subject".into(),
             description: "Prepare the auto effort subject.".into(),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -33,8 +34,9 @@ fn filed_low_task(workspace: &Workspace) -> Task {
             status: Some(TaskStatus::Proposed),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Scripted codex CLI answering every task it is shown with `complexity` and

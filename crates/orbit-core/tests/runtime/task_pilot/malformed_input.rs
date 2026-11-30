@@ -3,6 +3,7 @@
 //! only its partition. Fixtures drive the real prepare and apply actions in
 //! isolated children.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -12,17 +13,18 @@ use serde_json::{Value, json};
 use super::Workspace;
 
 fn proposed(workspace: &Workspace, title: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Prepare {title}."),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
             plan: "Inspect README.md.".into(),
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn assessment(task_id: &str) -> Value {
@@ -407,18 +409,17 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         .join("task-pilot-reservations.json");
 
     // All-non-assessable explicit selection succeeds without calling the provider.
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &target.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &target.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let target_before = json!({
         "task": workspace.runtime.get_task(&target.id).unwrap(),
         "history": workspace.runtime.get_task_history(&target.id).unwrap(),
@@ -461,30 +462,28 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     // Mixed selection (proposed + blocked after moving from backlog) assesses
     // only the eligible sibling and records the skip for the non-assessable one.
     let allowed = proposed(&workspace, "allowed sibling");
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &target.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &target.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &target.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &target.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let target_before = json!({
         "task": workspace.runtime.get_task(&target.id).unwrap(),
         "history": workspace.runtime.get_task_history(&target.id).unwrap(),
@@ -551,17 +550,16 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
         let task = proposed(&workspace, &format!("eligible {status}"));
         if status == TaskStatus::Backlog {
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(status),
-                        ..Default::default()
-                    },
-                    "fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(status),
+                    ..Default::default()
+                },
+                "fixture".into(),
+            )
+            .unwrap();
         }
         // The scripted pilot read its checkout: its static answer carries
         // the observed-revision proof of the revision prepare pins (the

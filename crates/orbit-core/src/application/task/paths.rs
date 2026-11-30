@@ -29,7 +29,7 @@ const MISSING_CONTEXT_ESCAPE_HINT: &str = "If this task will create it, pass \
 /// What an operator surface's selector screening established for one task
 /// write, carried into the write so it commits with the scope it describes.
 ///
-/// Only the screened writes ([`OrbitRuntime::add_task_screened`] and its
+/// Only the screened writes ([`crate::app::task::add_task_screened`] and its
 /// update counterparts) construct a non-default value, and the
 /// write re-checks it against the task under the task lock, so neither a
 /// transport field nor a copied value can mint creation intent.
@@ -112,7 +112,7 @@ impl OrbitRuntime {
     /// workspace the task write will use.
     ///
     /// This is an operator-surface guard: the screened add
-    /// ([`Self::add_task_screened`]) behind `orbit task add`, the
+    /// ([`crate::app::task::add_task_screened`]) behind `orbit task add`, the
     /// `orbit.task.add` tool and the dashboard `POST /api/tasks` runs it so a
     /// mistyped selector cannot ship a task whose context is dead on arrival.
     /// Existence is the filesystem anchor only: a `symbol:` name and kind are
@@ -373,7 +373,7 @@ pub(super) fn context_files_restored_history_entry(
 /// automation seeding, and runtime host updates legitimately record targets the
 /// task is about to create, and no read path drops a declaration for a missing
 /// target ([ORB-12490]). Operator surfaces guard typos separately through
-/// [`OrbitRuntime::add_task_screened`] and its update counterparts.
+/// [`crate::app::task::add_task_screened`] and its update counterparts.
 pub(crate) fn normalize_context_files_for_write(
     candidates: Vec<String>,
     workspace_root: &Path,
@@ -561,7 +561,7 @@ fn unsupported_selector_kind(entry: &str) -> OrbitError {
 /// `context_files` values the caller supplied and the created task. Warnings
 /// are purely response-time signals; they do not block creation or mutate the
 /// stored task.
-pub(super) fn compute_task_add_warnings(context_files: &[String], task: &Task) -> Vec<String> {
+pub(crate) fn compute_task_add_warnings(context_files: &[String], task: &Task) -> Vec<String> {
     let mut warnings = Vec::new();
 
     if missing_context_blocks_readiness(task) {

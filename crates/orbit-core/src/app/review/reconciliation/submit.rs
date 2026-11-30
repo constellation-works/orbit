@@ -584,7 +584,8 @@ fn accept_baseline(
     let record = store.write(|tx| {
         crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
     })?;
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -705,7 +706,8 @@ fn run_remediation_command(
         path: path.clone(),
         sha256: sha256_hex(&content),
     };
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &record.binding.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {

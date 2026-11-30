@@ -5,6 +5,7 @@ use chrono::Utc;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus, TaskType};
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::finding_verification::{
     FINDING_VERIFICATION_ACTOR, FINDING_VERIFICATION_SCHEMA_VERSION,
@@ -63,8 +64,9 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "A review finding".into(),
             description: "The review claims a defect.".into(),
             acceptance_criteria: vec!["The defect is gone.".into()],
@@ -72,8 +74,9 @@ fn unparseable_or_unsupported_newest_verdict_revives_no_older_verdict() {
             task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
 
     append_verdict(
         &runtime,

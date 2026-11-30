@@ -4,6 +4,7 @@
 //! closed descendants, and a closed task an explicit request names.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -68,8 +69,9 @@ fn add(
     tags: &[&str],
     context_files: &[&str],
 ) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The task is observable.".into()],
@@ -84,10 +86,11 @@ fn add(
             task_type: Some(orbit_types::task::TaskType::Chore),
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn readiness(

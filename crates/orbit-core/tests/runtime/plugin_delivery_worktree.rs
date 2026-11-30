@@ -287,8 +287,9 @@ exit 99
     }
 
     fn seed_task(&self, title: &str, tags: &[&str]) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Sync task: {title}"),
                 acceptance_criteria: vec!["Vendored standards are synced via PR.".to_string()],
@@ -299,9 +300,10 @@ exit 99
                 task_type: Some(orbit_types::task::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .expect("seed task")
-            .id
+            },
+        )
+        .expect("seed task")
+        .id
     }
 
     fn plugin_job_path(&self, job_name: &str) -> PathBuf {

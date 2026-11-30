@@ -16,6 +16,7 @@ mod sweep_rate_limit;
 
 use chrono::Duration;
 use orbit_common::security::release::sha256_hex;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::bootstrap::task_migration::seed_task_id_start;
 use orbit_core::runtime::OrbitRuntime;
@@ -206,7 +207,7 @@ fn add_task(
         system_created: sys,
         ..Default::default()
     };
-    rt.add_task(p).unwrap()
+    task::add_task(rt, p).unwrap()
 }
 fn add_titled(rt: &OrbitRuntime, title: &str) -> Task {
     add_task(rt, title, "", "", vec![], false)
@@ -231,8 +232,7 @@ fn add_sweep_task(rt: &OrbitRuntime, title: &str, desc: &str, key: &str) -> Task
 fn patch_task(rt: &OrbitRuntime, id: &str, f: impl FnOnce(&mut TaskUpdateParams)) {
     let mut p = TaskUpdateParams::default();
     f(&mut p);
-    rt.update_task_as_human(id, p, "human:fixture".into())
-        .unwrap();
+    task::update_task_as_human(rt, id, p, "human:fixture".into()).unwrap();
 }
 fn set_desc(rt: &OrbitRuntime, id: &str, d: &str) {
     patch_task(rt, id, |p| p.description = Some(d.into()));
@@ -1720,8 +1720,7 @@ fn ci_failure_claimed_branch_defers_attribution_until_the_claim_settles() {
         tags: Some(vec!["operator-note".into()]),
         ..Default::default()
     };
-    let ref_err = rt
-        .update_task_as_human(&owner.id, p, "human:fixture".into())
+    let ref_err = task::update_task_as_human(&rt, &owner.id, p, "human:fixture".into())
         .unwrap_err()
         .to_string();
     assert!(

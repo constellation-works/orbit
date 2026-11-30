@@ -335,26 +335,28 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
                     .put(&runtime.workspace_id().unwrap(), &run, None)
             })
             .unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Run summary fixture".into(),
                 acceptance_criteria: vec!["Show the active run".into()],
                 complexity: TaskComplexity::Low,
                 status: Some(TaskStatus::InProgress),
                 external_refs: vec![ExternalRef::github_pr("42").unwrap()],
                 ..Default::default()
-            })
-            .unwrap();
-        runtime
-            .update_task_as_human(
-                &task.id.to_string(),
-                TaskUpdateParams {
-                    pr_status: Some(Some("approve".into())),
-                    ..Default::default()
-                },
-                "task-show-fixture".into(),
-            )
-            .unwrap();
+            },
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &runtime,
+            &task.id.to_string(),
+            TaskUpdateParams {
+                pr_status: Some(Some("approve".into())),
+                ..Default::default()
+            },
+            "task-show-fixture".into(),
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id.to_string(),
@@ -1346,16 +1348,18 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
         .unwrap()
         .with_actor(ActorIdentity::human("requeue-pr-fixture"));
     // The earlier run's pull request, still recorded after the requeue.
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Requeue PR fixture".into(),
             acceptance_criteria: vec!["Show the fresh pull request".into()],
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::InProgress),
             external_refs: vec![ExternalRef::github_pr("9189").unwrap()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // The requeue back to backlog with a discarded candidate keeps the
     // old ref; it does not clear `external_refs`.
     orbit_core::test_support::EngineHost::new(&runtime)

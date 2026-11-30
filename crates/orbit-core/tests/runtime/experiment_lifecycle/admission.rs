@@ -1,5 +1,6 @@
 //! Fresh admission authority is separate from immutable enrollment.
 use orbit_core::app::experiment;
+use orbit_core::app::task;
 use orbit_types::workflow::JobRunState;
 
 use super::*;
@@ -61,16 +62,18 @@ enabled = true
         .id;
         experiment::change_experiment(&runtime, &experiment, ExperimentChange::Start, actor())
             .unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Fresh admission after experiment or operator changes".into(),
                 complexity: TaskComplexity::Medium,
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         Self {
             _root: root,
             runtime,
@@ -102,16 +105,16 @@ enabled = true
         orbit_core::app::run::show_job_run_observed(&self.runtime, &submitted.run_id).unwrap()
     }
     fn pin(&self) {
-        self.runtime
-            .update_task_as_human(
-                &self.task,
-                TaskUpdateParams {
-                    crew: Some(Some("normal".into())),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                crew: Some(Some("normal".into())),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
     }
 }
 fn actor() -> ExperimentActor {

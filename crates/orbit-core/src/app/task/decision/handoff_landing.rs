@@ -11,10 +11,9 @@ use orbit_types::workflow::COMPLETION_HELD_EVENT;
 use super::answering::decision_comment;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
-use crate::application::task::{
-    EXTERNAL_MERGE_SETTLED_EVENT, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
-};
+use crate::application::task::{TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort};
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
 /// The audit step an operator's handoff landing decision names; its row's run

@@ -303,17 +303,19 @@ fn write_setup_job(path: &Path) {
 }
 
 fn add_backlog_task(runtime: &OrbitRuntime, index: usize) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    orbit_core::app::task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("Origin outage fixture {index}"),
             description: "A task admitted through worktree setup.".into(),
             plan: "1. Set up the task worktree.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn submit_setup_run(runtime: &OrbitRuntime, task_id: &str, run_id: &str, base: &str) -> String {

@@ -75,8 +75,9 @@ impl Fixture {
 
     /// An admissible backlog task of `complexity`, on `crew` when one is named.
     fn task_of(&self, crew: Option<&str>, complexity: TaskComplexity) -> String {
-        self.runtime()
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime(),
+            TaskAddParams {
                 title: "Provider limit fixture".into(),
                 description: "A task whose crew's provider is near its limit.".into(),
                 acceptance_criteria: vec!["Delivered.".into()],
@@ -87,9 +88,10 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// Record a Claude `five_hour` reading, observed now.
@@ -222,8 +224,9 @@ impl Fixture {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(&path, "fixture\n").unwrap();
-        self.runtime()
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime(),
+            TaskAddParams {
                 title: "Purpose limit fixture".into(),
                 description: "A baseline-red repair whose provider can hit a limit.".into(),
                 acceptance_criteria: vec!["Delivered.".into()],
@@ -235,8 +238,9 @@ impl Fixture {
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(str::to_string),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// The run input a replay of a failed delivery of `task`, submitted with
@@ -788,17 +792,17 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
     );
 
     // An operator crew change after the warning is left alone.
-    runtime
-        .update_task_with_identity(
-            &task,
-            TaskUpdateParams {
-                crew: Some(Some("opus".to_string())),
-                ..Default::default()
-            },
-            Some("codex".to_string()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task,
+        TaskUpdateParams {
+            crew: Some(Some("opus".to_string())),
+            ..Default::default()
+        },
+        Some("codex".to_string()),
+        None,
+    )
+    .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [task] }));
     assert_eq!(admitted["crew"], "opus", "{admitted}");
     assert_eq!(
@@ -831,17 +835,17 @@ fn an_auto_task_explicit_crew_is_reassigned_when_its_provider_is_limited() {
         &["auto-task:ux-review-ui"],
         "file:auto-running.txt",
     );
-    runtime
-        .update_task_with_identity(
-            &running.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            Some("codex".to_string()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &running.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        Some("codex".to_string()),
+        None,
+    )
+    .unwrap();
     let admitted = fx.replay_admission(json!({ "task_ids": [running.id] }));
     let stored = runtime.get_task(&running.id).unwrap();
     assert_eq!(
@@ -1012,9 +1016,9 @@ fn allowlist_redraws_a_purpose_assignment() {
     let config =
         |pool: &str| purpose_limit_config(pool, "").replace("baseline_red_repair =", "review =");
     let fx = Fixture::new(&config(r#"["opus"]"#));
-    let task = fx
-        .runtime()
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fx.runtime(),
+        TaskAddParams {
             title: "Review fixture".into(),
             description: "Review a delivery.".into(),
             acceptance_criteria: vec!["Reviewed.".into()],
@@ -1026,8 +1030,9 @@ fn allowlist_redraws_a_purpose_assignment() {
             crew: Some("opus".into()),
             crew_source: Some("workflow.purpose_crews.review".into()),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(task.crew.as_deref(), Some("opus"));
     assert_eq!(
         task.crew_source
@@ -1136,15 +1141,17 @@ fn creation_pool_draws_skip_provider_limited_crews() {
             .record_provider_limit(&reading)
             .expect("record quota");
         let add = |runtime: &OrbitRuntime, crew| {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Creation provider limit fixture".into(),
                     complexity: TaskComplexity::Medium,
                     tags: tags.clone(),
                     crew,
                     ..Default::default()
-                })
-                .expect("creation succeeds while providers are limited")
+                },
+            )
+            .expect("creation succeeds while providers are limited")
         };
         let waiting = add(&runtime, None);
         assert_eq!(waiting.crew, None, "{source}: a wholly limited pool waits");

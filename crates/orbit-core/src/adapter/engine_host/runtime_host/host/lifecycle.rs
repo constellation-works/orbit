@@ -15,6 +15,7 @@ use orbit_types::workflow::{JobRun, JobRunStartOutcome, JobRunState};
 use super::EngineHost;
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{claims, executors, task_automation};
+use crate::app::task;
 
 impl RunLifecycle for EngineHost<'_> {
     fn start_plugin_broker(
@@ -202,7 +203,7 @@ impl RunLifecycle for EngineHost<'_> {
         note: Option<String>,
         comment: Option<String>,
     ) -> Result<Task, OrbitError> {
-        OrbitRuntime::start_task_as_system(self.runtime, task_id, note, comment)
+        task::start_task_as_system(self.runtime, task_id, note, comment)
     }
 
     /// Admit a task into a pipeline that is about to build its worktree.

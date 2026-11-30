@@ -15,19 +15,19 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::codeql::admitted_codeql_args;
-use crate::OrbitRuntime;
-use crate::app::review::evidence::{
-    canonical_requirements, evidence_artifact_path, route_evidence_findings,
-};
-use crate::app::task::recovery_checkout_path;
-use crate::application::contracts::EngineHostPort;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
-
 use super::tick::{free_mib, fulfilable_hold, hold_key, min_free_mib_of};
 use super::{
     DEFAULT_FULFILMENT_MIN_FREE_MIB, EVIDENCE_FULFILMENT_AUDIT, EvidenceRun, FulfilmentRefusal,
     HOLD_KEY_FIELD,
 };
+use crate::OrbitRuntime;
+use crate::app::review::evidence::{
+    canonical_requirements, evidence_artifact_path, route_evidence_findings,
+};
+use crate::app::task;
+use crate::app::task::recovery_checkout_path;
+use crate::application::contracts::EngineHostPort;
+use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
 
 /// Bytes of the findings summary a task comment carries; the artifact has
 /// every summarized result.
@@ -422,7 +422,8 @@ fn attach_fulfilment(
             },
         )),
     };
-    rt.update_task_as_system(
+    task::update_task_as_system(
+        rt,
         &task.id,
         TaskUpdateParams {
             comment,
@@ -443,7 +444,8 @@ fn attach_fulfilment(
     } else {
         "The hold is no longer the task's latest decision, so the task was not requeued."
     };
-    rt.update_task_as_system(
+    task::update_task_as_system(
+        rt,
         &task.id,
         TaskUpdateParams {
             comment: Some(format!(

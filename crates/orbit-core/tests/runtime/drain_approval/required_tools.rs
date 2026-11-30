@@ -2,6 +2,7 @@
 //! without granting tools its shipped policy disallows. The real pilot job and
 //! runtime run against a scripted provider in an isolated fixture [ORB-15207].
 
+use orbit_core::app::task;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{
     V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -66,9 +67,9 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     let mut expected_required_tools = vec!["orbit.task.add".to_string(), positive_tool.clone()];
     expected_required_tools.sort();
     expected_required_tools.dedup();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Review requiring task creation".into(),
             description: "The implementer files review findings as tasks.".into(),
             acceptance_criteria: vec!["Review findings are filed.".into()],
@@ -77,8 +78,9 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
             complexity: TaskComplexity::Low,
             required_tools: vec!["orbit.task.add".into(), positive_tool.clone()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let drain = workspace.running("workspace_auto_pipeline", json!({"approve_proposed": true}));
     let selection = workspace.select(&drain);
     assert_eq!(selection["task_ids"], json!([task.id]));

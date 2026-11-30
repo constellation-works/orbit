@@ -756,22 +756,21 @@ fn failed_push_refusals_preserve_task_and_receipts() {
                 ..Default::default()
             }
         };
-        f.runtime
-            .update_task_with_identity(&f.task, params, None, Some("codex".into()))
+        task::update_task_with_identity(&f.runtime, &f.task, params, None, Some("codex".into()))
             .unwrap();
         refused_without_writes(&f, id, &binding, "task meaning/scope");
-        f.runtime
-            .update_task_with_identity(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    description: Some(task.description.clone()),
-                    context_files: Some(task.context_files.clone()),
-                    ..Default::default()
-                },
-                None,
-                Some("codex".into()),
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            orbit_core::application::task::TaskUpdateParams {
+                description: Some(task.description.clone()),
+                context_files: Some(task.context_files.clone()),
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
     }
 }
 

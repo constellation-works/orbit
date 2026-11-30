@@ -12,6 +12,7 @@ use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
 use crate::app::run::JobDrainPort;
+use crate::app::task;
 
 pub fn accepted_task_handoff(
     rt: &OrbitRuntime,
@@ -120,7 +121,7 @@ pub(crate) fn approve_task_handoff(
                 handoff_id,
                 candidate,
             },
-            || rt.guard_open_approval_decision(&rt.get_task(context.task_id())?),
+            || task::guard_open_approval_decision(rt, &rt.get_task(context.task_id())?),
         )?
         .result;
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();

@@ -2,6 +2,7 @@
 
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use serde_json::{Value, json};
 use std::fs;
@@ -33,13 +34,15 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         &["remote", "add", "origin", origin.to_str().unwrap()],
     );
     let runtime = fixture.registered_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Pilot branch admission".into(),
             acceptance_criteria: vec!["Inspect the requested source".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let before_task = serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap();
     let before_history = serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap();
     let before_runs = fixture.snapshot();
@@ -205,14 +208,16 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
         &["remote", "add", "origin", origin.to_str().unwrap()],
     );
     let runtime = fixture.registered_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Generic job-run task_ids rejection fixture".into(),
             acceptance_criteria: vec!["Reject string task_ids before run submission".into()],
             tags: vec!["delivery:task_local_pipeline".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let pilot_job = json!({
         "schemaVersion": 2,
@@ -789,14 +794,16 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([]));
     }
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Custom pilot template rendering fixture".into(),
             acceptance_criteria: vec!["Render caller string task_ids into an array".into()],
             tags: vec!["delivery:task_local_pipeline".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task_id_input = format!("task_ids={}", task.id);
     for subcommand in [["run", "job"], ["job", "run"]] {
         let output = cli(&[

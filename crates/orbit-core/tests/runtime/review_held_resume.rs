@@ -3,6 +3,7 @@
 //! patch, through the runtime's stores and the real review gate.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -61,18 +62,17 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
         .unwrap();
     // Resume admission restores in-progress without changing the reused
     // worktree's checkpoint-owner binding.
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let resumed = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run(
             &record.job_id,
@@ -111,18 +111,17 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
         .unwrap()
         .run_id;
     let bind = |run: &str| {
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run.into())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run.into())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
     };
     bind(&unrelated);
     attach_as_operator(
@@ -290,18 +289,17 @@ fn an_evidence_receipt_resumes_the_held_candidate_and_its_review_finds_the_evide
     let mut fixture = Fixture::new_with_required_commands(&["native macos"]);
     let (hold, mut report) = hold_and_receive(&mut fixture);
     // A task pilot widens the selectors while the task waits in backlog.
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                context_files: Some(vec!["file:candidate.txt".into(), "file:.gitignore".into()]),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            context_files: Some(vec!["file:candidate.txt".into(), "file:.gitignore".into()]),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let next = next_run(&mut fixture, &hold);
     resume_onto_main(&fixture, &hold);
     assert_ne!(

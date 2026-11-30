@@ -22,6 +22,7 @@ use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{ResidentMandateState, resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{
     TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams,
 };
@@ -653,7 +654,8 @@ pub fn relay_to_resident(
     let message = serde_json::to_string(&record)
         .map_err(|error| OrbitError::Execution(format!("serialize relay: {error}")))?;
     ResidentComment::parse(&message).map_err(|error| invalid(error.to_string()))?;
-    rt.update_task_with_identity(
+    task::update_task_with_identity(
+        rt,
         &task_id,
         TaskUpdateParams {
             comment: Some(message.clone()),

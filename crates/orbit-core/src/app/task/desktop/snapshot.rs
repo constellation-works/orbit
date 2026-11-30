@@ -14,8 +14,8 @@ use super::authorization::{
 use super::review::desktop_current_pull_request;
 use super::validation::invalid;
 use crate::OrbitRuntime;
+use crate::app::task::task_status_transition_allowed;
 use crate::application::task::TaskReviewPort;
-use crate::application::task::task_status_transition_allowed;
 
 pub fn desktop_task_snapshot(
     rt: &OrbitRuntime,

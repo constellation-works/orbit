@@ -4,9 +4,10 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 
-use super::super::lifecycle::task_status_transition_allowed;
 use super::task::{enter_isolated_child, test_runtime};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::task_status_transition_allowed;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 const ALL_STATUSES: [TaskStatus; 9] = [
@@ -24,30 +25,32 @@ const ALL_STATUSES: [TaskStatus; 9] = [
 /// A task that already carries both completion preconditions, so a matrix
 /// walk measures the transition table alone.
 fn add_task_with_evidence(runtime: &OrbitRuntime, title: &str) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise the lifecycle table.".to_string(),
             acceptance_criteria: vec!["Only legal transitions are written.".to_string()],
             plan: "1) do the thing 2) verify".to_string(),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 /// Put a fixture task into `status` without consulting the table: seeding is
 /// an in-crate concern, and the guarded surface is what the tests measure.
 fn seed_status(runtime: &OrbitRuntime, id: &str, status: TaskStatus) {
-    runtime
-        .update_task(
-            id,
-            TaskUpdateParams {
-                execution_summary: Some("did the thing; verified".to_string()),
-                status: Some(status),
-                ..Default::default()
-            },
-        )
-        .expect("seed fixture status");
+    task::update_task(
+        runtime,
+        id,
+        TaskUpdateParams {
+            execution_summary: Some("did the thing; verified".to_string()),
+            status: Some(status),
+            ..Default::default()
+        },
+    )
+    .expect("seed fixture status");
 }
 
 /// The guarded surface: exactly what `orbit.task.update`, the dashboard, and
@@ -57,7 +60,7 @@ fn guarded_update(
     id: &str,
     params: TaskUpdateParams,
 ) -> Result<Task, OrbitError> {
-    runtime.update_task_with_identity(id, params, None, None)
+    task::update_task_with_identity(runtime, id, params, None, None)
 }
 
 fn guarded_status(

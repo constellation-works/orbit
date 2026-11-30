@@ -37,6 +37,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/task/escalation_triage_step",
     "crates/orbit-core/src/app/task/external_merge",
     "crates/orbit-core/src/app/task/desktop",
+    "crates/orbit-core/src/app/task/transition",
+    "crates/orbit-core/src/app/task/update",
     "crates/orbit-core/src/app/auto_task",
     "crates/orbit-core/src/app/automation",
     "crates/orbit-core/src/unit/crew_pool",
@@ -94,6 +96,11 @@ SCAN_DIRECTORIES = (
 # Single-file modules scanned directly. tag_instructions is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
+    "crates/orbit-core/src/app/task/add.rs",
+    "crates/orbit-core/src/app/task/mutation_audit.rs",
+    "crates/orbit-core/src/app/task/mutation_proposal.rs",
+    "crates/orbit-core/src/app/task/screened.rs",
+    "crates/orbit-core/src/app/task/write_response.rs",
     f"{CORE_APPLICATION}/tag_instructions.rs",
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",

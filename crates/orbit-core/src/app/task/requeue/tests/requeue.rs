@@ -8,6 +8,7 @@ use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate, JobRunState};
 
+use crate::app::task;
 use crate::app::task::requeue::operator::requeue_blocked_task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::TaskAddParams;
@@ -24,14 +25,16 @@ fn requeue_reports_the_candidate_its_stopped_run_held() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Held candidate".into(),
             description: "A run held its candidate before stopping.".into(),
             acceptance_criteria: vec!["The requeue reports the held candidate.".into()],
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let run = runtime
         .stores()
         .jobs()

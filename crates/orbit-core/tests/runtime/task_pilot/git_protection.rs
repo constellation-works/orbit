@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::GIT_OBJECT_LINK_ESCAPE_ERROR_CODE;
@@ -187,9 +188,9 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     assert_eq!(active.attempt, 1);
 
     // The drain's result reader consumes the same durable child outcome.
-    let drain_task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let drain_task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "another proposal ready for a pilot".into(),
             description: "Prepare the README change.".into(),
             acceptance_criteria: vec!["The README change is in place.".into()],
@@ -198,8 +199,9 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let drain = workspace
         .jobs
         .insert_job_run("workspace_auto_pipeline", 1, now, None, None)

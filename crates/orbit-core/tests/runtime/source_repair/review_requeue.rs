@@ -1,4 +1,5 @@
 //! Review-to-backlog updates authenticate a publication before admitting it.
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 
@@ -148,14 +149,15 @@ fn authenticated_review_returns_keep_one_binding_and_the_same_pull_request() {
 /// Unpublished tasks still return to backlog without publication authority.
 fn review_returns_without_a_publication_remain_supported() {
     let f = Fixture::new();
-    let task = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &f.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "An unpublished review".into(),
             status: Some(TaskStatus::Review),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let result = f
         .runtime
         .run_tool(

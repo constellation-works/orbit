@@ -1,6 +1,7 @@
 //! Pilot-owned OS routing and crew redraws are certified by the atomic write,
 //! including when approval resumes from that write's durable receipt.
 
+use orbit_core::app::task;
 use orbit_types::task::HostOs;
 
 use super::*;
@@ -76,9 +77,7 @@ fn replay_does_not_certify_operator_edits_as_pilot_output() {
             .action("apply_task_pilot_results", input.clone())
             .unwrap();
         assert_eq!(written["applied_count"], 1, "{written}");
-        workspace
-            .runtime
-            .update_task_as_human(&task.id, edit, "human:fixture".into())
+        task::update_task_as_human(&workspace.runtime, &task.id, edit, "human:fixture".into())
             .unwrap();
         input["promotion_authorized"] = json!(true);
         input["drain_promotion"] = json!({"run_id": drain});
@@ -137,19 +136,18 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
             &["file:README.md"],
             TaskComplexity::Low,
         );
-        let task = workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    acceptance_criteria: Some(vec![
-                        "A real macOS sandbox-exec launch succeeds.".into(),
-                    ]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        let task = task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                acceptance_criteria: Some(vec![
+                    "A real macOS sandbox-exec launch succeeds.".into(),
+                ]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         let drain = workspace.running("workspace_auto_pipeline", json!({"approve_proposed": true}));
         let pilot = workspace.pilot_child(&drain, &json!([task.id]));
         let prepared = workspace
@@ -246,17 +244,16 @@ fn pilot_routing_and_crew_redraw_are_approved_once_and_preserve_host_holds() {
         assert_eq!(exclusion(&workspace), None);
         workspace.runtime = workspace.runtime.clone().with_host_os(Some(HostOs::Linux));
         assert_eq!(exclusion(&workspace).as_deref(), Some("host_os_mismatch"));
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    tags: Some(vec![]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                tags: Some(vec![]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         assert_eq!(exclusion(&workspace).as_deref(), Some("native_os_required"));
     }
 }
@@ -349,7 +346,7 @@ fn a_missing_dependency_is_partial_and_held_not_retried() {
         )
         .unwrap();
     // The dependency exists nowhere by the time approval runs.
-    workspace.runtime.delete_task(&dependency.id).unwrap();
+    task::delete_task(&workspace.runtime, &dependency.id).unwrap();
     let applied = workspace
         .action(
             "apply_task_pilot_results",

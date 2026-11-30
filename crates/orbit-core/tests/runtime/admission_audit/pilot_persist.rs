@@ -1,5 +1,6 @@
 //! Prepare/apply classification of status changes and material drift.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -57,16 +58,18 @@ fn git(repo: &Path, args: &[&str]) {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
             acceptance_criteria: vec![format!("{title} is done")],
             plan: format!("{title} plan"),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn prepare(workspace: &Workspace, task_id: &str) -> Value {
@@ -230,22 +233,21 @@ fn assert_applied(workspace: &Workspace, task_id: &str, output: &Value) {
     // A normal attachment must not make trusted pilot evidence unreadable.
     // Reproduced through the public update API during artifact QA: replacing
     // the bytes previously succeeded, then even a repair update was refused.
-    let replacement = workspace
-        .runtime
-        .update_task_as_human(
-            task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                    path: path.into(),
-                    media_type: "application/json".into(),
-                    content: b"{}".to_vec(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap_err();
+    let replacement = task::update_task_as_human(
+        &workspace.runtime,
+        task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                path: path.into(),
+                media_type: "application/json".into(),
+                content: b"{}".to_vec(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap_err();
     assert!(
         replacement.to_string().contains("sealed evidence"),
         "{replacement}"
@@ -284,10 +286,14 @@ fn meaning_edits_name_the_drifted_component_and_write_nothing() {
     for (label, component) in cases {
         let task = add_task(&workspace.runtime, label, TaskStatus::Backlog);
         let prepared = prepare(&workspace, &task.id);
-        let edited = workspace
-            .runtime
-            .force_update_task_with_identity(&task.id, edit_params(label), None, None)
-            .expect("edit");
+        let edited = task::force_update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            edit_params(label),
+            None,
+            None,
+        )
+        .expect("edit");
         let output = apply(&workspace, &prepared).expect("apply");
         assert_refused(
             &workspace,
@@ -301,19 +307,18 @@ fn meaning_edits_name_the_drifted_component_and_write_nothing() {
 
     let task = add_task(&workspace.runtime, "both", TaskStatus::Backlog);
     let prepared = prepare(&workspace, &task.id);
-    let edited = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                title: Some("both retitled".to_string()),
-                plan: Some("both replanned".to_string()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("edit title and plan");
+    let edited = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            title: Some("both retitled".to_string()),
+            plan: Some("both replanned".to_string()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("edit title and plan");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -357,18 +362,17 @@ fn context_files_outside_freshness_stay_context_files_changed() {
     ));
     let task = add_task(&workspace.runtime, "selectors", TaskStatus::Backlog);
     let prepared = prepare(&workspace, &task.id);
-    let edited = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                context_files: Some(vec!["file:README.md".to_string()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("edit selectors");
+    let edited = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            context_files: Some(vec!["file:README.md".to_string()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("edit selectors");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -387,18 +391,17 @@ fn task_prepared_in_progress_is_not_rewritten() {
     // Older preparations could capture active work. Keep exercising apply's
     // persisted-input fence even though prepare now refuses that selection.
     prepared["tasks"][0]["status"] = json!(TaskStatus::InProgress);
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("start");
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("start");
     let started = workspace.runtime.get_task(&task.id).expect("started");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
@@ -415,18 +418,17 @@ fn proposed_to_backlog_still_applies() {
     let workspace = workspace(None);
     let task = add_task(&workspace.runtime, "promote", TaskStatus::Proposed);
     let prepared = prepare(&workspace, &task.id);
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("move to backlog");
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("move to backlog");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_applied(&workspace, &task.id, &output);
     assert_eq!(
@@ -469,9 +471,9 @@ material_fields = [\"title\", \"description\", \"criteria\", \"plan\", \"selecto
 
 fn configured_crew_and_dependency_meaning_drift_are_named() {
     let workspace = workspace(Some(CREW_AND_DEPENDENCIES));
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "crew".to_string(),
             description: "crew description".to_string(),
             acceptance_criteria: vec!["crew is resolved".to_string()],
@@ -479,21 +481,21 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
             status: Some(TaskStatus::Backlog),
             crew: Some("opus".to_string()),
             ..Default::default()
-        })
-        .expect("add crewed task");
+        },
+    )
+    .expect("add crewed task");
     let prepared = prepare(&workspace, &task.id);
-    let edited = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                crew: Some(Some("luna".to_string())),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("change crew");
+    let edited = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            crew: Some(Some("luna".to_string())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("change crew");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,
@@ -505,9 +507,9 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
     );
 
     let dependency = add_task(&workspace.runtime, "dependency", TaskStatus::Backlog);
-    let main = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let main = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "dependent".to_string(),
             description: "dependent description".to_string(),
             acceptance_criteria: vec!["dependency meaning is stable".to_string()],
@@ -515,21 +517,21 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
             status: Some(TaskStatus::Backlog),
             dependencies: vec![dependency.id.clone()],
             ..Default::default()
-        })
-        .expect("add dependent task");
+        },
+    )
+    .expect("add dependent task");
     let prepared = prepare(&workspace, &main.id);
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &dependency.id,
-            TaskUpdateParams {
-                description: Some("dependency meaning changed".to_string()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("edit dependency");
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &dependency.id,
+        TaskUpdateParams {
+            description: Some("dependency meaning changed".to_string()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("edit dependency");
     let before = workspace.runtime.get_task(&main.id).expect("dependent");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
@@ -545,9 +547,9 @@ fn configured_crew_and_dependency_meaning_drift_are_named() {
 fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
     let workspace = workspace(Some(CREW_AND_DEPENDENCIES));
     let dependency = add_task(&workspace.runtime, "status dependency", TaskStatus::Backlog);
-    let main = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let main = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "status main".to_string(),
             description: "status main description".to_string(),
             acceptance_criteria: vec!["dependency status can move".to_string()],
@@ -555,28 +557,28 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
             status: Some(TaskStatus::Backlog),
             dependencies: vec![dependency.id.clone()],
             ..Default::default()
-        })
-        .expect("add dependent task");
+        },
+    )
+    .expect("add dependent task");
     let prepared = prepare(&workspace, &main.id);
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &dependency.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("start dependency");
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &dependency.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("start dependency");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_applied(&workspace, &main.id, &output);
 
     let dependency = add_task(&workspace.runtime, "mixed dependency", TaskStatus::Backlog);
-    let main = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let main = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "mixed main".to_string(),
             description: "mixed main description".to_string(),
             acceptance_criteria: vec!["title drift is not a dependency edit".to_string()],
@@ -584,33 +586,32 @@ fn dependency_status_alone_still_applies_and_is_not_named_with_a_title_edit() {
             status: Some(TaskStatus::Backlog),
             dependencies: vec![dependency.id.clone()],
             ..Default::default()
-        })
-        .expect("add mixed task");
+        },
+    )
+    .expect("add mixed task");
     let prepared = prepare(&workspace, &main.id);
-    workspace
-        .runtime
-        .force_update_task_with_identity(
-            &dependency.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("finish dependency");
-    let edited = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &main.id,
-            TaskUpdateParams {
-                title: Some("mixed main retitled".to_string()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("retitle");
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &dependency.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("finish dependency");
+    let edited = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &main.id,
+        TaskUpdateParams {
+            title: Some("mixed main retitled".to_string()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("retitle");
     let output = apply(&workspace, &prepared).expect("apply");
     assert_refused(
         &workspace,

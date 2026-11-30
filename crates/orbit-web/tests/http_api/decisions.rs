@@ -23,26 +23,28 @@ fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
         || {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let task = runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Task with missing evidence".into(),
                     ..Default::default()
-                })
-                .unwrap();
-            runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![TaskArtifact::from_text(
-                            "checks/owner-gates-after.log",
-                            "passed",
-                        )],
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+                },
+            )
+            .unwrap();
+            task::update_task_with_identity(
+                runtime,
+                &task.id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text(
+                        "checks/owner-gates-after.log",
+                        "passed",
+                    )],
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
             let file = runtime
                 .get_task_artifact_manifest(&task.id)
                 .unwrap()
@@ -81,13 +83,15 @@ fn decision_answer_refusals_keep_structured_client_errors() {
         || {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let task = runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Blocked awaiting a decision".into(),
                     status: Some(TaskStatus::Blocked),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let history = runtime.get_task_history(&task.id).unwrap();
             let blocked_at = history
                 .iter()
@@ -152,13 +156,15 @@ fn blocked_task_with_request(
     runtime: &orbit_core::runtime::OrbitRuntime,
     title: &str,
 ) -> DecisionRequest {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             status: Some(TaskStatus::Blocked),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     raise_block_triage(runtime, &task.id)
 }
 
@@ -235,34 +241,35 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
             let waiting = blocked_task_with_request(runtime, "Waits on a decision");
-            let quiet = runtime
-                .add_task(TaskAddParams {
+            let quiet = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Blocked, nothing asked yet".into(),
                     status: Some(TaskStatus::Blocked),
                     ..Default::default()
-                })
-                .unwrap();
-            let evidence = runtime
-                .add_task(TaskAddParams {
+                },
+            )
+            .unwrap();
+            let evidence = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Holds evidence".into(),
                     status: Some(TaskStatus::Done),
                     ..Default::default()
-                })
-                .unwrap();
-            runtime
-                .update_task_with_identity(
-                    &evidence.id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![TaskArtifact::from_text(
-                            "checks/gates.log",
-                            "passed",
-                        )],
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+                },
+            )
+            .unwrap();
+            task::update_task_with_identity(
+                runtime,
+                &evidence.id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text("checks/gates.log", "passed")],
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
             let registry = TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap();
             let workspace = runtime.workspace_id().unwrap();
             let bundle = |id: &str| registry.canonical_task_bundle_path(&workspace, id).unwrap();
@@ -392,12 +399,14 @@ fn plugin_request_answers_need_the_operator_session() {
         || {
             let fixture = Fixture::new();
             let runtime = &fixture.runtime;
-            let task = runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Holds a plugin decision".into(),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let digest = format!("sha256:{}", "a".repeat(64));
             let mut request = DecisionRequest::new(
                 task.id.to_string(),

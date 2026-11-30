@@ -1,5 +1,6 @@
 use axum::http::{HeaderValue, StatusCode, header};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_store;
@@ -18,14 +19,16 @@ use super::support::{Fixture, Server, isolated};
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 
 fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> orbit_types::task::Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("seed backlog task")
+        },
+    )
+    .expect("seed backlog task")
 }
 
 fn seed_task_with_artifact(runtime: &OrbitRuntime) -> orbit_types::task::Task {
@@ -43,30 +46,32 @@ fn seed_task_with_artifact_payload(
     media_type: &str,
     content: Vec<u8>,
 ) -> orbit_types::task::Task {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Artifact task".to_string(),
             description: "Fixture task with an artifact.".to_string(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("create task");
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: path.to_string(),
-                    media_type: media_type.to_string(),
-                    content,
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            Some("codex".to_string()),
-            Some(TEST_CODEX_MODEL.to_string()),
-        )
-        .expect("upsert artifact")
+        },
+    )
+    .expect("create task");
+    task::update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: path.to_string(),
+                media_type: media_type.to_string(),
+                content,
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        Some("codex".to_string()),
+        Some(TEST_CODEX_MODEL.to_string()),
+    )
+    .expect("upsert artifact")
 }
 
 #[test]
@@ -422,14 +427,16 @@ fn seed_task_with_status(
     title: &str,
     status: TaskStatus,
 ) -> orbit_types::task::Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 /// [ORB-12245] The dashboard is an attributed operator surface, so its status
@@ -614,15 +621,17 @@ fn task_list_and_detail_carry_readiness_for_proposed_and_backlog_only() {
             let runtime = Arc::new(fixture.runtime.clone());
             let proposed =
                 seed_task_with_status(&runtime, "Unprepared proposal", TaskStatus::Proposed);
-            let backlog = runtime
-                .add_task(TaskAddParams {
+            let backlog = task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: "Assessed backlog task".to_string(),
                     description: "Fixture task without context selectors.".to_string(),
                     status: Some(TaskStatus::Backlog),
                     complexity: orbit_types::task::TaskComplexity::Low,
                     ..Default::default()
-                })
-                .expect("seed backlog task");
+                },
+            )
+            .expect("seed backlog task");
             let review = seed_task_with_status(&runtime, "Under review", TaskStatus::Review);
 
             let list = body_json(request(&server, "/tasks?status=proposed,backlog,review"));
@@ -689,14 +698,16 @@ fn pilot_warnings_are_observational_in_task_displays() {
             let runtime = &fixture.runtime;
             let leaf = seed_backlog_task(runtime, "Transitive prerequisite");
             let add = |title: &str, status, dependency: &str| {
-                runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    runtime,
+                    TaskAddParams {
                         title: title.into(),
                         status: Some(status),
                         dependencies: vec![dependency.into()],
                         ..Default::default()
-                    })
-                    .unwrap()
+                    },
+                )
+                .unwrap()
             };
             let middle = add("Direct prerequisite", TaskStatus::Backlog, &leaf.id);
             let proposal = add("Assessed proposal", TaskStatus::Proposed, &middle.id);
@@ -708,26 +719,26 @@ fn pilot_warnings_are_observational_in_task_displays() {
             let content = serde_json::to_vec(&audit).unwrap();
             let digest = orbit_common::security::release::sha256_hex(&content);
             let path = "pilot/assessment.json";
-            runtime
-                .update_task_as_human(
-                    &proposal.id,
-                    TaskUpdateParams {
-                        comment: Some(format!(
-                            "operation_id={}\n{}",
-                            "a".repeat(64),
-                            json!({"assessment_artifact": path, "assessment_sha256": digest}),
-                        )),
-                        upsert_artifacts: vec![TaskArtifact {
-                            path: path.into(),
-                            media_type: "application/json".into(),
-                            content,
-                            created_by: None,
-                        }],
-                        ..Default::default()
-                    },
-                    "task-pilot".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                runtime,
+                &proposal.id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "operation_id={}\n{}",
+                        "a".repeat(64),
+                        json!({"assessment_artifact": path, "assessment_sha256": digest}),
+                    )),
+                    upsert_artifacts: vec![TaskArtifact {
+                        path: path.into(),
+                        media_type: "application/json".into(),
+                        content,
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                "task-pilot".into(),
+            )
+            .unwrap();
 
             let server = fixture.server(true);
             // Warm the independent riskiness model before trapping task-store reads.
@@ -825,25 +836,25 @@ fn backlog_open_decisions_are_observational_in_task_detail() {
             let content = serde_json::to_vec(&audit).unwrap();
             let digest = orbit_common::security::release::sha256_hex(&content);
             let path = "pilot/assessment.json";
-            runtime
-                .update_task_as_human(
-                    &backlog.id,
-                    TaskUpdateParams {
-                        comment: Some(format!(
-                            "operation_id={operation_id}\n{}",
-                            json!({"assessment_artifact": path, "assessment_sha256": digest}),
-                        )),
-                        upsert_artifacts: vec![TaskArtifact {
-                            path: path.into(),
-                            media_type: "application/json".into(),
-                            content,
-                            created_by: None,
-                        }],
-                        ..Default::default()
-                    },
-                    "task-pilot".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                runtime,
+                &backlog.id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "operation_id={operation_id}\n{}",
+                        json!({"assessment_artifact": path, "assessment_sha256": digest}),
+                    )),
+                    upsert_artifacts: vec![TaskArtifact {
+                        path: path.into(),
+                        media_type: "application/json".into(),
+                        content,
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                "task-pilot".into(),
+            )
+            .unwrap();
             let decision = DecisionRequest::new(
                 backlog.id.clone(),
                 DecisionGate::PilotAdmission,
@@ -975,21 +986,21 @@ fn blocked_open_decisions_are_observational_in_task_detail() {
                 retired_validation: Vec::new(),
                 escalation: None,
             };
-            let blocked = runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![TaskArtifact {
-                            path: REVIEW_REPORT_ARTIFACT.into(),
-                            media_type: "application/json".into(),
-                            content: serde_json::to_vec(&report).unwrap(),
-                            created_by: None,
-                        }],
-                        ..Default::default()
-                    },
-                    "codex".into(),
-                )
-                .unwrap();
+            let blocked = task::update_task_as_human(
+                runtime,
+                &task.id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact {
+                        path: REVIEW_REPORT_ARTIFACT.into(),
+                        media_type: "application/json".into(),
+                        content: serde_json::to_vec(&report).unwrap(),
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                "codex".into(),
+            )
+            .unwrap();
 
             let now = chrono::Utc::now();
             let answers = decision_option_answers(
@@ -1235,15 +1246,16 @@ fn delivery_attention_survives_unrelated_run_history() {
             use orbit_types::workflow::JobRunState;
             let fixture = Fixture::new();
             let seed_task = |title: &str| {
-                fixture
-                    .runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
                         title: title.into(),
                         description: "Delivery history regression".into(),
                         status: Some(TaskStatus::Review),
                         ..Default::default()
-                    })
-                    .expect("seed review task")
+                    },
+                )
+                .expect("seed review task")
             };
             let tasks = [
                 seed_task("Failed review"),
@@ -1360,8 +1372,9 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
             let fixture = Fixture::new();
             let runtime = fixture.runtime.clone();
             let seed = |title: &str, status: TaskStatus, pr: Option<&str>| {
-                runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &runtime,
+                    TaskAddParams {
                         title: title.to_string(),
                         description: "Delivery attention fixture".to_string(),
                         status: Some(status),
@@ -1375,8 +1388,9 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                             })
                             .unwrap_or_default(),
                         ..Default::default()
-                    })
-                    .expect("seed task")
+                    },
+                )
+                .expect("seed task")
             };
             let failed = seed("Failed review", TaskStatus::Review, Some("42"));
             let healthy = seed("Healthy review", TaskStatus::Review, Some("43"));
@@ -1731,8 +1745,9 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 std::fs::write(runtime.paths().repo_root.join(file), "").unwrap();
             }
             let seed = |title: &str, status, files: &[&str], tags: &[&str]| {
-                runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    runtime,
+                    TaskAddParams {
                         title: title.into(),
                         description: "Shared lock HTTP regression".into(),
                         plan: "Check admission parity".into(),
@@ -1740,8 +1755,9 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                         context_files: files.iter().map(|file| format!("file:{file}")).collect(),
                         tags: tags.iter().map(|tag| (*tag).into()).collect(),
                         ..Default::default()
-                    })
-                    .unwrap()
+                    },
+                )
+                .unwrap()
             };
             let active = seed(
                 "Holding task",
@@ -2049,8 +2065,9 @@ fn task_locks_reports_per_selector_active_contention_and_refreshes() {
             .expect("source file");
             std::fs::write(runtime.paths().repo_root.join("other.rs"), "").expect("unrelated file");
             let seed = |title: &str, status, selectors: &[&str]| {
-                runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    runtime,
+                    TaskAddParams {
                         title: title.to_string(),
                         description: "Context contention API fixture".to_string(),
                         plan: "Validate the lock projection".to_string(),
@@ -2060,8 +2077,9 @@ fn task_locks_reports_per_selector_active_contention_and_refreshes() {
                             .map(|selector| selector.to_string())
                             .collect(),
                         ..Default::default()
-                    })
-                    .expect("seed context task")
+                    },
+                )
+                .expect("seed context task")
             };
             let backlog = seed(
                 "Waiting",
@@ -2285,16 +2303,18 @@ fn task_locks_paced_history_probe() {
         let runtime = &fixture.runtime;
         fs::write(runtime.paths().repo_root.join("held.rs"), "").unwrap();
         let seed = |status, title: &str| {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "Lock latency fixture".into(),
                     plan: "Measure observational reads".into(),
                     status: Some(status),
                     context_files: vec!["file:held.rs".into()],
                     ..Default::default()
-                })
-                .unwrap()
+                },
+            )
+            .unwrap()
         };
         let template = seed(TaskStatus::Done, "Historical template");
         let holder = seed(TaskStatus::InProgress, "Active holder");

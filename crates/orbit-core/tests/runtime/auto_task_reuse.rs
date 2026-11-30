@@ -5,6 +5,7 @@
 //! revalidated before a later step mints.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::AutoTaskAdmission;
@@ -43,17 +44,17 @@ fn history_path(runtime: &OrbitRuntime) -> std::path::PathBuf {
 }
 
 fn archive(runtime: &OrbitRuntime, task: &str) {
-    runtime
-        .force_update_task_with_identity(
-            task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Archived),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Archived),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {

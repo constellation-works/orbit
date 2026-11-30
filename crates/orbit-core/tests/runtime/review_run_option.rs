@@ -10,6 +10,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -282,8 +283,9 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     let child = submitted(&runtime, "task_auto_pipeline");
     assert_eq!(layer(&runtime, &child), expected);
 
-    let local = runtime
-        .add_task(TaskAddParams {
+    let local = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "routed locally".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["The task is observable.".into()],
@@ -294,10 +296,11 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
             status: Some(TaskStatus::Backlog),
             tags: vec!["delivery:task_local_pipeline".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let listed = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",

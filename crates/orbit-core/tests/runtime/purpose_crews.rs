@@ -6,6 +6,7 @@
 
 use chrono::Utc;
 use orbit_core::app::auto_task::AutoTaskAddParams;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -138,8 +139,9 @@ impl Fixture {
     }
 
     fn task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Purpose-filed task".into(),
                 description: "A task the system files for one purpose.".into(),
                 acceptance_criteria: vec!["The crew is observable.".into()],
@@ -149,8 +151,9 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 system_created: true,
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn mint(&self, name: &str, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {

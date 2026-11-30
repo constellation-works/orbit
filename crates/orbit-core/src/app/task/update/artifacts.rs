@@ -6,6 +6,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{REVIEW_REPORT_ARTIFACT, ReviewReport, is_reserved_review_artifact};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Admit only review decisions understood by the merge gate. Keep the caller's
 /// case and alias, trimming only the surrounding whitespace; empty clears.
@@ -31,7 +32,7 @@ pub(crate) fn admit_task_artifact(
 ) -> Result<(), OrbitError> {
     artifact.path = canonical_artifact_path(&artifact.path)?;
     if is_mutation_proposal_artifact(&artifact.path) {
-        return runtime.admit_mutation_proposal(task, artifact);
+        return task::admit_mutation_proposal(runtime, task, artifact);
     }
     admit_agent_artifact(artifact)
 }

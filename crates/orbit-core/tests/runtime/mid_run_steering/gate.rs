@@ -10,6 +10,7 @@
 //! the runtime's own records.
 
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::activity_job::load_job_asset;
@@ -366,16 +367,16 @@ impl_test_host! {
 pub(super) fn admitted(config: &str) -> Fixture {
     let fx = Fixture::new(config);
     for status in [TaskStatus::Backlog, TaskStatus::InProgress] {
-        fx.runtime
-            .update_task_as_human(
-                &fx.task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &fx.runtime,
+            &fx.task,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
     }
     fx
 }

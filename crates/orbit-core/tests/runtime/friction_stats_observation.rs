@@ -4,6 +4,7 @@
 //! that lock; stats must return the decided completion count without waiting.
 
 use orbit_common::fs::io::{FileLockProbe, probe_file_lock, with_exclusive_file_lock};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::maintenance::task_registry::task_workspaces_dir;
@@ -60,27 +61,29 @@ fn tasks_done(stats: &serde_json::Value, family: &str) -> u64 {
 
 fn friction_stats_reads_a_decided_commit_without_waiting_for_its_bundle_writer() {
     let (runtime, _root) = runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Friction stats observation fixture".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // Attribute the backlog task, so only its status keeps it out of the count.
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                implemented_by: Some(Some("grok".into())),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            implemented_by: Some(Some("grok".into())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let before = runtime
         .run_tool("orbit.friction.stats", json!({}))
         .expect("settled stats");

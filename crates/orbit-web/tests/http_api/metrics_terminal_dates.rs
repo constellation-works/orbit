@@ -2,6 +2,7 @@
 //! later write never moves it, and a task without one stays visibly undated.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::test_support::fixture_store::contract::{
     InvocationInsertParams, TaskArtifactUpdateParams,
@@ -21,18 +22,17 @@ const WS: &str = "workspace=ws_http_fixture";
 /// A task moved to done through the public update path, then dated at `at`.
 fn complete_at(fixture: &Fixture, at: DateTime<Utc>) -> String {
     let task = add_task(fixture, TaskComplexity::Low, TaskStatus::Review);
-    fixture
-        .runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Delivered by the fixture".into()),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Delivered by the fixture".into()),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     close_at(fixture, &task, TaskStatus::Done, at);
     task
 }
@@ -53,17 +53,16 @@ fn done_without_transition(fixture: &Fixture, last_write: DateTime<Utc>) -> Stri
 /// The maintenance writes that used to re-date a closed task: a crew backfill,
 /// a comment and an artifact, through the real writers.
 fn write_metadata_later(fixture: &Fixture, task: &str) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                crew: Some(Some("sol".into())),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        task,
+        TaskUpdateParams {
+            crew: Some(Some("sol".into())),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     comment_on_task(fixture, task);
     fixture
         .runtime
@@ -349,17 +348,16 @@ fn completion_trend_rereads_only_tasks_written_since_the_last_request() {
             // Reconsidering the rejection and rejecting again enters it anew
             // now; a comment on the other task moves its log stamp, not its date.
             for status in [TaskStatus::Backlog, TaskStatus::Rejected] {
-                fixture
-                    .runtime
-                    .update_task_as_human(
-                        &reconsidered,
-                        TaskUpdateParams {
-                            status: Some(status),
-                            ..Default::default()
-                        },
-                        "fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &fixture.runtime,
+                    &reconsidered,
+                    TaskUpdateParams {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                    "fixture".into(),
+                )
+                .unwrap();
             }
             comment_on_task(&fixture, &commented);
 

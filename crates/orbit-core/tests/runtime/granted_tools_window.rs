@@ -2,6 +2,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
@@ -39,14 +40,16 @@ fn fixture(status: TaskStatus) -> (tempfile::TempDir, OrbitRuntime, PathBuf, Tas
         ],
     );
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Grant window fixture".into(),
             status: Some(status),
             granted_tools: vec!["github.run.list".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     (root, runtime, repo, task)
 }
 
@@ -107,7 +110,8 @@ fn change_grant(
     task: &Task,
     tools: Vec<String>,
 ) -> Result<Task, OrbitError> {
-    runtime.update_task_with_identity(
+    task::update_task_with_identity(
+        runtime,
         &task.id,
         TaskUpdateParams {
             granted_tools: Some(tools),
@@ -174,17 +178,17 @@ fn preserved_worktrees_refuse_grant_changes_until_removed() {
                 json!({"task_ids": [task.id]}),
                 JobRunState::Failed,
             );
-            runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        job_run_id: Some(Some(latest.run_id)),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &runtime,
+                &task.id,
+                TaskUpdateParams {
+                    job_run_id: Some(Some(latest.run_id)),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
             record_claim(&runtime, &task, ExecutionClaimPhase::Revoked);
             assert_refused_atomically(&runtime, &task, &worktree.display().to_string());
             assert_eq!(

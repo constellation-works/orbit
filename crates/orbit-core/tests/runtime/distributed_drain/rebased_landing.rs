@@ -5,6 +5,7 @@
 //! stays an after-landing obligation.
 
 use orbit_automation::review::REBASED_CLEAN_ASSURANCE;
+use orbit_core::app::task;
 use orbit_core::unit::landing;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{ReviewGate, RunLifecycle};
@@ -253,18 +254,18 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "unscoped automation history remains fenced: {unscoped}"
     );
     assert!(
-        owner
-            .update_task_as_human(
-                &accepted.handoff.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec!["operator-change".into()]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("active execution claim requires a claim-scoped mutation"),
+        task::update_task_as_human(
+            owner,
+            &accepted.handoff.task_id,
+            TaskUpdateParams {
+                tags: Some(vec!["operator-change".into()]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("active execution claim requires a claim-scoped mutation"),
         "other unscoped task commits remain fenced"
     );
 
@@ -1291,16 +1292,16 @@ fn light_base_update(tag: LightTag, outside: bool) {
     };
     std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
     let task_id = backlog_task(&owner, &repo, path, None);
-    owner
-        .update_task_as_human(
-            &task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(vec![tag.as_str().into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("operator sets the light-delivery tag");
+    task::update_task_as_human(
+        &owner,
+        &task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            tags: Some(vec![tag.as_str().into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("operator sets the light-delivery tag");
     assert!(
         owner
             .get_task(&task_id)

@@ -9,6 +9,7 @@
 //! `orbit_common::governance::authorization`.
 
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -82,12 +83,14 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         return;
     }
     let (_root, runtime, _repo) = crate::admission_audit::tool_support::test_runtime();
-    let task = runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Audit grant".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.update",

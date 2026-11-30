@@ -11,6 +11,7 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::app::run::{JobRunCancelOutcome, JobRunListParams};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
@@ -581,17 +582,17 @@ fn a_complexity_rerate_after_admission_does_not_invent_a_control_mismatch() {
     let experiment = started_crew_experiment(&fx.runtime);
     let (_treated, control) = enroll_both_arms(&fx, &job);
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
-    fx.runtime
-        .update_task_with_identity(
-            &control,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Hard),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &control,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Hard),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     // ORB-19929: the tier changes, while the admitted crew remains the
     // readout's actual implementation identity.
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
@@ -739,17 +740,17 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
     let input = submit(&fx, &job, json!({ "task_id": task, "crew": "luna" }));
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
-    fx.runtime
-        .update_task_with_identity(
-            &task,
-            TaskUpdateParams {
-                crew: Some(Some("opus".to_string())),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            crew: Some(Some("opus".to_string())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         crew_of(&fx, &task),
         (Some("opus".to_string()), Some("explicit".to_string()))
@@ -913,17 +914,17 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         let task = task.clone();
         let ran = ran.clone();
         move || {
-            owner
-                .update_task_with_identity(
-                    &task,
-                    TaskUpdateParams {
-                        crew: Some(Some("opus".to_string())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &owner,
+                &task,
+                TaskUpdateParams {
+                    crew: Some(Some("opus".to_string())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
             ran.set(true);
         }
     };
@@ -983,17 +984,17 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
 
     // Re-queue onto the medium pool without another delivery, so the next
     // admission runs the pool's sol without changing the pool assignment.
-    fx.runtime
-        .update_task_with_identity(
-            &target,
-            TaskUpdateParams {
-                crew: Some(None),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &target,
+        TaskUpdateParams {
+            crew: Some(None),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(crew_of(&fx, &target).0.as_deref(), Some("sol"));
 
     // Newer delivery: a normal admission that runs the medium pool's sol.

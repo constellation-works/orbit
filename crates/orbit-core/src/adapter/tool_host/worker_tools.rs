@@ -545,7 +545,7 @@ fn worker_update(
     // the review gate writing its records — is the system writer.
     if !session.worker_host_call {
         for artifact in &mut artifacts {
-            crate::application::task::admit_agent_artifact(artifact)?;
+            crate::app::task::admit_agent_artifact(artifact)?;
         }
     }
     let mutation = ClaimMutation::Update(ClaimWorkerUpdate {

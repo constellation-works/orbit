@@ -648,13 +648,10 @@ fn submit_source_repair(
     }
     // The same lifecycle predicate as automation readmission, under the
     // same owning task lock, before any reservation, charge or task effect.
-    if crate::application::task::in_progress_transition_requires_plan(task.status) {
-        crate::application::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+    if crate::app::task::in_progress_transition_requires_plan(task.status) {
+        crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
     }
-    if !crate::application::task::task_status_transition_allowed(
-        task.status,
-        TaskStatus::InProgress,
-    ) {
+    if !crate::app::task::task_status_transition_allowed(task.status, TaskStatus::InProgress) {
         return Err(refuse("task lifecycle refuses source repair readmission"));
     }
     if fresh_authorization {

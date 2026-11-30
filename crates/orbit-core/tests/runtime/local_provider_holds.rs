@@ -260,16 +260,16 @@ model = "muse-spark-1.3"
     );
 
     // A deliberate task pin can verify access on the original account.
-    fx.runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                crew: Some(Some("wonder@high".into())),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task.id,
+        TaskUpdateParams {
+            crew: Some(Some("wonder@high".into())),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     std::fs::write(&recovered, "").unwrap();
     let replay = orbit_core::app::run::replay_job_run(&fx.runtime, &run.run_id).unwrap();
     assert!(replay.success, "{replay:?}");
@@ -277,16 +277,16 @@ model = "muse-spark-1.3"
         std::fs::read_to_string(launches).unwrap(),
         "muse-wonder-full-1.0\nmuse-spark-1.3\nmuse-spark-1.3\nmuse-wonder-full-1.0\n",
     );
-    fx.runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                crew: Some(None),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task.id,
+        TaskUpdateParams {
+            crew: Some(None),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     assert!(
         fx.admitted(&task.id, &[]),
         "the newer same-model success clears the hold"
@@ -427,8 +427,9 @@ model = "muse-spark-1.3"
 
     std::fs::write(fx.repo.join("feature.txt"), "feature\n").unwrap();
     let add_task = |title: &str, complexity: TaskComplexity, crew: Option<&str>| {
-        fx.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: "Shared Muse model-access fixture.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -439,8 +440,9 @@ model = "muse-spark-1.3"
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let run_worker = |run_id: &str| {
         let mut worker = std::process::Command::new(std::env::current_exe().unwrap());
@@ -688,9 +690,9 @@ model = "muse-spark-1.3"
             .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
             .unwrap();
     };
-    let fresh_hard = expiry_fx
-        .runtime
-        .add_task(TaskAddParams {
+    let fresh_hard = task::add_task(
+        &expiry_fx.runtime,
+        TaskAddParams {
             title: "Expiry check task".to_string(),
             description: "Checks 12h expiry.".to_string(),
             acceptance_criteria: vec!["Delivered.".to_string()],
@@ -700,8 +702,9 @@ model = "muse-spark-1.3"
             task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     seed_refusal_at("ORB-99001", Duration::hours(13));
     assert!(
         expiry_fx.admitted(&fresh_hard.id, &[]),
@@ -1356,16 +1359,16 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     let runs_before = orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default())
         .unwrap()
         .len();
-    fx.runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     let Err(refusal) = orbit_core::app::run::submit_resume_run(
         &fx.runtime,
         &stored.run_id,
@@ -1423,16 +1426,16 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     // running, so the requeue is refused and the task stays blocked with the
     // candidate in place. The owner is the per-run worker, which exits once
     // the run stops, so the requeue succeeds after that.
-    fx.runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     let Err(error) = task::requeue_blocked_task(
         &fx.runtime,
         &task,

@@ -4,6 +4,7 @@
 //! carried the correction. Dispatch is backdated seven minutes, with no sleep.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::SteeringGateReading;
@@ -48,21 +49,21 @@ fn candidate(fx: &Fixture, run: &str) -> (std::path::PathBuf, String) {
     git(repo, &["commit", "-m", "base"]);
     let base = git(repo, &["rev-parse", "HEAD"]);
     std::fs::write(repo.join("candidate.txt"), INITIAL).unwrap();
-    fx.runtime
-        .update_task_with_identity(
-            &fx.task,
-            TaskUpdateParams {
-                job_run_id: Some(Some(run.into())),
-                context_files: Some(vec!["file:candidate.txt".into()]),
-                execution_summary: Some(
-                    "Outcome: success\nChanges: produced the replay candidate.".into(),
-                ),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &fx.task,
+        TaskUpdateParams {
+            job_run_id: Some(Some(run.into())),
+            context_files: Some(vec!["file:candidate.txt".into()]),
+            execution_summary: Some(
+                "Outcome: success\nChanges: produced the replay candidate.".into(),
+            ),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     (repo.into(), base)
 }
 

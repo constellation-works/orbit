@@ -10,9 +10,9 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::app::run::TaskPilotSubmitError;
-use orbit_core::application::task::{
-    TaskAddParams, TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::crew::BundleCrews;
 use orbit_core::unit::crew_pool;
@@ -80,8 +80,9 @@ impl HumanCrewFixture {
     }
 
     fn task_in(&self, title: &str, crew: Option<&str>, status: TaskStatus) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Fixture work".into(),
                 acceptance_criteria: vec!["Done".into()],
@@ -90,10 +91,11 @@ impl HumanCrewFixture {
                 crew: crew.map(str::to_string),
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 
     /// The operator surfaces' status write (`orbit task update --status`, the
@@ -103,19 +105,19 @@ impl HumanCrewFixture {
         task: &str,
         status: TaskStatus,
     ) -> Result<Task, orbit_common::OrbitError> {
-        self.runtime
-            .update_task_screened(
-                task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(false),
-                TaskUpdateAuthority::Lifecycle,
-                None,
-                None,
-            )
-            .map(|written| written.task)
+        task::update_task_screened(
+            &self.runtime,
+            task,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(false),
+            TaskUpdateAuthority::Lifecycle,
+            None,
+            None,
+        )
+        .map(|written| written.task)
     }
 
     fn update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {

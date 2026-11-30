@@ -1,5 +1,6 @@
 //! Landed creation work retains its grant and waits for operator reconciliation.
 
+use orbit_core::app::task;
 use orbit_types::task::TaskOrigin;
 
 use super::*;
@@ -41,25 +42,24 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
         "creation delivered",
     );
     let outstanding = workspace.task("outstanding", &[], &["file:README.md"], TaskComplexity::Low);
-    let pending = workspace
-        .runtime
-        .add_task_screened(
-            TaskAddParams {
-                title: "unfulfilled creation".into(),
-                description: "Create the pending module and update README.md.".into(),
-                acceptance_criteria: vec!["The pending module is implemented.".into()],
-                plan: "Implement src/pending.rs.".into(),
-                status: Some(TaskStatus::Proposed),
-                context_files: vec!["file:README.md".into(), "file:src/pending.rs".into()],
-                complexity: TaskComplexity::Low,
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(true),
-            None,
-            None,
-        )
-        .unwrap()
-        .task;
+    let pending = task::add_task_screened(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "unfulfilled creation".into(),
+            description: "Create the pending module and update README.md.".into(),
+            acceptance_criteria: vec!["The pending module is implemented.".into()],
+            plan: "Implement src/pending.rs.".into(),
+            status: Some(TaskStatus::Proposed),
+            context_files: vec!["file:README.md".into(), "file:src/pending.rs".into()],
+            complexity: TaskComplexity::Low,
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(true),
+        None,
+        None,
+    )
+    .unwrap()
+    .task;
     let drain = workspace.running("workspace_auto_pipeline", json!({"approve_proposed": true}));
     let selected = workspace.select(&drain);
     let pilot = workspace.pilot_child(&drain, &selected["task_ids"]);

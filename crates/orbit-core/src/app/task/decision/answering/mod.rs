@@ -11,8 +11,8 @@ mod resident;
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
+use crate::app::task::DeferredApprovalEffects;
 use crate::app::task::TriageTarget;
-use crate::application::task::DeferredApprovalEffects;
 
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
 pub use record::answer_decision_request_as_human;

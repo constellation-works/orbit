@@ -5,6 +5,7 @@
 use orbit_common::OrbitError;
 use orbit_common::test_env::{self, FixtureProgress};
 use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
@@ -218,13 +219,15 @@ fn cold_search_hits_skip_artifact_payloads() {
         } else {
             format!("Fixture {index} unrelated")
         };
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title,
                 description: "Seeded search fixture.".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         if matching {
             matching_ids.push(task.id.clone());
             let source = scratch.join(format!("payload-{index}.bin"));
@@ -322,20 +325,24 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
         &root.path().join("repo/.orbit"),
     )
     .unwrap();
-    let unicode = runtime
-        .add_task(TaskAddParams {
+    let unicode = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "CAFÉNOIR".into(),
             description: "Search fixture".into(),
             ..Default::default()
-        })
-        .unwrap();
-    let raw = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let raw = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "unrelated fixture".into(),
             description: "prefixalpha\tbetasuffix".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let found = |query: &str| {
         orbit_core::app::search::global_search(
             &runtime,
@@ -397,13 +404,15 @@ fn full_search_page_skips_any_term_scan() {
         "generation participant mcp serve pinned deploy",
         "generation participant",
     ] {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Search fixture".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let queries = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
@@ -470,13 +479,15 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
         } else {
             "betaterm"
         };
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("Fixture {index} {term}"),
                 description: "Any-term fixture.".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let queries = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
@@ -554,14 +565,16 @@ fn one_search_takes_the_task_commit_lock_once() {
         ))
         .enumerate()
     {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("Fixture {index} {TERM}"),
                 description: "Search fixture".into(),
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     drop(runtime);
 

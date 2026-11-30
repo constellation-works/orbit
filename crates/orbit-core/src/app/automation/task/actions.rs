@@ -3,6 +3,7 @@
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::runtime::run_input::recorded_task_ids;
 use chrono::{DateTime, Utc};
 use orbit_automation::{
@@ -74,8 +75,7 @@ pub(crate) fn mint(
         ));
     }
 
-    runtime
-        .add_task_admitted(params, None, None, Some(&attempt.action_key))
+    task::add_task_admitted(runtime, params, None, None, Some(&attempt.action_key))
         .map(|task| task.id)
 }
 

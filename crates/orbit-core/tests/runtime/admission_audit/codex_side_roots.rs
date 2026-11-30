@@ -1,5 +1,6 @@
 //! Codex managed-checkout side roots through the exported provider config and sandbox resolver.
 use orbit_core::adapter::engine_host::EngineHost;
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, HostEnvironment};
 #[cfg(target_os = "linux")]
 use orbit_exec::{compile_linux_bwrap_argv, prepare_linux_bwrap_write_grants};
@@ -192,13 +193,15 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 /// canonical semantic.db path.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::PathBuf {
-    runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    task::add_task(
+        runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Resident indexing fixture quasarbeacon".into(),
             description: "Seeded so the lexical index file set exists.".into(),
             ..Default::default()
-        })
-        .expect("seed indexed task");
+        },
+    )
+    .expect("seed indexed task");
     runtime
         .paths()
         .orbit_dir

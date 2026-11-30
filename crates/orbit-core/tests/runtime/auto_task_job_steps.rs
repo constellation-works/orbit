@@ -13,6 +13,7 @@ mod shared_completion;
 
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::test_support::impl_test_host;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
@@ -370,13 +371,15 @@ fn receipts_respect_step_expiry_after_downtime() {
         ("board.empty", 10, 3, AutoTaskStepStatus::Timeout),
     ] {
         let runtime = OrbitRuntime::in_memory().unwrap();
-        let child = runtime
-            .add_task(TaskAddParams {
+        let child = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "completed child".into(),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         // The receipt's real timestamp fixes the relative clock without sleeps.
         let started = child.updated_at - Duration::hours(age_hours);
         let yaml = format!(
@@ -707,16 +710,16 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             runtime.get_task(&task_id).unwrap().status,
             TaskStatus::Proposed
         );
-        runtime
-            .update_task_as_human(
-                &task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture-operator".into(),
-            )
-            .expect("approve the minted child before resume admission");
+        task::update_task_as_human(
+            &runtime,
+            &task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture-operator".into(),
+        )
+        .expect("approve the minted child before resume admission");
         let history = runtime.get_task_history(&task_id).unwrap();
         let original = orbit_core::app::run::read_run_state(&runtime, &source.run_id)
             .unwrap()

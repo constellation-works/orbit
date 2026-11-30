@@ -279,7 +279,7 @@ dashboard_reads! {
 dashboard_reads! {
     /// The active triage or recovery binding of each task that has one.
     active_task_triage() -> BTreeMap<String, Value> = "active-task-triage",
-        |rt| crate::application::task::active_task_triage_map(rt);
+        |rt| crate::app::task::active_task_triage_map(rt);
     /// What the experiment authoring form offers: the workspace's
     /// experiment settings and the crews this host configures.
     experiment_authoring() -> (ExperimentSettings, ConfiguredCrewRegistryProjection)

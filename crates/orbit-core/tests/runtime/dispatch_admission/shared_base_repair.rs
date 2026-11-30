@@ -42,8 +42,9 @@ const RECOVERY_RUN: &str = "jrun-20261117-0951-c3";
 
 /// A CI-failure sweep repair whose creation recorded `signature`.
 fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             description: "Repair the red base.".into(),
             acceptance_criteria: vec!["The base check passes.".into()],
@@ -67,8 +68,9 @@ fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
                 }],
             })),
             ..Default::default()
-        })
-        .expect("sweep repair")
+        },
+    )
+    .expect("sweep repair")
 }
 
 /// How the holder's head was proven to fail as the base does.
@@ -468,14 +470,16 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     let repair = sweep_repair(&runtime, "shared repair", SIGNATURE);
     // The owner's filer already holds its cap of five open agent requests.
     for index in 0..5 {
-        let held = runtime
-            .add_task(TaskAddParams {
+        let held = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("held decision {index}"),
                 crew: Some("dk".into()),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         task::raise_agent_decision_request(
             &runtime,
             AgentDecisionRaise {

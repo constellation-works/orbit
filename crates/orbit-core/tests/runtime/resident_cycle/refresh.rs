@@ -333,8 +333,9 @@ fn commit_file(repo: &Path, branch: &str, rel_path: &str, content: &str, message
 }
 
 fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
-    fx.runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Held delivery leaf".into(),
             description: "A held delivery leaf.".into(),
             acceptance_criteria: vec!["The leaf is observable.".into()],
@@ -347,10 +348,11 @@ fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
                 .map(|number| ExternalRef::github_pr(number.to_string()).unwrap())
                 .collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (String, String) {
@@ -709,8 +711,9 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     fx2.grant(&mandate2, &["refresh"]);
     let run2 = fx2.cycle_run(&mandate2, "resident-cycle-refresh-scope");
     resident::begin_resident_cycle(&fx2.runtime, &run2, Utc::now()).unwrap();
-    let foreign_task = other_rt
-        .add_task(TaskAddParams {
+    let foreign_task = task::add_task(
+        &other_rt,
+        TaskAddParams {
             title: "Uncovered workspace leaf".into(),
             description: "Outside covered workspaces.".into(),
             acceptance_criteria: vec!["Done.".into()],
@@ -720,10 +723,11 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
             status: Some(TaskStatus::Review),
             external_refs: vec![ExternalRef::github_pr(PR.to_string()).unwrap()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     forge2.open_delivery(
         PR,
         &foreign_task,
@@ -849,16 +853,16 @@ fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
     fx.jobs
         .mark_job_run_running(&live_run.run_id, Utc::now(), std::process::id())
         .unwrap();
-    fx.runtime
-        .update_task_as_human(
-            &live_task,
-            TaskUpdateParams {
-                job_run_id: Some(Some(live_run.run_id.clone())),
-                ..Default::default()
-            },
-            "system".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &live_task,
+        TaskUpdateParams {
+            job_run_id: Some(Some(live_run.run_id.clone())),
+            ..Default::default()
+        },
+        "system".into(),
+    )
+    .unwrap();
 
     let err = fx
         .as_brokered_cycle(&mandate, &run, || {

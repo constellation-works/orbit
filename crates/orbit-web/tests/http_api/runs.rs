@@ -2,6 +2,7 @@
 mod failure_diagnostic;
 
 use chrono::{DateTime, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::V2AuditEventInsertParams;
@@ -253,14 +254,15 @@ scenario_test!(
 
 fn run_tasks_body(fixture: &Fixture) {
     let tasks = ["First delivered task", "Second delivered task"].map(|title| {
-        fixture
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fixture.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "run projection fixture".into(),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     });
     let expected = json!([
         {"id": tasks[0].id, "title": tasks[0].title},
@@ -1326,14 +1328,15 @@ scenario_test!(
 );
 
 fn held_on_another_host_body(fixture: &Fixture) {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Claimed elsewhere".into(),
             description: "a follower ran it".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     bind_task_run_to_host(fixture, &task.id, "jrun-held-c1");
     let server = fixture.server(false);
     let response = server.get("/api/runs/jrun-held-c1?workspace=ws_http_fixture");

@@ -8,6 +8,7 @@
 
 use orbit_automation::delivery::input_digest;
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
@@ -327,17 +328,16 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     assert_ne!(second_task, review.id);
     // Minted action tasks await approval. Approve this one so the executor
     // starts it from backlog, as a drain does.
-    workspace
-        .runtime
-        .update_task_as_human(
-            &second_task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "fixture-operator".into(),
-        )
-        .expect("approve the minted attempt-2 action");
+    task::update_task_as_human(
+        &workspace.runtime,
+        &second_task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "fixture-operator".into(),
+    )
+    .expect("approve the minted attempt-2 action");
 
     let second_run = executor_run(&workspace, &second_task);
     let mut complete = evidence_template(&second);

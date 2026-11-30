@@ -21,6 +21,7 @@ use super::duplicates::{
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::DEPENDABOT_TAG;
 use crate::application::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::unit::sweep_filing::duplicate_tasks::{
@@ -515,9 +516,11 @@ where
         let (task_id, created) = match planned.existing {
             Some(task_id) => (task_id, false),
             None => (
-                runtime
-                    .add_task(prerequisite_task_params(&planned.hold, &planned.rules))?
-                    .id,
+                task::add_task(
+                    runtime,
+                    prerequisite_task_params(&planned.hold, &planned.rules),
+                )?
+                .id,
                 true,
             ),
         };
@@ -543,7 +546,7 @@ where
             pending.params.dependencies.push(prerequisite.clone());
             pending.result["held_by"] = json!(prerequisite);
         }
-        let task = runtime.add_task(pending.params)?;
+        let task = task::add_task(runtime, pending.params)?;
         let mut result = pending.result;
         result["task_id"] = json!(task.id);
         filed.push(result);

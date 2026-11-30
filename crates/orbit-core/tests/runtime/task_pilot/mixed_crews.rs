@@ -5,6 +5,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::automation::pin_attempt_source;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_types::resource::ExecutorResource;
@@ -26,9 +27,9 @@ fn workspace() -> Workspace {
 }
 
 fn task(workspace: &Workspace, title: &str, crew: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Prepare {title}."),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -36,8 +37,9 @@ fn task(workspace: &Workspace, title: &str, crew: &str) -> Task {
             status: Some(TaskStatus::Proposed),
             crew: Some(crew.into()),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Scripted codex CLI. Each invocation answers the partition whose `task_ids`
@@ -342,9 +344,9 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
 /// selected tasks into singleton gate runs before any task work starts.
 fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
     let workspace = workspace();
-    let haiku = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let haiku = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "haiku backlog task".into(),
             description: "Ship this task.".into(),
             acceptance_criteria: vec!["The task is dispatched alone.".into()],
@@ -354,11 +356,12 @@ fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
             status: Some(TaskStatus::Backlog),
             crew: Some("haiku".into()),
             ..Default::default()
-        })
-        .unwrap();
-    let sol = workspace
-        .runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let sol = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "sol backlog task".into(),
             description: "Ship this task.".into(),
             acceptance_criteria: vec!["The task is dispatched alone.".into()],
@@ -368,8 +371,9 @@ fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
             status: Some(TaskStatus::Backlog),
             crew: Some("sol".into()),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let job = workspace.runtime.global_root().join("resources/jobs");
     std::fs::create_dir_all(&job).unwrap();
     let activities = workspace.runtime.global_root().join("resources/activities");
@@ -586,17 +590,16 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
     // Checkpoint: the child is persisted but not started. Crew edits via
     // the task API are the operator's authoritative reassignment.
     for (task, crew) in [(&first, "haiku"), (&second, "sol")] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    crew: Some(Some(crew.into())),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                crew: Some(Some(crew.into())),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
     }
     orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &pilot.run_id)
         .unwrap_or_else(|error| panic!("stale drain selection must replan, not fail: {error}"));

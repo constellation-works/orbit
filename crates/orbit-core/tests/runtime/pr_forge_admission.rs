@@ -6,6 +6,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -81,8 +82,9 @@ fn git(cwd: &Path, args: &[&str]) -> String {
 }
 
 fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The task is observable.".to_string()],
@@ -92,10 +94,11 @@ fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
             context_files: vec!["file:README.md".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("seed task")
-        .id
-        .to_string()
+        },
+    )
+    .expect("seed task")
+    .id
+    .to_string()
 }
 
 /// An explicit PR ship of `task`. The fixture deploys no job asset, so a
@@ -707,21 +710,21 @@ fn supported_local_contracts_commit_candidates() {
         for (index, id) in ids.iter().enumerate() {
             let path = format!("candidate-{index}.txt");
             std::fs::write(fixture.repo.join(&path), format!("candidate for {id}\n")).unwrap();
-            runtime
-                .update_task_with_identity(
-                    id,
-                    TaskUpdateParams {
-                        job_run_id: Some(Some(run.run_id.clone())),
-                        context_files: Some(vec![format!("file:{path}")]),
-                        execution_summary: Some(
-                            "Outcome: success\nChanges: delivered the fixture candidate.".into(),
-                        ),
-                        ..Default::default()
-                    },
-                    Some("codex".into()),
-                    None,
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                runtime,
+                id,
+                TaskUpdateParams {
+                    job_run_id: Some(Some(run.run_id.clone())),
+                    context_files: Some(vec![format!("file:{path}")]),
+                    execution_summary: Some(
+                        "Outcome: success\nChanges: delivered the fixture candidate.".into(),
+                    ),
+                    ..Default::default()
+                },
+                Some("codex".into()),
+                None,
+            )
+            .unwrap();
         }
         let base = git(&fixture.repo, &["rev-parse", "HEAD"])
             .trim()

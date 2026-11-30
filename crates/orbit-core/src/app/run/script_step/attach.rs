@@ -86,7 +86,7 @@ pub(crate) fn attach_script_files(
             media_type: file.media_type.clone(),
             created_by: Some("system".to_string()),
         };
-        crate::application::task::admit_agent_artifact(&mut artifact)?;
+        crate::app::task::admit_agent_artifact(&mut artifact)?;
         attached.push(json!({
             "name": file.name,
             "path": artifact.path,
@@ -97,7 +97,8 @@ pub(crate) fn attach_script_files(
         artifacts.push(artifact);
     }
     if !artifacts.is_empty() {
-        runtime.update_task(
+        crate::app::task::update_task(
+            runtime,
             task_id,
             TaskUpdateParams {
                 upsert_artifacts: artifacts,

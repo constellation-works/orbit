@@ -66,15 +66,17 @@ fn call(
 /// A tagged assignment with a mandate covering this workspace.
 fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
     let workspace = runtime.workspace_id().unwrap();
-    let id = runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "[orchestration]: scribe v2 - opus".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
@@ -84,19 +86,19 @@ fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     (id, workspace)
 }
 
@@ -483,16 +485,16 @@ fn losing_the_resident_tag_clears_effective_authority_but_keeps_history() {
     );
 
     // Remove only the `resident` tag; mandate and authority records stay.
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                tags: Some(vec![]),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            tags: Some(vec![]),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let shown = show(&runtime, &id);
     assert_eq!(shown["state"], "invalid");
@@ -848,18 +850,18 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
                     &orchestrator(),
                 )
                 .map(|_| ()),
-                "core-comment" => runtime
-                    .update_task_with_identity(
-                        &id,
-                        TaskUpdateParams {
-                            comment: Some(record.to_string()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
+                "core-comment" => task::update_task_with_identity(
+                    &runtime,
+                    &id,
+                    TaskUpdateParams {
+                        comment: Some(record.to_string()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
                 "core-checkpoint" => resident::append_resident_checkpoint(
                     &runtime,
                     &id,
@@ -1018,27 +1020,29 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
     );
 
     // A task tagged `resident` with an invalid mandate artifact is also excluded.
-    let invalid_artifact_id = runtime
-        .add_task(TaskAddParams {
+    let invalid_artifact_id = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Broken mandate task".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    runtime
-        .update_task_as_human(
-            &invalid_artifact_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    "{\"schema\": \"resident.mandate/v1\"}",
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::update_task_as_human(
+        &runtime,
+        &invalid_artifact_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                "{\"schema\": \"resident.mandate/v1\"}",
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     // Neither feature task nor the invalid-mandate task appears in resident
     // membership (`orbit.resident.list`), card reads, or the digest.
@@ -1127,12 +1131,14 @@ fn evolution_corroboration_and_suppression(
     original: &Value,
 ) {
     let id = original["id"].as_str().unwrap();
-    let proposal = runtime
-        .add_task(TaskAddParams {
+    let proposal = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Automatic schema checking".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let add = |minutes: u64, slot: u64, mandate: &str| {
         call(runtime, "orbit.evolution.add", json!({"event": {"kind":"manual_step", "what":"Checked the schema", "minutes":minutes, "slot_minutes":slot, "retries":1, "wished":"Automatic schema check", "signature":"manual-schema-check"}, "mandate":mandate}), &orchestrator()).unwrap()
     };

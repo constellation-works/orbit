@@ -6,6 +6,7 @@
 //! persist selectors, and when no pilot will, runs the task only alone. A
 //! single-slot drain and an explicitly selected ship keep admitting it.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -71,16 +72,16 @@ fn deferred<'a>(wave: &'a Value, task: &str) -> &'a Value {
 }
 
 fn set_context(runtime: &OrbitRuntime, task: &str, selectors: &[&str]) {
-    runtime
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                context_files: Some(selectors.iter().map(ToString::to_string).collect()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        task,
+        TaskUpdateParams {
+            context_files: Some(selectors.iter().map(ToString::to_string).collect()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
 }
 
 /// Append the receipt a task-pilot assessment leaves, as the pilot does.
@@ -377,16 +378,16 @@ fn comment_hygiene_is_prepared_before_admission() {
     // task is still proposed (no execution claim exists to refuse the
     // write), then approve it to backlog.
     set_context(&runtime, &minted.id, &["file:src/checked.rs"]);
-    runtime
-        .update_task_as_human(
-            &minted.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &minted.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     let prepared = classify_with(&runtime, &drain, 2);
     assert_eq!(
         prepared["loose_task_ids"],
@@ -396,16 +397,16 @@ fn comment_hygiene_is_prepared_before_admission() {
 }
 
 fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
-    runtime
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                tags: Some(tags.iter().map(ToString::to_string).collect()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        task,
+        TaskUpdateParams {
+            tags: Some(tags.iter().map(ToString::to_string).collect()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
 }
 
 /// The newest history entry `event` recorded on `task`, with its note.
@@ -431,8 +432,9 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     write_pilot(&repo, "other-machine", true);
     let empty_task = empty(&runtime, "restyle cards");
     let editing = seed(&runtime, Seed::default()).id;
-    let unassessed = runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let unassessed = task::add_task(
+        &runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "unsized".into(),
             description: "Fixture task: unsized".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
@@ -441,10 +443,11 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
             complexity: orbit_types::task::TaskComplexity::Unassessed,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let other_os = if cfg!(target_os = "linux") {
         "os:macos"
     } else {
@@ -491,11 +494,14 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         "{refused}"
     );
     assert!(runtime.get_task(&empty_task).unwrap().tags.is_empty());
-    let filed = runtime.add_task(orbit_core::application::task::TaskAddParams {
-        title: "filed waived".into(),
-        tags: vec!["readiness-waived".into()],
-        ..Default::default()
-    });
+    let filed = task::add_task(
+        &runtime,
+        orbit_core::application::task::TaskAddParams {
+            title: "filed waived".into(),
+            tags: vec!["readiness-waived".into()],
+            ..Default::default()
+        },
+    );
     assert!(
         matches!(filed, Err(orbit_common::OrbitError::InvalidInput(_))),
         "{filed:?}"
@@ -593,8 +599,9 @@ backend = "cli"
     let repo = &runtime.paths().repo_root;
     write_pilot(repo, MACHINE, false);
     let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {
-        runtime
-            .add_task(orbit_core::application::task::TaskAddParams {
+        task::add_task(
+            &runtime,
+            orbit_core::application::task::TaskAddParams {
                 title: title.into(),
                 description: "Fixture delivery.".into(),
                 acceptance_criteria: vec!["Fixture is observable.".into()],
@@ -604,9 +611,10 @@ backend = "cli"
                 status: Some(TaskStatus::Backlog),
                 crew,
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let bare = add("selector-free", vec![], None);
     let editing = add(

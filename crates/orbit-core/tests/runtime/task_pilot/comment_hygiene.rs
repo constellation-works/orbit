@@ -6,6 +6,7 @@
 //! carried ledger history, changes, exclusions, open-task footprints and
 //! missing/malformed evidence.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_store::contract::TaskCreateParams;
 use orbit_types::task::{Task, TaskStatus};
@@ -45,9 +46,9 @@ fn commit_dated(
 }
 
 fn add_comment_hygiene_task(workspace: &Workspace, title: &str, status: TaskStatus) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "Check the oldest code comments for staleness.".into(),
             acceptance_criteria: vec!["Select the verified oldest-first batch.".into()],
@@ -55,40 +56,39 @@ fn add_comment_hygiene_task(workspace: &Workspace, title: &str, status: TaskStat
             task_type: Some(TaskType::Chore),
             tags: vec!["comment-hygiene".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn attach_ledger(workspace: &Workspace, task_id: &str, content: &str) {
     let artifact = TaskArtifact::from_text("comment-hygiene-ledger.json", content);
-    workspace
-        .runtime
-        .update_task_as_human(
+    task::update_task_as_human(
+        &workspace.runtime,
+        task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![artifact],
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+}
+
+fn mark_done(workspace: &Workspace, task_id: &str) {
+    for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
+        task::update_task_as_human(
+            &workspace.runtime,
             task_id,
             TaskUpdateParams {
-                upsert_artifacts: vec![artifact],
+                status: Some(status),
+                execution_summary: (status == TaskStatus::Done)
+                    .then(|| "Completed fixture comment-hygiene run.".to_string()),
                 ..Default::default()
             },
             "test".into(),
         )
         .unwrap();
-}
-
-fn mark_done(workspace: &Workspace, task_id: &str) {
-    for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                task_id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    execution_summary: (status == TaskStatus::Done)
-                        .then(|| "Completed fixture comment-hygiene run.".to_string()),
-                    ..Default::default()
-                },
-                "test".into(),
-            )
-            .unwrap();
     }
 }
 
@@ -366,9 +366,9 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
     mark_done(&workspace, &pred_v1.id);
 
     // Completed escalation task (no ledger) must not trigger a missing-ledger hold.
-    let escalation = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let escalation = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Check comments in src/repeat_skip.rs range by range".into(),
             description: "Dedicated escalation task.".into(),
             acceptance_criteria: vec!["Check ranges.".into()],
@@ -380,44 +380,48 @@ fn comment_hygiene_prepare_and_apply_deterministically_verify_oldest_first_batch
             ],
             context_files: vec!["file:src/repeat_skip.rs".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     mark_done(&workspace, &escalation.id);
 
     // Open tasks holding footprints that must be excluded.
-    let open_file = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let open_file = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Open file holder".into(),
             description: "Owns src/held_by_file.rs".into(),
             acceptance_criteria: vec!["Done.".into()],
             status: Some(TaskStatus::Backlog),
             context_files: vec!["file:src/held_by_file.rs".into()],
             ..Default::default()
-        })
-        .unwrap();
-    let open_dir = workspace
-        .runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let open_dir = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Open dir holder".into(),
             description: "Owns owned_dir".into(),
             acceptance_criteria: vec!["Done.".into()],
             status: Some(TaskStatus::InProgress),
             context_files: vec!["dir:owned_dir".into()],
             ..Default::default()
-        })
-        .unwrap();
-    let open_symbol = workspace
-        .runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let open_symbol = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Open symbol holder".into(),
             description: "Owns src/held_by_symbol.rs#run:function".into(),
             acceptance_criteria: vec!["Done.".into()],
             status: Some(TaskStatus::Review),
             context_files: vec!["symbol:src/held_by_symbol.rs#run:function".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // The selector-free proposed comment-hygiene task under preparation.
     let current = add_comment_hygiene_task(

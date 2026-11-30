@@ -1,6 +1,7 @@
 //! A promotion that also records attribution publishes one durable commit.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -25,8 +26,9 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     std::fs::create_dir_all(repo.join(".orbit")).expect("workspace");
     crate::fixture_template::seed_store(&global);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).expect("runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "No diff".into(),
             description: "d".into(),
             acceptance_criteria: vec!["c".into()],
@@ -34,8 +36,9 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
             tags: vec![NO_DIFF_EXPECTED_TAG.into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("task");
+        },
+    )
+    .expect("task");
     let run = RunLifecycle::insert_job_run(
         &orbit_core::test_support::EngineHost::new(&runtime),
         "task_pr_pipeline",

@@ -12,8 +12,6 @@
 //! instead of a second mint. Job mints never read or write a definition's
 //! schedule cursor; they only share its sidecar lock as the fence.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{OuterBound, check_job_waits};
 use orbit_common::fs::io::with_exclusive_file_lock;
@@ -29,11 +27,13 @@ use orbit_types::workflow::{
     auto_task_tag,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
 use super::{completion, cursor_state_path, scheduler};
 use crate::OrbitRuntime;
 use crate::app::automation::condition::render_placeholders;
+use crate::app::task;
 
 /// How long a waiting step parks before the owner observes it again.
 /// Clock skew a creation-receipt lookup tolerates before a reservation.
@@ -351,7 +351,7 @@ fn admit_step_fenced(
             ))),
         };
     }
-    runtime.validate_required_tools(&definition.template.required_tools)?;
+    task::validate_required_tools(runtime, &definition.template.required_tools)?;
     // The stale-contract refusal is the same error a manual mint returns.
     // Hold the step with that text so the job parks and creates no task;
     // failing the step would run recovery instead of holding the mint.
@@ -373,7 +373,7 @@ fn admit_step_fenced(
         run_id: run_id.to_string(),
         step_id: step_id.to_string(),
     }));
-    let task = runtime.add_task(params)?;
+    let task = task::add_task(runtime, params)?;
     Ok(AutoTaskAdmission::Bound {
         task_id: task.id,
         minted: true,

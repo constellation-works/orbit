@@ -1,6 +1,5 @@
 //! Task commands and coordinated record writes.
 
-mod add;
 mod artifact_export;
 pub mod artifact_put_result;
 mod automation_port;
@@ -27,13 +26,10 @@ mod helpers;
 mod human_format;
 mod job_port;
 pub(crate) mod legacy_decisions;
-mod lifecycle;
 pub(crate) mod light_delivery;
 mod lint;
 mod list_result;
 mod listing;
-mod mutation_audit;
-mod mutation_proposals;
 mod notice_port;
 mod os_readout;
 mod params;
@@ -54,17 +50,13 @@ mod resolves;
 mod retained_candidate;
 mod review_port;
 mod schedule;
-mod screened;
 mod selector_match;
 mod steering;
 mod sweep_filing_port;
 mod terminal_dates;
 mod transient_infra;
-mod transitions;
-mod update;
 pub(crate) mod validation_tools;
 mod workspace_auto_port;
-mod write_response;
 
 /// The shared non-pruning footprint calculation. Task reads, projections,
 /// reservations, status-derived locks, and the admission work that freezes a
@@ -98,16 +90,12 @@ pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
     authoritative_recovery_outcome, effective_actor_label,
 };
-pub(crate) use job_port::{CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
-pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
-pub(crate) use lifecycle::is_application_consent_actor;
-pub(crate) use lifecycle::live_local_run_owning;
-pub(crate) use lifecycle::{
-    claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
-    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_status_change_allowed,
-    ensure_task_has_execution_plan, in_progress_transition_requires_plan, is_operator_rescue_close,
+pub(crate) use helpers::{
+    authored_role_value, build_task_comments, crew_assigned_history, describe_optional_field_value,
+    implementation_label, is_automation_actor,
 };
-pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
+pub(crate) use human_format::human_task_format_warnings;
+pub(crate) use job_port::{CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
 pub(crate) use lint::TaskLintReport;
 pub use lint::{TaskLintFinding, TaskLintSeverity};
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
@@ -117,17 +105,16 @@ pub use listing::{
     TaskListQuery, TaskPage, TaskRow,
 };
 pub(crate) use listing::{TaskEligibilityQuery, metadata_task};
-pub(crate) use mutation_audit::current_task_write_provenance;
-pub use mutation_audit::{
-    TASK_MUTATION_AUDIT_COMMAND, TaskMutationAudit, audit_status_for_task_mutation_error,
-    with_task_write_provenance,
-};
 pub(crate) use notice_port::TaskNoticePort;
 pub use os_readout::TaskOsReadout;
 pub(crate) use params::TaskRecordUpdateParams;
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
 pub(crate) use paths::context_workspace_root;
+pub(crate) use paths::{
+    canonicalize_context_files_for_read, compute_task_add_warnings,
+    normalize_context_files_for_write,
+};
 pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
@@ -135,8 +122,12 @@ pub(crate) use pr_closure::unsettled_claim_reason;
 pub use proposed::ProposedTaskInput;
 pub(crate) use provider_hold::AdmissionProviderPass;
 pub use pull_request_links::PullRequestLinks;
+pub(crate) use readiness_waiver::{
+    readiness_waiver_history, refuse_filed_readiness_waiver, refuse_unauthorized_readiness_waiver,
+};
 pub(crate) use record_json::task_listing_field_json;
 pub(crate) use record_json::task_record_json;
+pub(crate) use record_json::task_show_field_json_with_row;
 pub use record_json::task_show_json;
 pub(crate) use records::TaskRecords;
 pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
@@ -146,7 +137,6 @@ pub(crate) use resolves::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
 pub(crate) use schedule::schedule_hold_in;
-pub use screened::{ScreenedTaskWrite, TaskUpdateAuthority, TaskUpdateIdentity, TaskWriteScreen};
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use sweep_filing_port::TaskSweepFilingPort;
 pub(crate) use sweep_filing_port::{
@@ -156,22 +146,8 @@ pub(crate) use sweep_filing_port::{
 pub use terminal_dates::TerminalTaskDates;
 pub(crate) use terminal_dates::latest_status_entry_at;
 pub use transient_infra::TransientInfraBlockedTask;
-pub(crate) use transitions::DeferredApprovalEffects;
-pub use transitions::{InfraBlockedTask, TaskStartRequest};
-pub(crate) use update::{TaskFieldWriter, admit_agent_artifact, task_field_writer};
 pub(crate) use validation_tools::positive_validation_tools;
 pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
-pub use write_response::{
-    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
-    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
-    screened_task_write_response_json, summary_status_transitions,
-    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
-    task_write_response_json, tasks_in_pilot_preparation,
-};
-pub(crate) use write_response::{TaskFieldProjection, task_fields_response_json_projected};
-pub(crate) use write_response::{
-    task_fields_response_json_projected_hydrated, task_reference_status_index,
-};
 
 /// What a task write needs from `codebase` [ORB-22625]: the transition into
 /// done records the landed delivery's diff stats. `codebase` owns the landed

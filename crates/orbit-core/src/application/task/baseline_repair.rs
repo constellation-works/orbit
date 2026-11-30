@@ -38,6 +38,7 @@ use std::collections::HashMap;
 
 use super::{TaskAddParams, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskRecords;
 
 /// External ref system that keys a repair task by its command and failures.
@@ -92,7 +93,7 @@ impl OrbitRuntime {
                 RepairLink::Unchanged
             }),
             None => {
-                let repair = self.add_task(repair_task_params(&key, held, hold)?)?;
+                let repair = task::add_task(self, repair_task_params(&key, held, hold)?)?;
                 tracing::info!(
                     task_id = %held.id,
                     repair_id = %repair.id,

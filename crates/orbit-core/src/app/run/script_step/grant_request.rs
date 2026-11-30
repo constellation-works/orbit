@@ -252,7 +252,9 @@ fn script_grant_holder(
     if found.is_some() || !create {
         return Ok(found);
     }
-    let task = rt.add_task(TaskAddParams {
+    let task = task::add_task(
+        rt,
+        TaskAddParams {
             title,
             description: format!(
                 "Holds the `script_grant` decision requests Orbit raises when a job step refuses script `{script}` for a missing, stale or insufficient grant. \
@@ -264,11 +266,15 @@ fn script_grant_holder(
             acceptance_criteria: vec![format!(
                 "Every open script_grant request for `{script}` is answered by a human or superseded by a newer digest"
             )],
-            tags: vec![SCRIPT_GRANT_TASK_TAG.to_string(), "script-steps".to_string()],
+            tags: vec![
+                SCRIPT_GRANT_TASK_TAG.to_string(),
+                "script-steps".to_string(),
+            ],
             status: Some(TaskStatus::Someday),
             system_created: true,
             ..TaskAddParams::default()
-        })?;
+        },
+    )?;
     Ok(Some(task))
 }
 

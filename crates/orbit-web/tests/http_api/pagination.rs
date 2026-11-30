@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_store;
@@ -62,7 +63,7 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 params.status = Some(TaskStatus::Proposed);
                 params.title = format!("Pagination NEEDLE match {index}");
             }
-            matches.push((workspace.into(), runtime.add_task(params).unwrap()));
+            matches.push((workspace.into(), task::add_task(runtime, params).unwrap()));
         }
     }
     // Newer rows matching all but one predicate must not consume the page limit.
@@ -76,7 +77,7 @@ fn seed(fixture: &Fixture, other: &OrbitRuntime) -> Vec<(String, Task)> {
                 3 => params.task_type = Some(TaskType::Chore),
                 _ => params.title = "Unrelated search text".into(),
             }
-            runtime.add_task(params).unwrap();
+            task::add_task(runtime, params).unwrap();
         }
     }
     matches.sort_by(|(_, a), (_, b)| {
@@ -337,7 +338,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
                 let mut params = matching_task();
                 params.title = title.into();
                 params.status = Some(status);
-                runtime.add_task(params).unwrap()
+                task::add_task(runtime, params).unwrap()
             };
             let mut backlog = Vec::new();
             for index in 0..5 {
@@ -426,16 +427,16 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
             assert_eq!(refused.status(), 400);
 
             // A status move between requests shows on the next request.
-            runtime
-                .update_task_as_human(
-                    &mover.id,
-                    orbit_core::application::task::TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "test operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                runtime,
+                &mover.id,
+                orbit_core::application::task::TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "test operator".into(),
+            )
+            .unwrap();
             let moved = read();
             assert_eq!(section(&moved, "proposed")["total"], 1, "{moved}");
             assert_eq!(section(&moved, "backlog")["total"], 6, "{moved}");

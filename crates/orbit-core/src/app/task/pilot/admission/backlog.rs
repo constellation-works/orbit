@@ -23,6 +23,7 @@ use super::holds::{
     OperatorValidationRequirement, PilotAdmissionHold,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
 use crate::application::task::TaskRecords;
 use crate::application::task::legacy_decisions;
@@ -567,7 +568,7 @@ pub fn record_pilot_admission_as_human(
         comment: Some(record.comment()),
         ..TaskUpdateParams::default()
     };
-    rt.update_task_as_human(task_id, params, actor_label)
+    task::update_task_as_human(rt, task_id, params, actor_label)
 }
 
 /// Only the trusted human update path calls this. Agent-authored comment

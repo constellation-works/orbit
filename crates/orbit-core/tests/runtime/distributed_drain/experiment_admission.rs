@@ -4,6 +4,7 @@ use orbit_core::app::crew_memory::{MemoryFile, MemoryWrite};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
+use orbit_core::app::task;
 use orbit_engine::Recovery;
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::tool::WorkerInvocation;
@@ -231,7 +232,8 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         );
         // Running claims fence ordinary task edits; an operator pin belongs
         // to a later fresh admission, rather than mutating this contract.
-        let pin = owner.update_task_as_human(
+        let pin = task::update_task_as_human(
+            owner,
             &claim.task_id,
             orbit_core::application::task::TaskUpdateParams {
                 crew: Some(Some("sol".into())),
@@ -259,16 +261,16 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             orbit_store::contract::ClaimAttribution::default(),
         )
         .unwrap();
-        owner
-            .update_task_as_human(
-                &claim.task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    crew: Some(Some("sol".into())),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            owner,
+            &claim.task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                crew: Some(Some("sol".into())),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
         let pinned = owner.get_task(&claim.task_id).unwrap();
         assert_eq!(pinned.crew.as_deref(), Some("sol"));
         assert_eq!(

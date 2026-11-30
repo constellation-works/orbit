@@ -443,7 +443,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     let original_branch = f.branch.clone();
     // A current specification is necessary input, but does not itself admit
     // another worker. Only the explicit operator request below grants that.
-    f.runtime.update_task_with_identity(&f.task,
+    task::update_task_with_identity(&f.runtime, &f.task,
         orbit_core::application::task::TaskUpdateParams {
             description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
             ..Default::default()
@@ -602,7 +602,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     f.state = orbit_core::app::run::read_run_state(&f.runtime, id)
         .unwrap()
         .unwrap();
-    f.runtime.update_task_with_identity(&f.task,
+    task::update_task_with_identity(&f.runtime, &f.task,
         orbit_core::application::task::TaskUpdateParams {
             description: Some("Second bounded specification after a successful same-PR publication; preserve the original provenance.".into()),
             ..Default::default()
@@ -771,17 +771,17 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
             "policy" => request["source_repair"]["policy_digest"] = json!("obsolete"),
             "source" => request["source_repair"]["binding"]["source_digest"] = json!("forged"),
             "scope" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("unapproved change since inspection".into()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        description: Some("unapproved change since inspection".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "live" => {
                 f.source.pid = Some(std::process::id());
@@ -1176,17 +1176,17 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
 
         if case == "changed" {
             let binding = f.inspect();
-            f.runtime
-                .update_task_with_identity(
-                    &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        description: Some("changed after source inspection".into()),
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &f.runtime,
+                &f.task,
+                orbit_core::application::task::TaskUpdateParams {
+                    description: Some("changed after source inspection".into()),
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
             let refused = f
                 .runtime
                 .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
@@ -1219,17 +1219,17 @@ pub(super) fn published_requeue_refuses_changed_scope_head_and_incomplete_source
         requeue(&mut f);
         match case {
             "scope" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("changed mandate".into()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        description: Some("changed mandate".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "head" => {
                 let mut answer: Value =
@@ -1510,9 +1510,9 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1521,9 +1521,10 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
@@ -1662,9 +1663,9 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1673,9 +1674,10 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &holder,
@@ -1758,9 +1760,9 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1769,9 +1771,10 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
@@ -1923,8 +1926,9 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
 pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn() {
     let f = Fixture::drained();
     let add = |title: &str| {
-        f.runtime
-            .add_task(orbit_core::application::task::TaskAddParams {
+        task::add_task(
+            &f.runtime,
+            orbit_core::application::task::TaskAddParams {
                 title: title.into(),
                 description: "Changes the same file".into(),
                 acceptance_criteria: vec!["Observable".into()],
@@ -1933,9 +1937,10 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
                 complexity: orbit_types::task::TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)

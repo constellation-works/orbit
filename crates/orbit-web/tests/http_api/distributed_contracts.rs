@@ -1,5 +1,6 @@
 use axum::http::StatusCode;
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_store::contract::{
     AdmissionRunContext, ClaimInspection, ExecutionClaim, ExecutionClaimPhase,
@@ -545,25 +546,27 @@ fn handoff_approval_respects_open_revision_decisions() {
             for has_decision in [true, false] {
                 let fixture = Fixture::new();
                 let runtime = &fixture.runtime;
-                let task = runtime
-                    .add_task(TaskAddParams {
+                let task = task::add_task(
+                    runtime,
+                    TaskAddParams {
                         title: "Review handoff".into(),
                         status: Some(TaskStatus::Backlog),
                         ..Default::default()
-                    })
-                    .unwrap();
+                    },
+                )
+                .unwrap();
                 for status in [TaskStatus::InProgress, TaskStatus::Review] {
-                    runtime
-                        .update_task_as_human(
-                            &task.id,
-                            TaskUpdateParams {
-                                status: Some(status),
-                                execution_summary: Some("Ready for review".into()),
-                                ..Default::default()
-                            },
-                            "fixture".into(),
-                        )
-                        .unwrap();
+                    task::update_task_as_human(
+                        runtime,
+                        &task.id,
+                        TaskUpdateParams {
+                            status: Some(status),
+                            execution_summary: Some("Ready for review".into()),
+                            ..Default::default()
+                        },
+                        "fixture".into(),
+                    )
+                    .unwrap();
                 }
                 super::support::bind_task_run_to_host(&fixture, &task.id, "run-fixture");
                 let mut pulled = TaskHistoryEntry::new(Utc::now(), "fixture", "pulled_by");

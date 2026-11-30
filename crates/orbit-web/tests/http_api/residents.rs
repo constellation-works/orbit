@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::TaskComment;
@@ -846,10 +847,7 @@ fn ended_resident_reads_use_the_ending_event() {
                 &format!("/api/residents/{archived}/control{WS}"),
                 json!({"action": "wake", "reason": "Earlier wake"}),
             ));
-            fixture
-                .runtime
-                .archive_task_as_operator(&archived, false)
-                .unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &archived, false).unwrap();
             let history = fixture.runtime.get_task_history(&archived).unwrap();
             let archive_at = history
                 .iter()

@@ -4,9 +4,9 @@
 //! Fixtures drive the real prepare and apply actions against a real store and
 //! a real repository, in isolated children.
 
-use orbit_core::application::task::{
-    TaskAddParams, TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskArtifact;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -36,12 +36,17 @@ impl Workspace {
         // An undeclared missing selector is the shape an internal writer or an
         // older release stored, which the permissive core add still accepts.
         if authorized {
-            self.runtime
-                .add_task_screened(params, &TaskWriteScreen::unbound(true), None, None)
-                .unwrap()
-                .task
+            task::add_task_screened(
+                &self.runtime,
+                params,
+                &TaskWriteScreen::unbound(true),
+                None,
+                None,
+            )
+            .unwrap()
+            .task
         } else {
-            self.runtime.add_task(params).unwrap()
+            task::add_task(&self.runtime, params).unwrap()
         }
     }
 
@@ -49,20 +54,20 @@ impl Workspace {
     /// missing selectors when `allow_missing` is set and otherwise applying
     /// the strict check every surface runs.
     fn rescope(&self, task_id: &str, context_files: &[&str], allow_missing: bool) -> Task {
-        self.runtime
-            .update_task_screened(
-                task_id,
-                TaskUpdateParams {
-                    context_files: Some(owned(context_files)),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(allow_missing),
-                TaskUpdateAuthority::Lifecycle,
-                Some("codex".into()),
-                Some("fixture-model".into()),
-            )
-            .unwrap()
-            .task
+        task::update_task_screened(
+            &self.runtime,
+            task_id,
+            TaskUpdateParams {
+                context_files: Some(owned(context_files)),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(allow_missing),
+            TaskUpdateAuthority::Lifecycle,
+            Some("codex".into()),
+            Some("fixture-model".into()),
+        )
+        .unwrap()
+        .task
     }
 
     /// Apply one agent assessment for the single task `prepared` holds.
@@ -350,17 +355,16 @@ fn creation_landed_requires_present_targets_and_complete_pinned_covering_proof()
     assert_eq!(outcome(&replay)["outcome"], "already_applied", "{replay}");
     // A culprit citation is not a covering delivery, even if it changes the
     // target and every other path has proof.
-    let task = workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                description: Some(format!("Repair the defect introduced by {module}.")),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    let task = task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            description: Some(format!("Repair the defect introduced by {module}.")),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let applied = apply_creation_landed(&workspace, &prepared, &task, &evidence, false);
     assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
@@ -561,7 +565,8 @@ fn legacy_missing_target_is_reported_and_reauthorized_through_task_update() {
     // target revokes it, and re-adding it strictly is refused.
     workspace.rescope(&legacy.id, &[EXISTING, NEW_MODULE], false);
     workspace.rescope(&legacy.id, &[EXISTING], false);
-    let refused = workspace.runtime.update_task_screened(
+    let refused = task::update_task_screened(
+        &workspace.runtime,
         &legacy.id,
         TaskUpdateParams {
             context_files: Some(owned(&[EXISTING, NEW_MODULE])),
@@ -626,39 +631,37 @@ fn benign_comment_and_artifact_writes_preserve_preparation() {
     let identity = prepared["tasks"][0]["context_creation_identity"].clone();
     assert!(identity.is_string());
 
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("A benign comment during assessment.".to_string()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("fixture-model".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("A benign comment during assessment.".to_string()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("fixture-model".into()),
+    )
+    .unwrap();
     let after_comment = workspace.prepare(&[&task.id]);
     assert_eq!(
         after_comment["tasks"][0]["context_creation_identity"], identity,
         "history-only updates preserve the semantic creation grant"
     );
 
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "notes/review.txt",
-                    "A benign artifact during assessment.",
-                )],
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("fixture-model".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "notes/review.txt",
+                "A benign artifact during assessment.",
+            )],
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("fixture-model".into()),
+    )
+    .unwrap();
     let after_artifact = workspace.prepare(&[&task.id]);
     assert_eq!(
         after_artifact["tasks"][0]["context_creation_identity"], identity,
@@ -892,29 +895,28 @@ fn migration_footprint_keeps_existing_targets_beside_granted_creations() {
     workspace.commit("docs/old/1_scope.md", "# scope\n");
     workspace.commit("docs/old/2_design.md", "# design\n");
     workspace.commit("docs/reference.md", "# reference\n");
-    let task = workspace
-        .runtime
-        .add_task_screened(
-            TaskAddParams {
-                title: "migration".into(),
-                description: format!(
-                    "Migrate the old scope: delete {old_scope} and edit {old_design}. \
+    let task = task::add_task_screened(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "migration".into(),
+            description: format!(
+                "Migrate the old scope: delete {old_scope} and edit {old_design}. \
                      Consult {read_only} as read-only reference."
-                ),
-                acceptance_criteria: vec!["Selectors identify both sets.".into()],
-                plan: "Inspect docs/old and docs/reference.md.".into(),
-                status: Some(TaskStatus::Proposed),
-                context_files: owned(&[
-                    old_scope, old_design, read_only, NEW_MODULE, NEW_TEST, NEW_DIR,
-                ]),
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(true),
-            None,
-            None,
-        )
-        .unwrap()
-        .task;
+            ),
+            acceptance_criteria: vec!["Selectors identify both sets.".into()],
+            plan: "Inspect docs/old and docs/reference.md.".into(),
+            status: Some(TaskStatus::Proposed),
+            context_files: owned(&[
+                old_scope, old_design, read_only, NEW_MODULE, NEW_TEST, NEW_DIR,
+            ]),
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(true),
+        None,
+        None,
+    )
+    .unwrap()
+    .task;
     let creations = owned(&[NEW_MODULE, NEW_TEST, NEW_DIR]);
     let required_existing = sorted(owned(&[old_scope, old_design]));
     let prepared = workspace.prepare(&[&task.id]);
@@ -1041,9 +1043,8 @@ fn migration_contract_preserves_narrowing_read_only_omissions_and_creation_only_
     // 1. ORB-29753 shape: listed feature scope deletion + explicitly named
     //    existing paths requiring deletion/updates/regeneration, beside a
     //    preserved/read-only path and an exact creation grant.
-    let migration = workspace
-        .runtime
-        .add_task_screened(
+    let migration = task::add_task_screened(&workspace
+        .runtime,
             TaskAddParams {
                 title: "Migrate alpha feature scope".into(),
                 description: "\
@@ -1143,9 +1144,9 @@ For each listed feature, migrate 1_scope.md into its overview and design. Delete
 /// A task that names its existing `README.md` with a change verb and holds no
 /// creation grant. Preparation records it as a required existing target.
 fn required_existing_task(workspace: &Workspace, title: &str) -> (Task, Value) {
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Update {EXISTING} to cover {title}."),
             acceptance_criteria: vec!["The README documents the change.".into()],
@@ -1153,8 +1154,9 @@ fn required_existing_task(workspace: &Workspace, title: &str) -> (Task, Value) {
             status: Some(TaskStatus::Proposed),
             context_files: owned(&[EXISTING]),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     assert_eq!(
         prepared["tasks"][0]["required_existing_selectors"],
@@ -1212,9 +1214,9 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
     let workspace = Workspace::new();
     workspace.commit("docs/extra.md", "# extra\n");
     let extra = "file:docs/extra.md";
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "two targets".into(),
             description: format!("Update {EXISTING} and edit {extra}."),
             acceptance_criteria: vec!["Both documents change.".into()],
@@ -1222,8 +1224,9 @@ fn required_existing_target_allows_no_diff_and_host_operational_dispositions() {
             status: Some(TaskStatus::Proposed),
             context_files: owned(&[EXISTING, extra]),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let omitted = workspace.apply_one(&prepared, &task.context_files, &[EXISTING]);
     assert_eq!(outcome(&omitted)["outcome"], "invalid", "{omitted}");

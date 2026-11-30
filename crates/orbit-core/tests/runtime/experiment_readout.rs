@@ -9,6 +9,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
@@ -66,15 +67,17 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     for index in 0..200 {
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("sample ratio task {index}"),
                 complexity: TaskComplexity::Low,
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..TaskAddParams::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let task_id = task.id.to_string();
         let arm_name = if index < 100 { "control" } else { "treatment" };
         let assignments = store
@@ -379,17 +382,17 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
     }
     let interactive = enroll_arm_task(&runtime, &experiment.id, "treatment", TaskComplexity::Low);
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        runtime
-            .force_update_task_with_identity(
-                &interactive,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::force_update_task_with_identity(
+            &runtime,
+            &interactive,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
     }
 
     let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
@@ -411,15 +414,17 @@ fn enroll_arm_task(
     arm_name: &str,
     complexity: TaskComplexity,
 ) -> String {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("experiment sample for {arm_name}"),
             complexity,
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     store
@@ -481,7 +486,7 @@ fn enroll_primary_sample(
                 },
             })
             .unwrap();
-        runtime.archive_task_as_operator(&task_id, false).unwrap();
+        task::archive_task_as_operator(runtime, &task_id, false).unwrap();
     }
     task_id
 }
@@ -527,7 +532,7 @@ fn enroll_first_edit_sample(
             .unwrap();
     }
     if terminal {
-        runtime.archive_task_as_operator(&task_id, false).unwrap();
+        task::archive_task_as_operator(runtime, &task_id, false).unwrap();
     }
     task_id
 }
@@ -831,7 +836,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
                 },
             })
             .unwrap();
-        runtime.archive_task_as_operator(&task_id, false).unwrap();
+        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
     };
     seed(
         "treatment",
@@ -893,7 +898,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
             })
             .unwrap();
     }
-    runtime.archive_task_as_operator(&twice, false).unwrap();
+    task::archive_task_as_operator(&runtime, &twice, false).unwrap();
     seed(
         "treatment",
         "implement_one",
@@ -997,7 +1002,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
             calls,
             tool_calls_incomplete,
         );
-        runtime.archive_task_as_operator(&task_id, false).unwrap();
+        task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
     };
     // The early explorer and read were lost; only the late editor survives.
     seed("treatment", &["hashline_edit"], true);
@@ -1106,7 +1111,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         false,
     );
     insert_implement_calls(&runtime, &retried, "retry-later", &["hashline_edit"], true);
-    runtime.archive_task_as_operator(&retried, false).unwrap();
+    task::archive_task_as_operator(&runtime, &retried, false).unwrap();
     let control = enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
     insert_implement_calls(
         &runtime,
@@ -1115,7 +1120,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         &["read_file", "hashline_edit"],
         false,
     );
-    runtime.archive_task_as_operator(&control, false).unwrap();
+    task::archive_task_as_operator(&runtime, &control, false).unwrap();
 
     let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
@@ -1158,7 +1163,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         &["hashline_edit"],
         true,
     );
-    runtime.archive_task_as_operator(&truncated, false).unwrap();
+    task::archive_task_as_operator(&runtime, &truncated, false).unwrap();
     let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
@@ -1266,7 +1271,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
             },
         })
         .unwrap();
-    runtime.archive_task_as_operator(&counted, false).unwrap();
+    task::archive_task_as_operator(&runtime, &counted, false).unwrap();
 
     // An explorer call recorded before assignment does not count.
     let before_assignment = seed("agent_implement", "orbit_agent_invoke", "before-assignment");
@@ -1283,21 +1288,15 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
             ],
         )
         .unwrap();
-    runtime
-        .archive_task_as_operator(&before_assignment, false)
-        .unwrap();
+    task::archive_task_as_operator(&runtime, &before_assignment, false).unwrap();
 
     // An explorer call outside an implement activity does not count.
     let review_only = seed("review", "orbit_agent_invoke", "review-only");
-    runtime
-        .archive_task_as_operator(&review_only, false)
-        .unwrap();
+    task::archive_task_as_operator(&runtime, &review_only, false).unwrap();
 
     // An implement invocation without an explorer call does not count.
     let no_explorer = seed("agent_implement", "orbit_task_show", "no-explorer");
-    runtime
-        .archive_task_as_operator(&no_explorer, false)
-        .unwrap();
+    task::archive_task_as_operator(&runtime, &no_explorer, false).unwrap();
 
     // One bounded fixture batch: exactly the old scan limit of newer,
     // unrelated (unlinked) implement invocations, in a transaction.
@@ -1634,7 +1633,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
                     .unwrap();
             }
             if *terminal {
-                runtime.archive_task_as_operator(&task_id, false).unwrap();
+                task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
             }
         }
     }
@@ -1753,7 +1752,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     for arm in ["control", "treatment"] {
         for _ in 0..2 {
             let task_id = enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
-            runtime.archive_task_as_operator(&task_id, false).unwrap();
+            task::archive_task_as_operator(&runtime, &task_id, false).unwrap();
         }
     }
     // A still-open task must not suppress the warning.
@@ -1798,20 +1797,20 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     // `accept`), and one measured primary outcome silences the warning.
     use orbit_core::application::task::TaskUpdateParams;
     let settled = enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
-    runtime
-        .force_update_task_with_identity(
-            &settled,
-            TaskUpdateParams {
-                comment: Some(
-                    "before-landing review settled attempt `attempt-1`: verdict **accept**".into(),
-                ),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    runtime.archive_task_as_operator(&settled, false).unwrap();
+    task::force_update_task_with_identity(
+        &runtime,
+        &settled,
+        TaskUpdateParams {
+            comment: Some(
+                "before-landing review settled attempt `attempt-1`: verdict **accept**".into(),
+            ),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    task::archive_task_as_operator(&runtime, &settled, false).unwrap();
     let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
     assert!(
         !readout

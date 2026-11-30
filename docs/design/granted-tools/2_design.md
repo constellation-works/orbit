@@ -250,11 +250,11 @@ grantable tool is classified at grant time as *read/repeat-safe* or
 **Proposals and application (phase 5 decision).** The shapes live in
 [`task/mutation_proposal.rs`](../../../crates/orbit-types/src/task/mutation_proposal.rs);
 admission and application in
-[`task/mutation_proposals.rs`](../../../crates/orbit-core/src/application/task/mutation_proposals.rs).
+[`task/mutation_proposal.rs`](../../../crates/orbit-core/src/app/task/mutation_proposal.rs).
 
 - *Proposal.* The writer attaches `mutation-proposals/<name>.json` holding
   `{tool, input, rationale}`. `admit_task_artifact` in
-  [`update/artifacts.rs`](../../../crates/orbit-core/src/application/task/update/artifacts.rs)
+  [`update/artifacts.rs`](../../../crates/orbit-core/src/app/task/update/artifacts.rs)
   admits it only on an owner task update or start, when the task grants
   the tool, the tool is a grantable mutation, and an agent-only session
   passes `authorize_registered_tool` for that exact input. So a granted

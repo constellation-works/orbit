@@ -4,6 +4,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::task;
 use orbit_types::workflow::automation::{
     AcceptedCoverage, AutomationState, BatchState, ExaminationCheck, evidence_template,
 };
@@ -171,7 +172,7 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
                     .assert()
                     .success();
             }
-            "deleted" => runtime.delete_task(&action_id).unwrap(),
+            "deleted" => task::delete_task(&runtime, &action_id).unwrap(),
             _ => {
                 fixture.json(&[
                     "task", "update", &action_id, "--status", status, "--force", "--json",
@@ -347,7 +348,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
             Some("task_closed_without_accepted_evidence")
         );
         if status == "deleted" {
-            runtime.delete_task(&action_id).unwrap();
+            task::delete_task(&runtime, &action_id).unwrap();
         }
 
         // [ORB-14579] The old task belongs to attempt 1. A later definition

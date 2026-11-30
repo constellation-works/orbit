@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskUpdateParams, admit_agent_artifact};
+use crate::app::task;
+use crate::app::task::admit_agent_artifact;
+use crate::application::task::TaskUpdateParams;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,7 +170,7 @@ pub(super) fn persist_final_recovery_evidence(
                 let params = update
                     .take()
                     .ok_or_else(|| refused("evidence write invoked twice"))?;
-                runtime.update_task_as_system(task_id, params, Some(run_id.to_string()))?;
+                task::update_task_as_system(runtime, task_id, params, Some(run_id.to_string()))?;
                 Ok(())
             })?;
     }

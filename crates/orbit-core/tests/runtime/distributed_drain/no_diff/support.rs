@@ -611,30 +611,28 @@ impl CleanLeaf {
         let task = pair.tasks[0].clone();
         let base = prepare_clean_owner(&pair, &task);
         if !tags.is_empty() {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
-                        ..Default::default()
-                    },
-                    "fixture operator".into(),
-                )
-                .unwrap();
+            orbit_core::app::task::update_task_as_human(
+                &pair.wire.owner,
+                &task,
+                orbit_core::application::task::TaskUpdateParams {
+                    tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
+                    ..Default::default()
+                },
+                "fixture operator".into(),
+            )
+            .unwrap();
         }
         if !evidence.artifacts.is_empty() {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        upsert_artifacts: evidence.artifacts.to_vec(),
-                        ..Default::default()
-                    },
-                    "fixture operator".into(),
-                )
-                .unwrap();
+            orbit_core::app::task::update_task_as_human(
+                &pair.wire.owner,
+                &task,
+                orbit_core::application::task::TaskUpdateParams {
+                    upsert_artifacts: evidence.artifacts.to_vec(),
+                    ..Default::default()
+                },
+                "fixture operator".into(),
+            )
+            .unwrap();
         }
         let drain = pair.run_drain();
         let leaf = pair.launched_leaf(&drain, 1, std::process::id());

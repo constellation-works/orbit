@@ -17,12 +17,14 @@ fn application_task_consent_is_exact_and_wire_metadata_cannot_grant_it() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&orbit).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Application API approval target".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let input = json!({"id":task.id,"comment":"User approved this exact comment"});
     let request = ApplicationConsentRequest {
         application_id: "api-service".into(),
@@ -152,7 +154,8 @@ fn application_task_consent_is_exact_and_wire_metadata_cannot_grant_it() {
 /// operator. A human operator's refusal for the same run still names `--force`.
 fn application_status_refusal_on_a_live_run_names_no_force() {
     use orbit_common::ForceOverridableKind;
-    use orbit_core::application::task::{TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen};
+    use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
+    use orbit_core::application::task::TaskUpdateParams;
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_core::test_support::EngineHost;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -167,13 +170,15 @@ fn application_status_refusal_on_a_live_run_names_no_force() {
     let runtime = OrbitRuntime::from_roots(&global, &orbit)
         .unwrap()
         .with_actor(ActorIdentity::human("human:operator"));
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Application status change under a live run".into(),
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let run = RunLifecycle::insert_job_run(
         &EngineHost::new(&runtime),
         "application-run-ownership-fixture",
@@ -243,19 +248,19 @@ fn application_status_refusal_on_a_live_run_names_no_force() {
         "application refusal: {message}"
     );
 
-    let human = runtime
-        .update_task_screened(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(false),
-            TaskUpdateAuthority::Lifecycle,
-            None,
-            None,
-        )
-        .expect_err("a live run refuses the human status change");
+    let human = orbit_core::app::task::update_task_screened(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(false),
+        TaskUpdateAuthority::Lifecycle,
+        None,
+        None,
+    )
+    .expect_err("a live run refuses the human status change");
     let refusal = human
         .force_overridable()
         .expect("the human refusal is a typed run-ownership refusal");

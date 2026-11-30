@@ -6,11 +6,13 @@ mod reject;
 use orbit_types::task::TaskStatus;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 pub(super) fn add_task(runtime: &crate::OrbitRuntime, title: &str) -> orbit_types::task::Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise transition compare-and-set behavior.".to_string(),
             acceptance_criteria: vec![
@@ -18,20 +20,21 @@ pub(super) fn add_task(runtime: &crate::OrbitRuntime, title: &str) -> orbit_type
             ],
             plan: "Use the transition lock.".to_string(),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 pub(super) fn set_status(runtime: &crate::OrbitRuntime, id: &str, status: TaskStatus) {
-    runtime
-        .update_task(
-            id,
-            TaskUpdateParams {
-                status: Some(status),
-                ..Default::default()
-            },
-        )
-        .expect("set status through the store");
+    task::update_task(
+        runtime,
+        id,
+        TaskUpdateParams {
+            status: Some(status),
+            ..Default::default()
+        },
+    )
+    .expect("set status through the store");
 }
 
 pub(super) fn with_changed_status(runtime: &crate::OrbitRuntime, id: &str, test: impl FnOnce()) {

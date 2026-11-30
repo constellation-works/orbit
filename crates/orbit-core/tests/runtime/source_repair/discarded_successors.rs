@@ -8,6 +8,7 @@
 //! proven from host checkpoints; anything else keeps the legacy-publication
 //! refusal.
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
@@ -39,17 +40,17 @@ fn keep_publisher_candidate(f: &Fixture) {
 /// The supported operator route: `orbit task update --status backlog
 /// --discard-candidate`.
 fn discard(f: &Fixture) {
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
 }
 
 /// Admit the next owner attempt and run its candidate adoption with the

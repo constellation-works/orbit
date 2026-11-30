@@ -1,5 +1,6 @@
 use chrono::Utc;
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
@@ -15,37 +16,41 @@ fn failed_resident_comment_cli_returns_the_recorded_action_key() {
     }
     let fx = crate::isolated_cli_fixture::Fixture::new();
     let runtime = OrbitRuntime::from_roots(&fx.root, &fx.repo.join(".orbit")).unwrap();
-    let watched = runtime
-        .add_task(TaskAddParams {
+    let watched = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Watched work".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let mandate = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let mandate = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Resident assignment".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({"schema":"resident.mandate/v1", "goal":"Watch work", "exit_criteria":["Done"], "workspaces":[runtime.workspace_id().unwrap()], "watch":{"tasks":[watched],"tags":[]}, "crew":"sol", "cadence":{"floor_minutes":10,"heartbeat_minutes":120}});
-    runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     let jobs = runtime.stores().jobs();
     jobs.insert_automation_job_run(
         "resident_cycle_pipeline",

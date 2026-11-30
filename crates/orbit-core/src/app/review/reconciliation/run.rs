@@ -321,7 +321,8 @@ fn write_artifact(
     let content = serde_json::to_vec_pretty(value)
         .map_err(|error| OrbitError::Execution(format!("encode {path}: {error}")))?;
     let sha256 = sha256_hex(&content);
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &admitted.record.binding.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -612,36 +613,39 @@ fn file_follow_up(
     }
     let original = runtime.get_task(&record.binding.task_id)?;
     let pull_request = &record.binding.pull_request;
-    let task = runtime.add_task(TaskAddParams {
-        title: format!("Repair the merged head of: {}", original.title.trim()),
-        description: format!(
-            "Review reconciliation {} of pull request {} (merged head {}) found problems the \
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!("Repair the merged head of: {}", original.title.trim()),
+            description: format!(
+                "Review reconciliation {} of pull request {} (merged head {}) found problems the \
              merged change carries. The merged pull request is not rewritten; land the repair \
              as new work.\n\n{}",
-            record.reconciliation_id,
-            pull_request.url,
-            pull_request.merged_head.commit,
-            items
+                record.reconciliation_id,
+                pull_request.url,
+                pull_request.merged_head.commit,
+                items
+                    .iter()
+                    .map(|item| format!("- {item}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            acceptance_criteria: items
                 .iter()
-                .map(|item| format!("- {item}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ),
-        acceptance_criteria: items
-            .iter()
-            .map(|item| format!("Resolved on {}: {item}", pull_request.landing_branch))
-            .collect(),
-        relations: vec![TaskRelation {
-            relation_type: TaskRelationType::SpawnedFrom,
-            target: original.id.clone(),
-            regression: None,
-        }],
-        tags: vec![tag],
-        complexity: TaskComplexity::Unassessed,
-        task_type: Some(TaskType::Bug),
-        system_created: true,
-        ..TaskAddParams::default()
-    })?;
+                .map(|item| format!("Resolved on {}: {item}", pull_request.landing_branch))
+                .collect(),
+            relations: vec![TaskRelation {
+                relation_type: TaskRelationType::SpawnedFrom,
+                target: original.id.clone(),
+                regression: None,
+            }],
+            tags: vec![tag],
+            complexity: TaskComplexity::Unassessed,
+            task_type: Some(TaskType::Bug),
+            system_created: true,
+            ..TaskAddParams::default()
+        },
+    )?;
     Ok(task.id)
 }
 
@@ -690,7 +694,8 @@ fn conclude(
         |review| format!("{} by crew {}", review.verdict.as_str(), review.crew),
     );
     let next = super::next_step(record, &record.binding.task_id);
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &record.binding.task_id,
         TaskUpdateParams {
             comment: Some(format!(

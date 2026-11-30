@@ -410,27 +410,27 @@ fn requeue_names_the_held_completion_resume() {
 /// reported with discard-and-rerun as its exit, which then implements fresh.
 fn changed_or_discarded_candidates_are_refused_with_a_discard_exit() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     refused(&f, false, "discarded");
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("Repair the remaining compiler error and its sibling".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("Repair the remaining compiler error and its sibling".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = refused(&f, false, "changed specification");
     assert!(
         error.contains("--discard-candidate"),
@@ -549,16 +549,16 @@ fn transient_requeues_are_bounded_per_publication() {
         .clone()
         .with_task_pr_forge(Arc::new(forge.clone()));
     for shelf in [TaskStatus::Someday, TaskStatus::Backlog] {
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(shelf),
-                    ..Default::default()
-                },
-                "human".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            orbit_core::application::task::TaskUpdateParams {
+                status: Some(shelf),
+                ..Default::default()
+            },
+            "human".into(),
+        )
+        .unwrap();
     }
     assert!(
         forge.closed.lock().unwrap().is_empty(),
@@ -612,16 +612,16 @@ fn nothing_is_requeued_until_the_publishing_run_stops() {
 /// operator requeue remains theirs to run.
 fn a_human_word_on_a_transient_block_stands() {
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::LockBusy));
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                comment: Some("Holding this one: the lock holder is under investigation.".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            comment: Some("Holding this one: the lock holder is under investigation.".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let blocked = f.runtime.transient_infra_blocked_tasks().unwrap();
     assert_eq!(blocked.len(), 1);
     assert!(
@@ -868,7 +868,8 @@ pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_comm
     if discard {
         // The tool host carries `discard_candidate` as a CLI-style option;
         // the human surface below is the same shared core operation.
-        f.runtime.update_task_as_human(
+        task::update_task_as_human(
+            &f.runtime,
             &f.task,
             orbit_core::application::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
@@ -924,16 +925,16 @@ fn plain_status_update_resumes_the_failure_handoff_candidate() {
 /// plain update with the discard option then discards and closes the PR.
 fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
     let (mut f, _) = escalated_handoff_fixture(None, None);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("Repair the remaining compiler error and its sibling".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("Repair the remaining compiler error and its sibling".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = plain_refused(&f, "changed specification");
     // ORB-20955 (observed on ORB-20867): the refusal must name the supported
     // operator CLI discard route with the task id, not a top-level MCP field.
@@ -1051,17 +1052,17 @@ fn plain_status_update_refuses_an_unbound_pull_request() {
 /// the preservation records, so the next run resumes the same candidate.
 fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                crew: Some(Some("fixture".into())),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            crew: Some(Some("fixture".into())),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert_eq!(
         f.runtime
@@ -1082,16 +1083,16 @@ fn a_backlog_return_that_selects_the_crew_keeps_the_candidate_resumable() {
 /// preservation must record the redraw, not the pin it replaced.
 fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("fixture".into())),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            crew: Some(Some("fixture".into())),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     assert_eq!(
         f.runtime
             .get_task(&f.task)
@@ -1102,17 +1103,17 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
             .as_deref(),
         Some("explicit")
     );
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                crew: Some(None),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            crew: Some(None),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let task = f.runtime.get_task(&f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_ne!(

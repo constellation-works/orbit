@@ -2,6 +2,7 @@
 
 mod owner_evidence;
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 
 use super::*;
@@ -26,17 +27,16 @@ fn prepare(pair: &Pair, task_id: &str) -> Value {
 fn pilot_can_record_a_claimed_prerequisite_without_mutating_it() {
     let pair = Pair::new(2);
     let dependent = &pair.tasks[1];
-    pair.wire
-        .owner
-        .update_task_as_human(
-            dependent,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Proposed),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        dependent,
+        task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Proposed),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let drain = pair.start_drain();
     let leaf = pair.queued_leaf(&drain, 1);
     let blocker = &pair.tasks[0];
@@ -192,17 +192,16 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
                 "evidence": "Only the operator can repair the owner-side definition.",
             }),
         );
-        pair.wire
-            .owner
-            .update_task_as_human(
-                held_task,
-                orbit_core::application::task::TaskUpdateParams {
-                    tags: Some(vec!["no-pilot".into()]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            held_task,
+            task::TaskUpdateParams {
+                tags: Some(vec!["no-pilot".into()]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         let first = pair.pass(&drain);
         assert!(first["error"].is_null(), "{first}");
         assert!(!pair.owner_has_claim_for_task(held_task));
@@ -247,7 +246,7 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
                 json!({}),
             );
         } else {
-            pair.wire.owner.update_task_as_human(held_task, orbit_core::application::task::TaskUpdateParams {
+            task::update_task_as_human(&pair.wire.owner, held_task, task::TaskUpdateParams {
                 comment: Some("task-pilot-admission: approve-anyway\nThe operator reviewed the handoff and accepts admission.".into()),
                 ..Default::default()
             }, "human:fixture".into()).unwrap();
@@ -278,17 +277,16 @@ fn owner_pull_holds_edited_requirements_until_an_explicit_new_assessment() {
     let pair = Pair::new(1);
     let task = &pair.tasks[0];
     apply_assessment(&pair, "The original repair is observable.", json!({}));
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        task::TaskUpdateParams {
+            acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let drain = pair.start_drain();
     let held = pair.pass(&drain);
     assert!(held["error"].is_null(), "{held}");
@@ -308,17 +306,16 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     let pair = Pair::new(1);
     let task = &pair.tasks[0];
     apply_assessment(&pair, "The original repair is observable.", json!({}));
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        task::TaskUpdateParams {
+            acceptance_criteria: Some(vec!["The revised repair is observable.".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let drain = pair.start_drain();
     let held = pair.pass(&drain);
     assert!(held["error"].is_null(), "{held}");
@@ -327,17 +324,16 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     assert!(detail.contains("no-pilot"), "{detail}");
     let mut tags = pair.wire.owner.get_task(task).unwrap().tags;
     tags.push("no-pilot".into());
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(tags),
-                ..Default::default()
-            },
-            "human:operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        task::TaskUpdateParams {
+            tags: Some(tags),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
     let released = pair.pass(&drain);
     assert!(launch_refused(&released), "{released}");
     assert!(pair.owner_has_claim_for_task(task));
@@ -373,17 +369,16 @@ fn assessment_input_for_task(
             .position(|id| id == task_id)
             .expect("assessment task belongs to the pair")
     );
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec![criterion.into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task_id,
+        task::TaskUpdateParams {
+            acceptance_criteria: Some(vec![criterion.into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let prepared = prepare(pair, task_id);
     let mut assessment = json!({
         "task_id": task_id, "context_files_before": [context_file],
@@ -485,10 +480,13 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
                     .to_string(),
             )];
         }
-        pair.wire
-            .owner
-            .update_task_as_human(held_task, resolution, "human:fixture".into())
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            held_task,
+            resolution,
+            "human:fixture".into(),
+        )
+        .unwrap();
         if decision == "rescope" {
             let held = pair.pass(&drain);
             assert!(held["error"].is_null(), "{held}");
@@ -604,19 +602,18 @@ fn a_machine_finding_keeps_the_task_off_every_other_machine() {
     );
 
     // Re-scoping the criterion releases the hold.
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &pair.tasks[0],
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec![
-                    "The freshness statement's query plan searches tags by task id.".into(),
-                ]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &pair.tasks[0],
+        task::TaskUpdateParams {
+            acceptance_criteria: Some(vec![
+                "The freshness statement's query plan searches tags by task id.".into(),
+            ]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let held = pair.pass(&drain);
     assert!(held["error"].is_null(), "{held}");
     assert!(!pair.owner_has_claim_for_task(&pair.tasks[0]));
@@ -646,19 +643,18 @@ fn owner_pull_requires_fresh_criteria_and_ignores_advisory_transport_findings() 
         let pair = Pair::new(1);
         apply_validation_assessment(&pair, criterion);
         if criterion.starts_with("Run") {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &pair.tasks[0],
-                    orbit_core::application::task::TaskUpdateParams {
-                        acceptance_criteria: Some(vec![
-                            "Observe the revised repair through the runtime fixture.".into(),
-                        ]),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &pair.wire.owner,
+                &pair.tasks[0],
+                task::TaskUpdateParams {
+                    acceptance_criteria: Some(vec![
+                        "Observe the revised repair through the runtime fixture.".into(),
+                    ]),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
             apply_validation_assessment(
                 &pair,
                 "Observe the revised repair through the runtime fixture.",

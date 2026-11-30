@@ -235,20 +235,20 @@ fn fresh_processes_reuse_decision_proofs() {
 
     let fx = Fixture::new();
     let empty = fx.task("No decisions", "sol");
-    fx.runtime
-        .update_task_with_identity(
-            &empty,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    "checks/fixture.log",
-                    "passed",
-                )],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &empty,
+        orbit_core::application::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "checks/fixture.log",
+                "passed",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let piloted = fx.task("A piloted task without decisions", "sol");
     seed_pilot_receipt(&fx, &piloted);
     let changed = fx.task("Decision raised later", "dk");

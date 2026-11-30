@@ -8,6 +8,7 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskUpdateParams;
 
 /// Where delivery stands when a settlement comment is written [ORB-15130], so
@@ -583,7 +584,8 @@ pub(in crate::app::review::gate) fn write_artifact(
         )?;
         return Ok(());
     }
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {

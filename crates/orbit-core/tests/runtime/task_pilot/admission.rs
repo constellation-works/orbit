@@ -22,10 +22,7 @@ pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     hu_by(workspace, task, params, "human:fixture");
 }
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
-    workspace
-        .runtime
-        .update_task_as_human(&task.id, params, by.into())
-        .unwrap();
+    task::update_task_as_human(&workspace.runtime, &task.id, params, by.into()).unwrap();
 }
 
 fn hu_err(
@@ -33,9 +30,7 @@ fn hu_err(
     task: &Task,
     params: TaskUpdateParams,
 ) -> orbit_common::OrbitError {
-    workspace
-        .runtime
-        .update_task_as_human(&task.id, params, "human:fixture".into())
+    task::update_task_as_human(&workspace.runtime, &task.id, params, "human:fixture".into())
         .unwrap_err()
 }
 fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
@@ -63,15 +58,14 @@ fn human_comment_err(
     )
 }
 fn agent_update(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            params,
-            Some("codex".into()),
-            Some("gpt-6.1-sol".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        params,
+        Some("codex".into()),
+        Some("gpt-6.1-sol".into()),
+    )
+    .unwrap();
 }
 fn agent_comment(workspace: &Workspace, task: &Task, comment: String) {
     agent_update(
@@ -333,9 +327,9 @@ fn add_fixture_task(
     complexity: TaskComplexity,
     context: &str,
 ) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: description.into(),
             acceptance_criteria: vec![criterion.into()],
@@ -343,8 +337,9 @@ fn add_fixture_task(
             complexity,
             context_files: vec![context.into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 fn answer_ids(request: &DecisionRequest) -> Vec<&str> {
     request
@@ -419,9 +414,9 @@ fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
 }
 
 pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Directly filed backlog work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec!["The fixture repair is observable.".into()],
@@ -430,8 +425,9 @@ pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task 
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Drive the same default, non-promoting prepare/apply actions that routine
@@ -911,9 +907,9 @@ fn human_approved_validation_task_with_criteria(
         serde_yaml::to_string(&policy).unwrap(),
     )
     .unwrap();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             required_tools,
             title: "Human-approved validation work".into(),
             description: "Repair the README fixture.".into(),
@@ -923,8 +919,9 @@ fn human_approved_validation_task_with_criteria(
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     to_backlog(workspace, &task);
     task
 }
@@ -1023,9 +1020,7 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
             ..Default::default()
         };
         if decision == "clear" {
-            workspace
-                .runtime
-                .update_task_with_identity(&task.id, resolution, None, None)
+            task::update_task_with_identity(&workspace.runtime, &task.id, resolution, None, None)
                 .unwrap();
         } else {
             hu(&workspace, &task, resolution);
@@ -1693,9 +1688,9 @@ fn a_changed_pilot_hold_supersedes_its_request_without_a_new_request() {
 
 fn resolving_one_typed_hold_raises_a_fresh_request_for_the_next_hold() {
     let workspace = decision_channel_workspace();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Layered pilot holds work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -1706,8 +1701,9 @@ fn resolving_one_typed_hold_raises_a_fresh_request_for_the_next_hold() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assess_disposition(&workspace, &task, None, "host_operational");
     let audit = last_audit(&workspace, &task);
     assert!(
@@ -2151,9 +2147,9 @@ fn no_pilot_keeps_every_other_admission_rule() {
     unready(&task);
     assert_eq!(readiness_reason(&task), "context_lock_conflict");
 
-    let unassessed = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let unassessed = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Unassessed skip".into(),
             description: "Filed without a size.".into(),
             acceptance_criteria: vec!["The repair is observable.".into()],
@@ -2162,8 +2158,9 @@ fn no_pilot_keeps_every_other_admission_rule() {
             tags: vec!["no-pilot".into()],
             context_files: vec!["file:docs/unassessed.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     unready(&unassessed);
     // Readiness reports the unassessed-complexity exclusion as a missing pilot.
     assert_eq!(

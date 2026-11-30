@@ -1,6 +1,7 @@
 //! `ci_red` and `friction_untriaged` at the public `orbit.attention` boundary.
 
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
@@ -219,9 +220,9 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
     let fixture = Fixture::new(true);
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
-    let task = fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],
@@ -242,8 +243,9 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
                 },
             )),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = fixture.runtime.workspace_id().unwrap();
     {
         let connection =
@@ -488,9 +490,9 @@ fn ci_red_folds_into_existing_repair_task() {
     let fixture = Fixture::new(true);
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
-    let task = fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],
@@ -511,8 +513,9 @@ fn ci_red_folds_into_existing_repair_task() {
                 },
             )),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let response = call(&fixture.runtime, json!({"kind": "ci_red"}));
     let items = response["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{response}");

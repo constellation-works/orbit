@@ -6,6 +6,7 @@
 
 use chrono::Utc;
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
@@ -35,18 +36,17 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 /// commit writing `paths` over `main`.
 fn tagged_fixture(required: &str, paths: &[&str]) -> Fixture {
     let fixture = Fixture::new_with_required_commands(&[required]);
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec![SKIP_REVIEW_TAG.into(), SKIP_VALIDATION_TAG.into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec![SKIP_REVIEW_TAG.into(), SKIP_VALIDATION_TAG.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["reset", "--quiet", "--hard", "main"]);
     for path in paths {
         let file = fixture.repo.join(path);
@@ -179,18 +179,17 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     fixture.runtime = fixture
         .runtime
         .with_automation_machine_identity(Some("hm_preview".into()));
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec!["mapped".into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec!["mapped".into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["checkout", "--quiet", "main"]);
     let sentinel = fixture.repo.join(".orbit/guard-ran");
     if let Some(exit) = guard_exit {
@@ -345,18 +344,17 @@ crate::scenario_table!(
 fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
     const TAG: &str = "docs-review";
     let fixture = Fixture::new_with_required_commands(&["true"]);
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec![TAG.into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec![TAG.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["reset", "--quiet", "--hard", "main"]);
     git(&fixture, &["checkout", "--quiet", "main"]);
     // The guard exists at the base. It requires the candidate's `HEAD` and a

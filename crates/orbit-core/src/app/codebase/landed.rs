@@ -8,8 +8,9 @@ use orbit_types::workflow::handoff::LandingCompletedNote;
 
 use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
+use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::app::task::settled_merge_commit;
-use crate::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, pull_request_delivery};
+use crate::application::task::pull_request_delivery;
 
 #[derive(Debug, Clone)]
 pub(super) struct Landed {

@@ -2,6 +2,7 @@
 //! a corpus-dependent task, and tags `no-diff-expected` on a
 //! pilot-block-patterns pass only when no corpus is mapped.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task, TaskStatus};
 use serde_json::{Value, json};
@@ -29,17 +30,18 @@ fn mapped_config() -> String {
 }
 
 fn corpus_task(workspace: &Workspace, title: &str, description: &str, tags: &[&str]) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: description.into(),
             acceptance_criteria: vec!["The pass follows the corpus mapping.".into()],
             status: Some(TaskStatus::Proposed),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn warnings() -> Vec<Value> {

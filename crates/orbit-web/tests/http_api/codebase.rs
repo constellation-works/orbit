@@ -8,7 +8,9 @@ mod fixtures;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
@@ -1226,17 +1228,16 @@ analytics_test!(
             Some("run_id=jrun-2 error_code=agent_failed".into()),
             TaskStatus::Blocked,
         );
-        fixture
-            .runtime
-            .update_task_as_human(
-                &rejected,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &fixture.runtime,
+            &rejected,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
         let mut changed_tasks = vec![quiet.clone(), rejected.clone()];
         changed_tasks.sort();
         let (changed, _) = scan(&changed_tasks);
@@ -1461,20 +1462,19 @@ analytics_test!(
                 "crates/orbit-core/src/area/b.rs",
             ],
         );
-        let screened = fixture
-            .runtime
-            .add_task_screened(
-                TaskAddParams {
-                    title: "Fix the root directory culprit".into(),
-                    description: "codebase analytics fixture".into(),
-                    relations: sited_link(&culprit, &["dir:."]),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(true),
-                None,
-                None,
-            )
-            .unwrap();
+        let screened = task::add_task_screened(
+            &fixture.runtime,
+            TaskAddParams {
+                title: "Fix the root directory culprit".into(),
+                description: "codebase analytics fixture".into(),
+                relations: sited_link(&culprit, &["dir:."]),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             screened.task.relations[0]
                 .regression

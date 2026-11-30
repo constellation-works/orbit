@@ -14,12 +14,12 @@ use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
 use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::{
-    self, DashboardPageReads, PullRequestLinks, TaskOsReadout, TaskRow,
-    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+use crate::app::task::{
+    DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
 };
+use crate::application::task::TaskAutomationPort;
+use crate::application::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 
@@ -220,7 +220,7 @@ impl TaskListProjection {
         let triage = self
             .active_triage
             .get_or_init(|| {
-                task::active_task_triage_map(runtime).map_err(|error| error.to_string())
+                super::active_task_triage_map(runtime).map_err(|error| error.to_string())
             })
             .as_ref()
             .map_err(|error| OrbitError::Execution(error.clone()))?;

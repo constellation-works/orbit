@@ -5,6 +5,7 @@
 //! operator decision or a newer assessment without it clears the wait. A
 //! `required_machine` finding holds every machine but the owner it names.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::HostOs;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -21,9 +22,9 @@ fn on(workspace: &mut Workspace, os: HostOs) {
 }
 
 fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: criteria.iter().map(ToString::to_string).collect(),
@@ -33,8 +34,9 @@ fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Apply one assessment through the routine prepare/apply actions. `required_os`
@@ -215,17 +217,16 @@ fn a_native_os_finding_tags_an_untagged_task_for_that_os() {
 
     // Removing the tag restores the pilot's wait rather than admitting the
     // Linux host.
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec!["ci".into(), "macos".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec!["ci".into(), "macos".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     on(&mut workspace, HostOs::Linux);
     assert_native_os_wait(&workspace, &task, 2);
     assert!(resolutions(&workspace, &task).is_empty());
@@ -246,77 +247,72 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
             {"criterion": 1, "os": "linux", "evidence": "A native Bubblewrap launch."},
         ]);
         // A decision made before the assessment cannot approve it.
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some(decision.clone()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(decision.clone()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         assess(&workspace, &task, Some(required_os.clone()));
         assert_eq!(tags(&workspace, &task), ["os:linux"], "{clearing}");
         assert_native_os_wait(&workspace, &task, 1);
         // Agent provenance cannot mint the decision, and a decision without
         // evidence is refused.
-        workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some(decision.clone()),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                Some("gpt-6.1-sol".into()),
-            )
-            .unwrap();
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some("task-pilot-admission: clear".into()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap_err();
+        task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(decision.clone()),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            Some("gpt-6.1-sol".into()),
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some("task-pilot-admission: clear".into()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap_err();
         assert_native_os_wait(&workspace, &task, 1);
         assert!(resolutions(&workspace, &task).is_empty());
 
         match clearing {
             "rescope" => {
-                workspace
-                    .runtime
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            acceptance_criteria: Some(vec![
-                                "A mocked macOS sandbox probe reports the launch.".into(),
-                            ]),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &workspace.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        acceptance_criteria: Some(vec![
+                            "A mocked macOS sandbox probe reports the launch.".into(),
+                        ]),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
             "reassessed" => assess(&workspace, &task, Some(json!([]))),
             _ => {
-                workspace
-                    .runtime
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            comment: Some(decision),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &workspace.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        comment: Some(decision),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
         }
         if clearing == "rescope" {
@@ -365,38 +361,36 @@ fn a_native_os_decision_is_superseded_by_changed_findings() {
             );
             assess(&workspace, &task, Some(needs_macos(1)));
             assert_native_os_wait(&workspace, &task, 1);
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        comment: Some(format!(
-                            "task-pilot-admission: {decision}\nThe operator recorded the native launch."
-                        )),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "task-pilot-admission: {decision}\nThe operator recorded the native launch."
+                    )),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
             assert_eq!(exclusion(&workspace, &task), None);
 
             match change {
                 "criteria" => {
-                    workspace
-                        .runtime
-                        .update_task_as_human(
-                            &task.id,
-                            TaskUpdateParams {
-                                acceptance_criteria: Some(vec![
-                                    "A real macOS sandbox-exec launch of the revised fixture succeeds."
-                                        .into(),
-                                    "A native Windows launch succeeds.".into(),
-                                ]),
-                                ..Default::default()
-                            },
-                            "human:fixture".into(),
-                        )
-                        .unwrap();
+                    task::update_task_as_human(
+                        &workspace.runtime,
+                        &task.id,
+                        TaskUpdateParams {
+                            acceptance_criteria: Some(vec![
+                                "A real macOS sandbox-exec launch of the revised fixture succeeds."
+                                    .into(),
+                                "A native Windows launch succeeds.".into(),
+                            ]),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                     assess(&workspace, &task, Some(needs_macos(1)));
                     assert_native_os_wait(&workspace, &task, 1);
                 }
@@ -696,9 +690,8 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
     );
 
     // An evidenced operator decision releases it.
-    workspace
-        .runtime
-        .update_task_as_human(
+    task::update_task_as_human(&workspace
+        .runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some(
@@ -765,9 +758,9 @@ model = "muse-spark-1.3"
 }
 
 fn muse_task(workspace: &Workspace, tags: &[&str]) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -781,8 +774,9 @@ fn muse_task(workspace: &Workspace, tags: &[&str]) -> Task {
             context_files: vec!["file:README.md".into()],
             crew: Some("muse-wonder".into()),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn needs_linux(criterion: usize) -> Value {
@@ -853,9 +847,9 @@ fn a_pilot_os_tag_conflicting_with_the_explicit_crew_is_refused_unapplied() {
 fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
     let mut workspace = macos_only_workspace();
     on(&mut workspace, HostOs::Macos);
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec!["A native Linux Bubblewrap launch succeeds.".into()],
@@ -865,8 +859,9 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(
         task.crew.as_deref(),
         Some("fixture"),

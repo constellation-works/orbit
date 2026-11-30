@@ -184,9 +184,7 @@ fn final_recovery_publication_settles_through_both_entry_points() {
         let history = runtime.get_task_history(&f.task).unwrap();
         let entry = history
             .iter()
-            .find(|entry| {
-                entry.event == orbit_core::application::task::EXTERNAL_MERGE_SETTLED_EVENT
-            })
+            .find(|entry| entry.event == orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT)
             .unwrap();
         assert!(entry.note.as_ref().unwrap().contains(&merge.merge_commit));
     }

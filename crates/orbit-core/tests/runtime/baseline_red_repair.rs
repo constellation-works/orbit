@@ -3,6 +3,7 @@
 //! the failures, the first red base and the held task, and every later hold
 //! with the same failures, on another task or a later base, links to it.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::BaselineHoldStatus;
@@ -54,15 +55,16 @@ fn held_task_with(
     title: &str,
     update: orbit_engine::TaskAutomationUpdate,
 ) -> String {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "A task whose delivery found the base red.".into(),
             acceptance_criteria: vec!["The change is delivered.".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &task.id,
@@ -470,9 +472,9 @@ fn persisted_holds_without_a_digest_find_their_existing_repair() {
     let hold = BaselineRedHold::from_text(&text).expect("older holds stay readable");
     assert!(hold.failures.identity_digest.is_none());
     // Frozen pre-digest key for (sh check.sh, test suite::legacy, 0, empty tail).
-    let repair = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let repair = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Existing legacy repair".into(),
             description: "An open repair filed before failure digests.".into(),
             acceptance_criteria: vec!["The check passes.".into()],
@@ -486,8 +488,9 @@ fn persisted_holds_without_a_digest_find_their_existing_repair() {
                 .unwrap(),
             ],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let first = held_task(&fixture, "Legacy held task", &hold);
     let second = held_task(
         &fixture,

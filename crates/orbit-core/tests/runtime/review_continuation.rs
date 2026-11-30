@@ -1,6 +1,7 @@
 //! Review interruption and external evidence through runtime/tool boundaries.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::audit::run::AuditStepOutcome;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{
@@ -36,27 +37,27 @@ pub(super) fn attach(fixture: &Fixture, path: &str, content: &Value) {
 /// no agent identity, a writer review evidence accepts [ORB-14530]. `attach`
 /// is an agent's put, which never counts as evidence.
 pub(super) fn attach_as_operator(fixture: &Fixture, path: &str, content: &Value) {
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                    path: path.into(),
-                    media_type: "application/json".into(),
-                    content: content.to_string().into_bytes(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &fixture.task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                path: path.into(),
+                media_type: "application/json".into(),
+                content: content.to_string().into_bytes(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 pub(super) fn interrupted_report(fixture: &Fixture) -> Value {
@@ -1084,18 +1085,17 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
                 .unwrap()
                 .push(json!({"id": "V3", "command": "local required", "outcome": "not_run"})),
             "meaning_changed" => {
-                fixture
-                    .runtime
-                    .update_task_with_identity(
-                        &fixture.task_id,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("Changed intent".into()),
-                            ..Default::default()
-                        },
-                        Some("codex".into()),
-                        None,
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &fixture.runtime,
+                    &fixture.task_id,
+                    orbit_core::application::task::TaskUpdateParams {
+                        description: Some("Changed intent".into()),
+                        ..Default::default()
+                    },
+                    Some("codex".into()),
+                    None,
+                )
+                .unwrap();
             }
             _ => unreachable!(),
         }
@@ -1159,23 +1159,23 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
 
 fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
     let fixture = Fixture::new();
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .force_update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                comment: Some("Operator holds delivery".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &fixture.task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            comment: Some("Operator holds delivery".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let refused = RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.task_id,

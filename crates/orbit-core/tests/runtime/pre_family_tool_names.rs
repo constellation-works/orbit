@@ -3,6 +3,7 @@
 //! mint), without turning a managed definition into a fork.
 
 use orbit_core::app::auto_task::AutoTaskBody;
+use orbit_core::app::task;
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -143,13 +144,15 @@ fn store_pre_family_task_tools(global: &Path, id: &str, required: &[&str], grant
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 fn history_events(runtime: &OrbitRuntime, id: &str) -> Vec<(String, String)> {

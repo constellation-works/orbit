@@ -1,4 +1,5 @@
 //! Production-shaped legacy reservations through the public operator route.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
@@ -11,16 +12,16 @@ use super::*;
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn plan(f: &Fixture, value: &str) {
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                plan: Some(value.into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            plan: Some(value.into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
 }
 
 fn append(f: &Fixture, event: &str, value: Value) {
@@ -354,24 +355,22 @@ fn reconciliation_refuses_adjacent_identity_and_meaning_drift() {
             ..Default::default()
         },
     ] {
-        f.runtime
-            .update_task_as_human(&f.task, params, "operator".into())
-            .unwrap();
+        task::update_task_as_human(&f.runtime, &f.task, params, "operator".into()).unwrap();
         // Fresh inspection cannot bless unrelated meaning changes.
         let fresh = reconcile(&f, &original);
         refuse(&f, fresh, "unrelated task meaning");
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                TaskUpdateParams {
-                    title: Some(task.title.clone()),
-                    context_files: Some(task.context_files.clone()),
-                    tags: Some(task.tags.clone()),
-                    ..Default::default()
-                },
-                "operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                title: Some(task.title.clone()),
+                context_files: Some(task.context_files.clone()),
+                tags: Some(task.tags.clone()),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
     }
     plan(&f, "");
     refuse(&f, reconcile(&f, &original), "uncorrected plan");

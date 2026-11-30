@@ -21,7 +21,14 @@
 //! Decision commands call the flows in `decision` and `decision_channel`.
 //! The tool dispatch shares the tool host's input and JSON helpers.
 
+mod add;
 mod audit;
+mod mutation_audit;
+mod mutation_proposal;
+mod screened;
+mod transition;
+mod update;
+mod write_response;
 
 mod blocked_recovery;
 mod decision;
@@ -70,10 +77,13 @@ use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
 use crate::app::codebase::TaskRiskinessModel;
 use crate::app::resident::ResidentActionTicket;
-use crate::application::task::{ScreenedTaskWrite, TaskPage, TaskRow};
+use crate::application::task::{TaskPage, TaskRow};
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
+#[cfg(not(feature = "test-support"))]
+pub(crate) use add::{add_task, validate_required_tools};
+pub(crate) use add::{add_task_admitted, add_task_admitted_guarded};
 pub(crate) use blocked_recovery::steps::{
     apply as apply_blocked_recovery_step, prepare as prepare_blocked_recovery_step,
 };
@@ -155,6 +165,16 @@ pub(crate) use final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     apply_final_recovery, final_recovery_revision,
 };
+pub(crate) use mutation_audit::current_task_write_provenance;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use mutation_audit::{
+    TaskMutationAudit, audit_status_for_task_mutation_error, record_task_mutation_audit,
+    resolve_task_mutation_audit_role, with_task_write_provenance,
+};
+pub(crate) use mutation_proposal::{
+    admit_mutation_proposal, apply_reviewed_mutation_proposals, ensure_mutation_proposals_applied,
+    unapplied_mutation_proposals,
+};
 pub use projection::stamp_human_crew;
 pub use provider_limit::{CrewUsagePressure, ProviderLimitReading, ProviderUsageStatus};
 pub(crate) use provider_limit::{
@@ -177,12 +197,66 @@ pub(crate) use requeue::{
     discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
     task_has_discardable_candidate,
 };
+pub use screened::TaskUpdateAuthority;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use screened::{
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
+    update_task_screened_with_note,
+};
+pub(crate) use screened::{
+    add_task_screened_guarded, start_task_screened, transition_task_to_backlog_screened,
+    update_task_screened_for_tool,
+};
+pub use transition::InfraBlockedTask;
+pub(crate) use transition::{
+    DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
+    approve_task_for_dashboard, approve_task_guarded_deferring_effects,
+    approve_task_guarding_run_ownership, approve_task_with_decision, claim_recovery_targets,
+    ensure_claim_recovery_target, ensure_completion_gates, ensure_completion_run_stopped,
+    ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
+    ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
+    ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
+    guard_open_approval_decision, in_progress_transition_requires_plan,
+    is_application_consent_actor, is_operator_rescue_close, live_local_run_owning,
+    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use transition::{
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, archive_task_as_operator, delete_task_guarded,
+    infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
+    start_task_with_identity_and_crew,
+};
+pub(crate) use update::{
+    TaskFieldWriter, admit_agent_artifact, task_field_writer, update_task,
+    update_task_as_application, update_task_as_decision_automation, update_task_as_precedent,
+    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use update::{
+    force_update_task_with_identity, update_task_as_human, update_task_from_activity,
+    update_task_with_identity,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use write_response::{
+    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+    screened_task_write_response_json, summary_status_transitions,
+    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
+    task_write_response_json, tasks_in_pilot_preparation,
+};
+pub(crate) use write_response::{
+    TaskFieldProjection, task_fields_response_json_projected,
+    task_fields_response_json_projected_hydrated, task_reference_status_index,
+};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal,
-    ProposedTaskInput, TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery,
-    TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams,
-    TransientInfraBlockedTask, artifact_put_result,
+    LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
+    TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery, TaskListResultPolicy,
+    TaskListResultProfile, TaskUpdateParams, TransientInfraBlockedTask, artifact_put_result,
 };
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
@@ -195,6 +269,9 @@ pub use crate::application::task_bundle::publication::{
 pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use add::{add_task, add_task_with_identity, validate_required_tools};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use blocked_recovery::{
@@ -257,12 +334,47 @@ pub use final_recovery::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use mutation_audit::{
+    TASK_MUTATION_AUDIT_COMMAND, TaskMutationAudit, audit_status_for_task_mutation_error,
+    record_task_mutation_audit, resolve_task_mutation_audit_role, with_task_write_provenance,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use provider_limit::{provider_limits_view, short_time};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use requeue::{
     discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
     task_has_discardable_candidate,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use screened::{
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
+    update_task_screened_with_note,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use transition::{
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, approve_task, archive_task_as_operator,
+    delete_task, delete_task_guarded, infra_blocked_tasks, reject_task,
+    requeue_cleared_infra_blocked_tasks, start_task, start_task_with_identity_and_crew,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use update::{
+    force_update_task_with_identity, update_task_as_human, update_task_from_activity,
+    update_task_with_identity,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use write_response::{
+    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+    screened_task_write_response_json, summary_status_transitions,
+    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
+    task_write_response_json, tasks_in_pilot_preparation,
 };
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]

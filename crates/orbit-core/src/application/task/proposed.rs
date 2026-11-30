@@ -7,7 +7,9 @@ use orbit_common::{
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use serde::{Deserialize, Serialize};
 
-use super::{TaskAddParams, TaskWriteScreen};
+use super::TaskAddParams;
+use crate::app::task;
+use crate::app::task::TaskWriteScreen;
 use crate::{ActorIdentity, OrbitRuntime};
 
 /// Strict input for a retryable human proposal. Authority is supplied by the
@@ -76,7 +78,8 @@ impl OrbitRuntime {
             return Ok(id);
         }
         let human = self.clone().with_actor(ActorIdentity::human("human"));
-        match human.add_task_screened_guarded(
+        match task::add_task_screened_guarded(
+            &human,
             TaskAddParams {
                 title: input.title,
                 description: input.description,

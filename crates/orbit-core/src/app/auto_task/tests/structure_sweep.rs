@@ -6,7 +6,9 @@
 use orbit_types::task::{ContextCreationState, TaskStatus};
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAddParams, TaskWriteScreen};
+use crate::app::task;
+use crate::app::task::TaskWriteScreen;
+use crate::application::task::TaskAddParams;
 
 const NEW_MODULE: &str = "file:src/execute/mod.rs";
 
@@ -25,7 +27,8 @@ fn split_task_params() -> TaskAddParams {
 fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
     let runtime = OrbitRuntime::in_memory().expect("build in-memory runtime");
 
-    let refused = runtime.add_task_screened(
+    let refused = task::add_task_screened(
+        &runtime,
         split_task_params(),
         &TaskWriteScreen::unbound(false),
         None,
@@ -36,15 +39,15 @@ fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
         .to_string();
     assert!(error.contains("allow_missing_context"), "{error}");
 
-    let filed = runtime
-        .add_task_screened(
-            split_task_params(),
-            &TaskWriteScreen::unbound(true),
-            None,
-            None,
-        )
-        .expect("filing with creation intent")
-        .task;
+    let filed = task::add_task_screened(
+        &runtime,
+        split_task_params(),
+        &TaskWriteScreen::unbound(true),
+        None,
+        None,
+    )
+    .expect("filing with creation intent")
+    .task;
     assert_eq!(filed.context_files, vec![NEW_MODULE.to_string()]);
 
     let state = runtime

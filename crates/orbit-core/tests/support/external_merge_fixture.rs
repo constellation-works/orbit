@@ -9,8 +9,9 @@ use orbit_common::OrbitError;
 use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
+use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::app::task::{self, ExternalMergeSettlement};
-use orbit_core::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, TaskAddParams};
+use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
@@ -409,8 +410,9 @@ impl Fixture {
     /// A task on `shared.txt` in `status`, with `prs` recorded the way
     /// delivery records them.
     pub(crate) fn add_task(&self, title: &str, status: TaskStatus, prs: &[u64]) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
                 acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -423,9 +425,10 @@ impl Fixture {
                     .map(|number| ExternalRef::github_pr(number.to_string()).unwrap())
                     .collect(),
                 ..Default::default()
-            })
-            .expect("add task")
-            .id
+            },
+        )
+        .expect("add task")
+        .id
     }
 
     /// A running execution claim of `task_id` on `shared.txt`.

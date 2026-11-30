@@ -1,4 +1,5 @@
 //! Lifecycle refusal must precede durable source-repair admission.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 
@@ -7,17 +8,17 @@ use super::*;
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn set_plan(f: &Fixture, plan: &str) {
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            TaskUpdateParams {
-                plan: Some(plan.into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            plan: Some(plan.into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn snapshot(f: &Fixture) -> Value {

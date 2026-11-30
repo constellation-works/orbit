@@ -2,10 +2,11 @@ use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
     parse_optional_task_origin, parse_task_priority, parse_task_status, parse_task_type,
 };
+use crate::app::task::TaskFieldProjection;
 use crate::application::task::TaskAutomationPort;
 use crate::application::task::{
-    TaskEligibilityQuery, TaskFieldProjection, TaskListFilter, TaskListHydration, TaskListQuery,
-    TaskOsReadout, TaskRow, task_listing_field_json,
+    TaskEligibilityQuery, TaskListFilter, TaskListHydration, TaskListQuery, TaskOsReadout, TaskRow,
+    task_listing_field_json,
 };
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;

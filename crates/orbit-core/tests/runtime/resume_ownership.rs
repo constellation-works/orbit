@@ -110,8 +110,9 @@ impl Fixture {
     }
 
     fn task(&self) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Resume binding".into(),
                 description: "A delivery whose binding resume must honor.".into(),
                 acceptance_criteria: vec!["Resume honors the binding.".into()],
@@ -120,9 +121,10 @@ impl Fixture {
                 task_type: Some(TaskType::Bug),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     fn bind(&self, task: &str, run: &str) {

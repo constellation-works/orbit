@@ -108,7 +108,8 @@ fn post_comment(
         )?;
         return Ok(());
     }
-    runtime.update_task_as_system(
+    crate::app::task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(comment.to_string()),

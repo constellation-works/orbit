@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use super::helpers::SYSTEM_ACTOR_LABEL;
 use super::{TaskRecordUpdateParams, TaskUpdateParams};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskRecords;
 
 /// Why an operator's post-deploy record was refused before any task was
@@ -216,14 +217,14 @@ impl OrbitRuntime {
             comment: Some(record.comment()),
             ..TaskUpdateParams::default()
         };
-        self.update_task_as_human(task_id, params, actor_label)
+        task::update_task_as_human(self, task_id, params, actor_label)
     }
 
     /// The history entry an operator's `post-deploy: met|failed <N>` comment
     /// records, or `None` when the comment is not one. Only the trusted human
     /// update path calls this; a worker's comment of the same shape records
     /// nothing.
-    pub(in crate::application::task) fn post_deploy_resolution(
+    pub(crate) fn post_deploy_resolution(
         &self,
         task: &Task,
         comment: Option<&str>,

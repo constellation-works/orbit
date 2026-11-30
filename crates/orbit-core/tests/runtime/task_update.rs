@@ -1,7 +1,9 @@
 //! Task writes scrub prose and reject invalid artifacts atomically [ORB-14345].
 
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskStartRequest, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskStartRequest;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskComplexity, TaskStatus};
 use orbit_types::workflow::REVIEW_REPORT_HISTORY_ARTIFACT;
@@ -14,22 +16,29 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = owner
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &owner,
+        TaskAddParams {
             title: "Activity coordination fence".into(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let before = owner.get_task(&task.id).unwrap();
     let history = owner.get_task_history(&task.id).unwrap();
     let comments = owner.get_task_comments(&task.id).unwrap();
     let replica = owner
         .clone()
         .with_coordination_write_owner(Some("owner-machine".into()));
-    let ordinary_refusal = replica
-        .update_task_with_identity(&task.id, TaskUpdateParams::default(), None, None)
-        .expect_err("ordinary task writes must refuse the replica");
+    let ordinary_refusal = task::update_task_with_identity(
+        &replica,
+        &task.id,
+        TaskUpdateParams::default(),
+        None,
+        None,
+    )
+    .expect_err("ordinary task writes must refuse the replica");
     let update = orbit_engine::TaskActivityUpdate {
         status: TaskStatus::Review,
         expected_status: TaskStatus::InProgress,
@@ -41,7 +50,7 @@ fn activity_updates_refuse_replica_writes_and_preserve_owner_updates() {
         calling_run_id: None,
     };
     for result in [
-        replica.update_task_from_activity(&task.id, update.clone()),
+        task::update_task_from_activity(&replica, &task.id, update.clone()),
         orbit_engine::RunLifecycle::update_task_from_activity(
             &orbit_core::test_support::EngineHost::new(&replica),
             &task.id,
@@ -94,52 +103,54 @@ fn guarded_start_and_activity_notes_redact_before_persistence() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Guarded start redaction".into(),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let token = format!("glpat-{}", "c".repeat(20));
     let text = format!("diagnostic {token}");
     let safe = "diagnostic [REDACTED_SECRET]";
-    runtime
-        .start_task_with_identity_and_crew(
-            &task.id,
-            TaskStartRequest {
-                note: Some(text.clone()),
-                comment: Some(text.clone()),
-                agent: None,
-                model: Some("codex".into()),
-                crew_override: None,
-                plan: Some(text.clone()),
-                field_edits: TaskUpdateParams {
-                    title: Some(text.clone()),
-                    description: Some(text.clone()),
-                    acceptance_criteria: Some(vec![text.clone()]),
-                    execution_summary: Some(text.clone()),
-                    ..Default::default()
-                },
-                artifact_owner: None,
-            },
-        )
-        .unwrap();
-    runtime
-        .update_task_from_activity(
-            &task.id,
-            orbit_engine::TaskActivityUpdate {
-                status: TaskStatus::Review,
-                expected_status: TaskStatus::InProgress,
+    task::start_task_with_identity_and_crew(
+        &runtime,
+        &task.id,
+        TaskStartRequest {
+            note: Some(text.clone()),
+            comment: Some(text.clone()),
+            agent: None,
+            model: Some("codex".into()),
+            crew_override: None,
+            plan: Some(text.clone()),
+            field_edits: TaskUpdateParams {
+                title: Some(text.clone()),
+                description: Some(text.clone()),
+                acceptance_criteria: Some(vec![text.clone()]),
                 execution_summary: Some(text.clone()),
-                comment: Some(text.clone()),
-                note: Some(text),
-                agent: None,
-                model: Some("codex".into()),
-                calling_run_id: None,
+                ..Default::default()
             },
-        )
-        .unwrap();
+            artifact_owner: None,
+        },
+    )
+    .unwrap();
+    task::update_task_from_activity(
+        &runtime,
+        &task.id,
+        orbit_engine::TaskActivityUpdate {
+            status: TaskStatus::Review,
+            expected_status: TaskStatus::InProgress,
+            execution_summary: Some(text.clone()),
+            comment: Some(text.clone()),
+            note: Some(text),
+            agent: None,
+            model: Some("codex".into()),
+            calling_run_id: None,
+        },
+    )
+    .unwrap();
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
     let updated = persisted.get_task(&task.id).unwrap();
     assert_eq!(updated.status, TaskStatus::Review);
@@ -165,8 +176,9 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Artifact rejection fixture".into(),
             description: "Original document".into(),
             acceptance_criteria: vec!["Rejected updates persist nothing.".into()],
@@ -174,8 +186,9 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Review),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let before = runtime.get_task(&task.id).unwrap();
     let history = runtime.get_task_history(&task.id).unwrap();
     let comments = runtime.get_task_comments(&task.id).unwrap();
@@ -199,9 +212,14 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
             TaskArtifact::from_text("notes/valid.txt", "valid first artifact"),
             TaskArtifact::from_text(path, "not json"),
         ];
-        let error = runtime
-            .update_task_with_identity(&task.id, rejected, None, Some("codex".into()))
-            .expect_err("invalid artifact must refuse the update");
+        let error = task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            rejected,
+            None,
+            Some("codex".into()),
+        )
+        .expect_err("invalid artifact must refuse the update");
         assert!(
             matches!(error, OrbitError::InvalidInput(_)),
             "{path}: {error}"
@@ -237,8 +255,7 @@ fn rejected_artifacts_leave_status_document_and_history_unchanged() {
         "notes/valid.txt",
         "accepted artifact",
     )];
-    runtime
-        .update_task_with_identity(&task.id, accepted, None, Some("codex".into()))
+    task::update_task_with_identity(&runtime, &task.id, accepted, None, Some("codex".into()))
         .expect("valid artifacts permit the combined update");
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
     let updated = persisted.get_task(&task.id).unwrap();
@@ -267,14 +284,16 @@ fn automation_persists_returned_summary_crew_and_run_history_without_status_chan
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Returned summary persistence".into(),
             plan: "Validate the unchanged tree.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     orbit_engine::RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
@@ -316,12 +335,14 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Review decision admission".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let before = runtime.get_task(&task.id).unwrap();
     let history = runtime.get_task_history(&task.id).unwrap();
     let comments = runtime.get_task_comments(&task.id).unwrap();
@@ -364,17 +385,17 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
             "{value:?}"
         );
         if value.trim().is_empty() {
-            runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        pr_status: Some(Some("approve".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &runtime,
+                &task.id,
+                TaskUpdateParams {
+                    pr_status: Some(Some("approve".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
         }
         runtime
             .execute_tool_command(
@@ -394,29 +415,29 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
         );
         // The direct runtime boundary must not depend on adapter parsing.
         if value.trim().is_empty() {
-            runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        pr_status: Some(Some("approve".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
-        }
-        runtime
-            .update_task_with_identity(
+            task::update_task_with_identity(
+                &runtime,
                 &task.id,
                 TaskUpdateParams {
-                    pr_status: Some(Some(value.into())),
+                    pr_status: Some(Some("approve".into())),
                     ..Default::default()
                 },
                 None,
                 None,
             )
             .unwrap();
+        }
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                pr_status: Some(Some(value.into())),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             runtime.get_task(&task.id).unwrap().pr_status,
             expected,
@@ -433,17 +454,17 @@ fn pr_status_updates_share_admission_and_trim_before_storage() {
             Some("codex".into()),
         )
         .unwrap();
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                pr_status: Some(None),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            pr_status: Some(None),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(runtime.get_task(&task.id).unwrap().pr_status, None);
 }
 
@@ -456,12 +477,14 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Muse provenance fixture".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     for (input, message) in [
         (
@@ -498,17 +521,17 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
 
     // The matching agent/model pair reaches the same validator through the
     // direct runtime identity API (the tool surface carries only `model`).
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("matching pair".into()),
-                ..Default::default()
-            },
-            Some("muse".into()),
-            Some("muse-wonder-1.0".into()),
-        )
-        .expect("matching muse agent/model pair must be accepted");
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("matching pair".into()),
+            ..Default::default()
+        },
+        Some("muse".into()),
+        Some("muse-wonder-1.0".into()),
+    )
+    .expect("matching muse agent/model pair must be accepted");
     assert!(
         runtime
             .get_task_comments(&task.id)
@@ -519,17 +542,17 @@ fn muse_identity_is_accepted_and_mismatches_refused() {
     );
 
     let before = runtime.get_task_comments(&task.id).unwrap();
-    let mismatch = runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("must not persist".into()),
-                ..Default::default()
-            },
-            Some("muse".into()),
-            Some("claude".into()),
-        )
-        .expect_err("muse agent with a claude model must be refused");
+    let mismatch = task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("must not persist".into()),
+            ..Default::default()
+        },
+        Some("muse".into()),
+        Some("claude".into()),
+    )
+    .expect_err("muse agent with a claude model must be refused");
     assert!(
         mismatch.to_string().contains("does not match"),
         "{mismatch}"
@@ -560,36 +583,38 @@ fn tag_changes_record_previous_and_new_tags_in_history() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Tag history fixture".into(),
             tags: vec!["audit-work".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // A write that leaves the tags alone records no tag change.
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("no retag".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec!["no-diff-expected".into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("no retag".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec!["no-diff-expected".into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let persisted = OrbitRuntime::from_roots(&global, &workspace).unwrap();
     let history = persisted.get_task_history(&task.id).unwrap();
     let changes: Vec<TagsChanged> = history
@@ -639,16 +664,18 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     std::fs::write(repo.join("free.txt"), "fixture\n").unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
 
-    let holder = runtime
-        .add_task(TaskAddParams {
+    let holder = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "claim holder".into(),
             plan: "Hold the shared footprint.".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::InProgress),
             context_files: vec!["file:shared.txt".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let claim = ExecutionClaim {
         claim_id: "claim-refused-start".into(),
         task_id: holder.id.clone(),
@@ -684,8 +711,9 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
         .unwrap();
     drop(connection);
 
-    let target = runtime
-        .add_task(TaskAddParams {
+    let target = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Original title".into(),
             description: "Original document".into(),
             plan: "Original plan.".into(),
@@ -693,8 +721,9 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
             status: Some(TaskStatus::Backlog),
             context_files: vec!["file:shared.txt".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let before = runtime.get_task(&target.id).unwrap();
     let history = runtime.get_task_history(&target.id).unwrap();
     let comments = runtime.get_task_comments(&target.id).unwrap();
@@ -723,28 +752,28 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
 
     // The same refusal through the direct start API must also keep a
     // companion artifact from landing.
-    let artifact_refusal = runtime
-        .start_task_with_identity_and_crew(
-            &target.id,
-            TaskStartRequest {
-                note: None,
-                comment: None,
-                agent: None,
-                model: Some("claude".into()),
-                crew_override: None,
-                plan: Some("Refused plan.".into()),
-                field_edits: TaskUpdateParams {
-                    title: Some("Refused title".into()),
-                    upsert_artifacts: vec![TaskArtifact::from_text(
-                        "notes/refused.txt",
-                        "must not persist",
-                    )],
-                    ..Default::default()
-                },
-                artifact_owner: None,
+    let artifact_refusal = task::start_task_with_identity_and_crew(
+        &runtime,
+        &target.id,
+        TaskStartRequest {
+            note: None,
+            comment: None,
+            agent: None,
+            model: Some("claude".into()),
+            crew_override: None,
+            plan: Some("Refused plan.".into()),
+            field_edits: TaskUpdateParams {
+                title: Some("Refused title".into()),
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "notes/refused.txt",
+                    "must not persist",
+                )],
+                ..Default::default()
             },
-        )
-        .expect_err("a direct start overlapping a protecting claim must be refused");
+            artifact_owner: None,
+        },
+    )
+    .expect_err("a direct start overlapping a protecting claim must be refused");
     assert!(
         artifact_refusal
             .to_string()
@@ -769,16 +798,18 @@ fn claim_refused_start_leaves_document_status_history_and_artifacts_unchanged() 
     );
 
     // A combined start on an unclaimed footprint still persists every edit.
-    let free = runtime
-        .add_task(TaskAddParams {
+    let free = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Free original".into(),
             plan: "Free original plan.".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Backlog),
             context_files: vec!["file:free.txt".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     runtime
         .execute_tool_command(
             "orbit.task.update",
@@ -807,17 +838,18 @@ fn delete_outside_proposed_or_rejected_carries_the_force_overridable_code() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Delete guard".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
-    let refused = runtime
-        .delete_task_guarded(&task.id, false)
-        .expect_err("delete must refuse");
+    let refused =
+        task::delete_task_guarded(&runtime, &task.id, false).expect_err("delete must refuse");
     let refusal = refused.force_overridable().expect("typed refusal");
     assert_eq!(
         refusal.kind,
@@ -830,9 +862,7 @@ fn delete_outside_proposed_or_rejected_carries_the_force_overridable_code() {
         "a refused delete writes nothing"
     );
 
-    runtime
-        .delete_task_guarded(&task.id, true)
-        .expect("force deletes");
+    task::delete_task_guarded(&runtime, &task.id, true).expect("force deletes");
     assert!(
         matches!(runtime.get_task(&task.id), Err(OrbitError::NotFound { .. })),
         "the forced delete removed the task"
@@ -850,14 +880,16 @@ fn show_and_title_update_bound_bundle_reads() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Read once".into(),
             description: "No pilot receipt.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let canonical = orbit_core::test_support::canonical_bundle_reads();
     let listing = orbit_core::test_support::listing_bundle_reads();
@@ -927,12 +959,14 @@ fn tool_status_notes_use_shared_validation() {
         &root.path().join("repo/.orbit"),
     )
     .unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Note validation".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let token = format!("ghp_{}", "a".repeat(36));
     runtime
         .execute_tool_command(
@@ -969,7 +1003,7 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     use chrono::Utc;
     use orbit_common::ForceOverridableKind;
     use orbit_core::adapter::command::ToolEntryPoint;
-    use orbit_core::application::task::{TaskUpdateAuthority, TaskWriteScreen};
+    use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
     use orbit_types::tool::{McpTransport, ToolSessionContext};
@@ -985,24 +1019,28 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
         .unwrap()
         .with_actor(ActorIdentity::human("human:operator"));
 
-    let proposed = runtime
-        .add_task(TaskAddParams {
+    let proposed = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Run-owned proposed task".into(),
             plan: "Wait for owning run.".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
-    let backlog = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let backlog = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Run-owned backlog task".into(),
             plan: "Wait for owning run.".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let run = RunLifecycle::insert_job_run(
         &orbit_core::test_support::EngineHost::new(&runtime),
@@ -1109,36 +1147,34 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
         .expect_err("MCP ->someday must be refused");
     assert_refusal(mcp_someday, false, "mcp ->someday");
 
-    let agent_identity_error = runtime
-        .update_task_with_identity(
-            &backlog.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Someday),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .expect_err("attributed agent runtime update must be refused");
+    let agent_identity_error = task::update_task_with_identity(
+        &runtime,
+        &backlog.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .expect_err("attributed agent runtime update must be refused");
     assert_refusal(
         agent_identity_error,
         false,
         "update_task_with_identity agent",
     );
 
-    let agent_actor_error = runtime
-        .clone()
-        .with_actor(ActorIdentity::agent("codex"))
-        .update_task_with_identity(
-            &backlog.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Someday),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect_err("agent actor runtime update must be refused");
+    let agent_actor_error = task::update_task_with_identity(
+        &runtime.clone().with_actor(ActorIdentity::agent("codex")),
+        &backlog.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect_err("agent actor runtime update must be refused");
     assert_refusal(
         agent_actor_error,
         false,
@@ -1146,24 +1182,24 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
     );
 
     // 2. Human operator surface keeps naming `--force`.
-    let human_update_error = runtime
-        .update_task_screened(
-            &backlog.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Someday),
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(false),
-            TaskUpdateAuthority::Lifecycle,
-            None,
-            None,
-        )
-        .expect_err("human update_task_screened must be refused");
+    let human_update_error = task::update_task_screened(
+        &runtime,
+        &backlog.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Someday),
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(false),
+        TaskUpdateAuthority::Lifecycle,
+        None,
+        None,
+    )
+    .expect_err("human update_task_screened must be refused");
     assert_refusal(human_update_error, true, "human update_task_screened");
 
-    let human_approve_error = runtime
-        .approve_task_screened(&proposed.id, None, None, None, None)
-        .expect_err("human approve_task_screened must be refused");
+    let human_approve_error =
+        task::approve_task_screened(&runtime, &proposed.id, None, None, None, None)
+            .expect_err("human approve_task_screened must be refused");
     assert_refusal(human_approve_error, true, "human approve_task_screened");
 
     // 3. Refused status changes leave both tasks and the owning run unchanged.

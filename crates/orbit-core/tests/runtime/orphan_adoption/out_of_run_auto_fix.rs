@@ -18,6 +18,7 @@ mod refreshed_head;
 mod support;
 
 use orbit_core::app::run::TaskAutoFixError;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -201,16 +202,17 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     let clean = fx.stopped_leaf(126, "review", Shelf::Review);
     fx.blocked(&clean, "fff6", BOT, false, &[]);
     let closed = fx.stopped_leaf(127, "review", Shelf::Review);
-    let undelivered = fx
-        .runtime
-        .add_task(TaskAddParams {
+    let undelivered = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Never delivered".into(),
             description: "No delivery run of its own.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     for (task, completion_done, reason) in [
         (&held.task, true, "operator_hold"),
         (&opted_out.task, true, "opted_out"),
@@ -1551,13 +1553,15 @@ impl<S: tracing::Subscriber> Layer<S> for EnvelopeSelections {
 fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     let fx = fixture();
     for index in 0..64 {
-        fx.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
                 title: format!("Closed history {index}"),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let leaf = fx.stopped_leaf(112, "review", Shelf::Review);
     fx.blocked(&leaf, "newly-eligible-head", BOT, true, &[]);

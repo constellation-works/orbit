@@ -6,6 +6,7 @@ mod security_state;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::Dispatch;
 use orbit_engine::Recovery;
@@ -24,20 +25,19 @@ use super::review_gate_audit::Fixture;
 
 fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
     let mut fixture = Fixture::before_landing();
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                execution_summary: Some(
-                    "Outcome: success\nDurable owner implementation account.".into(),
-                ),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            execution_summary: Some(
+                "Outcome: success\nDurable owner implementation account.".into(),
+            ),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let durable = fixture
         .runtime
         .get_task(&fixture.task_id)

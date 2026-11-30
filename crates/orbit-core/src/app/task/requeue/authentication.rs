@@ -77,9 +77,7 @@ pub(crate) fn backlog_return_refused_locally(rt: &OrbitRuntime, task: &Task) -> 
             .filter(|run| !run.state.is_terminal())
             .map(|_| format!("orbit run cancel {run_id} --confirm"))
     };
-    if let Ok(Some((live_run_id, _))) =
-        crate::application::task::live_local_run_owning(rt, &task.id)
-    {
+    if let Ok(Some((live_run_id, _))) = crate::app::task::live_local_run_owning(rt, &task.id) {
         return Some(format!("orbit run cancel {live_run_id} --confirm"));
     }
     if unsettled_run(rt, task).ok().flatten().is_some() {

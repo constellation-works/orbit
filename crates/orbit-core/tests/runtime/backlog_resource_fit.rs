@@ -5,6 +5,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -53,15 +54,17 @@ impl Fixture {
             delivery(&runtime);
         }
         for path in ["a", "b", "c", "d"] {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("Pending {path}"),
                     status: Some(TaskStatus::Backlog),
                     complexity: TaskComplexity::Medium,
                     context_files: vec![format!("file:{path}.rs")],
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
         }
         fixture
     }
@@ -163,14 +166,16 @@ fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
 
 /// A done medium task with one hour of recorded agent work.
 fn delivery(runtime: &OrbitRuntime) {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Observed delivery".into(),
             status: Some(TaskStatus::Done),
             complexity: TaskComplexity::Medium,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     runtime
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,

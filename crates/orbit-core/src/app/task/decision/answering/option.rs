@@ -12,9 +12,9 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
+use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
 use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::is_application_consent_actor;
 use crate::application::task::{OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
@@ -229,24 +229,27 @@ pub(super) fn apply_option_answer(
             description,
             acceptance_criteria,
         }) => {
-            let follow_up = rt.add_task(TaskAddParams {
-                title: title.clone(),
-                description: description.clone(),
-                acceptance_criteria: acceptance_criteria.clone(),
-                relations: vec![TaskRelation {
-                    relation_type: TaskRelationType::SpawnedFrom,
-                    target: task.id.clone(),
-                    regression: None,
-                }],
-                comment: Some(format!(
-                    "Filed by decision request {} on {} (option {}: {}).",
-                    request.id, task.id, answer.id, option.summary
-                )),
-                context_files: task.context_files.clone(),
-                priority: task.priority,
-                status: Some(TaskStatus::Proposed),
-                ..TaskAddParams::default()
-            })?;
+            let follow_up = task::add_task(
+                rt,
+                TaskAddParams {
+                    title: title.clone(),
+                    description: description.clone(),
+                    acceptance_criteria: acceptance_criteria.clone(),
+                    relations: vec![TaskRelation {
+                        relation_type: TaskRelationType::SpawnedFrom,
+                        target: task.id.clone(),
+                        regression: None,
+                    }],
+                    comment: Some(format!(
+                        "Filed by decision request {} on {} (option {}: {}).",
+                        request.id, task.id, answer.id, option.summary
+                    )),
+                    context_files: task.context_files.clone(),
+                    priority: task.priority,
+                    status: Some(TaskStatus::Proposed),
+                    ..TaskAddParams::default()
+                },
+            )?;
             params.comment = Some(format!(
                 "{comment}\nFollow-up task filed: {} (proposed).",
                 follow_up.id
@@ -261,7 +264,8 @@ pub(super) fn apply_option_answer(
                 )
             });
             if blocked {
-                let effects = rt.reject_blocked_task_for_triage_decision(
+                let effects = task::reject_blocked_task_for_triage_decision(
+                    rt,
                     task_id,
                     reason,
                     Some(comment),
@@ -273,7 +277,7 @@ pub(super) fn apply_option_answer(
                     ..Default::default()
                 });
             }
-            rt.reject_task(task_id, reason, Some(comment))?;
+            task::reject_task(rt, task_id, reason, Some(comment))?;
             return Ok(DecisionAnswerEffects::default());
         }
         Some(DecisionAction::Land) => {
@@ -283,7 +287,7 @@ pub(super) fn apply_option_answer(
             params.status = Some(TaskStatus::Archived);
         }
     }
-    rt.update_task_as_human(task_id, params, actor)?;
+    task::update_task_as_human(rt, task_id, params, actor)?;
     let explicit_pilot = matches!(option.action, Some(DecisionAction::RePilot));
     if explicit_pilot {
         crate::app::port::TaskJob(rt).request_explicit_task_pilot(
@@ -298,7 +302,8 @@ pub(super) fn apply_option_answer(
         )))?;
     }
     let deferred_approval = if approves {
-        let (_, effects) = rt.approve_task_guarded_deferring_effects(
+        let (_, effects) = task::approve_task_guarded_deferring_effects(
+            rt,
             task_id,
             note.map(str::to_string),
             None,

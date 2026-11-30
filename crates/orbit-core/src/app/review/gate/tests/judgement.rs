@@ -1,6 +1,7 @@
 //! A system writer must never borrow a human actor for task history.
 
 use super::support::gated_fixture;
+use crate::app::task;
 
 /// Safety seam: settlement currently emits no history stubs, so its public
 /// boundary cannot provoke a history-producing system edit. Guard the
@@ -19,16 +20,16 @@ fn system_writes_cannot_borrow_the_operator_for_history() {
         .with_actor(crate::ActorIdentity::human("human:daniel"));
     let runtime = &gated.fixture.runtime;
     let before = runtime.get_task_history(&gated.task_id).expect("history");
-    runtime
-        .update_task_as_system(
-            &gated.task_id,
-            crate::application::task::TaskUpdateParams {
-                title: Some("System-updated fixture".to_string()),
-                ..Default::default()
-            },
-            Some(gated.run_id),
-        )
-        .expect("system edit");
+    task::update_task_as_system(
+        runtime,
+        &gated.task_id,
+        crate::application::task::TaskUpdateParams {
+            title: Some("System-updated fixture".to_string()),
+            ..Default::default()
+        },
+        Some(gated.run_id),
+    )
+    .expect("system edit");
     let history = runtime.get_task_history(&gated.task_id).expect("history");
     assert_eq!(&history[..before.len()], before.as_slice());
     assert_eq!(history.len(), before.len() + 1);

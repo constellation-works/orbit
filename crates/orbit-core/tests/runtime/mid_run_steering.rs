@@ -16,6 +16,7 @@ mod gate;
 mod replay;
 
 use chrono::{DateTime, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -46,15 +47,17 @@ impl Fixture {
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(workspace.join("config.toml"), config).unwrap();
         let (runtime, jobs) = open(&global, &workspace);
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Steering fixture".into(),
                 description: "A task an operator comments on after dispatch.".into(),
                 acceptance_criteria: vec!["The prompt's comments are recorded.".into()],
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         Self {
             _root: root,
             global,
@@ -99,16 +102,16 @@ impl Fixture {
 
     /// Append an operator's comment and return its recorded timestamp.
     fn operator_comment(&self, message: &str) -> DateTime<Utc> {
-        self.runtime
-            .update_task_as_human(
-                &self.task,
-                TaskUpdateParams {
-                    comment: Some(message.into()),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                comment: Some(message.into()),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
         self.runtime
             .get_task_comments(&self.task)
             .unwrap()
@@ -133,17 +136,17 @@ impl Fixture {
 
     /// Append an agent's comment and return its recorded timestamp.
     fn comment(&self, message: &str) -> DateTime<Utc> {
-        self.runtime
-            .update_task_with_identity(
-                &self.task,
-                TaskUpdateParams {
-                    comment: Some(message.into()),
-                    ..Default::default()
-                },
-                Some("claude".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                comment: Some(message.into()),
+                ..Default::default()
+            },
+            Some("claude".into()),
+            None,
+        )
+        .unwrap();
         self.runtime
             .get_task_comments(&self.task)
             .unwrap()
@@ -366,26 +369,26 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     // Operator guidance interleaved with Orbit's own bookkeeping: an
     // automation comment, a history-only write and an agent's comment.
     fx.operator_comment("STEER-ONE: name the config key `max_rounds`.");
-    fx.runtime
-        .update_task_as_human(
-            &fx.task,
-            TaskUpdateParams {
-                comment: Some("PILOT-NOISE: assessment refreshed.".into()),
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
-    fx.runtime
-        .update_task_as_human(
-            &fx.task,
-            TaskUpdateParams {
-                plan: Some("HISTORY-NOISE: a plan edit.".into()),
-                ..Default::default()
-            },
-            "human:operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &fx.task,
+        TaskUpdateParams {
+            comment: Some("PILOT-NOISE: assessment refreshed.".into()),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &fx.task,
+        TaskUpdateParams {
+            plan: Some("HISTORY-NOISE: a plan edit.".into()),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
     fx.comment("AGENT-NOISE: implementation started.");
     let second = fx.operator_comment("STEER-TWO: also cover the error path.");
 

@@ -14,6 +14,7 @@ use super::review::{desktop_observe_pr_head, desktop_validate_verdict};
 use super::snapshot::desktop_task_snapshot;
 use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskRecords;
 use crate::application::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams, effective_actor_label,
@@ -116,7 +117,8 @@ pub fn desktop_task_write(
         if let Some(task) = rt.stores().tasks().lookup_desktop_creation(&key, &digest)? {
             return desktop_write_result(rt, &task.id, true, None, session);
         }
-        let task = rt.add_task_admitted_guarded(
+        let task = task::add_task_admitted_guarded(
+            rt,
             TaskAddParams {
                 title,
                 description,
@@ -236,13 +238,14 @@ pub fn desktop_task_write(
                 // Desktop edits carry no operator-decision grant. An
                 // attributed agent identity is still refused if a later
                 // edit adds a light-delivery tag [ORB-16872].
-                let writer = crate::application::task::task_field_writer(
+                let writer = crate::app::task::task_field_writer(
                     false,
                     agent.as_deref(),
                     model.as_deref(),
                     &actor,
                 );
-                let validated = rt.validate_and_normalize_task_field_edits(
+                let validated = task::validate_and_normalize_task_field_edits(
+                    rt,
                     &id,
                     &task,
                     TaskUpdateParams {
@@ -335,7 +338,7 @@ pub fn desktop_task_write(
                 comment,
                 status,
                 append_history,
-                write_provenance: crate::application::task::current_task_write_provenance(),
+                write_provenance: crate::app::task::current_task_write_provenance(),
             },
         )?);
         Ok(())

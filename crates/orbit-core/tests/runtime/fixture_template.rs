@@ -10,6 +10,7 @@
 //! control table below proves one fixture's writes reach neither another
 //! fixture nor a later row.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use std::path::{Path, PathBuf};
@@ -129,13 +130,15 @@ fn open(root: &Path, seeded: bool) -> OrbitRuntime {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 /// A templated store starts as a freshly migrated one does, and a task written

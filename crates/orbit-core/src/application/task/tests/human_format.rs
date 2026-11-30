@@ -3,7 +3,9 @@
 use orbit_types::task::TaskStatus;
 
 use super::task::enter_isolated_child;
-use crate::application::task::{TaskAddParams, TaskWriteScreen};
+use crate::app::task;
+use crate::app::task::TaskWriteScreen;
+use crate::application::task::TaskAddParams;
 
 fn runtime_with_operator() -> (tempfile::TempDir, crate::OrbitRuntime) {
     super::task::assert_isolated_child();
@@ -34,22 +36,22 @@ description = "Operator work"
 }
 
 fn file(runtime: &crate::OrbitRuntime, description: &str) -> Vec<String> {
-    runtime
-        .add_task_screened(
-            TaskAddParams {
-                title: "Operator task".into(),
-                description: description.into(),
-                acceptance_criteria: vec!["The operator can run it.".into()],
-                status: Some(TaskStatus::Proposed),
-                crew: Some("operator".into()),
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(true),
-            None,
-            None,
-        )
-        .expect("file")
-        .warnings
+    task::add_task_screened(
+        runtime,
+        TaskAddParams {
+            title: "Operator task".into(),
+            description: description.into(),
+            acceptance_criteria: vec!["The operator can run it.".into()],
+            status: Some(TaskStatus::Proposed),
+            crew: Some("operator".into()),
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(true),
+        None,
+        None,
+    )
+    .expect("file")
+    .warnings
 }
 
 #[test]

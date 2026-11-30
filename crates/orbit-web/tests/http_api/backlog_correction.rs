@@ -6,6 +6,7 @@
 //! five completions are the one-hour draws.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
@@ -75,17 +76,18 @@ fn stored_task_spread(id: &str, complexity: &str) -> Value {
 /// 100 input tokens and one dollar, so a drawn setback step carries all
 /// three metrics.
 fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Failed attempt".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Someday),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
@@ -226,18 +228,19 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 &[],
                 &[],
             );
-            let pending_hard = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let pending_hard = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
                     status: Some(TaskStatus::Backlog),
                     context_files: vec!["file:hard.rs".into()],
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
 
             let mut eligible = vec![stored_task(&pending_medium, "medium", 1.0, true)];
             eligible.extend(medium.iter().map(|id| stored_task(id, "medium", 1.0, true)));
@@ -386,18 +389,19 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 &[],
                 &[],
             );
-            let pending_hard = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let pending_hard = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
                     status: Some(TaskStatus::Backlog),
                     context_files: vec!["file:hard.rs".into()],
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
 
             let mut training = vec![stored_task(&medium_id, "medium", 1.0, true)];
             training.extend(hard.iter().map(|id| stored_task(id, "hard", 1.0, true)));

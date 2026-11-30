@@ -1,5 +1,6 @@
 //! Evidence fixtures exercise the public host handoff while task tools stay closed.
 
+use orbit_core::app::task;
 use orbit_engine::{HostEnvironment, Recovery};
 
 use super::*;
@@ -20,15 +21,16 @@ pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value 
         activity: "final_recovery".into(),
         disallow_list: spec.tool_disallow_list.unwrap(),
     };
-    let other = fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let other = task::add_task(
+        &fixture.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Another task".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     for task in [&fixture.task_id, &other] {
         for tool in ["orbit.task.update", "orbit.task.artifact.put"] {
             let error = HostEnvironment::run_tool_with_context(

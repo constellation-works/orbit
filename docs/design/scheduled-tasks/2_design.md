@@ -117,7 +117,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     (`unit/distributed/serve/admission.rs`, `admit_pull_request`). And the
     workflow-entry check
     `ensure_task_can_enter_workflow_honouring_schedule`
-    (`application/task/transitions/`), which is shared by explicit ship
+    (`app/task/transition/`), which is shared by explicit ship
     (`app/run/pipeline/submit/ship.rs`), the gate's dispatch re-check
     (`app/run/pipeline_action/gate/admission.rs`) and worktree
     admission (`admit_task_for_workflow_as_system`, reached from
@@ -137,7 +137,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     applies to backlog, not blocked tasks. Claim recovery
     (`recover_claim_as_operator` in `app/review/handoff/console.rs`) moves a
     task only to a status the lifecycle allows from its current status,
-    drawn from `CLAIM_RECOVERY_STATUSES` in `application/task/lifecycle.rs`:
+    drawn from `CLAIM_RECOVERY_STATUSES` in `app/task/transition/lifecycle.rs`:
     `blocked`, `backlog`, `review`, `done`, `archived`, `rejected` and
     `someday`. It never leaves the task `in-progress` or returns it to
     `proposed`. A running claim's task (`in-progress`) reaches `blocked`,

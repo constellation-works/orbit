@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, prepare_batch,
@@ -24,16 +25,18 @@ fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {
     }
     let (_root, runtime) = test_runtime();
     let add = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "A candidate.".into(),
                 acceptance_criteria: vec!["Selected within the cap.".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .expect("add task")
-            .id
+            },
+        )
+        .expect("add task")
+        .id
     };
     let older = add("older");
     std::thread::sleep(Duration::from_millis(20));
