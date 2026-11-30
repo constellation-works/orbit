@@ -194,16 +194,21 @@ export function fleetWorkspaces(hosts, ctx) {
   return nodes.filter(Boolean);
 }
 
-/// What a submitted registration's target shows now: a replica, absent (the
+/// What a submitted registration's target shows now: a replica (including a
+/// report that arrived while the target was marked offline), absent (the
 /// target answered a probe without the workspace) or unknown (it has not
 /// answered, or carries the workspace another way). Every Fleet render runs
 /// this on its fresh probe data, whichever tab is open, so a replica seen and
 /// later gone is noticed even when the Workspaces tab is not showing.
 function retireLostRegistrations(model) {
   reconcileRegistrations((machineId, workspaceId) => {
-    if (!answered(model.availability.get(machineId))) return 'unknown';
     const role = model.byId.get(workspaceId)?.members.get(machineId)?.role;
+    // A marked-offline host is still probed, and a replica report from that
+    // probe is a positive observation, so it counts before the availability
+    // gate. An offline or unreachable result without such a report stays
+    // unknown and keeps the receipt.
     if (role === 'replica') return 'replica';
+    if (!answered(model.availability.get(machineId))) return 'unknown';
     return role ? 'unknown' : 'absent';
   });
 }
