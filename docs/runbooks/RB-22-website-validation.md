@@ -188,7 +188,7 @@ Build before previewing. The managed-agent route below uses Astro's public JavaS
 lets the same foreground Node process own both server and checks. Its `finally` block stops
 the server whether a check passes or throws. Do not use `--background` for managed-agent
 validation. The API does not run npm's `prepreview` hook; `npm run build` runs the matching
-`prebuild` cleanup first. The current lockfile resolves Astro 7.4.2; `preview()` is exported
+`prebuild` cleanup first. The current lockfile resolves Astro 7.4.12; `preview()` is exported
 from the package root and returns a public server object with the bound `port`
 and `stop()`.
 
@@ -492,9 +492,9 @@ After the maintainer's manual publication, verify the public result independentl
 3. Check the canonical security document, then run the validator on the saved body:
 
 ```bash
-curl --fail --show-error --silent --dump-header /tmp/security-txt.headers \
+curl --fail --show-error --silent --dump-header "$SANDBOX_ROOT/security-txt.headers" \
   --output "$SANDBOX_ROOT/security.txt" https://orbit-cli.com/.well-known/security.txt
-grep -Eiq '^content-type:[[:space:]]*text/plain[[:space:]]*(;.*)?$' /tmp/security-txt.headers
+grep -Eiq '^content-type:[[:space:]]*text/plain[[:space:]]*(;.*)?$' "$SANDBOX_ROOT/security-txt.headers"
 npm --prefix "$REPO/website" run validate:security-txt -- "$SANDBOX_ROOT/security.txt"
 ```
 
