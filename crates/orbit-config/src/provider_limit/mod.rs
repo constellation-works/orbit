@@ -11,13 +11,14 @@ mod policy;
 mod target;
 
 pub use budget::{ProviderLimitBudget, ProviderLimitBudgetUnit};
-pub(crate) use budget::{admit_budgets, validate_budget_crews};
 pub use policy::{
     CrewSelection, PROVIDER_LIMIT_MAX_USED_PCT, ProviderLimitExplicitCrews, ProviderLimitPolicy,
     ProviderLimitThreshold, USAGE_PRESSURE_CAP, USAGE_PRESSURE_STRENGTH, UsagePressurePolicy,
 };
+pub use target::ProviderLimitTarget;
+
+pub(crate) use budget::{admit_budgets, validate_budget_crews};
 pub(crate) use policy::{
     admit_crew_selection, admit_explicit_crews, admit_overrides, stored_provider_limit_override,
     validate_override_crews,
 };
-pub use target::ProviderLimitTarget;

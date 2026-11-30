@@ -1,65 +1,13 @@
 //! Resumed auto-fix authority through the public job and PR boundaries.
 
 use super::*;
-use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
     PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed, PrAutoFixHeadFailure, PrAutoFixReadDeferral,
     PrAutoFixReadReset,
 };
 use std::io::Write as _;
 
-const REPAIR_ACTS: &[(&str, &str)] = &[
-    ("checkpoint", "test_checkpoint"),
-    ("pr_complete", "pr_complete"),
-    ("step_failure_recovery", "test_ci_repair"),
-    ("pr_conflict_recovery", "unexpected_conflict"),
-];
-
-/// Required-checks reads `pr_complete` makes on a failed head up to and
-/// including the base-tip comparison.
-const REQUIRED_READS_BEFORE_REPAIR_ADMISSION: usize = 4;
-
-/// The provider's authenticated primary rate-limit answer to a failed-job log
-/// read, as `gh run view --log-failed` renders it [ORB-20178].
-const RATE_LIMITED_LOG: &str = "failed to get run log: HTTP 403: API rate limit exceeded for \
-    user ID 270255973. (https://api.github.com/repos/orbit/test/actions/jobs/12/logs)";
-
 type JobResult = Result<orbit_engine::JobOutcome, DispatchError>;
-
-/// Row timer reporting its case identity and elapsed time; dropping the timer
-/// (including on early return) always closes the row.
-struct RowTimer {
-    case: String,
-    started: std::time::Instant,
-}
-
-#[allow(
-    clippy::print_stderr,
-    reason = "isolated regression rows report their identity and elapsed time"
-)]
-impl RowTimer {
-    fn start(case: &str) -> Self {
-        eprintln!("scenario: {case}");
-        Self {
-            case: case.to_string(),
-            started: std::time::Instant::now(),
-        }
-    }
-}
-
-#[allow(
-    clippy::print_stderr,
-    reason = "isolated regression rows report their identity and elapsed time"
-)]
-impl Drop for RowTimer {
-    fn drop(&mut self) {
-        eprintln!(
-            "scenario: {} row elapsed {:.3} s",
-            self.case,
-            self.started.elapsed().as_secs_f64()
-        );
-    }
-}
 
 fn cases(names: &str) -> std::str::SplitWhitespace<'_> {
     names.split_whitespace()
@@ -191,6 +139,13 @@ fn run_job(
 ) -> JobResult {
     run_job_with_audit(host, job, activities, run_id, input, resume).0
 }
+
+const REPAIR_ACTS: &[(&str, &str)] = &[
+    ("checkpoint", "test_checkpoint"),
+    ("pr_complete", "pr_complete"),
+    ("step_failure_recovery", "test_ci_repair"),
+    ("pr_conflict_recovery", "unexpected_conflict"),
+];
 
 fn repair_job(input: Value) -> orbit_types::workflow::JobV2 {
     job_asset(json!([
@@ -677,6 +632,41 @@ fn assert_green_repair_published_for_run(
     assert_validated_head_for_run(host, run_id, head, case);
 }
 
+/// Row timer reporting its case identity and elapsed time; dropping the timer
+/// (including on early return) always closes the row.
+struct RowTimer {
+    case: String,
+    started: std::time::Instant,
+}
+
+#[allow(
+    clippy::print_stderr,
+    reason = "isolated regression rows report their identity and elapsed time"
+)]
+impl RowTimer {
+    fn start(case: &str) -> Self {
+        eprintln!("scenario: {case}");
+        Self {
+            case: case.to_string(),
+            started: std::time::Instant::now(),
+        }
+    }
+}
+
+#[allow(
+    clippy::print_stderr,
+    reason = "isolated regression rows report their identity and elapsed time"
+)]
+impl Drop for RowTimer {
+    fn drop(&mut self) {
+        eprintln!(
+            "scenario: {} row elapsed {:.3} s",
+            self.case,
+            self.started.elapsed().as_secs_f64()
+        );
+    }
+}
+
 /// Script every unexpected recovery or failure action so the row can prove
 /// none ran; the refusal names its table case.
 fn arm_unexpected_actions(host: &DeliveryHost, actions: &[&str]) {
@@ -865,8 +855,6 @@ fn seed_auto_fix_history_decision(
             to_status: None,
             operation_id: None,
             decision,
-            surface: None,
-            caller: None,
         });
 }
 
@@ -2098,7 +2086,6 @@ fn no_edit_rerun_failure_inherited_from_a_fixed_base_refreshes_the_head_once() {
                     fx.merge_requests()
                 );
                 orbit_engine::verify_merged_base_refresh(
-                    &orbit_common::Env::capture(),
                     &fx.repo,
                     &orbit_engine::MergedBaseRefresh {
                         published_head: &fx.candidate,
@@ -3687,10 +3674,6 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
     // sibling must not become candidate-owned because of it.
     let fork_jobs: &[(&str, &str)] = if case.starts_with("candidate_owned_pair") {
         &[("test", "success"), ("lint", "success")]
-    } else if case == "known_red_beside_green_base" {
-        // `test` failed at the fork point and passes on the tip: its entry
-        // stays in the evidence as a passing job, not as an inherited failure.
-        &[("test", "failure")]
     } else {
         &[("test", "success")]
     };
@@ -3737,40 +3720,6 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
         );
         assert_eq!(base_red, 1, "{case}: one pr_auto_fix_base_red record");
         assert!(!refreshed, "{case}: known-red base records no refresh");
-        if case == "known_red_beside_green_base" {
-            let entry = history
-                .iter()
-                .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
-                .unwrap();
-            let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
-            assert_eq!(record.path.as_deref(), Some("known_red_base"), "{case}");
-            assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
-            let checks = record.checks.as_ref().unwrap();
-            assert_eq!(checks.len(), 2, "{case}: both entries retained: {checks:?}");
-            let named = |name: &str| {
-                checks
-                    .iter()
-                    .find(|check| check["failed_job"]["name"] == name)
-                    .unwrap_or_else(|| panic!("{case}: no {name} entry"))
-            };
-            assert!(named("test").get("passing_job").is_some(), "{case}");
-            assert!(named("test").get("signature").is_none(), "{case}");
-            let lint = named("lint");
-            assert!(lint.get("passing_job").is_none(), "{case}");
-            assert_eq!(lint["base_commit"], tip.as_str(), "{case}");
-            assert!(
-                lint["signature"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("broken_base")),
-                "{case}: the matching signature stays for shared-base admission: {lint}"
-            );
-            assert_eq!(record.failing_check_names(), ["lint"], "{case}");
-            let note = entry.note.as_deref().unwrap();
-            assert!(
-                note.contains("'lint' also red on base") && !note.contains("'test'"),
-                "{case}: only the red check is named: {note}"
-            );
-        }
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     } else {
         let error = result
@@ -3806,7 +3755,7 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
 fn auto_fix_checks_current_base_before_spending_a_repair() {
     auto_fix_table(
         "auto_fix::auto_fix_checks_current_base_before_spending_a_repair",
-        "fixed_base red_tip candidate already_current red_tip_older_green red_tip_foreign_green non_push_green incomplete_green fixed_base_older_red fixed_base_exhausted_repairs fixed_base_reserved candidate_green_tip candidate_green_tip_reserved known_red_beside_candidate known_red_before_candidate known_red_beside_green_base candidate_owned_pair candidate_owned_pair_reserved candidate_beside_green_tip auto_fix_does_not_repair_while_the_moved_base_ci_is_open",
+        "fixed_base red_tip candidate already_current red_tip_older_green red_tip_foreign_green non_push_green incomplete_green fixed_base_older_red fixed_base_exhausted_repairs fixed_base_reserved candidate_green_tip candidate_green_tip_reserved known_red_beside_candidate known_red_before_candidate candidate_owned_pair candidate_owned_pair_reserved candidate_beside_green_tip auto_fix_does_not_repair_while_the_moved_base_ci_is_open",
         |case, row| {
             let _timer = RowTimer::start(case);
             if case == "auto_fix_does_not_repair_while_the_moved_base_ci_is_open" {
@@ -3817,7 +3766,6 @@ fn auto_fix_checks_current_base_before_spending_a_repair() {
                 case,
                 "known_red_beside_candidate"
                     | "known_red_before_candidate"
-                    | "known_red_beside_green_base"
                     | "candidate_owned_pair"
                     | "candidate_owned_pair_reserved"
                     | "candidate_beside_green_tip"
@@ -4463,8 +4411,8 @@ fn base_check_holds_never_dispatch_candidate_recovery() {
                     case,
                 );
                 assert!(
-                    !scripted_ran(&host, "unexpected_failure"),
-                    "{case}: an unrepairable conflict is a delivery hold, not a failure for the handler"
+                    scripted_ran(&host, "unexpected_failure"),
+                    "{case}: the ordinary failure handler receives a conflict that is not a base hold"
                 );
                 assert!(
                     !host
@@ -4622,7 +4570,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
 fn auto_fix_holds_an_inherited_failure_until_the_base_proves_it() {
     auto_fix_table(
         "auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it",
-        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_passing_sibling pending_tip_new_signature pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
+        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
         |case, row| {
             let _timer = RowTimer::start(case);
             inherited_failure_case(row, case);
@@ -4636,18 +4584,6 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     let host = std::rc::Rc::new(host);
     let shared = "error[E0433]: cannot find module `broken_base`\n";
     let pair = case.starts_with("pending_tip");
-    // The tip stays red on both checks; `pending_tip_new_red` first reads only
-    // `test` failing on the pull request, then `lint` as well, all on the
-    // same head and base commits. `pending_tip_passing_sibling` reads the same
-    // polls, but the tip passes `lint` while its fork point failed it: the
-    // evidence keeps `lint` as a passing job, which proves no failure.
-    let stays_red = matches!(
-        case,
-        "pending_tip_stays_red"
-            | "pending_tip_new_red"
-            | "pending_tip_passing_sibling"
-            | "pending_tip_new_signature"
-    );
     let failing: &[(&str, &str)] = if pair {
         &[("test", "failure"), ("lint", "failure")]
     } else {
@@ -4682,34 +4618,13 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                 stage_commit_jobs(&fx, &fork_point, 2, None);
                 stage_commit_jobs(&fx, &fork_point, 3, Some(failing));
             }
-            if !stays_red {
-                stage_commit_jobs(
-                    &fx,
-                    &tip,
-                    3,
-                    Some(&[("test", "success"), ("lint", "success")]),
-                );
-                green = Some(tip.clone());
-            } else {
-                let tip_jobs: &[(&str, &str)] = if case == "pending_tip_passing_sibling" {
-                    &[("test", "failure"), ("lint", "success")]
-                } else {
-                    failing
-                };
-                stage_commit_jobs(&fx, &tip, 3, Some(tip_jobs));
-                fs::write(fx.forge.join("commit-ci").join(&tip).join("log"), shared).unwrap();
-                if case == "pending_tip_new_signature" {
-                    // A rerun on the same commits fails differently, on the
-                    // pull request and on the base alike, from the fifth read.
-                    for sha in [&fx.candidate, &fork_point, &tip] {
-                        fs::write(
-                            fx.forge.join("commit-ci").join(sha).join("log-from-5"),
-                            "error[E0599]: no method named `reran_base`\n",
-                        )
-                        .unwrap();
-                    }
-                }
-            }
+            stage_commit_jobs(
+                &fx,
+                &tip,
+                3,
+                Some(&[("test", "success"), ("lint", "success")]),
+            );
+            green = Some(tip.clone());
             tip
         }
     };
@@ -4719,16 +4634,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     match (&green, pair) {
         (Some(_), true) => fx.script_checks(&[rollup, rollup, rollup, "success"]),
         (Some(_), false) => fx.script_checks(&[rollup, "success"]),
-        (None, _) if matches!(case, "pending_tip_new_red" | "pending_tip_passing_sibling") => {
-            fx.script_checks(&["failure", "failure", "failure", rollup]);
-        }
         (None, _) => fx.script_checks(&[rollup]),
-    }
-    if case == "skipped_tip_green_parent" {
-        host.require_commands(&[&format!(
-            "test \"$(git ls-remote origin refs/heads/{BRANCH} | cut -f1)\" = {}",
-            fx.candidate
-        )]);
     }
     let input = waited_auto_fix_input(&fx, 30, Some(5));
     let reads_before = fx.status_reads();
@@ -4853,19 +4759,10 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         let refreshed = fx.remote_tip(BRANCH);
         assert_ne!(refreshed, fx.candidate, "{case}");
         assert_eq!(output["merge"]["head_sha"], refreshed, "{case}");
-        if case == "skipped_tip_green_parent" {
-            assert_validated_head(&host, &refreshed, case);
-        }
         assert_eq!(
             git(&fx.repo, &["merge-base", &tip, &refreshed]),
             tip,
-            "{case}: the refresh includes the reserved tip"
-        );
-        let parents = git(&fx.repo, &["rev-list", "--parents", "-n", "1", &refreshed]);
-        assert_eq!(
-            parents.split_whitespace().collect::<Vec<_>>(),
-            vec![refreshed.as_str(), fx.candidate.as_str(), tip.as_str()],
-            "{case}: refresh is one merge, preserving the original head"
+            "{case}: the refresh rebases onto the reserved tip"
         );
         for check in refresh["checks"].as_array().unwrap() {
             assert_eq!(
@@ -4875,7 +4772,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         }
         if pair {
             assert!(
-                base_red.len() == 1 && polls >= 4,
+                base_red.len() >= 2 && polls >= 4,
                 "{case}: the pending tip held across polls ({polls}) before it passed: {base_red:?}"
             );
         }
@@ -4889,134 +4786,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         );
         assert!(!is_check_repair(&error), "{case}: {error}");
         assert!(refresh.is_none(), "{case}: no green base, no refresh");
-        if case == "pending_tip_new_red" {
-            // A later poll proves `lint` red on the same head and base commits:
-            // its proof is retained beside the earlier `test` proof, once.
-            let proven = base_red
-                .iter()
-                .filter(|record| record.retains_failure_evidence())
-                .collect::<Vec<_>>();
-            assert_eq!(
-                proven
-                    .iter()
-                    .map(|record| record.failing_check_names())
-                    .collect::<Vec<_>>(),
-                [vec!["test"], vec!["lint", "test"]],
-                "{case}: the new red check is retained once: {base_red:?}"
-            );
-            assert!(polls >= 5, "{case}: the new proof was repeated ({polls})");
-            for record in proven {
-                assert_eq!(record.failed_head, fx.candidate, "{case}");
-                assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
-                for check in record.checks.as_ref().unwrap() {
-                    assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
-                    assert!(
-                        check["signature"]
-                            .as_str()
-                            .is_some_and(|text| text.contains("broken_base")),
-                        "{case}: {check}"
-                    );
-                }
-            }
-        } else if case == "pending_tip_passing_sibling" {
-            // A later poll sees `lint` red on the pull request, but the tip
-            // passes it: the entry carries no signature and proves no red
-            // check. The signed `test` proof is unchanged, so no second
-            // known-red proof is written for it.
-            let proven = base_red
-                .iter()
-                .filter(|record| record.retains_failure_evidence())
-                .collect::<Vec<_>>();
-            assert_eq!(
-                proven
-                    .iter()
-                    .map(|record| record.failing_check_names())
-                    .collect::<Vec<_>>(),
-                [vec!["test"]],
-                "{case}: the unchanged proof is retained once: {base_red:?}"
-            );
-            assert!(
-                polls >= 5,
-                "{case}: the sibling poll was repeated ({polls})"
-            );
-            for check in proven[0].checks.as_ref().unwrap() {
-                assert_ne!(
-                    check["failed_job"]["name"], "lint",
-                    "{case}: a passing sibling is no failed job: {check}"
-                );
-            }
-        } else if case == "pending_tip_new_signature" {
-            // The same failed head, landed base and job names are read again
-            // with another normalized signature and no new Git commit: both
-            // signed proofs reach durable history, each once.
-            let proven = base_red
-                .iter()
-                .filter(|record| record.retains_failure_evidence())
-                .collect::<Vec<_>>();
-            let signatures = proven
-                .iter()
-                .map(|record| {
-                    assert_eq!(record.failing_check_names(), ["lint", "test"], "{case}");
-                    assert_eq!(record.failed_head, fx.candidate, "{case}");
-                    assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
-                    record
-                        .checks
-                        .as_ref()
-                        .unwrap()
-                        .iter()
-                        .map(|check| {
-                            assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
-                            check["signature"].as_str().unwrap().to_owned()
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                signatures.len(),
-                2,
-                "{case}: one record per proof: {base_red:?}"
-            );
-            assert!(
-                signatures[0]
-                    .iter()
-                    .all(|text| text.contains("broken_base")),
-                "{case}: {signatures:?}"
-            );
-            assert!(
-                signatures[1].iter().all(|text| text.contains("reran_base")),
-                "{case}: {signatures:?}"
-            );
-            assert!(polls >= 6, "{case}: the new proof was repeated ({polls})");
-        } else if case == "pending_tip_stays_red" {
-            // The pending observation may write one minimal hold; the proven
-            // matching failure on the same base must still write its evidence,
-            // once, however many polls repeat it.
-            let proven = base_red
-                .iter()
-                .filter(|record| record.retains_failure_evidence())
-                .collect::<Vec<_>>();
-            assert_eq!(proven.len(), 1, "{case}: one proven hold: {base_red:?}");
-            assert!(
-                base_red.len() <= 2,
-                "{case}: repeated polls add no hold: {base_red:?}"
-            );
-            assert!(polls >= 3, "{case}: repeated polls retain the hold");
-            // Shared-base admission proves a circular wait only from a
-            // known-red record naming the checks, signature and base commit.
-            let record = proven[0];
-            assert_eq!(record.path.as_deref(), Some("known_red_base"), "{case}");
-            assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
-            assert_eq!(record.failing_check_names(), ["lint", "test"], "{case}");
-            for check in record.checks.as_ref().unwrap() {
-                assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
-                assert!(
-                    check["signature"]
-                        .as_str()
-                        .is_some_and(|text| text.contains("broken_base")),
-                    "{case}: the matching signature is retained: {check}"
-                );
-            }
-        } else if case == "skipped_tip_red_parent" {
+        if case == "skipped_tip_red_parent" {
             assert!(
                 base_red
                     .iter()
@@ -5034,219 +4804,6 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
     }
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
-}
-
-#[test]
-fn failed_check_base_refresh_refuses_before_publication() {
-    auto_fix_table(
-        "auto_fix::failed_check_base_refresh_refuses_before_publication",
-        "validation_failed base_moved",
-        |case, row| {
-            let (fx, host) = opened_review(row);
-            let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
-            let tip = land_on_base(&fx, "fix the base");
-            plant_commit_ci(&fx, &tip, 31, "success", "");
-            fx.script_checks(&["failure"]);
-            let mut input = waited_auto_fix_input(&fx, 30, Some(5));
-            input["base_sync"] = json!("remote");
-
-            let expected_error = if case == "base_moved" {
-                // Move the remote only after Git returns the diagnosed SHA
-                // for the completion preflight, before publication can start.
-                let remote = fx.forge.join("remote.git");
-                let tree = git(&fx.repo, &["rev-parse", &format!("{tip}^{{tree}}")]);
-                let next = git(
-                    &remote,
-                    &[
-                        "-c",
-                        "user.name=Orbit Test",
-                        "-c",
-                        "user.email=orbit@example.invalid",
-                        "commit-tree",
-                        &tree,
-                        "-p",
-                        &tip,
-                        "-m",
-                        "unexamined base",
-                    ],
-                );
-                let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-                    .map(|dir| dir.join("git"))
-                    .find(|path| path.is_file())
-                    .unwrap();
-                let wrapper = row.join("bin/git");
-                fs::write(
-                    &wrapper,
-                    format!(
-                        "#!/bin/sh\nset -eu\n\
-                         case \"$*\" in\n\
-                         *' rev-parse --verify refs/remotes/origin/{BASE}^{{commit}}')\n\
-                         if [ -f '{forge}/base-reserved' ] && [ ! -f '{forge}/base-moved' ]; then\n\
-                           '{real_git}' \"$@\"\n\
-                           '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
-                           touch '{forge}/base-moved'\n\
-                           exit 0\n\
-                         fi ;;\n\
-                         esac\n\
-                         exec '{real_git}' \"$@\"\n",
-                        real_git = real_git.display(),
-                        forge = fx.forge.display(),
-                        remote = remote.display(),
-                    ),
-                )
-                .unwrap();
-                fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-                "the base advanced"
-            } else {
-                host.require_commands(&[&format!(
-                    "if test -f base.txt && test -f {FEATURE}; then exit 23; fi"
-                )]);
-                "23"
-            };
-
-            let result = super::complete_with_logical_clock(&host, &input);
-            if case == "base_moved" {
-                assert_ne!(fx.remote_tip(BASE), tip);
-            }
-            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {result:?}");
-            let error = result.expect_err(case).to_string();
-            assert!(error.contains(expected_error), "{case}: {error}");
-            if case == "validation_failed" {
-                assert_validated_head(&host, &fx.head(), case);
-                // A prior source-repair admission cannot publish the local
-                // merge on retry, even if validation policy now allows it.
-                seed_attempt(
-                    &host,
-                    &fx.candidate,
-                    PrAutoFixBlocker::FailedChecks,
-                    1,
-                    RUN_ID,
-                );
-                host.require_commands(&[]);
-                let error = super::complete_with_logical_clock(&host, &input)
-                    .expect_err("retry must refuse the unpublished merge")
-                    .to_string();
-                assert!(error.contains("already reserved"), "{error}");
-                assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: retry");
-            }
-            assert!(repair_pushes(&host).is_empty());
-            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
-        },
-    );
-}
-
-/// A conflict remains held while the shared failure is red, then follows the
-/// ordinary conflict recovery after the current base proves green.
-#[test]
-fn held_conflict_recovers_after_base_turns_green() {
-    auto_fix_table(
-        "auto_fix::held_conflict_recovers_after_base_turns_green",
-        "reported_conflict refresh_conflict",
-        |case, row| {
-            let (fx, host) = opened_review(row);
-            let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
-            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
-            let tip = fx.remote_tip(BASE);
-            plant_commit_ci(&fx, &tip, 31, "failure", shared);
-            stage_commit_jobs(
-                &fx,
-                &tip,
-                fx.status_reads() + 3,
-                Some(&[("test", "success")]),
-            );
-            fx.script_checks(&[if case == "reported_conflict" {
-                "dirty_failure"
-            } else {
-                "failure"
-            }]);
-            let input = waited_auto_fix_input(&fx, 30, Some(5));
-            let conflict = completion_conflict(super::complete_with_logical_clock(&host, &input));
-            assert_eq!(conflict.target_base_sha, tip);
-            assert_eq!(conflict.conflicting_paths, vec![FEATURE.to_string()]);
-            assert_eq!(
-                host.history(TASK_ID)
-                    .iter()
-                    .filter(|e| e.event == PR_AUTO_FIX_BASE_RED_EVENT)
-                    .count(),
-                1
-            );
-            if case == "reported_conflict" {
-                let history = host.history(TASK_ID);
-                let entry = history
-                    .iter()
-                    .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
-                    .unwrap();
-                let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
-                assert_eq!(
-                    entry.decision,
-                    Some(TaskDecision::PrAutoFixBaseRed(record.clone()))
-                );
-                assert_eq!(record.failed_head, fx.candidate);
-                assert_eq!(record.path.as_deref(), Some("known_red_base"));
-                assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()));
-                assert_eq!(record.failing_check_names(), ["test"]);
-                let checks = record.checks.as_ref().unwrap();
-                assert_eq!(checks.len(), 1);
-                assert_eq!(checks[0]["base_commit"], tip);
-                assert_eq!(
-                    checks[0]["signature"],
-                    "error[e0433]: cannot find module `broken_base`"
-                );
-                assert!(
-                    !history
-                        .iter()
-                        .any(|entry| PrAutoFixHeadFailure::from_entry(entry).is_some())
-                );
-            }
-            assert_eq!(repair_attempts(&host).len(), 1);
-            assert_eq!(
-                repair_attempts(&host)[0].blocker,
-                PrAutoFixBlocker::Conflict
-            );
-            let recovered = recover_completion(&fx, &host, &conflict, "resolved\n");
-            let mut checks = vec!["dirty"; fx.status_reads()];
-            checks.extend(["dirty", "success"]);
-            fx.script_checks(&checks);
-            let output = super::complete_with_logical_clock(&host, &input)
-                .expect("recovered conflict is published");
-            assert_eq!(fx.remote_tip(BRANCH), recovered);
-            assert_eq!(output["merge"]["head_sha"], recovered);
-        },
-    );
-}
-
-/// A conflict with no decisive base result must not acquire a proven hold.
-#[test]
-fn conflicting_pending_base_has_no_proven_red_hold() {
-    auto_fix_table(
-        "auto_fix::conflicting_pending_base_has_no_proven_red_hold",
-        "pending inconclusive",
-        |case, row| {
-            let (fx, host) = opened_review(row);
-            let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
-            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
-            let tip = fx.remote_tip(BASE);
-            if case == "pending" {
-                plant_commit_ci(&fx, &tip, 31, "", "");
-            }
-            fx.script_checks(&["dirty_failure"]);
-            let input = waited_auto_fix_input(&fx, 10, Some(5));
-            let _ = super::complete_with_logical_clock(&host, &input);
-            assert!(
-                host.history(TASK_ID)
-                    .iter()
-                    .filter_map(PrAutoFixBaseRed::from_entry)
-                    .all(|record| record.path.as_deref() != Some("known_red_base")),
-                "{case}"
-            );
-        },
-    );
 }
 
 /// Plants a candidate whose `CI / test` failed on run 11, attempt 1, beside a
@@ -5786,9 +5343,10 @@ fn auto_fix_settles_staggered_required_failures_before_repair_and_final_recovery
     );
 }
 
-/// A different run's dispatched repair and an unreadable log without an exact
-/// provider attempt both hold completion without dispatching recovery or a rerun.
-/// The rows cover dispatched repair and missing attempt evidence.
+/// A different run's dispatched repair and an unreadable check log both hold
+/// completion without dispatching any recovery, handoff or rerun. Labelled
+/// rows of the former `a_dispatched_repair_...` and `an_unreadable_check_log_...`
+/// scenarios.
 #[test]
 fn auto_fix_holds_typed_refusals_without_dispatching_recovery() {
     auto_fix_table(
@@ -5862,7 +5420,7 @@ fn dispatched_repair_hold(row: &std::path::Path, case: &str) {
     assert_no_unexpected_ran(&host, &unexpected, case);
 }
 
-/// An unreadable check log with no provider attempt identity keeps its inconclusive hold.
+/// An unreadable check log is an inconclusive auto-fix stop: held, not failed.
 fn unreadable_log_hold(row: &std::path::Path, case: &str) {
     let (fx, host) = opened_review(row);
     host.script("ci.prerequisite_evidence", json!({"evidence": null}));
@@ -5895,102 +5453,7 @@ fn unreadable_log_hold(row: &std::path::Path, case: &str) {
         "{case}: {error}"
     );
     assert!(repair_attempts(&host).is_empty());
-    assert!(
-        !host
-            .history(TASK_ID)
-            .iter()
-            .any(|entry| { entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT }),
-        "{case}: an unreadable log with no attempt identity grants no rerun"
-    );
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
-}
-
-/// [ORB-28485] Repair admission reads the required checks again after the
-/// base-tip comparison settled. When that later read finds a required check
-/// unconcluded, or names another head, the stop is a typed hold the next
-/// auto-fix pass can retry: no repair agent runs, the pull request stays open
-/// and the task stays in review.
-#[test]
-fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
-    auto_fix_table(
-        "auto_fix::auto_fix_holds_required_checks_that_change_between_base_tip_and_repair",
-        "pending foreign_head stale_rollup",
-        |case, row| {
-            let (fx, host) = opened_review(row);
-            host.script("ci.prerequisite_evidence", json!({"evidence": null}));
-            host.script(
-                "ci.commit_jobs",
-                json!({"jobs": [{
-                    "name": "test", "workflow": "CI", "conclusion": "failure",
-                    "run_id": 10, "job_id": 11, "failed_step": "Tests",
-                    "failed_steps": ["Tests"]
-                }]}),
-            );
-            fx.script_checks(&["failure"]);
-            // The reads up to and including the base-tip comparison settle.
-            // The current-base recheck, red-base evaluation and repair
-            // admission read after it and see the changed answer, which repeats.
-            let settled = REQUIRED_READS_BEFORE_REPAIR_ADMISSION;
-            let mut outcomes = vec!["success"; settled];
-            outcomes.push(case);
-            fx.script_required_check_outcomes(&outcomes);
-            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
-            // A rollup on an old commit under the unchanged PR head is no
-            // evidence of a move: it holds as inconclusive, like a pending read.
-            let refusal = if case == "foreign_head" {
-                orbit_types::workflow::DeliveryRefusal::HeadChanged
-            } else {
-                orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive
-            };
-            assert!(
-                matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-                "{case}: {error}"
-            );
-            assert!(
-                error.to_string().contains("auto_fix_stopped"),
-                "{case}: {error}"
-            );
-            assert!(
-                error.to_string().contains(match case {
-                    "pending" => "have not all concluded",
-                    "stale_rollup" => "still reports head",
-                    _ => "rather than",
-                }),
-                "{case}: {error}"
-            );
-            assert_eq!(
-                orbit_types::workflow::HeldFailure::of(
-                    Some(refusal.error_code()),
-                    Some(&error.to_string())
-                ),
-                Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal)),
-                "{case}: the run holds for the next auto-fix pass"
-            );
-            assert_eq!(
-                fx.required_check_reads(),
-                settled + 3,
-                "{case}: the current-base recheck, red-base read and repair admission held"
-            );
-            assert!(repair_attempts(&host).is_empty(), "{case}");
-            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
-            if case == "stale_rollup" {
-                // The stale answer cleared: fresh evidence names the same
-                // head with its failed check, and the next pass admits repair.
-                fx.script_required_check_outcomes(&["success"]);
-                host.script(
-                    "ci.job_log",
-                    json!({"log":"error[E0433]: cannot find module `broken`"}),
-                );
-                let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
-                assert!(
-                    orbit_types::workflow::is_pr_auto_fix_check_repair(&error.to_string()),
-                    "{case}: {error}"
-                );
-                assert_eq!(repair_attempts(&host).len(), 1, "{case}");
-                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
-            }
-        },
-    );
 }
 
 /// [ORB-21412] An empty or truncated required-checks answer, or a failed
@@ -6106,7 +5569,6 @@ fn required_check_evidence_case(case: &str, row: &std::path::Path) {
         "empty" | "truncated" | "fail" => {
             fx.script_required_check_outcomes(&[case, "success"]);
             let answer = run_private_vcs_operation(
-                &orbit_common::Env::capture(),
                 "pr.required_checks",
                 &json!({"pr": "42", "workspace_path": fx.repo}),
             )
@@ -6168,6 +5630,11 @@ fn required_check_evidence_case(case: &str, row: &std::path::Path) {
         _ => unreachable!(),
     }
 }
+
+/// The provider's authenticated primary rate-limit answer to a failed-job log
+/// read, as `gh run view --log-failed` renders it [ORB-20178].
+const RATE_LIMITED_LOG: &str = "failed to get run log: HTTP 403: API rate limit exceeded for \
+    user ID 270255973. (https://api.github.com/repos/orbit/test/actions/jobs/12/logs)";
 
 /// A throttled failed-log read waits for the provider's not-before inside the
 /// original completion deadline, then reads the same pinned job again and
@@ -6915,22 +6382,19 @@ fn moved_base_log_throttle_retains_its_deadline_and_exact_read_identity() {
     );
 }
 
-/// A required waiter hands the repair authenticated leaf evidence or explains its absence.
+/// A required waiter should hand the repair the authenticated dependency's failure.
 #[test]
 fn auto_fix_includes_authenticated_waiter_dependency_failure() {
     auto_fix_table(
         "auto_fix::auto_fix_includes_authenticated_waiter_dependency_failure",
-        "valid large unreadable proof malformed forged ordinary",
+        "valid large malformed forged",
         |case, row| {
             let (fx, host, _) = super::ci_rerun::fixture(row);
             let path = fx.forge.join("retry-config.json");
             let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             config["required"] = json!(["lint"]);
-            match case {
-                "unreadable" => config["log_404_jobs"] = json!([1000]),
-                "proof" => config["incomplete"] = json!(true),
-                "forged" => config["changed_helper"] = json!(true),
-                _ => {}
+            if case == "forged" {
+                config["changed_helper"] = json!(true);
             }
             fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
             let mut dependency_log =
@@ -6942,74 +6406,36 @@ fn auto_fix_includes_authenticated_waiter_dependency_failure() {
             if case == "malformed" {
                 fs::write(fx.forge.join("retry-log-1001"),
                     "lint\tWait\terror: waiter fallback\nlint\tWait\torbit-dependency-evidence:{invalid}\n").unwrap();
-            } else if case == "ordinary" {
-                fs::write(
-                    fx.forge.join("retry-log-1001"),
-                    "lint\tWait\terror: ordinary check failure\n",
-                )
-                .unwrap();
             }
-            let error = super::complete_with_logical_clock(&host, &auto_fix_input(&fx))
+            let mut input = fx.complete_ungated_input();
+            input["auto_fix"] = json!(true);
+            input["completion"] = json!("review");
+            let error = super::complete_with_logical_clock(&host, &input)
                 .unwrap_err()
                 .to_string();
             assert!(is_check_repair(&error), "{case}: {error}");
-            assert!(fx.forge_lines("retry-sends").is_empty(), "{case}");
-            assert!(
-                host.history(TASK_ID)
-                    .iter()
-                    .all(|entry| entry.event != orbit_types::workflow::CI_RERUN_RESERVED_EVENT),
-                "{case}"
-            );
-            assert_eq!(repair_attempts(&host).len(), 1, "{case}");
-            // Completion can append an independent CI rerun diagnostic.
-            let evidence = error
-                .split_once("; CI retry diagnostic:")
-                .map_or(error.as_str(), |(evidence, _)| evidence);
-            let (detail, excerpt) = evidence.split_once("log excerpt:\n").unwrap();
             if matches!(case, "valid" | "large") {
                 assert!(
-                    excerpt.contains("distinctive dependency failure")
-                        && excerpt.contains("CI / test (run 700, job 1000)")
-                        && !detail.contains("dependency evidence unavailable"),
-                    "{case}: {error}"
+                    error.contains("distinctive dependency failure") && error.contains("CI / test"),
+                    "{error}"
+                );
+                let excerpt = error.split_once("log excerpt:\n").unwrap().1;
+                assert!(
+                    excerpt.len() <= 2048,
+                    "dependency excerpt exceeds the per-job limit: {}",
+                    excerpt.len()
                 );
             } else {
+                assert!(!error.contains("distinctive dependency failure"), "{error}");
                 assert!(
-                    !error.contains("distinctive dependency failure"),
-                    "{case}: {error}"
-                );
-                assert!(
-                    excerpt.contains(match case {
-                        "malformed" => "waiter fallback",
-                        "ordinary" => "ordinary check failure",
-                        _ => "orbit-dependency-evidence",
+                    error.contains(if case == "malformed" {
+                        "waiter fallback"
+                    } else {
+                        "orbit-dependency-evidence"
                     }),
-                    "{case}: {error}"
+                    "{error}"
                 );
-                match case {
-                    "unreadable" => assert!(
-                        detail.contains("could not read the log for failed job 1000 in run 700")
-                            && !detail.contains("HTTP 404"),
-                        "{case}: {error}"
-                    ),
-                    "proof" => assert!(
-                        detail.contains("complete-set proof is unavailable")
-                            && detail.contains("(run 700, job 1001)")
-                            && !detail.contains("(run 700, job 1000)"),
-                        "{case}: {error}"
-                    ),
-                    "malformed" | "ordinary" => assert!(
-                        !detail.contains("dependency evidence unavailable"),
-                        "{case}: {error}"
-                    ),
-                    _ => {}
-                }
             }
-            assert!(
-                excerpt.len() <= 2048,
-                "{case}: excerpt exceeds the per-job limit: {}",
-                excerpt.len()
-            );
             assert!(
                 error.len() < 12000,
                 "repair evidence remains bounded: {}",

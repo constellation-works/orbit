@@ -1,14 +1,13 @@
 //! Provider launcher lookup and the agent tool environment pinned to the
 //! dispatching Orbit build.
 
-use orbit_common::env_vars;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use super::spawn::SpawnError;
 
-use orbit_common::env_vars::ORBIT_BIN as ORBIT_BIN_ENV;
+const ORBIT_BIN_ENV: &str = "ORBIT_BIN";
 
 /// Conventional `$HOME` bin directories searched when a provider launcher
 /// is not on the inherited `PATH`, and backfilled into a spawned agent's
@@ -24,34 +23,19 @@ const CONVENTIONAL_HOME_BIN_DIRS: &[&str] = &[".local/bin", ".orbit/bin", ".carg
 /// an interactive shell can. [ORB-11808]
 pub(crate) const SUPPORTED_SYSTEM_BIN_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
-const MISSING_LAUNCHER_PREFIX: &str = "provider launcher `";
-
-const MISSING_LAUNCHER_PROVIDER: &str = "` for provider `";
-
-const MISSING_LAUNCHER_SUFFIX: &str = "` was not found";
-
-/// A provider launcher that dispatch could not find, as named by the
-/// permanent spawn error `resolve_provider_launcher` returns.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MissingLauncher {
-    pub program: String,
-    pub provider: String,
-}
-
 /// Resolve a provider launcher without relying solely on the parent process's
 /// ambient `PATH`.
 ///
 /// Every CLI-backed provider enters through this resolver so service, routine,
 /// dashboard, and interactive dispatches use the same lookup policy.
 pub(crate) fn resolve_provider_launcher(
-    env: &orbit_common::Env,
     provider: &str,
     program: &str,
     cwd: Option<&Path>,
 ) -> Result<String, SpawnError> {
-    let path = env.path();
-    let home = env.home().map(PathBuf::from);
-    resolve_provider_launcher_with(provider, program, path, home.as_deref(), cwd, env.pathext())
+    let path = std::env::var_os("PATH");
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    resolve_provider_launcher_with(provider, program, path.as_deref(), home.as_deref(), cwd)
 }
 
 /// Where dispatch would launch `program` from, or `None` when it would fail
@@ -59,12 +43,8 @@ pub(crate) fn resolve_provider_launcher(
 /// for `orbit doctor providers`, so the diagnostic and dispatch share one
 /// lookup policy. A final lookup path containing parent-directory traversal,
 /// including traversal supplied by `cwd`, is refused before probing it.
-pub fn locate_provider_launcher(
-    env: &orbit_common::Env,
-    program: &str,
-    cwd: Option<&Path>,
-) -> Option<PathBuf> {
-    let resolved = PathBuf::from(resolve_provider_launcher(env, program, program, cwd).ok()?);
+pub fn locate_provider_launcher(program: &str, cwd: Option<&Path>) -> Option<PathBuf> {
+    let resolved = PathBuf::from(resolve_provider_launcher(program, program, cwd).ok()?);
     let resolved = match cwd {
         Some(cwd) if resolved.is_relative() => cwd.join(resolved),
         _ => resolved,
@@ -83,7 +63,6 @@ pub fn locate_provider_launcher(
 /// environment (`workflow.validation_env.path` first) survives; the
 /// process `PATH` stands in only when `child_env` has none. [ORB-15204]
 pub(crate) fn orbit_tool_env(
-    env: &orbit_common::Env,
     child_env: &[(String, String)],
 ) -> Result<Vec<(String, String)>, SpawnError> {
     let current_exe = std::env::current_exe().map_err(|error| {
@@ -91,15 +70,20 @@ pub(crate) fn orbit_tool_env(
             "resolve dispatching Orbit executable for agent tool environment: {error}"
         ))
     })?;
-    let configured = env.orbit_bin();
+    let configured = std::env::var_os(ORBIT_BIN_ENV);
     let inherited_path = child_env
         .iter()
         .rev()
-        .find(|(name, _)| name == env_vars::PATH)
-        .map(|(_, value)| OsStr::new(value))
-        .or(env.path());
-    let home = env.home().map(PathBuf::from);
-    orbit_tool_env_with(configured, &current_exe, inherited_path, home.as_deref())
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| std::ffi::OsString::from(value))
+        .or_else(|| std::env::var_os("PATH"));
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    orbit_tool_env_with(
+        configured.as_deref(),
+        &current_exe,
+        inherited_path.as_deref(),
+        home.as_deref(),
+    )
 }
 
 // pub(crate) widened for sibling tests under the repository's enforced test layout.
@@ -166,7 +150,7 @@ fn orbit_tool_env_with(
 
     Ok(vec![
         (ORBIT_BIN_ENV.to_string(), selected_text),
-        (env_vars::PATH.to_string(), pinned_path),
+        ("PATH".to_string(), pinned_path),
     ])
 }
 
@@ -223,7 +207,6 @@ fn resolve_provider_launcher_with(
     path: Option<&OsStr>,
     home: Option<&Path>,
     cwd: Option<&Path>,
-    pathext: Option<&OsStr>,
 ) -> Result<String, SpawnError> {
     resolve_provider_launcher_with_extra_dirs(
         provider,
@@ -232,7 +215,6 @@ fn resolve_provider_launcher_with(
         home,
         cwd,
         supported_system_bin_dirs(),
-        pathext,
     )
 }
 
@@ -247,7 +229,6 @@ fn resolve_provider_launcher_with_extra_dirs(
     home: Option<&Path>,
     cwd: Option<&Path>,
     extra_bin_dirs: impl IntoIterator<Item = PathBuf>,
-    _pathext: Option<&OsStr>,
 ) -> Result<String, SpawnError> {
     if !launcher_program_is_plain(program) {
         return Err(SpawnError::permanent(format!(
@@ -295,7 +276,7 @@ fn resolve_provider_launcher_with_extra_dirs(
         }
         #[cfg(windows)]
         if configured.extension().is_none() {
-            for extension in windows_executable_extensions(_pathext) {
+            for extension in windows_executable_extensions() {
                 let candidate = dir.join(format!("{program}{extension}"));
                 searched.push(candidate.clone());
                 if is_launchable_file(&candidate) {
@@ -319,6 +300,18 @@ fn resolve_provider_launcher_with_extra_dirs(
         missing_launcher_message(program, provider)
     )))
 }
+
+/// A provider launcher that dispatch could not find, as named by the
+/// permanent spawn error `resolve_provider_launcher` returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingLauncher {
+    pub program: String,
+    pub provider: String,
+}
+
+const MISSING_LAUNCHER_PREFIX: &str = "provider launcher `";
+const MISSING_LAUNCHER_PROVIDER: &str = "` for provider `";
+const MISSING_LAUNCHER_SUFFIX: &str = "` was not found";
 
 fn missing_launcher_message(program: &str, provider: &str) -> String {
     format!(
@@ -346,10 +339,9 @@ pub fn missing_launcher_in(text: &str) -> Option<MissingLauncher> {
 }
 
 #[cfg(windows)]
-fn windows_executable_extensions(pathext: Option<&OsStr>) -> Vec<String> {
-    pathext
-        .and_then(OsStr::to_str)
-        .unwrap_or(".COM;.EXE;.BAT;.CMD")
+fn windows_executable_extensions() -> Vec<String> {
+    std::env::var("PATHEXT")
+        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
         .split(';')
         .filter(|extension| !extension.is_empty())
         .map(str::to_ascii_lowercase)

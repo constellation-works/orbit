@@ -3,18 +3,14 @@
 //! by-number lookup); claims and handoffs use the owner's own mutations, so
 //! the store's guards decide.
 
-mod auto_landing;
-mod pr_supersession;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::TaskStatus;
 use orbit_core::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::runtime::task_pr_forge::ForgePullRequest;
-use orbit_core::unit::landing;
-use orbit_store::contract::HandoffObservation;
-use orbit_store::contract::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
+use orbit_store::contracts::HandoffObservation;
+use orbit_store::contracts::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
 use orbit_types::task::ExternalRef;
-use orbit_types::task::TaskStatus;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingAttemptState, LandingStartState};
 use serde_json::json;
@@ -22,6 +18,9 @@ use std::time::{Duration, Instant};
 
 use crate::external_merge_fixture::*;
 pub(crate) use crate::external_merge_fixture::{Fixture, Handoff};
+
+mod auto_landing;
+mod pr_supersession;
 
 crate::scenario_table!(
     released_claims,
@@ -150,7 +149,7 @@ fn a_live_leaf_carrying_a_released_claim_task_prevents_settlement() {
     let fx = Fixture::new();
     let task = fx.released_pr(104, true, &fx.base);
     fx.merge(104, &task, BOT, &fx.base);
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
@@ -196,9 +195,9 @@ fn external_merge_settlement_refuses_every_ineligible_status() {
         fx.merge(105, &task, BOT, &fx.base.clone());
         let error = fx.settle_err(&task, "ineligible status refuses");
         let condition = if status == TaskStatus::Backlog {
-            "backlog task has no preserved delivery requeue"
+            "backlog task has no preserved failure-handoff requeue"
         } else {
-            "only a blocked, in-progress, review or backlog task with a preserved delivery settles"
+            "only a blocked, in-progress, review or preserved failure-handoff backlog task settles"
         };
         assert!(error.contains(condition), "{status:?}: {error}");
         fx.assert_status(&task, status, "ineligible status unchanged");
@@ -364,16 +363,16 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
         )
         .expect_err("the owner's newly required validation was not in the follower handoff");
     assert!(refusal.to_string().contains("validation"), "{refusal}");
-    orbit_core::app::review::recover_claim_as_operator(
-        &fx.runtime,
-        &claim_id,
-        "running",
-        TaskStatus::Blocked,
-        "operator",
-        "Follower stopped; its refused handoff's PR was rescued by hand",
-        ("operator-recover", "recover-rescued"),
-    )
-    .unwrap();
+    fx.runtime
+        .recover_claim_as_operator(
+            &claim_id,
+            "running",
+            TaskStatus::Blocked,
+            "operator",
+            "Follower stopped; its refused handoff's PR was rescued by hand",
+            ("operator-recover", "recover-rescued"),
+        )
+        .unwrap();
     fx.merge(4940, &task, BOT, LANDING);
     assert!(
         fx.runtime.get_task(&task).unwrap().external_refs.is_empty(),
@@ -472,8 +471,8 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
 
         // A human merged the handoff's own PR into its landing branch.
         fx.merge(4930, task, "alice", LANDING);
-        let requests = orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap();
-        let attempts = landing::landing_attempts(&fx.runtime).unwrap();
+        let requests = fx.runtime.landing_start_requests().unwrap();
+        let attempts = fx.runtime.landing_attempts().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].state, LandingStartState::Revoked);
         assert_eq!(attempts[0].state, LandingAttemptState::Stopped);
@@ -527,11 +526,8 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             assert_eq!(state.unresolved_merge_intent, None);
         }
         // No authorization, landing request or attempt was added or reopened.
-        assert_eq!(
-            orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap(),
-            requests
-        );
-        assert_eq!(landing::landing_attempts(&fx.runtime).unwrap(), attempts);
+        assert_eq!(fx.runtime.landing_start_requests().unwrap(), requests);
+        assert_eq!(fx.runtime.landing_attempts().unwrap(), attempts);
         assert!(
             fx.settle_all().is_empty(),
             "a settled task does not settle twice"
@@ -543,7 +539,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
     for authority in [Authority::Stopped, Authority::Revoked] {
         let fx = Fixture::new();
         let handoff = fx.handed_off(4939, authority);
-        let before = landing::landing_attempts(&fx.runtime).unwrap();
+        let before = fx.runtime.landing_attempts().unwrap();
         let error = fx
             .runtime
             .land_task_pull_request(&handoff.task, None)
@@ -564,7 +560,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
             assert!(error.contains("operator revoked"), "{error}");
         }
         assert_eq!(
-            landing::landing_attempts(&fx.runtime).unwrap(),
+            fx.runtime.landing_attempts().unwrap(),
             before,
             "{authority:?}"
         );
@@ -676,7 +672,7 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         number: u64,
         branch: &str,
         mutation_id: &str,
-    ) -> Result<orbit_store::contract::ClaimMutationResult, OrbitError> {
+    ) -> Result<orbit_store::contracts::ClaimMutationResult, OrbitError> {
         let operator = ClaimInvocation::trusted_operator(
             handoff.task.clone(),
             handoff.claim_id.clone(),
@@ -937,8 +933,7 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
         );
         let handoff = fx.handed_off(4938, Authority::Stopped);
         let repo = fx.runtime.paths().repo_root.clone();
-        let accepted =
-            orbit_core::app::review::accepted_task_handoff(&fx.runtime, &handoff.claim_id).unwrap();
+        let accepted = fx.runtime.accepted_task_handoff(&handoff.claim_id).unwrap();
         let candidate = &accepted.handoff.candidate;
         let remote = fx._root.path().join("remote.git");
         let remote_str = remote.to_str().unwrap().to_string();
@@ -1001,12 +996,12 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 "stopped landed",
             );
             assert_eq!(
-                landing::landing_attempts(&fx.runtime).unwrap()[0].state,
+                fx.runtime.landing_attempts().unwrap()[0].state,
                 LandingAttemptState::Merged,
                 "stopped attempt merged"
             );
             assert_eq!(
-                orbit_core::app::review::landing_start_requests(&fx.runtime).unwrap()[0].state,
+                fx.runtime.landing_start_requests().unwrap()[0].state,
                 LandingStartState::Completed,
                 "stopped request completed"
             );

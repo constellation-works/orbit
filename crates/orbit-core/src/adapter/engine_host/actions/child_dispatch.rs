@@ -19,11 +19,10 @@
 use chrono::Utc;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_engine::DispatchError;
-use orbit_store::contract::AuditEventInsertParams;
+use orbit_store::contracts::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ChildDispatch, ChildDispatchPhase};
 use serde_json::Value;
-use std::ffi::OsStr;
 
 use crate::OrbitRuntime;
 use crate::application::job::PipelineWaitStatus;
@@ -32,17 +31,6 @@ use crate::application::job::PipelineWaitStatus;
 const CHILD_DISPATCH_AUDIT: &str = "pipeline.child_dispatch";
 /// Audit command for the parent's observation of a child's terminal state.
 const CHILD_WAIT_AUDIT: &str = "pipeline.child_wait";
-
-/// One child-dispatch audit row: the command it records, its outcome, the
-/// parent and child runs, and the payload it carries.
-struct ChildAudit<'a> {
-    command: &'a str,
-    status: AuditEventStatus,
-    parent_run_id: Option<&'a str>,
-    child_run_id: Option<&'a str>,
-    payload: Value,
-    error_message: Option<&'a str>,
-}
 
 /// The parent step that is dispatching, as the engine named it.
 pub(super) fn parent_step_id(input: &Value) -> Option<String> {
@@ -88,24 +76,22 @@ pub(super) fn checkpoint_submitted_child(
     record_child_audit(
         runtime,
         action,
-        ChildAudit {
-            command: CHILD_DISPATCH_AUDIT,
-            status: AuditEventStatus::Success,
-            parent_run_id,
-            child_run_id: Some(&dispatch.child_run_id),
-            payload: serde_json::json!({
-                "parent_run_id": parent_run_id,
-                "parent_step_id": dispatch.parent_step_id,
-                "child_run_id": dispatch.child_run_id,
-                "job_name": dispatch.job_name,
-                "action": dispatch.action,
-                "blocking": dispatch.blocking,
-                "queued": dispatch.queued,
-                "phase": dispatch.phase.as_str(),
-                "submitted_at": dispatch.submitted_at.to_rfc3339(),
-            }),
-            error_message: None,
-        },
+        CHILD_DISPATCH_AUDIT,
+        AuditEventStatus::Success,
+        parent_run_id,
+        Some(&dispatch.child_run_id),
+        serde_json::json!({
+            "parent_run_id": parent_run_id,
+            "parent_step_id": dispatch.parent_step_id,
+            "child_run_id": dispatch.child_run_id,
+            "job_name": dispatch.job_name,
+            "action": dispatch.action,
+            "blocking": dispatch.blocking,
+            "queued": dispatch.queued,
+            "phase": dispatch.phase.as_str(),
+            "submitted_at": dispatch.submitted_at.to_rfc3339(),
+        }),
+        None,
     )?;
 
     let Some(parent_run_id) = parent_run_id else {
@@ -211,20 +197,18 @@ pub(super) fn record_child_wait_outcome(
     record_child_audit(
         runtime,
         action,
-        ChildAudit {
-            command: CHILD_WAIT_AUDIT,
-            status: audit_status,
-            parent_run_id,
-            child_run_id: Some(child_run_id),
-            payload: serde_json::json!({
-                "parent_run_id": parent_run_id,
-                "child_run_id": child_run_id,
-                "status": status,
-                "error": error_message,
-                "message": message,
-            }),
-            error_message: message.as_deref().filter(|_| !settled),
-        },
+        CHILD_WAIT_AUDIT,
+        audit_status,
+        parent_run_id,
+        Some(child_run_id),
+        serde_json::json!({
+            "parent_run_id": parent_run_id,
+            "child_run_id": child_run_id,
+            "status": status,
+            "error": error_message,
+            "message": message,
+        }),
+        message.as_deref().filter(|_| !settled),
     )
 }
 
@@ -271,43 +255,38 @@ pub(super) fn record_dispatch_failure(
     if let Err(error) = record_child_audit(
         runtime,
         action,
-        ChildAudit {
-            command: CHILD_DISPATCH_AUDIT,
-            status: AuditEventStatus::Failure,
-            parent_run_id,
-            child_run_id: None,
-            payload: serde_json::json!({
-                "parent_run_id": parent_run_id,
-                "parent_step_id": parent_step_id,
-                "job_name": job_name,
-                "action": action,
-                "error": error_message,
-            }),
-            error_message: Some(error_message),
-        },
+        CHILD_DISPATCH_AUDIT,
+        AuditEventStatus::Failure,
+        parent_run_id,
+        None,
+        serde_json::json!({
+            "parent_run_id": parent_run_id,
+            "parent_step_id": parent_step_id,
+            "job_name": job_name,
+            "action": action,
+            "error": error_message,
+        }),
+        Some(error_message),
     ) {
         tracing::warn!(%error, job_name, "could not record child dispatch failure audit");
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn record_child_audit(
     runtime: &OrbitRuntime,
     action: &str,
-    audit: ChildAudit<'_>,
+    command: &str,
+    status: AuditEventStatus,
+    parent_run_id: Option<&str>,
+    child_run_id: Option<&str>,
+    payload: Value,
+    error_message: Option<&str>,
 ) -> Result<(), DispatchError> {
-    let ChildAudit {
-        command,
-        status,
-        parent_run_id,
-        child_run_id,
-        payload,
-        error_message,
-    } = audit;
     let arguments_json = serde_json::to_string(&payload)
         .map_err(|error| action_failed(action, format!("serialize {command} payload: {error}")))?;
-    crate::app::audit::record_audit_event(
-        runtime,
-        &AuditEventInsertParams {
+    runtime
+        .record_audit_event(&AuditEventInsertParams {
             execution_id: audit_execution_id("audit-child-dispatch"),
             command: command.to_string(),
             subcommand: None,
@@ -323,12 +302,7 @@ fn record_child_audit(
             stdout_truncated: None,
             stderr_truncated: None,
             error_message: error_message.map(ToOwned::to_owned),
-            host: runtime
-                .execution_env_policy()
-                .process_env()
-                .hostname()
-                .and_then(OsStr::to_str)
-                .map(ToOwned::to_owned),
+            host: std::env::var("HOSTNAME").ok(),
             pid: std::process::id(),
             session_id: None,
             workspace_id: None,
@@ -345,9 +319,8 @@ fn record_child_audit(
             job_run_id: parent_run_id.map(ToOwned::to_owned),
             activity_id: None,
             step_index: None,
-        },
-    )
-    .map_err(|error| action_failed(action, format!("record {command} audit: {error}")))
+        })
+        .map_err(|error| action_failed(action, format!("record {command} audit: {error}")))
 }
 
 /// Build the dispatch record for a child `orbit.pipeline.invoke` just returned.

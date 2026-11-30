@@ -3,12 +3,6 @@
 //! `setup → work → deliver` with a `failure_activity` and a deterministic
 //! `final_recovery_activity` whose output is the decision.
 
-#[path = "host.rs"]
-mod host;
-#[cfg(unix)]
-#[path = "prompt.rs"]
-mod prompt;
-
 use chrono::Utc;
 use orbit_common::{ConflictedFile, RecoverableVcsConflict};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
@@ -24,28 +18,17 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+#[path = "host.rs"]
+mod host;
 use host::{
     ApplyScript, RecoveryHost, Reply, Run, evidence_hold, run, run_with_evidence, run_with_input,
 };
 
-/// Behavior-distinct rows share one bounded family process; the row name
-/// is the scenario function name, so failures still name the case.
-macro_rules! recovery_contracts {
-    ($name:ident: $($row:ident),+ $(,)?) => {
-        #[test]
-        fn $name() {
-            crate::git_fixture::isolated(module_path!(), stringify!($name), || {
-                crate::git_fixture::run_scenarios(&[$((stringify!($row), $row as fn())),+]);
-            });
-        }
-    };
-}
-
 const RUN_ID: &str = "jrun-final-recovery";
 
-const FAULT_EVIDENCE: &str = "run fixture: the candidate failed its check";
-
-const INSPECT_PUBLICATION: &str = "Inspect the publication and admit current-policy source repair";
+#[cfg(unix)]
+#[path = "prompt.rs"]
+mod prompt;
 
 fn deterministic_activity(name: &str) -> ActivityV2 {
     let asset = json!({
@@ -124,6 +107,8 @@ fn pipeline_acting(middle: &str, step_recovery: bool) -> JobV2 {
 fn pipeline_step_acting(step_id: &str, action: &str) -> JobV2 {
     three_step_job(step_id, action)
 }
+
+const FAULT_EVIDENCE: &str = "run fixture: the candidate failed its check";
 
 fn resume_reply(step_id: &str, rationale: &str) -> Reply {
     Reply::Ok(json!({
@@ -956,92 +941,6 @@ fn a_malformed_decision_is_escalated() {
     assert_count(&host, "handoff", 1);
 }
 
-/// [ORB-27941] A refused response keeps the original failure beside the
-/// parser error, bounded and redacted, in the one escalation the host gets.
-fn a_malformed_decision_keeps_the_failed_step_evidence() {
-    const SECRET: &str = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
-    let failure = format!(
-        "managed_block_not_writable: ORB-27941-marker AGENTS.md; key {SECRET}; {}",
-        "x".repeat(16 * 1024)
-    );
-    let host = work_decide_host(
-        vec![Reply::Diagnostic(failure)],
-        // A valid resume carrying a field the schema does not know.
-        Reply::Ok(json!({
-            "decision": "resume", "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
-            "step_id": "work", "rationale": "retry", "unexpected_field": "x",
-        })),
-    );
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    // The refused response authorizes no resume, requeue or completion.
-    assert_count(&host, "work", 1);
-    assert_count(&host, "handoff", 1);
-    let applications = host.applications();
-    assert_eq!(applications.len(), 1, "one escalation reaches the host");
-    let application = &applications[0];
-    assert_eq!(application.failed_step_id, "work");
-    assert!(application.resume_step_index.is_none());
-    assert_eq!(application.fault.fault, RecoveryFault::Unknown);
-    let FinalRecoveryDecision::Escalate { diagnosis, .. } = &application.decision else {
-        panic!("a malformed decision escalates: {application:?}");
-    };
-    assert!(diagnosis.contains("malformed decision"), "{diagnosis}");
-    assert!(diagnosis.contains("unexpected_field"), "{diagnosis}");
-    assert!(diagnosis.contains("step `work`"), "{diagnosis}");
-    assert!(diagnosis.contains("ORB-27941-marker"), "{diagnosis}");
-    assert!(!diagnosis.contains(SECRET), "{diagnosis}");
-    assert!(diagnosis.len() < 8 * 1024, "bounded: {} B", diagnosis.len());
-}
-
-/// [ORB-27944] Repair evidence does not change the refusal: a response with an
-/// unknown field is escalated with the original failure, and its evidence is
-/// never persisted, because the parser refuses it before the host is reached.
-fn a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence() {
-    const SECRET: &str = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
-    let failure = format!(
-        "managed_block_not_writable: ORB-27944-marker AGENTS.md; key {SECRET}; {}",
-        "x".repeat(16 * 1024)
-    );
-    let host = work_decide_host(
-        vec![Reply::Diagnostic(failure)],
-        // A valid resume carrying repair evidence and a field the schema does not know.
-        Reply::Ok(json!({
-            "decision": "resume", "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
-            "step_id": "work", "rationale": "retry", "unexpected_field": "x",
-            "repair_evidence": {"task_artifacts": []},
-        })),
-    );
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    // The refused response authorizes no resume, requeue or completion.
-    assert_count(&host, "work", 1);
-    assert_count(&host, "handoff", 1);
-    let applications = host.applications();
-    assert_eq!(applications.len(), 1, "one escalation reaches the host");
-    let application = &applications[0];
-    assert_eq!(application.failed_step_id, "work");
-    assert!(application.resume_step_index.is_none());
-    assert_eq!(application.fault.fault, RecoveryFault::Unknown);
-    let FinalRecoveryDecision::Escalate { diagnosis, .. } = &application.decision else {
-        panic!("a malformed decision escalates: {application:?}");
-    };
-    assert!(
-        diagnosis.contains("invalid final recovery decision: unknown field `unexpected_field`"),
-        "{diagnosis}"
-    );
-    assert!(diagnosis.contains("step `work`"), "{diagnosis}");
-    assert!(diagnosis.contains("ORB-27944-marker"), "{diagnosis}");
-    // The evidence path refuses before `persist_final_recovery_evidence`; a
-    // persist attempt would have appended its own failure to this diagnosis.
-    assert!(
-        !diagnosis.contains("persist final recovery evidence"),
-        "{diagnosis}"
-    );
-    assert!(!diagnosis.contains(SECRET), "{diagnosis}");
-    assert!(diagnosis.len() < 8 * 1024, "bounded: {} B", diagnosis.len());
-}
-
 fn a_decision_carries_its_fault_and_one_without_a_fault_escalates() {
     let (host, _) = failing_run(
         false,
@@ -1550,11 +1449,23 @@ fn final_recovery_resume_checkpoints_the_latest_conflict_diagnostics() {
     }
 }
 
+/// Behavior-distinct rows share one bounded family process; the row name
+/// is the scenario function name, so failures still name the case.
+macro_rules! recovery_contracts {
+    ($name:ident: $($row:ident),+ $(,)?) => {
+        #[test]
+        fn $name() {
+            crate::git_fixture::isolated(module_path!(), stringify!($name), || {
+                crate::git_fixture::run_scenarios(&[$((stringify!($row), $row as fn())),+]);
+            });
+        }
+    };
+}
 recovery_contracts!(recovery_contracts_1: a_resume_reruns_from_the_named_step_and_the_run_completes, resume_context_is_opaque_when_the_target_inherits_job_input, a_refused_deferral_reaches_the_resumed_nested_implementer_and_a_restart, an_oversized_refusal_reaches_the_resumed_step_bounded_under_the_admitted_id, an_oversized_refused_output_reaches_the_resumed_implementer_bounded, a_settling_decision_ends_the_run_without_the_failure_handoff);
 recovery_contracts!(recovery_contracts_2: an_escalation_still_runs_the_failure_handoff, an_error_that_skips_step_recovery_still_reaches_final_recovery, step_recovery_runs_first_and_final_recovery_only_once_it_is_spent, final_recovery_runs_at_most_once_per_run, a_run_resumed_after_a_final_recovery_resume_never_runs_it_again, a_run_resumed_after_a_crash_mid_settlement_replays_the_recorded_decision, an_evidence_hold_after_step_recovery_holds_the_run, a_cancelled_child_after_step_recovery_cancels_the_run);
-recovery_contracts!(recovery_contracts_3: a_provider_authentication_failure_skips_final_recovery, an_empty_crew_pool_skips_final_recovery, a_resume_to_a_later_step_reruns_the_failed_contract_and_records_the_downgrade, a_resume_to_an_earlier_step_keeps_the_named_target, a_resume_to_an_admission_or_nonexistent_step_is_escalated, a_malformed_decision_is_escalated, a_malformed_decision_keeps_the_failed_step_evidence, a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence, a_decision_carries_its_fault_and_one_without_a_fault_escalates, the_recovery_packet_withholds_the_implementers_model);
+recovery_contracts!(recovery_contracts_3: a_provider_authentication_failure_skips_final_recovery, an_empty_crew_pool_skips_final_recovery, a_resume_to_a_later_step_reruns_the_failed_contract_and_records_the_downgrade, a_resume_to_an_earlier_step_keeps_the_named_target, a_resume_to_an_admission_or_nonexistent_step_is_escalated, a_malformed_decision_is_escalated, a_decision_carries_its_fault_and_one_without_a_fault_escalates, the_recovery_packet_withholds_the_implementers_model);
 recovery_contracts!(recovery_contracts_4: a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit, completion_observation_classifies_retry_policy_and_candidate_refusal, a_failure_before_the_worktree_exists_skips_final_recovery, failed_recovery_dispatch_is_injected_before_final_recovery, final_recovery_injects_only_its_runs_bounded_evidence_in_order, final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows, final_recovery_keeps_post_recovery_output_when_a_later_step_fails, final_recovery_resume_checkpoints_the_latest_conflict_diagnostics, transient_infrastructure_is_escalated_without_an_agent, a_github_rate_limit_is_requeued_without_an_agent, worktree_setup_dependency_not_found_skips_final_recovery);
-recovery_contracts!(recovery_contracts_5: finished_run_tls_observation_readmits_unchanged_publication, transient_observation_held_after_recovery_parks_or_requeues, replayed_candidate_change_escalation_holds_after_the_same_observation_failure);
+recovery_contracts!(recovery_contracts_5: finished_run_tls_observation_readmits_unchanged_publication, transient_observation_held_after_recovery_parks_or_requeues);
 
 /// The executor cannot turn a policy refusal into completion authority, and
 /// the deterministic retry spends the existing once-only recovery budget.
@@ -1587,11 +1498,15 @@ fn completion_observation_classifies_retry_policy_and_candidate_refusal() {
         let observed =
             orbit_engine::test_support::with_vcs_retry_wait(|_| {}, || run(&job, &host, None));
         assert!(observed.result.is_err());
-        // [ORB-25661] A policy requeue (and a spent retry) ends held.
-        // [ORB-27875] So does a refusal escalation: the read-only observation
-        // changed nothing, and the escalation below stays recorded.
-        assert_held_after_recovery(&observed);
-        assert_count(&host, "handoff", 0);
+        // [ORB-25661] A policy requeue (and a spent retry) ends held; a
+        // candidate-changed refusal keeps the failure and its handoff.
+        if kind == "escalate" {
+            assert_failed_completion(&observed);
+            assert_count(&host, "handoff", 1);
+        } else {
+            assert_held_after_recovery(&observed);
+            assert_count(&host, "handoff", 0);
+        }
         assert_eq!(host.count("work"), count);
         assert_count(&host, "decide", 0);
         assert_count(&host, "setup", 1);
@@ -1612,6 +1527,8 @@ fn completion_observation_classifies_retry_policy_and_candidate_refusal() {
         assert!(text.contains(classification), "{text}");
     }
 }
+
+const INSPECT_PUBLICATION: &str = "Inspect the publication and admit current-policy source repair";
 
 fn unchanged_observation(liveness: CompletionOwnerLiveness) -> PublishedCompletionObservation {
     PublishedCompletionObservation {
@@ -1685,9 +1602,7 @@ fn assert_failed_completion(run: &Run) {
 /// [ORB-25661] A transient observation that final recovery successfully
 /// requeues (current-policy or stopped-run) or that the host parks ends
 /// held, with its recorded disposition intact and no failure handoff. A
-/// candidate-changed refusal escalation [ORB-27875] ends held too, with the
-/// escalation and candidate preserved and no retry authorized. A failed
-/// application stays a failure.
+/// candidate-changed refusal and a failed application stay failures.
 fn transient_observation_held_after_recovery_parks_or_requeues() {
     let stopped = unchanged_observation(CompletionOwnerLiveness::Stopped);
     let (host, observed) = observe_finished_completion(stopped.clone(), vec![Reply::Observation]);
@@ -1714,85 +1629,15 @@ fn transient_observation_held_after_recovery_parks_or_requeues() {
     let mut changed = stopped.clone();
     changed.candidate_unchanged = false;
     let (host, observed) = observe_finished_completion(changed, vec![Reply::Observation]);
-    assert_held_after_recovery(&observed);
-    assert_count(&host, "handoff", 0);
-    assert_attempts(&observed.attempts, &[("escalated", Some("escalate"))]);
-    // One observation, one recorded escalation; the unchanged-candidate retry
-    // was never admitted, so the step ran once and no agent decided.
-    assert_eq!(host.count("work"), 1);
-    assert_count(&host, "decide", 0);
-    let applications = host.applications();
-    assert_eq!(applications.len(), 1);
-    assert!(matches!(
-        &applications[0].decision,
-        FinalRecoveryDecision::Escalate { diagnosis, .. } if diagnosis.contains("candidate-changed")
-    ));
-
-    // An escalation whose application failed is not a held disposition.
-    let mut changed = stopped.clone();
-    changed.candidate_unchanged = false;
-    let (host, observed) =
-        observe_finished_completion_applying(changed, vec![Reply::Observation], ApplyScript::Fail);
     assert_failed_completion(&observed);
     assert_count(&host, "handoff", 1);
+    assert_attempts(&observed.attempts, &[("escalated", Some("escalate"))]);
 
     let (host, observed) =
         observe_finished_completion_applying(stopped, vec![Reply::Observation], ApplyScript::Fail);
     assert_failed_completion(&observed);
     assert_count(&host, "handoff", 1);
     assert_attempts(&observed.attempts, &[("escalated", Some("requeue"))]);
-}
-
-/// [ORB-27890] A crash between checkpointing the candidate-change escalation
-/// and completing settlement replays it. The same subsequent completion
-/// observation failure holds without a failure handoff or a retry, as the
-/// fresh escalation does. A failed application and an unrelated error keep
-/// their failure paths.
-fn replayed_candidate_change_escalation_holds_after_the_same_observation_failure() {
-    let escalation = FinalRecoveryDecision::Escalate {
-        diagnosis: "unchanged completion reuse refused: candidate-changed: host has no \
-                    authenticated completion prefix; original error: TLS handshake timeout"
-            .to_string(),
-        human_action: INSPECT_PUBLICATION.to_string(),
-        summary: None,
-    };
-
-    // The same observation failure replays the recorded escalation and holds.
-    let state = resumed_after(escalation.clone(), None);
-    let host = RecoveryHost::new([("work", vec![Reply::Observation])]);
-    let observed = run(&pipeline(false), &host, Some(&state));
-    assert_held_after_recovery(&observed);
-    assert_count(&host, "handoff", 0);
-    assert_count(&host, "decide", 0);
-    assert!(host.admissions.lock().unwrap().is_empty());
-    assert_eq!(host.count("work"), 1, "no retry is authorized");
-    let applications = host.applications();
-    assert_eq!(applications.len(), 1);
-    assert_eq!(applications[0].decision, escalation);
-    assert_attempts(&observed.attempts, &[("escalated", Some("escalate"))]);
-
-    // A failed application of the replayed escalation stays a failure.
-    let state = resumed_after(escalation.clone(), None);
-    let mut host = RecoveryHost::new([("work", vec![Reply::Observation])]);
-    host.apply_script = ApplyScript::Fail;
-    let observed = run(&pipeline(false), &host, Some(&state));
-    assert_failed_completion(&observed);
-    assert_count(&host, "handoff", 1);
-    assert_count(&host, "decide", 0);
-
-    // An unrelated error replays the same recorded escalation without a hold.
-    let state = resumed_after(escalation, None);
-    let host = RecoveryHost::new([("work", vec![Reply::Fail])]);
-    let run = run(&pipeline(false), &host, Some(&state));
-    assert!(run.result.is_err());
-    assert!(
-        !matches!(run.result, Err(DispatchError::DeliveryRefused { .. })),
-        "an unrelated error is not held: {:?}",
-        run.result
-    );
-    assert_count(&host, "handoff", 1);
-    assert_count(&host, "decide", 0);
-    assert!(host.admissions.lock().unwrap().is_empty());
 }
 
 fn decision_text(decision: &FinalRecoveryDecision) -> String {

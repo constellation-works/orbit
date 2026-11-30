@@ -7,10 +7,11 @@
 //! `SUCCESS`. Any other terminal status, or a missing/malformed result, yields
 //! empty bytes so the completion contract cannot be satisfied by a failed run.
 
+use std::collections::HashMap;
+
 use orbit_types::telemetry::ToolCallTrace;
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
-use std::collections::HashMap;
 
 /// Upper bound on a provider `error` string copied into a diagnostic. The CLI
 /// runner bounds and redacts again; this keeps the extracted text from ever

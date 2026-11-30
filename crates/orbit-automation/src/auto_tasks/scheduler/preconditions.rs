@@ -1,7 +1,6 @@
+use super::dispatch::{AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe};
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSkipRecord, SkipIfUnchanged};
-
-use super::dispatch::{AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe};
 
 /// Machine-readable reason token recorded for a suppressed mint.
 pub const UNCHANGED_SINCE_LAST_SWEEP: &str = "unchanged_since_last_sweep";

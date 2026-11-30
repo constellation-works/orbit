@@ -1,9 +1,9 @@
-use orbit_engine::HostEnvironment;
+use orbit_engine::RuntimeHost;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use orbit_common::OrbitError;
-use orbit_store::contract::TaskCreateParams;
+use orbit_store::contracts::TaskCreateParams;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -11,7 +11,7 @@ use serde_json::Value;
 use tempfile::tempdir_in;
 
 use crate::task_params_test_support::task_create_params;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 
 /// Run a tool with an explicit operator session context.
 ///
@@ -26,7 +26,7 @@ pub(crate) fn run_tool_as_operator(
     name: &str,
     input: Value,
 ) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    runtime.run_tool_with_context(
         name,
         input,
         ToolContext {

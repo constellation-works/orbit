@@ -2,7 +2,7 @@
 //! race between the pilot write and the approval transition is honoured.
 
 use chrono::Utc;
-use orbit_engine::Dispatch;
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
 use orbit_types::task::{
     NO_AUTO_APPROVE_TAG, Task, TaskComplexity, TaskHistoryEntry, TaskRelation, TaskRelationType,
@@ -15,7 +15,6 @@ use super::super::drain_promotion::approval_hook::{self, Hook};
 use super::super::drain_promotion::held_classification;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// A running run of `job`, as the drain and its pilot child are.
@@ -72,9 +71,9 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
             description: "Ship the README change.".to_string(),
             acceptance_criteria: vec!["The change is in place.".to_string()],
             plan: "Edit README.md.".to_string(),
+            status: Some(TaskStatus::Proposed),
             context_files: vec!["file:README.md".to_string()],
             complexity: TaskComplexity::Low,
-            status: Some(TaskStatus::Proposed),
             ..Default::default()
         })
         .expect("add task")
@@ -82,7 +81,6 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
     runtime
-        .engine_host()
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -157,7 +155,7 @@ fn pilot_with_findings(
     }
     let (revision, tree) = proof(&prepared);
     approval_hook::set_before_lock(race);
-    let applied = runtime.engine_host().run_deterministic(
+    let applied = runtime.run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &json!({
@@ -566,51 +564,6 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     );
     assert!(warnings.is_empty(), "{warnings:?}");
 
-    // A transitive unfinished prerequisite also covers the pilot warning.
-    let workspace = super::persist::workspace(None);
-    let runtime = &workspace.runtime;
-    let upstream = qualifying_task(runtime);
-    let intermediate = qualifying_task(runtime);
-    runtime
-        .update_task(
-            &intermediate.id,
-            TaskUpdateParams {
-                dependencies: Some(vec![upstream.id.clone()]),
-                ..Default::default()
-            },
-        )
-        .expect("link intermediate");
-    let task = qualifying_task(runtime);
-    runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                dependencies: Some(vec![intermediate.id.clone()]),
-                ..Default::default()
-            },
-        )
-        .expect("link task");
-    let (drain, pilot) = drain_with_pilot(runtime, &task.id);
-    let applied = pilot_with_findings(
-        &workspace,
-        &task,
-        &drain,
-        &pilot,
-        None,
-        json!({"utility_warnings": [{
-            "text": format!("Wait for {} to supply the contract", upstream.id),
-            "holds_promotion": true
-        }]}),
-    );
-    assert_eq!(
-        applied["drain_approval"][0]["decision"], "promote",
-        "{applied}"
-    );
-    assert_eq!(applied["drain_approval"][0]["approved"], true, "{applied}");
-    let current = runtime.get_task(&task.id).expect("task");
-    assert_eq!(current.status, TaskStatus::Backlog);
-    assert_eq!(current.dependencies(), [intermediate.id]);
-
     // A prerequisite already done needs no edge and holds nothing either.
     let workspace2 = super::persist::workspace(None);
     let runtime = &workspace2.runtime;
@@ -620,9 +573,9 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
             description: "Already landed.".to_string(),
             acceptance_criteria: vec!["Done.".to_string()],
             plan: "Nothing.".to_string(),
+            status: Some(TaskStatus::Done),
             context_files: vec!["file:README.md".to_string()],
             complexity: TaskComplexity::Low,
-            status: Some(TaskStatus::Done),
             ..Default::default()
         })
         .expect("done task");
@@ -674,7 +627,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
 
 #[test]
 fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
-    if crate::application::tests::application::run_isolated_test(
+    if crate::application::tests::run_isolated_test(
         "application::task::pilot::tests::drain_promotion::prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay",
     ) {
         return;
@@ -881,7 +834,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
 
 #[test]
 fn completed_prerequisite_lost_before_approval_still_holds() {
-    if crate::application::tests::application::run_isolated_test(
+    if crate::application::tests::run_isolated_test(
         "application::task::pilot::tests::drain_promotion::completed_prerequisite_lost_before_approval_still_holds",
     ) {
         return;

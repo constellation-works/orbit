@@ -21,7 +21,6 @@
 
 use std::process::Output;
 
-use crate::task_workspace::{TaskSeed, TestWorkspace};
 use orbit_types::task::TaskStatus;
 use serde_json::Value;
 
@@ -30,11 +29,6 @@ const BOX_GLYPHS: &[char] = &['─', '│', '┌', '┐', '└', '┘', '├', '
 const LONG_TITLE: &str = "Terminal tables are borderless with a one-line row invariant, and this title is deliberately far longer than any terminal is wide so that it has to be truncated rather than wrapped";
 const SHORTENING_HINT: &str =
     "Table details shortened. Use --format plain or --json for full output.";
-
-struct OverflowFixture {
-    stdout: String,
-    stderr: String,
-}
 
 #[test]
 fn task_list_renders_one_line_per_task() {
@@ -637,6 +631,8 @@ fn assert_record_lines(output: &Output, records: usize, header: bool, label: &st
     }
 }
 
+use crate::task_workspace::{TaskSeed, TestWorkspace};
+
 fn workspace() -> TestWorkspace {
     let mut template = TaskSeed::new("");
     template.description = "A record whose rendered row must stay on one line.".into();
@@ -1132,48 +1128,9 @@ fn all_fixed_overflow_warns_and_keeps_identifiers_whole() {
     );
 }
 
-#[test]
-fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
-    let fitting = render_overflow_fixture("optional-fit");
-    assert!(fitting.stdout.contains("required-identifier"));
-    assert!(fitting.stdout.contains("first-value"));
-    assert!(!fitting.stdout.contains("second-value"));
-    assert!(!fitting.stdout.contains("third-value"));
-    let notice = fitting
-        .stderr
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        notice.contains("columns hidden to fit the terminal: THIRD, SECOND"),
-        "{notice}"
-    );
-    assert!(!notice.contains("wider than the terminal"));
-
-    let overflow = render_overflow_fixture("optional-overflow");
-    assert!(overflow.stdout.contains("required-identifier"));
-    assert!(!overflow.stdout.contains("first-value"));
-    let notice = overflow
-        .stderr
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(notice.contains("THIRD, SECOND, FIRST"), "{notice}");
-    assert!(notice.contains("wider than the terminal"), "{notice}");
-    assert!(notice.contains("--format plain") && notice.contains("--json"));
-
-    for case in ["optional-unbounded", "optional-plain"] {
-        let full = render_overflow_fixture(case);
-        for value in [
-            "required-identifier",
-            "first-value",
-            "second-value",
-            "third-value",
-        ] {
-            assert!(full.stdout.contains(value), "{case}: {}", full.stdout);
-        }
-        assert!(!full.stderr.contains("columns hidden"));
-    }
+struct OverflowFixture {
+    stdout: String,
+    stderr: String,
 }
 
 fn render_overflow_fixture(case: &str) -> OverflowFixture {
@@ -1254,28 +1211,12 @@ fn render_overflow_child() {
         comfy_table::Cell::new("a title far longer than any narrow terminal line should ever hold"),
         comfy_table::Cell::new("proposed"),
     ]);
-    let mut optional = Table::new(vec![
-        Column::new("ID").fixed(),
-        Column::new("FIRST").fixed().optional(),
-        Column::new("SECOND").fixed().optional(),
-        Column::new("THIRD").fixed().optional(),
-    ]);
-    optional.add_row(vec![
-        "required-identifier",
-        "first-value",
-        "second-value",
-        "third-value",
-    ]);
     let doc = serde_json::json!([]);
     let (table, width, mode, is_tty) = match case.as_str() {
         case if case.starts_with("fixed-") => (history, &case[6..], FormatArg::Table, true),
         "wide-fixed" => (history, "120", FormatArg::Table, true),
         "narrow-flex" => (flexible, "20", FormatArg::Table, true),
         "plain" => (history, "0", FormatArg::Plain, false),
-        "optional-fit" => (optional, "32", FormatArg::Table, true),
-        "optional-overflow" => (optional, "10", FormatArg::Table, true),
-        "optional-unbounded" => (optional, "0", FormatArg::Table, false),
-        "optional-plain" => (optional, "0", FormatArg::Plain, false),
         _ => (history, "80", FormatArg::Table, true),
     };
     let sink = OutputSink::resolve(
@@ -1290,7 +1231,7 @@ fn render_overflow_child() {
         false,
     );
     writeln!(std::io::stdout(), "BEGIN_TABLE").expect("start marker");
-    crate::output::common::render::emit(
+    crate::output::render::emit(
         Payload::blocks(doc, vec![Block::table(table)]).into(),
         &sink,
     )

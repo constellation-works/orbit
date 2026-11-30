@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Canon Refined Theme"
 tags: ["user-interface"]
-last_validated: 2026-11-28
+last_validated: 2026-11-21
 ---
 
 # Spec: Canon Refined Theme
@@ -94,7 +94,7 @@ The design rule is that every `border-radius` declaration uses one of the six st
 | `--radius-pill` | `999px` | Filter chips, status pills and toggle switches (covers `999px` and `13px`–`16px` capsules) |
 
 ### Text conventions
-The shared classes live in `crates/orbit-web/assets/dashboard/css/components.css`; a view sets layout on them (padding, alignment, stickiness) but never font, case or tracking. Titles, card bodies and secondary text name a type step and do not inherit the page default.
+The shared classes live in `crates/orbit-web/assets/dashboard/css/components.css`; a view sets layout on them (padding, alignment, stickiness) but never font, case or tracking.
 - **Column heads:** every `<th>` takes one style from the shared `th` rule, and every grid header row that stands in for a table head (Tasks, Runs, Automation, Settings crews, system and hosts) carries the same rule as `.col-head`: sans, `11px`, weight `600`, uppercase, `0.06em` tracking, `--fg-dim`. Numeric columns align right but keep the sans head; mono is for the cells.
 - **Titles:** sentence case: capitalize only the first word and proper names (`Tool call failures`, `Knowledge pack`, `Context files`). A panel header is `14px` sans, weight `600`. A section or card title inside a panel uses `.section-title`: `13px` sans, weight `600`, `--fg`. Titles are never `text-transform: capitalize`, which raises every word of generated text (`Average Implement_one Duration By Actor`). A title built from lowercase data raises only its first letter through `.section-title::first-letter`.
 - **Overlines:** the small uppercase style is for column heads and field labels inside a section, never for a title.

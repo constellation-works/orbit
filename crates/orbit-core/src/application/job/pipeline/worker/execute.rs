@@ -21,7 +21,7 @@ impl OrbitRuntime {
         let _cwd_guard = super::cwd::WorkerCwdGuard::start(run_id)?;
         self.preflight_pipeline_worker_store()?;
         upgrade_handover::bind_worker_run(run_id);
-        if upgrade_handover::adopts_run(self.env(), run_id) {
+        if upgrade_handover::adopts_run(run_id) {
             return self.adopt_pipeline_run(run_id);
         }
         // [ORB-20158] A parked auto-task run the owner clock woke: adopt it
@@ -191,8 +191,7 @@ impl OrbitRuntime {
                     input["crew"] = selection["crew"].clone();
                     input["crew_selection"] = selection;
                 } else {
-                    crate::app::port::JobExperiment(self)
-                        .install_job_claimed_experiment_crew(&mut input)?;
+                    self.install_job_claimed_experiment_crew(&mut input)?;
                     if let Some(selection) = input.get("crew_selection") {
                         self.stores()
                             .jobs()
@@ -203,7 +202,7 @@ impl OrbitRuntime {
                     }
                 }
             }
-            let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(run, &input);
+            let bundle = self.run_bundle_crews(run, &input);
             self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
 
             if announce_start {
@@ -256,7 +255,7 @@ impl OrbitRuntime {
         )?;
         // A claimed leaf's settlement that did not reach its owner is retried
         // here, after the run is final, rather than in terminalization.
-        crate::app::port::JobPullSettlement(self).retry_leaf_settlement(&run.run_id);
+        self.retry_leaf_settlement(&run.run_id);
         outcome.map(|_| ())
     }
 

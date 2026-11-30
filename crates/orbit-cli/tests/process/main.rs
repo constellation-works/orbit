@@ -26,11 +26,6 @@ mod isolated_test;
 #[path = "../support/workflow_gate.rs"]
 mod workflow_gate;
 
-/// The CLI's short UTC time form, so expected human text follows the clock.
-#[allow(dead_code)]
-#[path = "../../src/output/common/timestamp.rs"]
-mod short_time;
-
 mod env_pass_warning;
 mod generation_participation;
 mod job_resume_detached;

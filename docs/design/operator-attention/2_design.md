@@ -1,18 +1,17 @@
 ---
 title: Operator Attention — Design
 owner: claude
-created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+last_updated: 2026-11-14
+last_validated: 2026-11-04
 status: Draft
 feature: operator-attention
 doc_role: design
 type: design
 summary: "Design of orbit attention: derived-view architecture, code placement, tool and CLI surface, configuration, relationship to existing reads, and implementation slices"
 tags: [operator-attention, operator-ux]
-paths: ["crates/orbit-core/src/app/attention/**", "crates/orbit-types/src/tool/attention.rs", "crates/orbit-common/src/governance/**", "crates/orbit-cli/src/command/**", "crates/orbit-mcp/src/federated/**"]
+paths: ["crates/orbit-core/src/application/attention/**", "crates/orbit-types/src/tool/attention.rs", "crates/orbit-common/src/governance/**", "crates/orbit-cli/src/command/**", "crates/orbit-mcp/src/federated/**"]
 related_features: [operator-attention, human-decision-channel, federated-mcp, host-registry, distributed-drain]
-related_artifacts: [ORB-21164, ORB-21171, ORB-29623]
+related_artifacts: [ORB-21164, ORB-21171]
 ---
 
 # Operator Attention — Design
@@ -22,18 +21,15 @@ The task-level feed, local scopes, filters, cursor and shared configuration are 
 [attention-item](./specs/attention-item.md) (kinds, schema, severity),
 [attention-filters](./specs/attention-filters.md),
 [attention-cursor](./specs/attention-cursor.md) and
-[attention-federation](./specs/attention-federation.md). Later sources added
-`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open` and `held_ready`; §3 maps their modules. Acknowledge and snooze now have an
-accepted follow-up scope in [signal-acknowledgement](../signal-acknowledgement/1_overview.md),
-but its implementation is parked in `someday`; the dashboard reading the same
-feed, notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
+[attention-federation](./specs/attention-federation.md). Acknowledge and snooze, the dashboard
+reading the same feed, notifications and plugin-contributed kinds are in
+[3_vision.md](./3_vision.md).
 
 ## 1. A derived view over existing state
 
 `orbit.attention` is a `read_only` tool. On each call it reads existing records and returns
-the list of conditions that currently hold. The implemented attention query has no inbox, item
-table, cursor store or background job. Three properties follow and are tested as invariants:
+the list of conditions that currently hold. There is no inbox, no item table, no cursor store
+and no background job. Three properties follow and are tested as invariants:
 
 - **Resolution is the source's.** An item disappears the moment its source condition stops
   holding: the task is re-piloted clean, the decision is answered, the run is superseded, the
@@ -85,9 +81,9 @@ needed, which the slice verifies before it merges.
 |---|---|
 | `AttentionItem`, `AttentionKind`, `AttentionSeverity`, `AttentionNext`, `AttentionEnvelope`, `AttentionCursorStatus` types | `crates/orbit-types/src/tool/attention.rs`, re-exported by the existing `tool` domain |
 | The operation spec: tool `orbit.attention`, CLI `orbit attention`, filter params, description | `crates/orbit-common/src/governance/attention/registry.rs` (operations-as-data; no clap or runtime types) |
-| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
+| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/application/attention/` (`sources.rs` for task-level and friction kinds, `runtime_sources.rs` for runs and claims, `provider_sources.rs` for `ci_red`, `host.rs` for local `host_unhealthy`) |
 | Filters, cursor codec and fingerprint, and the public page (ordering, delta, limit, cursor minting) | `crates/orbit-common/src/governance/attention/` (`filter.rs`, `cursor.rs`, `page.rs`), beside the operation spec, so the local derivation and the federated aggregator apply one implementation |
-| Default `orbit doctor` workspace checks for `host_unhealthy` | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::kernel_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
+| Default `orbit doctor` workspace checks for `host_unhealthy` | `WorkspaceCatalog::attention_doctor_checks`, implemented by the registry catalog in `orbit-cmd` (Core cannot call the doctor directly) |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |
 | Authorization | a catalog entry allowing `Agent` and `Operator`; the runtime kinds check capability themselves and degrade ([attention-item](./specs/attention-item.md#kinds-and-sources-of-truth)) |
 | Cross-host fan-out and merge | `crates/orbit-mcp/src/federated/attention_aggregate.rs` (the same federated client the CLI's routed calls use; `orbit attention` reaches it from `host_route.rs` preflight) |
@@ -99,14 +95,14 @@ dashboard reading "the same feed" a later, small step.
 
 ## 4. Surfaces
 
-- **Tool**: `orbit.attention`, `read_only`, with the public item filters in
-  [attention-filters](./specs/attention-filters.md) in snake_case and the envelope in
-  [attention-item](./specs/attention-item.md#response-envelope). MCP also accepts `wait_grant`
-  for the shell-wait flow. Seeing an item never changes it; every `next` is advice. The
-  federated aggregator's destination hop adds the reserved `candidate_read` input, which is
-  not a filter, has no CLI flag, and is refused for every other caller
-  ([attention-federation](./specs/attention-federation.md#candidate-read)). Neither input is a
-  public item filter.
+- **Tool**: `orbit.attention`, `read_only`, input exactly the filters in
+  [attention-filters](./specs/attention-filters.md) in snake_case, output the envelope in
+  [attention-item](./specs/attention-item.md#response-envelope). Seeing an item never changes
+  it; every `next` is advice. The federated aggregator's destination hop adds one reserved
+  input, `candidate_read`, which is not a filter, has no CLI flag, and is refused for every
+  other caller ([attention-federation](./specs/attention-federation.md#candidate-read)).
+  The federation slice adds that input with the fan-out. It is not part of the public filter
+  surface the first slice ships.
 - **CLI**: `orbit attention [filters]` in the *Observe* group beside `doctor` and `log`, with
   the global `--format` / `--json` modes. Help text and errors stand alone: no source paths,
   no task or friction ids in help, and the kind names are the user-visible vocabulary.
@@ -140,7 +136,7 @@ default; the keys load with a deprecation warning and are ignored until 2026-12-
 | `fanout_budget_seconds` | `20` | Outer deadline for a cross-host call |
 | `per_workspace_item_cap` | `200` | Items kept per workspace |
 
-The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/app/attention/query.rs`); [ORB-22808] left each key loading with a deprecation warning and ignored until 2026-12-08. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
+The eight former keys are now fixed constants in code (for example `ATTENTION_CURSOR_TTL_HOURS` in `crates/orbit-common/src/governance/attention/cursor.rs` and the `ATTENTION_*` constants in `crates/orbit-core/src/application/attention/query.rs`); [ORB-22808] left each key loading with a deprecation warning and ignored until 2026-12-08. No setting is changed by querying attention, and there is no supported `attention.<key>` readback of an effective value.
 
 Slice 1 consumed cursor TTL, severity thresholds and item caps from the former settings; slices 2–4 consume the remaining fixed values for runtime, provider and fan-out behaviour.
 
@@ -174,18 +170,6 @@ References below; all four implementation tasks are done.
    that shape and does not merge a public page, produced by an omitted `limit`, as the
    destination's candidate set. Depends on slice 1; its unreachable-host item is useful
    before slices 2 and 3 land. It consumes the shared §5 fixed fan-out value.
-
-5. **Done — held tasks: the optional hold record, `held_ready` and the dashboard**
-   ([ORB-29623]; shipped in [ORB-29656], [ORB-29657] and [ORB-29658]). A task tagged
-   `no-drain` may have a hold record with its reason and release condition, and a backlog
-   task that only the tag keeps out of a drain becomes a `held_ready` item. The dashboard
-   task detail shows the hold's reason and release condition; its tag control asks for both
-   when adding `no-drain`. Tag-only writes remain valid: the planned refusal to add
-   `no-drain` without a hold was dropped ([ORB-29662]). The contract, phasing and acceptance
-   are in [task-hold](./specs/task-hold.md); the reasoning is in
-   [the decision that keeps the hold optional](./4_decisions.md#a-hold-can-state-its-reason-and-no-drain-remains-optional).
-   The kind first needed a source, as §1 requires of any new kind: the hold record is that
-   source. Its two-hour bound is a fixed constant under §5. Depends on slice 1.
 
 No session hook, automation, notification or live configuration change is authorized.
 
@@ -250,10 +234,8 @@ Slice 1 also measures per-source cost on the real workspace so explicit polling 
 - **Pilot hold coverage follows the hold enum.** `pilot_hold` reflects the holds the pilot
   admission code knows. A new hold type that is not added to the adapter is invisible; the
   adapter matches the enum exhaustively so the compiler flags a new variant.
-- **Fan-out adds a mux behaviour.** `orbit.notice.list` already has a separate workspace-less
-  per-owner fan-out. Attention adds its candidate-read aggregation in
-  `crates/orbit-mcp/src/federated/attention_aggregate.rs`; it is a distinct path. The notice
-  aggregator's module comment calls for a future merge into a shared implementation.
+- **Fan-out adds a mux behaviour.** The federated mux gains its first merging call. It is
+  confined to one named tool and fails visible, but it is new surface to keep honest.
 - **Replica blindness.** A follower with its owner unreachable can show only its own runs
   plus a `host_unhealthy` item. That is intended: showing stale replica tasks as current would
   be worse.
@@ -269,10 +251,5 @@ Slice 1 also measures per-source cost on the real workspace so explicit polling 
 - [ORB-21680] — made CI attention use the fetched base-branch head
 - [ORB-25277] — shell wait through a session-minted read grant
 - [ORB-22808] — fixed the former `[attention]` bounds at their defaults and deprecated the keys
-- [ORB-29623] — designed slice 5: the hold record and the `held_ready` kind
-- [ORB-29656] — slice 5, phase 1: the hold record and the optional `hold` input
-- [ORB-29657] — slice 5, phase 2: the `held_ready` kind
-- [ORB-29658] — slice 5, phase 3: the hold on the dashboard
-- [ORB-29662] — slice 5, phase 4: rejected; Daniel said, “I don't think we need this feature ORB-29662”
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

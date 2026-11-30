@@ -1,6 +1,5 @@
 //! Required task evidence crosses the same claimed commit boundary for every delivery shape.
 use super::*;
-use orbit_engine::ReviewGate;
 
 fn task_artifact(fixture: &mut CleanLeaf, path: &str, bytes: &[u8]) {
     let source = fixture.pair.follower_repo.join(".orbit/tmp/task-evidence");
@@ -65,9 +64,12 @@ fn claimed_no_diff_transfers_report_two_logs_and_ledger() {
     task_artifact(&mut fixture, "doc-duties-ledger.json", ledger);
     let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
     fixture.settle(&handoff).unwrap();
-    let accepted =
-        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
-            .unwrap();
+    let accepted = fixture
+        .pair
+        .wire
+        .owner
+        .accepted_task_handoff(&handoff.claim_id)
+        .unwrap();
     engine_action(
         &fixture.pair.wire.owner,
         "handoff_land",
@@ -134,10 +136,7 @@ fn claimed_artifact_refusals_name_path_and_attach_nothing() {
     ] {
         let mut fixture = CleanLeaf::new(false, "done");
         task_artifact(&mut fixture, "ledger.json", b"{}");
-        let claim = orbit_core::test_support::EngineHost::new(&fixture.bound)
-            .claim_execution_context()
-            .unwrap()
-            .claim_id;
+        let claim = fixture.bound.claim_execution_context().unwrap().claim_id;
         let reference = &mut fixture.input["implementation"]["task_artifacts"][0];
         let named = match case {
             "missing" => {

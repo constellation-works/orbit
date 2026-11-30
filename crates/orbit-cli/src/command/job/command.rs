@@ -1,9 +1,8 @@
-use crate::command::ExecuteCore;
 use clap::{Args, Subcommand};
-use orbit_core::Core;
+use orbit_core::OrbitRuntime;
 
-use crate::command::CommandOut;
 use crate::command::run::{JobReplayArgs, JobResumeArgs, JobRunArgs, JobRunPipelineWorkerArgs};
+use crate::command::{CommandOut, Execute};
 
 use super::list::JobListArgs;
 use super::show::JobShowArgs;
@@ -15,9 +14,9 @@ pub struct JobCommand {
     pub command: JobSubcommand,
 }
 
-impl ExecuteCore for JobCommand {
-    fn execute(self, core: &Core) -> CommandOut {
-        self.command.execute(core)
+impl Execute for JobCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        self.command.execute(runtime)
     }
 }
 
@@ -38,15 +37,15 @@ pub enum JobSubcommand {
     RunPipelineWorker(JobRunPipelineWorkerArgs),
 }
 
-impl JobSubcommand {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for JobSubcommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         match self {
-            JobSubcommand::List(args) => args.execute(core),
-            JobSubcommand::Show(args) => args.execute(core),
-            JobSubcommand::Run(args) => args.submit(core, orbit_core::app::run::JobEntry::JobRun),
-            JobSubcommand::Replay(args) => args.execute(core),
-            JobSubcommand::Resume(args) => args.execute(core),
-            JobSubcommand::RunPipelineWorker(args) => args.execute(core),
+            JobSubcommand::List(args) => args.execute(runtime),
+            JobSubcommand::Show(args) => args.execute(runtime),
+            JobSubcommand::Run(args) => args.execute(runtime),
+            JobSubcommand::Replay(args) => args.execute(runtime),
+            JobSubcommand::Resume(args) => args.execute(runtime),
+            JobSubcommand::RunPipelineWorker(args) => args.execute(runtime),
         }
     }
 }

@@ -1,11 +1,12 @@
 //! Shared SSH connection defaults for direct and federated MCP sessions.
 
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text_volatile, create_private_dir_all};
-use orbit_common::fs::path::ssh_socket_dir;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{atomic_write_text_volatile, create_private_dir_all};
+use orbit_common::fs::path::ssh_socket_dir;
 
 /// `ConnectTimeout`: how long one TCP connect to a host may take.
 ///
@@ -30,7 +31,7 @@ const SSH_CONNECT_TIMEOUT_SECS: u64 = 5;
 /// defaults, including the relative `%C` fallback, override an explicit
 /// opt-out. `~` has expanded from `HOME` for as long as `Include` has existed.
 pub(crate) fn ssh_command(target: &str) -> Result<Command, OrbitError> {
-    let sockets = ssh_socket_dir(&orbit_common::Env::capture())?;
+    let sockets = ssh_socket_dir()?;
     prepare_socket_dir(&sockets).map_err(|error| {
         OrbitError::Io(format!(
             "prepare SSH socket directory '{}': {error}",

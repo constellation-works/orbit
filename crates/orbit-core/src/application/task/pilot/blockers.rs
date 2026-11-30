@@ -8,204 +8,6 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 
-/// The part of the dependency graph the pilot's cycle check reads: every task
-/// reachable from the assessed task's dependencies and named local blockers.
-///
-/// Pilot persistence locks these tasks in one sorted order before it validates,
-/// so two applications whose graphs overlap queue on their first common task
-/// instead of each holding a task the other's walk needs.
-pub(crate) struct PilotDependencyGraph {
-    tasks: BTreeMap<String, Task>,
-    /// Reached IDs that named no task in this workspace when walked.
-    absent: BTreeSet<String>,
-}
-
-impl PilotDependencyGraph {
-    /// The existing tasks to lock.
-    pub(crate) fn task_ids(&self) -> impl Iterator<Item = &String> {
-        self.tasks.keys()
-    }
-
-    /// Whether a prerequisite was done in this graph snapshot. At publication
-    /// the caller holds every existing task in the snapshot locked.
-    pub(crate) fn is_done(&self, id: &str) -> bool {
-        self.tasks
-            .get(id)
-            .is_some_and(|task| task.status == TaskStatus::Done)
-    }
-
-    /// Direct edges and existing reachable dependencies, excluding unrelated named findings.
-    pub(crate) fn dependencies(&self, task: &Task) -> Vec<String> {
-        let mut pending = task.dependencies();
-        let mut reached = BTreeSet::new();
-        while let Some(id) = pending.pop() {
-            if id == task.id || reached.contains(&id) {
-                continue;
-            }
-            if let Some(target) = self.tasks.get(&id) {
-                reached.insert(id);
-                pending.extend(target.dependencies());
-            }
-        }
-        reached.extend(task.dependencies());
-        reached.into_iter().collect()
-    }
-
-    /// Existing dependencies remain intact; only unfinished local tasks add
-    /// edges, and the resulting graph must pass the ordinary cycle check.
-    /// Reads nothing beyond this snapshot.
-    pub(crate) fn blocker_dependencies(
-        &self,
-        task: &Task,
-        named: &BTreeSet<String>,
-    ) -> Result<Vec<String>, OrbitError> {
-        let mut dependencies = task.dependencies();
-        let mut additions = Vec::new();
-        for id in named {
-            let Some(target) = self.tasks.get(id) else {
-                continue;
-            };
-            if matches!(
-                target.status,
-                TaskStatus::Proposed
-                    | TaskStatus::Backlog
-                    | TaskStatus::InProgress
-                    | TaskStatus::Blocked
-                    | TaskStatus::Review
-            ) && !dependencies.contains(id)
-            {
-                dependencies.push(id.clone());
-                additions.push(id.clone());
-            }
-        }
-        if !additions.is_empty() {
-            validate_task_dependencies_with(Some(&task.id), &dependencies, |id| {
-                Ok::<_, OrbitError>(self.tasks.get(id).map(Task::dependencies))
-            })?;
-        }
-        Ok(additions)
-    }
-}
-
-impl OrbitRuntime {
-    /// Discover the graph by reading every reached task. Hold no task lock.
-    pub(crate) fn discover_pilot_dependency_graph(
-        &self,
-        task: &Task,
-        named: &BTreeSet<String>,
-    ) -> Result<PilotDependencyGraph, OrbitError> {
-        let graph = walk_pilot_dependency_graph(task, named, None, |id| {
-            self.stores().tasks().get_task(id)
-        })?;
-        graph.ok_or_else(|| OrbitError::Execution("pilot graph discovery stopped".to_string()))
-    }
-
-    /// Direct dependency edges and every existing local dependency reachable
-    /// from them.
-    pub(crate) fn pilot_dependency_closure(&self, task: &Task) -> Result<Vec<String>, OrbitError> {
-        Ok(self
-            .discover_pilot_dependency_graph(task, &BTreeSet::new())?
-            .dependencies(task))
-    }
-
-    /// The same local dependency closure for an advisory read. No traversal
-    /// step may enter the task commit boundary or settle a pending commit.
-    pub(super) fn observe_pilot_dependency_closure(
-        &self,
-        task: &Task,
-    ) -> Result<Vec<String>, OrbitError> {
-        let graph = walk_pilot_dependency_graph(task, &BTreeSet::new(), None, |id| {
-            self.stores().tasks().observe_task(id)
-        })?;
-        graph
-            .map(|graph| graph.dependencies(task))
-            .ok_or_else(|| OrbitError::Execution("pilot graph discovery stopped".to_string()))
-    }
-
-    /// Read the graph again while holding the locks of `locked`, reading only
-    /// its tasks. Reaching an ID outside it returns `None`: reading that task
-    /// now would take its lock out of order, so the caller releases its locks
-    /// and discovers again.
-    pub(crate) fn reread_pilot_dependency_graph(
-        &self,
-        task: &Task,
-        named: &BTreeSet<String>,
-        locked: &PilotDependencyGraph,
-    ) -> Result<Option<PilotDependencyGraph>, OrbitError> {
-        walk_pilot_dependency_graph(task, named, Some(locked), |id| {
-            self.stores().tasks().get_task(id)
-        })
-    }
-
-    /// Blocker prose in the latest applied pilot receipt, for operator
-    /// approval output. A newer assessment replaces these warnings, including
-    /// a clean assessment; ordinary comments do not supersede the receipt.
-    pub fn task_pilot_blocker_warnings(&self, id: &str) -> Result<Vec<String>, OrbitError> {
-        let comments = self.get_task_pilot_comments(id)?;
-        for (_, receipt) in super::pilot_receipts(&comments) {
-            // A malformed id is not an applied receipt. An unreadable body is
-            // skipped so an older readable receipt can still supply warnings.
-            if !super::is_operation_id(receipt.operation_id) {
-                continue;
-            }
-            let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
-                continue;
-            };
-            let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
-                continue;
-            };
-            return Ok(assessment["blocked_by"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter(|text| !text.trim().is_empty())
-                .map(str::to_string)
-                .collect());
-        }
-        Ok(Vec::new())
-    }
-}
-
-fn walk_pilot_dependency_graph(
-    task: &Task,
-    named: &BTreeSet<String>,
-    locked: Option<&PilotDependencyGraph>,
-    read: impl Fn(&str) -> Result<Option<Task>, OrbitError>,
-) -> Result<Option<PilotDependencyGraph>, OrbitError> {
-    let mut graph = PilotDependencyGraph {
-        tasks: BTreeMap::new(),
-        absent: BTreeSet::new(),
-    };
-    let mut pending = task.dependencies();
-    pending.extend(named.iter().cloned());
-    while let Some(id) = pending.pop() {
-        if !is_valid_orb_task_id(&id) || graph.tasks.contains_key(&id) || graph.absent.contains(&id)
-        {
-            continue;
-        }
-        if let Some(locked) = locked {
-            if locked.absent.contains(&id) {
-                graph.absent.insert(id);
-                continue;
-            }
-            if !locked.tasks.contains_key(&id) {
-                return Ok(None);
-            }
-        }
-        match read(&id)? {
-            Some(found) => {
-                pending.extend(found.dependencies());
-                graph.tasks.insert(id, found);
-            }
-            None => {
-                graph.absent.insert(id);
-            }
-        }
-    }
-    Ok(Some(graph))
-}
-
 fn task_id_character(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '-' | '_')
 }
@@ -263,4 +65,161 @@ pub(crate) fn pilot_blocker_task_ids(assessment: &Value) -> BTreeSet<String> {
         .filter(|id| is_valid_orb_task_id(id))
         .map(str::to_string)
         .collect()
+}
+
+/// The part of the dependency graph the pilot's cycle check reads: every task
+/// reachable from the assessed task's dependencies and named local blockers.
+///
+/// Pilot persistence locks these tasks in one sorted order before it validates,
+/// so two applications whose graphs overlap queue on their first common task
+/// instead of each holding a task the other's walk needs.
+pub(crate) struct PilotDependencyGraph {
+    tasks: BTreeMap<String, Task>,
+    /// Reached IDs that named no task in this workspace when walked.
+    absent: BTreeSet<String>,
+}
+
+impl PilotDependencyGraph {
+    /// The existing tasks to lock.
+    pub(crate) fn task_ids(&self) -> impl Iterator<Item = &String> {
+        self.tasks.keys()
+    }
+
+    /// Whether a prerequisite was done in this graph snapshot. At publication
+    /// the caller holds every existing task in the snapshot locked.
+    pub(crate) fn is_done(&self, id: &str) -> bool {
+        self.tasks
+            .get(id)
+            .is_some_and(|task| task.status == TaskStatus::Done)
+    }
+
+    /// Existing dependencies remain intact; only unfinished local tasks add
+    /// edges, and the resulting graph must pass the ordinary cycle check.
+    /// Reads nothing beyond this snapshot.
+    pub(crate) fn blocker_dependencies(
+        &self,
+        task: &Task,
+        named: &BTreeSet<String>,
+    ) -> Result<Vec<String>, OrbitError> {
+        let mut dependencies = task.dependencies();
+        let mut additions = Vec::new();
+        for id in named {
+            let Some(target) = self.tasks.get(id) else {
+                continue;
+            };
+            if matches!(
+                target.status,
+                TaskStatus::Proposed
+                    | TaskStatus::Backlog
+                    | TaskStatus::InProgress
+                    | TaskStatus::Blocked
+                    | TaskStatus::Review
+            ) && !dependencies.contains(id)
+            {
+                dependencies.push(id.clone());
+                additions.push(id.clone());
+            }
+        }
+        if !additions.is_empty() {
+            validate_task_dependencies_with(Some(&task.id), &dependencies, |id| {
+                Ok::<_, OrbitError>(self.tasks.get(id).map(Task::dependencies))
+            })?;
+        }
+        Ok(additions)
+    }
+}
+
+impl OrbitRuntime {
+    /// Discover the graph by reading every reached task. Hold no task lock.
+    pub(crate) fn discover_pilot_dependency_graph(
+        &self,
+        task: &Task,
+        named: &BTreeSet<String>,
+    ) -> Result<PilotDependencyGraph, OrbitError> {
+        let graph = self.walk_pilot_dependency_graph(task, named, None)?;
+        graph.ok_or_else(|| OrbitError::Execution("pilot graph discovery stopped".to_string()))
+    }
+
+    /// Read the graph again while holding the locks of `locked`, reading only
+    /// its tasks. Reaching an ID outside it returns `None`: reading that task
+    /// now would take its lock out of order, so the caller releases its locks
+    /// and discovers again.
+    pub(crate) fn reread_pilot_dependency_graph(
+        &self,
+        task: &Task,
+        named: &BTreeSet<String>,
+        locked: &PilotDependencyGraph,
+    ) -> Result<Option<PilotDependencyGraph>, OrbitError> {
+        self.walk_pilot_dependency_graph(task, named, Some(locked))
+    }
+
+    fn walk_pilot_dependency_graph(
+        &self,
+        task: &Task,
+        named: &BTreeSet<String>,
+        locked: Option<&PilotDependencyGraph>,
+    ) -> Result<Option<PilotDependencyGraph>, OrbitError> {
+        let mut graph = PilotDependencyGraph {
+            tasks: BTreeMap::new(),
+            absent: BTreeSet::new(),
+        };
+        let mut pending = task.dependencies();
+        pending.extend(named.iter().cloned());
+        while let Some(id) = pending.pop() {
+            if !is_valid_orb_task_id(&id)
+                || graph.tasks.contains_key(&id)
+                || graph.absent.contains(&id)
+            {
+                continue;
+            }
+            if let Some(locked) = locked {
+                if locked.absent.contains(&id) {
+                    graph.absent.insert(id);
+                    continue;
+                }
+                if !locked.tasks.contains_key(&id) {
+                    return Ok(None);
+                }
+            }
+            match self.stores().tasks().get_task(&id)? {
+                Some(found) => {
+                    pending.extend(found.dependencies());
+                    graph.tasks.insert(id, found);
+                }
+                None => {
+                    graph.absent.insert(id);
+                }
+            }
+        }
+        Ok(Some(graph))
+    }
+
+    /// Blocker prose in the latest applied pilot receipt, for operator
+    /// approval output. A newer assessment replaces these warnings, including
+    /// a clean assessment; ordinary comments do not supersede the receipt.
+    pub fn task_pilot_blocker_warnings(&self, id: &str) -> Result<Vec<String>, OrbitError> {
+        let comments = self.get_task_pilot_comments(id)?;
+        for (_, receipt) in super::pilot_receipts(&comments) {
+            // A malformed id is not an applied receipt. An unreadable body is
+            // skipped so an older readable receipt can still supply warnings.
+            if !super::is_operation_id(receipt.operation_id) {
+                continue;
+            }
+            let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
+                continue;
+            };
+            let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
+                continue;
+            };
+            return Ok(assessment["blocked_by"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string)
+                .collect());
+        }
+        Ok(Vec::new())
+    }
 }

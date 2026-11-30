@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DecisionBinding, DecisionGate, DecisionRequest,
@@ -10,20 +8,14 @@ use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
 
-use super::model::{DecisionDigest, DecisionDigestNotice, DecisionSubmitCaller};
-use crate::app::port::{
-    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
-};
+use super::model::{DecisionDigest, DecisionSubmitCaller};
 
 impl OrbitRuntime {
     /// The decision digest one transport call renders (design §7):
     /// raise the approval request every `proposed` task is missing (and
-    /// every `review` task's, bound to its candidate; a task with an open
-    /// plugin request gets none), then return those requests beside every
-    /// still-open request expiring within
-    /// [`DECISION_DIGEST_EXPIRY_WINDOW_HOURS`], except legacy
-    /// `model_answer_review` requests and approval requests on a task with an
-    /// open plugin request.
+    /// every `review` task's, bound to its candidate), then return those
+    /// requests beside every still-open request expiring within
+    /// [`DECISION_DIGEST_EXPIRY_WINDOW_HOURS`].
     ///
     /// Raising is idempotent per (task, gate, binding): a task whose
     /// current binding already has an open request raises nothing and
@@ -53,7 +45,6 @@ impl OrbitRuntime {
                 requests: Vec::new(),
                 raised: Vec::new(),
                 expiring: Vec::new(),
-                notices: Vec::new(),
                 warnings: Vec::new(),
             });
         }
@@ -98,24 +89,11 @@ impl OrbitRuntime {
                 warnings.push(warning);
             }
         }
-        let plugin_tasks: BTreeSet<String> = listing
-            .requests
-            .iter()
-            .filter(|request| request.gate == DecisionGate::PluginRequest)
-            .map(|request| request.task_id.clone())
-            .collect();
-        approvals.retain(|request| !plugin_tasks.contains(&request.task_id));
-        raised.retain(|request| !plugin_tasks.contains(&request.task_id));
         let expiring: Vec<DecisionRequest> = listing
             .requests
             .into_iter()
             .filter(|request| {
-                request.expires_at <= horizon
-                    && request.gate != DecisionGate::ModelAnswerReview
-                    && !(matches!(
-                        request.gate,
-                        DecisionGate::ProposedApproval | DecisionGate::ReviewApproval
-                    ) && plugin_tasks.contains(&request.task_id))
+                request.expires_at <= horizon && request.gate != DecisionGate::ModelAnswerReview
             })
             .collect();
         let mut requests = approvals;
@@ -125,39 +103,10 @@ impl OrbitRuntime {
             }
         }
         requests.sort_by(|a, b| (a.raised_at, &a.id).cmp(&(b.raised_at, &b.id)));
-        let now = chrono::Utc::now();
-        let notices = if self.decision_channel_notice_after().is_some() {
-            let filter = NoticeListFilter {
-                isolate_unreadable: true,
-                status: NoticeStatusFilter::All,
-                include_global: true,
-                all_workspaces: false,
-                limit: None,
-                ..Default::default()
-            };
-            let listing = list_notices(self, &filter)?;
-            warnings.extend(listing.degraded);
-            select_standing_notices(listing.notices, now, self.decision_channel_notice_after())
-                .into_iter()
-                .map(|notice| DecisionDigestNotice {
-                    id: notice.id,
-                    title: notice.title,
-                    workspace: notice.workspace,
-                    linked_task: notice.linked_task,
-                    age_seconds: now
-                        .signed_duration_since(notice.opened_at)
-                        .num_seconds()
-                        .max(0) as u64,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         Ok(DecisionDigest {
             requests,
             raised,
             expiring,
-            notices,
             warnings,
         })
     }
@@ -185,12 +134,11 @@ impl OrbitRuntime {
                     | DecisionGate::AgentRequest
                     | DecisionGate::ModelAnswerReview
                     | DecisionGate::ResidentAuthority
-                    | DecisionGate::ScriptGrant
-                    | DecisionGate::PluginRequest => {
+                    | DecisionGate::ScriptGrant => {
                         return Ok(());
                     }
                 };
-                if task.status != expected || self.has_open_plugin_decision(&task)? {
+                if task.status != expected {
                     return Ok(());
                 }
                 let candidate = if gate == DecisionGate::ReviewApproval {

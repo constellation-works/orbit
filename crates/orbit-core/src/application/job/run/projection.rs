@@ -16,11 +16,6 @@ use crate::runtime::run_input::carried_task_ids;
 
 use super::display_steps::{RunDisplayStep, RunDisplaySteps};
 
-/// Byte cap on a bounded read's agent answer.
-pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
-/// Step cap on a bounded read's displayed steps.
-pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
-
 /// Durable provider/model evidence for one completed agent invocation.
 ///
 /// This is intentionally separate from a run's resolved crew: the crew is the
@@ -32,126 +27,6 @@ pub struct ActivityInvocationEvidence {
     pub activity_id: String,
     pub provider: String,
     pub model: Option<String>,
-}
-
-/// Pipeline states for one run-list page, read in one store round-trip.
-///
-/// Every surface that lists runs projects each row with its own state, so a
-/// listing reports the same child dispatches, waiting reasons, trigger and
-/// drain controls as the run itself. The read also covers each listed run's
-/// retry source, whose dispatches a lineage view needs even when that source
-/// is not on the page.
-#[derive(Debug, Default)]
-pub struct JobRunListStates {
-    states: HashMap<String, Option<PipelineState>>,
-}
-
-impl JobRunListStates {
-    /// The persisted state of a run the page read, if it has one.
-    pub fn state(&self, run_id: &str) -> Option<&PipelineState> {
-        self.states.get(run_id).and_then(Option::as_ref)
-    }
-
-    /// Each listed run's state, in listing order.
-    pub fn for_runs<'a>(&'a self, runs: &[JobRun]) -> Vec<Option<&'a PipelineState>> {
-        runs.iter().map(|run| self.state(&run.run_id)).collect()
-    }
-
-    /// The shared row for a listed run, projected with its state.
-    pub fn row(&self, run: &JobRun) -> Value {
-        project_job_run(
-            run,
-            JobRunProjectionProfile::ListRow,
-            JobRunProjectionEvidence {
-                state: self.state(&run.run_id),
-                ..JobRunProjectionEvidence::default()
-            },
-        )
-    }
-}
-
-impl OrbitRuntime {
-    /// Read the pipeline states a run-list page projects: the listed runs'
-    /// and their retry sources'. An empty page reads nothing. A failed read
-    /// is returned, so each surface keeps its own policy for a listing
-    /// without states.
-    pub fn read_job_run_list_states(
-        &self,
-        runs: &[JobRun],
-    ) -> Result<JobRunListStates, OrbitError> {
-        let mut run_ids = runs
-            .iter()
-            .map(|run| run.run_id.clone())
-            .chain(
-                runs.iter()
-                    .filter_map(|run| run.retry_source_run_id.clone()),
-            )
-            .collect::<Vec<_>>();
-        if run_ids.is_empty() {
-            return Ok(JobRunListStates::default());
-        }
-        run_ids.sort_unstable();
-        run_ids.dedup();
-        Ok(JobRunListStates {
-            states: self.read_run_states(&run_ids)?,
-        })
-    }
-}
-
-/// Named wire profiles for run inspection [ORB-24357].
-///
-/// Every profile preserves one established surface shape exactly: which
-/// worker fields ride on the run object, where displayed steps sit, and
-/// which drain/recovery sections the run object carries. Surfaces pick a
-/// profile and keep only input parsing, evidence reads (with their own
-/// degradation/logging) and envelope/text rendering; the JSON policy lives
-/// in [`project_job_run`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JobRunProjectionProfile {
-    /// Full detail whose run object keeps its stored `steps`; displayed
-    /// steps are a sibling the caller renders with
-    /// [`display_steps_with_agent_execution_to_json`] (CLI `run show`).
-    FullDetailStoredSteps,
-    /// Full detail whose run object drops `steps`; displayed steps are a
-    /// sibling (HTTP run detail, including the recorded-only variant).
-    FullDetailSiblingSteps,
-    /// Full detail whose run object carries the displayed steps,
-    /// `steps_source`, `drain_last_pass`, `drain_approvals` and
-    /// `recovery_attempts` (workflow tool show/list/observe).
-    FullDetailEmbeddedSteps,
-    /// History list row: provenance sections and `pid` only — no submitted
-    /// input, no `pid_start_time` (CLI `run history`).
-    ListHistory,
-    /// Plain list row: the base projection with no worker fields and no
-    /// provenance sections (HTTP run list via `JobRunListStates::row`).
-    ListRow,
-    /// Bounded summary: `id` alias plus `run_id`, core timing/state fields
-    /// and `usage.state = unavailable` (desktop bounded read).
-    BoundedSummary,
-}
-
-/// Evidence a surface gathered for one run, handed to [`project_job_run`].
-///
-/// Gathering stays with the caller because each profile promises a
-/// different read/degradation contract (reconciling vs observed, warn vs
-/// propagate); this struct is the shared input shape so no surface
-/// re-derives the JSON from the pieces.
-#[derive(Clone, Copy, Default)]
-pub struct JobRunProjectionEvidence<'a> {
-    /// The run's persisted pipeline state, when readable.
-    pub state: Option<&'a PipelineState>,
-    /// Activity invocation evidence. `Some` (even empty) renders the
-    /// provenance sections; `None` renders the base projection without them.
-    pub activity_evidence: Option<&'a [ActivityInvocationEvidence]>,
-    /// Displayed steps chosen by `run_display_steps`; required only by
-    /// [`JobRunProjectionProfile::FullDetailEmbeddedSteps`].
-    pub display_steps: Option<&'a RunDisplaySteps>,
-    /// Recovery evidence for the embedded profile; `None` renders the
-    /// explicit `unavailable` shape.
-    pub recovery: Option<&'a RunRecoveryAttempts>,
-    /// Exact web permalink for single-run results when `machine.web.public_url`
-    /// is configured. List callers leave this `None` so list rows omit `url`.
-    pub url: Option<&'a str>,
 }
 
 /// Every activity crew draw the run froze, with the rule that chose it: the
@@ -334,17 +209,14 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
         });
     }
     // [ORB-16572] The captured review layer and what decided it: workspace
-    // policy, the run's `--review` option, or the owner's claim. Pull
-    // supervisors tag their snapshot as `supervisor_local` because it never
-    // governs the claims they pull.
+    // policy, or the run's `--review` option.
     if let Some(admission) = run
         .input
         .as_ref()
         .and_then(|input| orbit_types::workflow::ReviewAdmission::from_run_input(input).ok())
         .flatten()
     {
-        value["review_layer"] =
-            crate::application::contracts::review_layer_json_for_run(&run.job_id, &admission);
+        value["review_layer"] = crate::application::contracts::review_layer_json(&admission);
     }
     value["task_ids"] = json!((!task_ids.is_empty()).then_some(task_ids));
     value["drain_window_extension"] = drain_window_extension;
@@ -371,6 +243,70 @@ pub fn job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -> Value {
     // failed on its own.
     value["root_cause"] = json!(state_for_agent_result.and_then(|state| state.root_cause.as_ref()));
     value
+}
+
+/// Pipeline states for one run-list page, read in one store round-trip.
+///
+/// Every surface that lists runs projects each row with its own state, so a
+/// listing reports the same child dispatches, waiting reasons, trigger and
+/// drain controls as the run itself. The read also covers each listed run's
+/// retry source, whose dispatches a lineage view needs even when that source
+/// is not on the page.
+#[derive(Debug, Default)]
+pub struct JobRunListStates {
+    states: HashMap<String, Option<PipelineState>>,
+}
+
+impl JobRunListStates {
+    /// The persisted state of a run the page read, if it has one.
+    pub fn state(&self, run_id: &str) -> Option<&PipelineState> {
+        self.states.get(run_id).and_then(Option::as_ref)
+    }
+
+    /// Each listed run's state, in listing order.
+    pub fn for_runs<'a>(&'a self, runs: &[JobRun]) -> Vec<Option<&'a PipelineState>> {
+        runs.iter().map(|run| self.state(&run.run_id)).collect()
+    }
+
+    /// The shared row for a listed run, projected with its state.
+    pub fn row(&self, run: &JobRun) -> Value {
+        project_job_run(
+            run,
+            JobRunProjectionProfile::ListRow,
+            JobRunProjectionEvidence {
+                state: self.state(&run.run_id),
+                ..JobRunProjectionEvidence::default()
+            },
+        )
+    }
+}
+
+impl OrbitRuntime {
+    /// Read the pipeline states a run-list page projects: the listed runs'
+    /// and their retry sources'. An empty page reads nothing. A failed read
+    /// is returned, so each surface keeps its own policy for a listing
+    /// without states.
+    pub fn read_job_run_list_states(
+        &self,
+        runs: &[JobRun],
+    ) -> Result<JobRunListStates, OrbitError> {
+        let mut run_ids = runs
+            .iter()
+            .map(|run| run.run_id.clone())
+            .chain(
+                runs.iter()
+                    .filter_map(|run| run.retry_source_run_id.clone()),
+            )
+            .collect::<Vec<_>>();
+        if run_ids.is_empty() {
+            return Ok(JobRunListStates::default());
+        }
+        run_ids.sort_unstable();
+        run_ids.dedup();
+        Ok(JobRunListStates {
+            states: self.read_run_states(&run_ids)?,
+        })
+    }
 }
 
 /// Add activity-level provider/model evidence to the stable job-run projection.
@@ -427,6 +363,59 @@ pub fn job_run_to_json_with_activity_provenance(
     value
 }
 
+/// Named wire profiles for run inspection [ORB-24357].
+///
+/// Every profile preserves one established surface shape exactly: which
+/// worker fields ride on the run object, where displayed steps sit, and
+/// which drain/recovery sections the run object carries. Surfaces pick a
+/// profile and keep only input parsing, evidence reads (with their own
+/// degradation/logging) and envelope/text rendering; the JSON policy lives
+/// in [`project_job_run`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobRunProjectionProfile {
+    /// Full detail whose run object keeps its stored `steps`; displayed
+    /// steps are a sibling the caller renders with
+    /// [`display_steps_with_agent_execution_to_json`] (CLI `run show`).
+    FullDetailStoredSteps,
+    /// Full detail whose run object drops `steps`; displayed steps are a
+    /// sibling (HTTP run detail, including the recorded-only variant).
+    FullDetailSiblingSteps,
+    /// Full detail whose run object carries the displayed steps,
+    /// `steps_source`, `drain_last_pass`, `drain_approvals` and
+    /// `recovery_attempts` (workflow tool show/list/observe).
+    FullDetailEmbeddedSteps,
+    /// History list row: provenance sections and `pid` only — no submitted
+    /// input, no `pid_start_time` (CLI `run history`).
+    ListHistory,
+    /// Plain list row: the base projection with no worker fields and no
+    /// provenance sections (HTTP run list via [`JobRunListStates::row`]).
+    ListRow,
+    /// Bounded summary: `id` alias plus `run_id`, core timing/state fields
+    /// and `usage.state = unavailable` (desktop bounded read).
+    BoundedSummary,
+}
+
+/// Evidence a surface gathered for one run, handed to [`project_job_run`].
+///
+/// Gathering stays with the caller because each profile promises a
+/// different read/degradation contract (reconciling vs observed, warn vs
+/// propagate); this struct is the shared input shape so no surface
+/// re-derives the JSON from the pieces.
+#[derive(Clone, Copy, Default)]
+pub struct JobRunProjectionEvidence<'a> {
+    /// The run's persisted pipeline state, when readable.
+    pub state: Option<&'a PipelineState>,
+    /// Activity invocation evidence. `Some` (even empty) renders the
+    /// provenance sections; `None` renders the base projection without them.
+    pub activity_evidence: Option<&'a [ActivityInvocationEvidence]>,
+    /// Displayed steps chosen by `run_display_steps`; required only by
+    /// [`JobRunProjectionProfile::FullDetailEmbeddedSteps`].
+    pub display_steps: Option<&'a RunDisplaySteps>,
+    /// Recovery evidence for the embedded profile; `None` renders the
+    /// explicit `unavailable` shape.
+    pub recovery: Option<&'a RunRecoveryAttempts>,
+}
+
 /// Add the claimed worker's identity and the submitted input a full-detail
 /// run object carries on every surface.
 fn add_run_worker_fields(value: &mut Value, run: &JobRun) {
@@ -465,15 +454,11 @@ pub fn project_job_run(
     evidence: JobRunProjectionEvidence<'_>,
 ) -> Value {
     if profile == JobRunProjectionProfile::BoundedSummary {
-        let mut value = json!({"id": run.run_id, "run_id": run.run_id, "job_id": run.job_id,
+        return json!({"id": run.run_id, "run_id": run.run_id, "job_id": run.job_id,
             "state": run.state, "attempt": run.attempt, "scheduled_at": run.scheduled_at,
             "started_at": run.started_at, "finished_at": run.finished_at,
             "created_at": run.created_at, "duration_ms": run.duration_ms,
             "usage": {"state": "unavailable"}});
-        if let Some(url) = evidence.url {
-            value["url"] = Value::String(url.to_string());
-        }
-        return value;
     }
     let mut value = match evidence.activity_evidence {
         Some(activity) => job_run_to_json_with_activity_provenance(run, evidence.state, activity),
@@ -521,11 +506,6 @@ pub fn project_job_run(
             };
         }
     }
-    if let Some(url) = evidence.url
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert("url".to_string(), Value::String(url.to_string()));
-    }
     value
 }
 
@@ -567,6 +547,11 @@ pub fn run_execution_progress_to_json(progress: &RunExecutionProgress) -> Value 
         },
     })
 }
+
+/// Byte cap on a bounded read's agent answer.
+pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;
+/// Step cap on a bounded read's displayed steps.
+pub const BOUNDED_RUN_STEP_LIMIT: usize = 50;
 
 /// Render a bounded read's displayed steps onto its run summary: capped
 /// steps, `steps_source`, `steps_total` (null when the trail is

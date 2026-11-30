@@ -1,5 +1,4 @@
 use super::*;
-use orbit_core::app::experiment;
 use orbit_types::workflow::{
     CrewMemoryBlock, CrewMemoryDelivery, CrewMemoryRevisions, TagInstructionRole,
 };
@@ -29,7 +28,8 @@ fn shadow_memory_arm_reports_captured_digest_with_null_revisions() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(&runtime,
+    let experiment = runtime
+        .create_experiment(
             "shadow-memory-capture",
             ExperimentDefinitionInput {
                 mode: Some("shadow".into()),
@@ -43,7 +43,8 @@ fn shadow_memory_arm_reports_captured_digest_with_null_revisions() {
             actor.clone(),
         )
         .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     let task_id = enroll_arm_task(&runtime, &experiment.id, "memory", TaskComplexity::Low);
@@ -71,10 +72,7 @@ fn shadow_memory_arm_reports_captured_digest_with_null_revisions() {
     // capture shape the owner writes into a run input.
     let store = runtime.sqlite_store().unwrap();
     let record = store
-        .read()
-        .unwrap()
-        .experiment()
-        .get(&runtime.workspace_id().unwrap(), &experiment.id)
+        .experiment_record(&runtime.workspace_id().unwrap(), &experiment.id)
         .unwrap()
         .unwrap();
     let arm = record.arms.iter().find(|arm| arm.name == "memory").unwrap();
@@ -105,7 +103,7 @@ fn shadow_memory_arm_reports_captured_digest_with_null_revisions() {
         )
         .unwrap();
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(readout.experiment.mode, "shadow");
     let arm = readout
         .arms
@@ -196,7 +194,8 @@ fn shadow_readout_uses_input_capture_despite_unreadable_checkpoint() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(&runtime,
+    let experiment = runtime
+        .create_experiment(
             "shadow-memory-corrupt-checkpoint",
             ExperimentDefinitionInput {
                 mode: Some("shadow".into()),
@@ -210,7 +209,8 @@ fn shadow_readout_uses_input_capture_despite_unreadable_checkpoint() {
             actor.clone(),
         )
         .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
     let task_id = enroll_arm_task(&runtime, &experiment.id, "memory", TaskComplexity::Low);
     let delivery = CrewMemoryDelivery::render(
@@ -231,10 +231,7 @@ fn shadow_readout_uses_input_capture_despite_unreadable_checkpoint() {
     let overlay_json = json!({"memory":{"roles":["implement"],"global":true}}).to_string();
     let store = runtime.sqlite_store().unwrap();
     let record = store
-        .read()
-        .unwrap()
-        .experiment()
-        .get(&runtime.workspace_id().unwrap(), &experiment.id)
+        .experiment_record(&runtime.workspace_id().unwrap(), &experiment.id)
         .unwrap()
         .unwrap();
     let arm = record.arms.iter().find(|arm| arm.name == "memory").unwrap();
@@ -266,7 +263,7 @@ fn shadow_readout_uses_input_capture_despite_unreadable_checkpoint() {
         .unwrap();
     plant_unreadable_checkpoint(&runtime, &run.run_id.to_string());
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let arm = readout
         .arms
         .iter()
@@ -301,7 +298,8 @@ fn live_readout_succeeds_with_unreadable_checkpoint_and_no_capture() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(&runtime,
+    let experiment = runtime
+        .create_experiment(
             "live-corrupt-checkpoint",
             ExperimentDefinitionInput {
                 mode: Some("live".into()),
@@ -315,7 +313,8 @@ fn live_readout_succeeds_with_unreadable_checkpoint_and_no_capture() {
             actor.clone(),
         )
         .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
     let task_id = enroll_arm_task(&runtime, &experiment.id, "memory", TaskComplexity::Low);
     let run = runtime
@@ -331,7 +330,7 @@ fn live_readout_succeeds_with_unreadable_checkpoint_and_no_capture() {
         .unwrap();
     plant_unreadable_checkpoint(&runtime, &run.run_id.to_string());
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(readout.experiment.mode, "live");
     assert_eq!(readout.enrollment.analysed, 1);
 }

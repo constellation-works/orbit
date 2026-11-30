@@ -6,7 +6,6 @@
 
 use super::*;
 use orbit_core::application::job::JobRunListParams;
-use orbit_core::test_support::settle_orphaned_pulls;
 
 /// Old enough that reconciliation's startup grace no longer shields it.
 fn long_ago() -> chrono::DateTime<Utc> {
@@ -38,11 +37,11 @@ impl Pair {
 
     /// `orbit run history`: the reconciling list, then the settlement of
     /// what it left orphaned.
-    fn run_history(&self) -> Vec<orbit_core::application::contracts::PullSettlementEntry> {
+    fn run_history(&self) -> Vec<orbit_core::PullSettlementEntry> {
         self.follower
             .list_job_runs(JobRunListParams::default())
             .expect("reconciling history");
-        settle_orphaned_pulls(&self.follower)
+        self.follower.settle_orphaned_pulls()
     }
 }
 

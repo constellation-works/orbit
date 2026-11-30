@@ -16,18 +16,16 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_store::contract::JobRunQuery;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::workflow::{
     FORGE_UNAVAILABLE_EXPIRED_EVENT, ForgeUnavailableHold, JobRun, JobRunState,
 };
 
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
 use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
-use crate::runtime::run::task_coupling::resumed_task_run_id;
+use crate::runtime::task::resumed_task_run_id;
 
 use super::resume::task_ids_from_input;
 
@@ -203,8 +201,7 @@ impl OrbitRuntime {
                     }) {
                         return Ok(());
                     }
-                    self.engine_host()
-                        .apply_task_automation_update(&task_id, update.clone())?;
+                    self.apply_task_automation_update(&task_id, update.clone())?;
                     changed = true;
                     Ok(())
                 })?;

@@ -1,3 +1,7 @@
+use crate::workspace_registry::{
+    WorkspaceRegistryMachineContext, find_workspace_by_id,
+    load_registry_from_with_context_and_writer, save_registry_to, with_registry_lock,
+};
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workspace::{Workspace, WorkspaceCheckoutRole, WorkspaceStatus};
@@ -5,11 +9,6 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;
-
-use crate::workspace_registry::{
-    WorkspaceRegistryMachineContext, find_workspace_by_id,
-    load_registry_from_with_context_and_writer, save_registry_to, with_registry_lock,
-};
 
 fn timestamp() -> chrono::DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 7, 18, 1, 2, 3)

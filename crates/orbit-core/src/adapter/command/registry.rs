@@ -1,12 +1,13 @@
 //! Tool registry CRUD: listing, inspection, add/remove, enable/disable, and
 //! the registry health check behind `orbit tool doctor`.
 
+use std::path::Path;
+
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_tools::external::ExternalTool;
 use orbit_tools::{Tool, ToolContext, tool_suggestions};
 use orbit_types::record::OrbitEvent;
 use orbit_types::tool::{McpToolDefinition, StoredTool, ToolParam};
-use std::path::Path;
 
 use crate::OrbitRuntime;
 
@@ -42,11 +43,7 @@ pub struct DoctorResult {
 impl OrbitRuntime {
     /// Return runtime-enabled MCP definitions with their workspace scope.
     pub fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
-        let stored_tools = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().list())?;
+        let stored_tools = self.stores().tools().list_tools()?;
         let mut definitions = self
             .tool_registry()
             .mcp_tool_definitions()
@@ -66,6 +63,86 @@ impl OrbitRuntime {
 
     pub fn list_all_tools(&self) -> Result<Vec<ToolInfo>, OrbitError> {
         self.list_tools_with_inactive(true)
+    }
+
+    fn list_tools_with_inactive(
+        &self,
+        include_inactive: bool,
+    ) -> Result<Vec<ToolInfo>, OrbitError> {
+        let registry_schemas = if include_inactive {
+            self.tool_registry().all_schemas()
+        } else {
+            self.tool_registry().schemas()
+        };
+        let stored_tools = self.stores().tools().list_tools()?;
+
+        let mut tools: Vec<ToolInfo> = registry_schemas
+            .into_iter()
+            // A run-bound tool is served only to the managed runs that may
+            // call it; no operator listing shows it.
+            .filter(|schema| !self.tool_registry().is_run_bound(&schema.name))
+            .map(|schema| {
+                let stored = stored_tools.iter().find(|s| s.name == schema.name);
+                let enabled = stored.is_none_or(|s| s.enabled);
+                let active = self.tool_registry().is_active(&schema.name);
+                ToolInfo {
+                    input_schema: self.tool_registry().get_input_schema(&schema.name),
+                    mcp_toolset: self.tool_registry().mcp_toolset(&schema.name),
+                    name: schema.name.clone(),
+                    description: schema.description.clone(),
+                    enabled,
+                    active,
+                    builtin: schema.builtin,
+                    parameters: schema.parameters,
+                }
+            })
+            .collect();
+
+        // Add external tools that are in the store but not yet in the registry
+        for stored in &stored_tools {
+            if !stored.builtin && !tools.iter().any(|t| t.name == stored.name) {
+                tools.push(stored_external_tool_info(stored));
+            }
+        }
+
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(tools)
+    }
+
+    pub fn show_tool(&self, name: &str) -> Result<ToolInfo, OrbitError> {
+        self.tool_registry().refuse_family_operation_name(name)?;
+        let schema = self
+            .tool_registry()
+            .get_schema(name)
+            .filter(|_| !self.tool_registry().is_run_bound(name));
+        let Some(schema) = schema else {
+            // Disabled external tools are deliberately absent from the executable
+            // registry. Their persisted catalog entry remains inspectable, using
+            // the same active/enabled distinction as list_all_tools.
+            if let Some(stored) = self.stores().tools().get_tool(name)?
+                && !stored.builtin
+                && !stored.enabled
+                && !stored.path.is_empty()
+            {
+                return Ok(stored_external_tool_info(&stored));
+            }
+            return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
+        };
+
+        let stored = self.stores().tools().get_tool(name)?;
+        let enabled = stored.is_none_or(|s| s.enabled);
+        let active = self.tool_registry().is_active(&schema.name);
+
+        Ok(ToolInfo {
+            input_schema: self.tool_registry().get_input_schema(&schema.name),
+            mcp_toolset: self.tool_registry().mcp_toolset(&schema.name),
+            name: schema.name,
+            description: schema.description,
+            enabled,
+            active,
+            builtin: schema.builtin,
+            parameters: schema.parameters,
+        })
     }
 
     pub fn add_tool(
@@ -100,9 +177,7 @@ impl OrbitRuntime {
         };
 
         self.with_mutation(|| {
-            self.stores()
-                .host_store()
-                .write(|tx| tx.tool().put(&tool))?;
+            self.stores().tools().insert_tool(&tool)?;
             Ok((
                 (),
                 OrbitEvent::ToolAdded {
@@ -122,10 +197,7 @@ impl OrbitRuntime {
         }
 
         self.with_mutation(|| {
-            let deleted = self
-                .stores()
-                .host_store()
-                .write(|tx| tx.tool().delete(name))?;
+            let deleted = self.stores().tools().delete_tool(name)?;
             if !deleted {
                 return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
             }
@@ -162,11 +234,7 @@ impl OrbitRuntime {
             }
 
             if !tool.builtin
-                && let Some(stored) = self
-                    .stores()
-                    .host_store()
-                    .read()
-                    .and_then(|snapshot| snapshot.tool().get(&tool.name))?
+                && let Some(stored) = self.stores().tools().get_tool(&tool.name)?
                 && !stored.path.is_empty()
             {
                 let path = std::path::Path::new(&stored.path);
@@ -198,53 +266,7 @@ impl OrbitRuntime {
         self.set_tool_enabled_state(name, false)
     }
 
-    pub(crate) fn show_tool(&self, name: &str) -> Result<ToolInfo, OrbitError> {
-        self.tool_registry().refuse_family_operation_name(name)?;
-        let schema = self
-            .tool_registry()
-            .get_schema(name)
-            .filter(|_| !self.tool_registry().is_run_bound(name));
-        let Some(schema) = schema else {
-            // Disabled external tools are deliberately absent from the executable
-            // registry. Their persisted catalog entry remains inspectable, using
-            // the same active/enabled distinction as list_all_tools.
-            if let Some(stored) = self
-                .stores()
-                .host_store()
-                .read()
-                .and_then(|snapshot| snapshot.tool().get(name))?
-                && !stored.builtin
-                && !stored.enabled
-                && !stored.path.is_empty()
-            {
-                return Ok(stored_external_tool_info(&stored));
-            }
-            return Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string()));
-        };
-
-        let stored = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(name))?;
-        let enabled = stored.is_none_or(|s| s.enabled);
-        let active = self.tool_registry().is_active(&schema.name);
-        let input_schema = self.tool_registry().get_input_schema(&schema.name);
-        let mcp_toolset = self.tool_registry().mcp_toolset(&schema.name);
-
-        Ok(ToolInfo {
-            name: schema.name,
-            description: schema.description,
-            enabled,
-            active,
-            builtin: schema.builtin,
-            parameters: schema.parameters,
-            input_schema,
-            mcp_toolset,
-        })
-    }
-
-    pub(crate) fn ensure_tool_agent_facing(&self, name: &str) -> Result<(), OrbitError> {
+    pub fn ensure_tool_agent_facing(&self, name: &str) -> Result<(), OrbitError> {
         self.ensure_tool_agent_facing_with_context(name, &ToolContext::default())
     }
 
@@ -285,64 +307,11 @@ impl OrbitRuntime {
 
     /// Refuse an `orbit <ns>` verb, before dispatch, when this workspace has
     /// switched the plugin off.
-    pub(crate) fn ensure_plugin_enabled_in_workspace(
-        &self,
-        namespace: &str,
-    ) -> Result<(), OrbitError> {
+    pub fn ensure_plugin_enabled_in_workspace(&self, namespace: &str) -> Result<(), OrbitError> {
         if self.plugin_load().is_disabled_in_workspace(namespace) {
             return Err(self.plugin_disabled_in_workspace(namespace));
         }
         Ok(())
-    }
-
-    fn list_tools_with_inactive(
-        &self,
-        include_inactive: bool,
-    ) -> Result<Vec<ToolInfo>, OrbitError> {
-        let registry_schemas = if include_inactive {
-            self.tool_registry().all_schemas()
-        } else {
-            self.tool_registry().schemas()
-        };
-        let stored_tools = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().list())?;
-
-        let mut tools: Vec<ToolInfo> = registry_schemas
-            .into_iter()
-            // A run-bound tool is served only to the managed runs that may
-            // call it; no operator listing shows it.
-            .filter(|schema| !self.tool_registry().is_run_bound(&schema.name))
-            .map(|schema| {
-                let stored = stored_tools.iter().find(|s| s.name == schema.name);
-                let enabled = stored.is_none_or(|s| s.enabled);
-                let active = self.tool_registry().is_active(&schema.name);
-                let input_schema = self.tool_registry().get_input_schema(&schema.name);
-                let mcp_toolset = self.tool_registry().mcp_toolset(&schema.name);
-                ToolInfo {
-                    name: schema.name.clone(),
-                    description: schema.description.clone(),
-                    enabled,
-                    active,
-                    builtin: schema.builtin,
-                    parameters: schema.parameters,
-                    input_schema,
-                    mcp_toolset,
-                }
-            })
-            .collect();
-
-        // Add external tools that are in the store but not yet in the registry
-        for stored in &stored_tools {
-            if !stored.builtin && !tools.iter().any(|t| t.name == stored.name) {
-                tools.push(stored_external_tool_info(stored));
-            }
-        }
-
-        tools.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(tools)
     }
 
     fn plugin_disabled_in_workspace(&self, plugin: &str) -> OrbitError {
@@ -354,11 +323,7 @@ impl OrbitRuntime {
 
     fn set_tool_enabled_state(&self, name: &str, enabled: bool) -> Result<(), OrbitError> {
         self.tool_registry().refuse_family_operation_name(name)?;
-        let existing = self
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.tool().get(name))?;
+        let existing = self.stores().tools().get_tool(name)?;
         let registered = self.tool_registry().has(name);
         let disabled_external = existing
             .as_ref()
@@ -397,9 +362,7 @@ impl OrbitRuntime {
                 parameters: schema.parameters.clone(),
             };
             return self.with_mutation(|| {
-                self.stores()
-                    .host_store()
-                    .write(|tx| tx.tool().put(&tool))?;
+                self.stores().tools().insert_tool(&tool)?;
                 let event = if enabled {
                     OrbitEvent::ToolEnabled {
                         name: name.to_string(),
@@ -414,9 +377,7 @@ impl OrbitRuntime {
         }
 
         self.with_mutation(|| {
-            self.stores()
-                .host_store()
-                .write(|tx| tx.tool().set_enabled(name, enabled))?;
+            self.stores().tools().set_tool_enabled(name, enabled)?;
             let event = if enabled {
                 OrbitEvent::ToolEnabled {
                     name: name.to_string(),

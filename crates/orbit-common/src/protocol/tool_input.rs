@@ -18,12 +18,11 @@ pub const TOOL_INPUT_TRANSPORT_WRAPPER_KEYS: &[&str] = &["_meta", "workspace", "
 /// not an identity key; operations that used to accept it refuse it.
 pub const TOOL_INPUT_IDENTITY_KEYS: &[&str] = &["model"];
 
-/// Refuse unknown top-level tool-argument keys with corrective guidance.
+/// Refuse unknown top-level tool-argument keys with a did-you-mean hint.
 ///
 /// Transport wrappers in [`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`] are ignored.
 /// All unknown keys are reported; a close match against `allowed` is
-/// included in the message and on [`OrbitError::did_you_mean`]. Without a
-/// close match, the message lists the allowed names when available.
+/// included in the message and on [`OrbitError::did_you_mean`].
 pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(), OrbitError> {
     let Some(object) = input.as_object() else {
         return Ok(());
@@ -41,40 +40,25 @@ pub fn reject_unknown_tool_fields(input: &Value, allowed: &[&str]) -> Result<(),
         return Ok(());
     }
 
-    Err(unknown_tool_fields_error(&unknown, allowed, allowed))
-}
-
-pub(crate) fn unknown_tool_fields_error(
-    unknown: &[String],
-    suggestion_fields: &[&str],
-    schema_fields: &[&str],
-) -> OrbitError {
     let suggestion = unknown
         .iter()
-        .filter_map(|key| suggest_tool_field(key, suggestion_fields))
+        .filter_map(|key| suggest_tool_field(key, allowed))
         // Schema order keeps identifier corrections ahead of new artifact
         // metadata hints, regardless of the JSON object's key ordering.
-        .min_by_key(|suggestion| suggestion_fields.iter().position(|name| name == suggestion));
-    OrbitError::invalid_input_with_suggestions(
-        unknown_tool_field_message(unknown, suggestion, schema_fields),
+        .min_by_key(|suggestion| allowed.iter().position(|name| name == suggestion));
+    let message = unknown_tool_field_message(&unknown, suggestion);
+    Err(OrbitError::invalid_input_with_suggestions(
+        message,
         suggestion
             .map(|name| vec![name.to_string()])
             .unwrap_or_default(),
-    )
+    ))
 }
 
-fn unknown_tool_field_message(
-    unknown: &[String],
-    suggestion: Option<&str>,
-    schema_fields: &[&str],
-) -> String {
-    let hint = match suggestion {
-        Some(name) => format!(" (did you mean '{name}'?)"),
-        None if !schema_fields.is_empty() => {
-            format!(". Valid values: {}", schema_fields.join(", "))
-        }
-        None => String::new(),
-    };
+fn unknown_tool_field_message(unknown: &[String], suggestion: Option<&str>) -> String {
+    let hint = suggestion
+        .map(|name| format!(" (did you mean '{name}'?)"))
+        .unwrap_or_default();
     if unknown.len() == 1 {
         format!("unknown field '{}'{}", unknown[0], hint)
     } else {
@@ -145,8 +129,6 @@ fn normalize_tool_field_name(raw: &str) -> String {
     normalized
 }
 
-/// Read the first present key as a trimmed nonempty string. Missing keys are diagnosed using the
-/// canonical field name.
 pub fn required_string(
     input: &Value,
     keys: &[&str],
@@ -185,7 +167,7 @@ pub fn missing_tool_field(input: &Value, canonical: &str) -> OrbitError {
         return OrbitError::invalid_input_with_suggestions(
             format!(
                 "missing `{canonical}`; {}",
-                unknown_tool_field_message(std::slice::from_ref(unknown), Some(canonical), &[]),
+                unknown_tool_field_message(std::slice::from_ref(unknown), Some(canonical)),
             ),
             vec![canonical.to_string()],
         );
@@ -193,7 +175,6 @@ pub fn missing_tool_field(input: &Value, canonical: &str) -> OrbitError {
     OrbitError::InvalidInput(format!("missing `{canonical}`"))
 }
 
-/// Read a trimmed nonempty string. Missing and null both mean absent.
 pub fn optional_string(input: &Value, key: &str) -> Result<Option<String>, OrbitError> {
     match input.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -212,8 +193,6 @@ pub fn optional_string(input: &Value, key: &str) -> Result<Option<String>, Orbit
     }
 }
 
-/// Read a string byte-for-byte, including empty or whitespace-only text. Missing and null mean
-/// absent.
 pub fn optional_raw_string(input: &Value, key: &str) -> Result<Option<String>, OrbitError> {
     match input.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -226,8 +205,6 @@ pub fn optional_raw_string(input: &Value, key: &str) -> Result<Option<String>, O
     }
 }
 
-/// Read the first present alias as a trimmed nonempty string. A malformed value, including null,
-/// stops lookup.
 pub fn optional_string_alias(input: &Value, keys: &[&str]) -> Result<Option<String>, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
@@ -246,7 +223,6 @@ pub fn optional_string_alias(input: &Value, keys: &[&str]) -> Result<Option<Stri
     Ok(None)
 }
 
-/// Read the first present alias as a JSON number or trimmed decimal string in the `u32` range.
 pub fn optional_u32_alias(input: &Value, keys: &[&str]) -> Result<Option<u32>, OrbitError> {
     for key in keys {
         if let Some(value) = input.get(*key) {
@@ -272,8 +248,6 @@ pub fn optional_u32_alias(input: &Value, keys: &[&str]) -> Result<Option<u32>, O
     Ok(None)
 }
 
-/// Read the first present alias as a string or list of strings. Also recover a JSON array
-/// flattened into one string by a client.
 pub fn optional_string_list_alias(
     input: &Value,
     keys: &[&str],
@@ -323,7 +297,6 @@ pub fn optional_string_list_alias(
     Ok(None)
 }
 
-/// Read the first present alias, splitting a plain scalar on commas while preserving list entries.
 pub fn optional_csv_or_string_list_alias(
     input: &Value,
     keys: &[&str],
@@ -344,7 +317,6 @@ pub fn optional_csv_or_string_list_alias(
     Ok(None)
 }
 
-/// Split on commas, trim each item, and discard empty entries without changing the order.
 pub fn split_csv(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)

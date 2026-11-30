@@ -1,8 +1,7 @@
 ---
 title: Finding Verification — Design
 owner: claude
-created_date: 2026-10-11
-updated_date: 2026-11-07
+last_updated: 2026-11-07
 last_validated: 2026-11-05
 status: Deprecated
 feature: finding-verification

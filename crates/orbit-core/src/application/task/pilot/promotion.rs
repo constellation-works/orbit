@@ -7,20 +7,15 @@
 //! honour the filer's `no-auto-approve` opt-out. Reading and validating those
 //! findings lives here once so the two modes cannot drift.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
-use orbit_store::RegisteredTaskResolution;
 use orbit_types::task::{
-    NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskComment, TaskStatus, TaskType,
-    is_valid_orb_task_id,
+    NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, TaskComment, TaskStatus, is_valid_orb_task_id,
 };
 use orbit_types::workflow::DrainHoldFinding;
 use serde_json::{Value, json};
 
-use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 
 /// Warning-shaped findings. `validation_tool_warnings` is the deterministic
@@ -52,178 +47,6 @@ pub(crate) const FOOTPRINT_UNRESOLVED: &str = "footprint_unresolved";
 /// even when its text names a done or dependency task.
 pub(crate) const UNDECIDED_CONSEQUENTIAL_DECISION: &str = "undecided_consequential_decision";
 
-/// Findings whose named prerequisites may already be enforced or completed.
-const PREREQUISITE_FIELDS: [&str; 3] = ["blocked_by", "utility_warnings", "surface_warnings"];
-
-/// What clears a pilot warning or hold without an operator, for the attention
-/// items' next action. `task repilot` is only the operator route.
-pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`";
-
-/// Classification for a proposal waiting for a plugin decision.
-pub(crate) const DECISION_PENDING: &str = "decision_pending";
-
-/// `kind` of the readout finding for a proposed task whose pilot audit cannot
-/// be resolved.
-const PILOT_ASSESSMENT_UNAVAILABLE_KIND: &str = "pilot_assessment_unavailable";
-
-impl crate::OrbitRuntime {
-    /// Certify the latest assessment while the caller holds the proposal's
-    /// write lock and can commit the corresponding approval in that lock.
-    pub(crate) fn resident_promotion_assessment(&self, task: &Task) -> Result<String, OrbitError> {
-        let refused = |reason: &str| {
-            OrbitError::PolicyDenied(format!("resident_held_promotion_refused: {reason}"))
-        };
-        if !matches!(
-            task.task_type,
-            TaskType::Bug | TaskType::Refactor | TaskType::Chore
-        ) || task
-            .tags
-            .iter()
-            .any(|tag| matches!(tag.as_str(), "breaking-change" | "design" | NO_DRAIN_TAG))
-        {
-            return Err(refused(
-                "only bug, refactor or chore proposals without breaking-change, design or no-drain qualify",
-            ));
-        }
-        match classify_reuse(self, task, true, PromotionPolicy::ResidentHeld)? {
-            ExplicitAssessmentReuse::Promote { operation_id } => Ok(operation_id),
-            ExplicitAssessmentReuse::Hold { reason, .. } => Err(refused(&format!(
-                "the latest task pilot withholds approval ({reason}). Inspect the assessment or ask an operator to approve"
-            ))),
-            ExplicitAssessmentReuse::NotReusable => {
-                Err(refused("the proposal needs a current, clean task pilot"))
-            }
-        }
-    }
-}
-
-pub(crate) struct PromotionFindings<'a> {
-    pub(crate) duplicate_of: &'a Value,
-    pub(crate) already_landed: &'a Value,
-    /// One `{field, value}` entry per warning finding.
-    pub(crate) warnings: Vec<Value>,
-}
-
-impl crate::OrbitRuntime {
-    /// Holding pilot findings for a task, resolving assessment artifacts as
-    /// well as historical inline audits before classifying its latest receipt.
-    /// An audit that cannot be resolved (missing artifact, digest mismatch,
-    /// undecodable evidence) is reported as one unavailable finding for this
-    /// task alone, so list and show readers keep serving every other task.
-    /// Drain admission still fails closed on the same resolution.
-    pub fn task_pilot_warning_findings(
-        &self,
-        task: &orbit_types::task::Task,
-        comments: &[TaskComment],
-        is_done: &dyn Fn(&str) -> bool,
-    ) -> Vec<DrainHoldFinding> {
-        if task.status != TaskStatus::Proposed {
-            return Vec::new();
-        }
-        match self.resolve_task_pilot_comments(&task.id, comments) {
-            Ok(resolved) => {
-                let dependencies = self
-                    .pilot_dependency_closure(task)
-                    .unwrap_or_else(|_| task.dependencies());
-                task_pilot_warnings(task.status, &resolved, &dependencies, is_done)
-            }
-            Err(_) => vec![pilot_assessment_unavailable()],
-        }
-    }
-
-    /// Advisory warning read for a settled task display. Unreadable evidence
-    /// belongs to this task's readout, so neighboring rows remain available.
-    pub(crate) fn observe_task_pilot_warning_findings(
-        &self,
-        task: &Task,
-        comments: &[TaskComment],
-    ) -> Vec<DrainHoldFinding> {
-        if task.status != TaskStatus::Proposed {
-            return Vec::new();
-        }
-        let Ok(comments) = self.observe_task_pilot_comments(&task.id, comments) else {
-            return vec![pilot_assessment_unavailable()];
-        };
-        match self.observe_held_pilot_warnings(task, &comments) {
-            Ok(held) => held.map(|held| held.findings).unwrap_or_default(),
-            Err(error) => {
-                tracing::warn!(task_id = %task.id, %error, "pilot prerequisites unreadable");
-                vec![DrainHoldFinding {
-                    kind: "pilot_prerequisites_unavailable".into(),
-                    text: "Pilot prerequisites could not be read.".into(),
-                }]
-            }
-        }
-    }
-
-    /// Holding warnings from resolved receipts and settled prerequisite
-    /// bundles. Return an evidence failure so Attention can degrade its source.
-    pub(crate) fn observe_held_pilot_warnings(
-        &self,
-        task: &Task,
-        comments: &[TaskComment],
-    ) -> Result<Option<HeldPilotWarnings>, OrbitError> {
-        let Some((operation_id, audit)) = latest_warning_audit(task.status, comments) else {
-            return Ok(None);
-        };
-        let dependencies = self.observe_pilot_dependency_closure(task)?;
-        let store = self.stores().tasks();
-        // The predicate asks about completion only when no graph edge
-        // enforces the prerequisite. Capture any failed read at that point.
-        let error = Cell::new(None);
-        let held = classify_warning_audit(operation_id, &audit, &dependencies, &|id| {
-            let observed = || {
-                if let Some(found) = store.observe_task(id)? {
-                    return Ok(found.status == TaskStatus::Done);
-                }
-                Ok(matches!(
-                    store.observe_registered_task(id)?,
-                    RegisteredTaskResolution::Resolved(found) if found.status == TaskStatus::Done
-                ))
-            };
-            observed().unwrap_or_else(|failure| {
-                error.set(Some(failure));
-                false
-            })
-        });
-        match error.into_inner() {
-            Some(error) => Err(error),
-            None => Ok(held),
-        }
-    }
-}
-
-/// The assessment whose warning findings hold a `proposed` task's promotion:
-/// the receipt that persisted it, the pilot run that wrote it, and the
-/// findings that hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HeldPilotWarnings {
-    /// Operation id of the task-pilot receipt carrying the assessment.
-    pub(crate) operation_id: String,
-    /// The task-pilot run that wrote the assessment, when the audit names it.
-    pub(crate) pilot_run_id: Option<String>,
-    /// Every holding finding, never empty.
-    pub(crate) findings: Vec<DrainHoldFinding>,
-}
-
-fn pilot_assessment_unavailable() -> DrainHoldFinding {
-    DrainHoldFinding {
-        kind: PILOT_ASSESSMENT_UNAVAILABLE_KIND.into(),
-        text: "pilot assessment unavailable: its artifact is missing, unreadable, or does not \
-               match its receipt; re-pilot the task to rebuild it"
-            .into(),
-    }
-}
-
-/// A held proposal must have no warnings, including advisory findings.
-pub(super) fn has_warning_findings(assessment: &Value) -> bool {
-    WARNING_FIELDS.iter().any(|field| {
-        assessment
-            .get(*field)
-            .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
-    })
-}
-
 /// The footprint hold in an applied assessment, if the apply boundary wrote
 /// one or the pilot declared the same unread source in a form applied
 /// assessments written before the marker was stamped for later-finishing
@@ -235,18 +58,6 @@ pub(super) fn footprint_hold(assessment: &Value) -> Option<&Value> {
         .and_then(Value::as_array)?
         .iter()
         .find(|finding| declares_unresolved_footprint(finding, &gaps))
-}
-
-/// The host-stamped footprint marker in an applied assessment. Unlike
-/// [`footprint_hold`], this ignores the pilot's own unmarked declarations:
-/// only the apply boundary writes the marker, so admission of an already
-/// approved task acts on it alone.
-pub(super) fn footprint_marker(assessment: &Value) -> Option<&Value> {
-    assessment
-        .get("utility_warnings")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|finding| finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED))
 }
 
 /// The assessment's `evidence_gaps` as plain strings, for the unread-source
@@ -261,6 +72,9 @@ fn assessment_evidence_gaps(assessment: &Value) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Findings whose named prerequisites may already be enforced or completed.
+const PREREQUISITE_FIELDS: [&str; 3] = ["blocked_by", "utility_warnings", "surface_warnings"];
 
 /// Whether a finding is an unresolved-footprint hold. The host marker is
 /// this wrapper's fast path and is not part of
@@ -307,7 +121,7 @@ fn task_id_character(character: char) -> bool {
 }
 
 /// Whole task ids named in `text`, under any valid task-id prefix.
-pub(super) fn named_task_ids(text: &str) -> Vec<String> {
+fn named_task_ids(text: &str) -> Vec<String> {
     text.split(|character| !task_id_character(character))
         .filter(|token| is_valid_orb_task_id(token))
         .map(str::to_string)
@@ -428,6 +242,13 @@ pub(crate) fn auto_approval_hold_classification(tags: &[String]) -> &'static str
     }
 }
 
+pub(crate) struct PromotionFindings<'a> {
+    pub(crate) duplicate_of: &'a Value,
+    pub(crate) already_landed: &'a Value,
+    /// One `{field, value}` entry per warning finding.
+    pub(crate) warnings: Vec<Value>,
+}
+
 /// Read the withholding findings from one validated assessment. A duplicate
 /// or already-landed finding without concrete evidence is malformed output,
 /// not a clean result.
@@ -474,6 +295,10 @@ pub(crate) fn promotion_findings<'a>(
         warnings,
     })
 }
+
+/// What clears a pilot warning or hold without an operator, for the attention
+/// items' next action. `task repilot` is only the operator route.
+pub(crate) const PILOT_HOLD_CLEARANCE_SUMMARY: &str = "Edit the description, acceptance criteria or context_files to re-pilot automatically; a comment does not. Operator route: `task repilot`";
 
 /// The warning findings an approval hold can show: one entry per warning-field
 /// item, with the original kind and full text.
@@ -532,6 +357,41 @@ pub(crate) fn recommendation_has_evidence(value: &Value) -> bool {
     }
 }
 
+/// `kind` of the readout finding for a proposed task whose pilot audit cannot
+/// be resolved.
+const PILOT_ASSESSMENT_UNAVAILABLE_KIND: &str = "pilot_assessment_unavailable";
+
+impl crate::OrbitRuntime {
+    /// Holding pilot findings for a task, resolving assessment artifacts as
+    /// well as historical inline audits before classifying its latest receipt.
+    /// An audit that cannot be resolved (missing artifact, digest mismatch,
+    /// undecodable evidence) is reported as one unavailable finding for this
+    /// task alone, so list and show readers keep serving every other task.
+    /// Drain admission still fails closed on the same resolution.
+    pub fn task_pilot_warning_findings(
+        &self,
+        task: &orbit_types::task::Task,
+        comments: &[TaskComment],
+        is_done: &dyn Fn(&str) -> bool,
+    ) -> Vec<DrainHoldFinding> {
+        if task.status != TaskStatus::Proposed {
+            return Vec::new();
+        }
+        match self.resolve_task_pilot_comments(&task.id, comments) {
+            Ok(resolved) => task_pilot_warnings(
+                task.status,
+                &resolved,
+                &task.dependencies(),
+                is_done,
+            ),
+            Err(_) => vec![DrainHoldFinding {
+                kind: PILOT_ASSESSMENT_UNAVAILABLE_KIND.into(),
+                text: "pilot assessment unavailable: its artifact is missing, unreadable, or does not match its receipt; re-pilot the task to rebuild it".into(),
+            }],
+        }
+    }
+}
+
 /// Holding warnings from the task's latest durable pilot verification.
 /// Ordinary edits and comments preserve the last findings until re-piloted;
 /// a clean verification or leaving proposed clears the readout. No live
@@ -549,6 +409,19 @@ pub fn task_pilot_warnings(
         .unwrap_or_default()
 }
 
+/// The assessment whose warning findings hold a `proposed` task's promotion:
+/// the receipt that persisted it, the pilot run that wrote it, and the
+/// findings that hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldPilotWarnings {
+    /// Operation id of the task-pilot receipt carrying the assessment.
+    pub(crate) operation_id: String,
+    /// The task-pilot run that wrote the assessment, when the audit names it.
+    pub(crate) pilot_run_id: Option<String>,
+    /// Every holding finding, never empty.
+    pub(crate) findings: Vec<DrainHoldFinding>,
+}
+
 /// [`task_pilot_warnings`] with the assessment it read: `None` unless the
 /// task is `proposed` and its latest pilot receipt holds promotion on at
 /// least one warning finding.
@@ -558,28 +431,14 @@ pub(crate) fn held_pilot_warnings(
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> Option<HeldPilotWarnings> {
-    let (operation_id, audit) = latest_warning_audit(status, comments)?;
-    classify_warning_audit(operation_id, &audit, dependencies, is_done)
-}
-
-fn latest_warning_audit(status: TaskStatus, comments: &[TaskComment]) -> Option<(&str, Value)> {
     if status != TaskStatus::Proposed {
         return None;
     }
     let (_, receipt) = super::pilot_receipts(comments).next()?;
     let audit = serde_json::from_str::<Value>(receipt.body).ok()?;
-    has_warning_findings(audit.get("assessment")?).then_some((receipt.operation_id, audit))
-}
-
-fn classify_warning_audit(
-    operation_id: &str,
-    audit: &Value,
-    dependencies: &[String],
-    is_done: &dyn Fn(&str) -> bool,
-) -> Option<HeldPilotWarnings> {
     let findings = warning_hold_findings(audit.get("assessment")?, dependencies, is_done);
     (!findings.is_empty()).then(|| HeldPilotWarnings {
-        operation_id: operation_id.to_string(),
+        operation_id: receipt.operation_id.to_string(),
         pilot_run_id: audit
             .get("pilot_run_id")
             .and_then(Value::as_str)

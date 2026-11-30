@@ -1,6 +1,8 @@
 //! Inherent forwarders to kernel methods, and kernel functions consumer crates
 //! call by path.
 
+use std::path::{Path, PathBuf};
+
 use orbit_common::OrbitError;
 use orbit_runtime::RuntimeKernel;
 use orbit_store::{InvocationQuery, InvocationRecord};
@@ -8,7 +10,6 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::task::HostOs;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::tool::WorkerInvocation;
-use std::path::{Path, PathBuf};
 
 use super::OrbitRuntime;
 
@@ -58,11 +59,8 @@ impl OrbitRuntime {
         self.kernel.review_baseline_commands()
     }
 
-    /// The claim this process is bound to, for the engine's `RuntimeHost`
-    /// until the engine-host phase narrows that trait. Code in this crate asks
-    /// the role, the task access or the run's claim owner.
     pub fn worker_invocation(&self) -> Option<&WorkerInvocation> {
-        self.kernel.run().claim_owner().map(|owner| owner.binding())
+        self.kernel.worker_invocation()
     }
 }
 
@@ -70,10 +68,9 @@ impl OrbitRuntime {
 // which does not reach through `Deref`.
 impl OrbitRuntime {
     pub fn current_worker_invocation(
-        env: &orbit_common::Env,
         global_root: &Path,
     ) -> Result<Option<WorkerInvocation>, OrbitError> {
-        RuntimeKernel::current_worker_invocation(env, global_root)
+        RuntimeKernel::current_worker_invocation(global_root)
     }
 
     pub fn list_v2_audit_events(

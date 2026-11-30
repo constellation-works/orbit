@@ -2,7 +2,6 @@
 use super::failed_publication::{escalate, escalated_completion_fixture};
 use super::published_owner::{next, save_run};
 use super::*;
-use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_types::workflow::JobRun;
 
 /// Actual publication and failure hook, followed by an expired completion
@@ -17,7 +16,7 @@ fn incident() -> (Fixture, JobRun) {
     f.runtime
         .write_run_state(&f.source.run_id, &f.state)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -32,10 +31,7 @@ fn incident() -> (Fixture, JobRun) {
         .unwrap();
     f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
-    let expired = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
-        "pr_complete",
-        &json!({}),
+    let expired = execute_deterministic_action(&f.runtime, "pr_complete", &json!({}),
         &json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],"workspace_path":checkout,
             "pr_number":"17","completion":"done","auto_fix":true,"head":f.branch,
             "published_head_sha":f.head,"base":"main","max_wait_seconds":60}),
@@ -50,7 +46,7 @@ fn incident() -> (Fixture, JobRun) {
     stopped.finished_at = Some(Utc::now());
     save_run(&f, &stopped);
 
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -60,10 +56,7 @@ fn incident() -> (Fixture, JobRun) {
         )
         .unwrap();
     let (mut empty, setup) = next(&f);
-    let refused = execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&f.runtime),
-        "candidate_resume",
-        &json!({}),
+    let refused = execute_deterministic_action(&f.runtime, "candidate_resume", &json!({}),
         &json!({"job_run_id":empty.run_id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],
             "base_sha":setup["base_sha"],"prior_job_run_id":f.source.run_id}),
         false, &HashMap::new(), None).unwrap_err();
@@ -106,7 +99,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     f.runtime
         .write_run_state(&f.source.run_id, &f.state)
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&f.runtime)
+    f.runtime
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -115,7 +108,8 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
             },
         )
         .unwrap();
-    let drain = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let drain = f
+        .runtime
         .insert_job_run(
             "workspace_auto_pipeline",
             1,
@@ -124,7 +118,8 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
             None,
         )
         .unwrap();
-    let pass = orbit_core::test_support::EngineHost::new(&f.runtime)
+    let pass = f
+        .runtime
         .run_deterministic(
             "adopt_orphaned_deliveries",
             &json!({}),
@@ -241,7 +236,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         .iter()
         .map(|member| {
             f.runtime
-                .list_v2_audit_events(orbit_store::contract::V2AuditEventFilter {
+                .list_v2_audit_events(orbit_store::contracts::V2AuditEventFilter {
                     workspace_id: f.runtime.workspace_id().unwrap(),
                     run_id: Some(member.run_id.clone()),
                     ..Default::default()
@@ -330,7 +325,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
 }
 
 pub(super) fn reload(f: &mut Fixture) {
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    f.runtime = orbit_core::OrbitRuntime::from_roots(
         &f._root.path().join("global"),
         &f.repo.join(".orbit"),
     )
@@ -609,7 +604,7 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
     let input = json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":setup["workspace_path"],"base_sha":setup["base_sha"]});
     let refuse_adoption = |f: &Fixture| {
         execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            &f.runtime,
             "candidate_resume",
             &json!({}),
             &input,

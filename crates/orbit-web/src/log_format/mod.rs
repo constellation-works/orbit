@@ -5,8 +5,9 @@ mod filter;
 mod render;
 mod scan;
 
-pub(crate) use filter::filters_from_query_parts;
 pub(crate) use orbit_cmd::log_format::{Filters, LevelFilter, resolve_log_path};
+
+pub(crate) use filter::filters_from_query_parts;
 pub(crate) use render::{RenderedLogEvent, format_message_html, render_log_event_for_web};
 pub(crate) use scan::{
     parse_matching_event, read_recent_matching_events_across_segments, read_recent_matching_tail,

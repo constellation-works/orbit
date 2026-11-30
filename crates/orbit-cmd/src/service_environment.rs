@@ -1,14 +1,9 @@
 //! Names-only checks of the managed launcher's actual environment. A login
 //! shell is not evidence about a service that was started earlier.
 
-use orbit_common::Env;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use orbit_common::process::run_bounded_capped;
-use orbit_common::security::child_env::crew_env_file_problem;
-use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
+#[cfg(target_os = "linux")]
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::path::PathBuf;
@@ -17,13 +12,18 @@ use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
 
-/// Diagnose a successful `crews.<crew>.env` write against the host's global
-/// Orbit root, without holding a runtime handle.
-pub fn crew_env_config_write_warnings_for_root(
-    global_root: &Path,
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use orbit_common::process::run_bounded_capped;
+use orbit_common::security::child_env::crew_env_file_problem;
+use orbit_core::OrbitRuntime;
+use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
+
+/// Diagnose a successful `crews.<crew>.env` write using its newly resolved
+/// value, rather than the runtime's configuration from before the write.
+pub fn crew_env_config_write_warnings(
+    runtime: &OrbitRuntime,
     key: &str,
     value: &serde_json::Value,
-    env: &Env,
 ) -> Vec<String> {
     let Some(name) = key
         .strip_prefix("crews.")
@@ -38,7 +38,7 @@ pub fn crew_env_config_write_warnings_for_root(
         .filter_map(serde_json::Value::as_str)
         .filter_map(|entry| CrewEnvVar::parse(entry).ok())
         .collect();
-    crew_source_environment_warnings(global_root, &[(name.to_string(), entries)], env)
+    crew_source_environment_warnings(runtime, &[(name.to_string(), entries)])
 }
 
 /// Warnings for declared crew sources missing from the current shell or a
@@ -46,21 +46,20 @@ pub fn crew_env_config_write_warnings_for_root(
 /// A `file:` source is read by the host itself whatever launches it, so it is
 /// reported by the file's own state and no launcher is asked about it.
 pub fn crew_source_environment_warnings(
-    global_root: &Path,
+    runtime: &OrbitRuntime,
     crews: &[(String, Vec<CrewEnvVar>)],
-    env: &Env,
 ) -> Vec<String> {
     if crews.iter().all(|(_, entries)| entries.is_empty()) {
         return Vec::new();
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = global_root;
+    let _ = runtime;
     let mut warnings = Vec::new();
     for (crew, entries) in crews {
         for entry in entries {
             match &entry.source {
                 CrewEnvSource::Variable(source) => {
-                    if env.var(source).is_none_or(OsStr::is_empty) {
+                    if std::env::var_os(source).is_none_or(|value| value.is_empty()) {
                         warnings.push(format!(
                             "crew `{crew}` env source {source} is unset or empty in the current \
                              shell"
@@ -68,9 +67,7 @@ pub fn crew_source_environment_warnings(
                     }
                 }
                 CrewEnvSource::File(_) => {
-                    if let Some(problem) =
-                        crew_env_file_problem(&orbit_core::app::host::composition_env(), entry)
-                    {
+                    if let Some(problem) = crew_env_file_problem(entry) {
                         warnings.push(format!(
                             "crew `{crew}` env source {} (for {}) is unusable: {problem}; the \
                              crew is unavailable until the file is fixed",
@@ -85,7 +82,7 @@ pub fn crew_source_environment_warnings(
         return warnings;
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let Some(home) = env.home().map(PathBuf::from) else {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return warnings;
     };
     #[cfg(target_os = "linux")]
@@ -107,7 +104,7 @@ pub fn crew_source_environment_warnings(
             path.display()
         );
         let clock = if unit == "orbit-sweep.service" {
-            clock_source_names(global_root, crews, &mut warnings)
+            clock_source_names(runtime, crews, &mut warnings)
         } else {
             BTreeSet::new()
         };
@@ -142,7 +139,7 @@ pub fn crew_source_environment_warnings(
             continue;
         }
         let clock = if label == "com.orbit.sweep" {
-            clock_source_names(global_root, crews, &mut warnings)
+            clock_source_names(runtime, crews, &mut warnings)
         } else {
             BTreeSet::new()
         };
@@ -159,11 +156,11 @@ pub fn crew_source_environment_warnings(
             Some(held) => for (crew, entries) in crews {
                 for source in entries.iter().filter_map(|entry| entry.source.variable()) {
                     if !held.contains(source) {
-                        warnings.push(format!("crew `{crew}` env source {source} is unset or empty in the managed service environment: {label} (launchd, {} EnvironmentVariables; clock runs also read {}/clock.env); provide the source there and reload the LaunchAgent before starting a new drain", path.display(), global_root.display()));
+                        warnings.push(format!("crew `{crew}` env source {source} is unset or empty in the managed service environment: {label} (launchd, {} EnvironmentVariables; clock runs also read {}/clock.env); provide the source there and reload the LaunchAgent before starting a new drain", path.display(), runtime.global_root().display()));
                     }
                 }
             },
-            None => warnings.push(format!("cannot verify crew env sources {} in {label}'s managed launchd environment ({} EnvironmentVariables; clock runs also read {}/clock.env); a login shell export does not supply a LaunchAgent", sources.join(", "), path.display(), global_root.display())),
+            None => warnings.push(format!("cannot verify crew env sources {} in {label}'s managed launchd environment ({} EnvironmentVariables; clock runs also read {}/clock.env); a login shell export does not supply a LaunchAgent", sources.join(", "), path.display(), runtime.global_root().display())),
         }
     }
     warnings
@@ -230,17 +227,17 @@ fn linux_service_names(unit: &str, path: &Path) -> Option<BTreeSet<String>> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn clock_source_names(
-    global_root: &Path,
+    runtime: &OrbitRuntime,
     crews: &[(String, Vec<CrewEnvVar>)],
     warnings: &mut Vec<String>,
 ) -> BTreeSet<String> {
     match orbit_common::security::operator_env::clock_env_file_names(
-        global_root,
+        &runtime.global_root(),
         &source_names(crews),
     ) {
         Ok(names) => names.unwrap_or_default().into_iter().collect(),
         Err(_) => {
-            warnings.push(format!("cannot verify crew sources in {}/clock.env: the file is unreadable or fails owner-only checks; run `orbit doctor` for clock environment diagnostics", global_root.display()));
+            warnings.push(format!("cannot verify crew sources in {}/clock.env: the file is unreadable or fails owner-only checks; run `orbit doctor` for clock environment diagnostics", runtime.global_root().display()));
             BTreeSet::new()
         }
     }

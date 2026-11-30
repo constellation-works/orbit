@@ -8,22 +8,20 @@
 //! so the chart can switch between totals and a per-task view without a
 //! refetch.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::LandedDiffStats;
+use orbit_core::{LandedDiffStats, OrbitRuntime};
 use orbit_types::task::{UNSET_BUCKET, complexity_bucket, complexity_bucket_ord};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Complexities a request may name; `unassessed` is an alias of the unset
@@ -55,6 +53,89 @@ pub(in crate::api) struct DiffStatsQuery {
     /// Comma-separated complexities to count; every one when absent.
     #[serde(default)]
     complexity: Option<String>,
+}
+
+fn parse_complexities(raw: Option<&str>) -> Result<Option<BTreeSet<&'static str>>, String> {
+    let requested: Vec<&str> = raw
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect();
+    if requested.is_empty() {
+        return Ok(None);
+    }
+    let mut set = BTreeSet::new();
+    for value in requested {
+        let bucket = if value == "unassessed" {
+            UNSET_BUCKET
+        } else {
+            value
+        };
+        let Some(known) = COMPLEXITIES.iter().find(|known| **known == bucket) else {
+            return Err(format!(
+                "unknown complexity '{value}': expected low, medium, hard, xhard or unassessed"
+            ));
+        };
+        set.insert(*known);
+    }
+    Ok(Some(set))
+}
+
+pub(in crate::api) async fn diagnostics_diff_stats(
+    State(state): State<DashboardState>,
+    Ws(runtime): Ws,
+    Query(q): Query<DiffStatsQuery>,
+) -> Response {
+    let complexities = match parse_complexities(q.complexity.as_deref()) {
+        Ok(complexities) => complexities,
+        Err(message) => {
+            return map_runtime_error(orbit_core::OrbitError::InvalidInput(message));
+        }
+    };
+    let range = match trend_range(&DiagnosticsQuery {
+        outcome: None,
+        since: q.since,
+        month: q.month,
+        limit: None,
+    }) {
+        Ok(range) => range,
+        Err(error) => return map_runtime_error(error),
+    };
+    let complexity_key = complexities
+        .as_ref()
+        .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
+        .unwrap_or_default();
+    let key = (
+        "diff_stats".to_string(),
+        format!("range={}|complexity={}", range.key, complexity_key),
+    );
+    let compute_runtime = Arc::clone(&runtime);
+    match state
+        .metrics_trends_memo()
+        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
+            diff_stats_trend(&compute_runtime, &range, complexities.as_ref())
+        })
+        .await
+    {
+        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
+        Err(error) => map_runtime_error(error),
+    }
+}
+
+/// One delivery's measures, in [`MEASURES`] order.
+fn measures(row: &LandedDiffStats) -> [i64; 7] {
+    let n = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
+    let (code, tests, other) = (&row.code, &row.tests, &row.other);
+    [
+        n(code.added),
+        n(code.deleted),
+        n(tests.added),
+        n(tests.deleted),
+        n(other.added),
+        n(other.deleted),
+        n(code.added) + n(tests.added) - n(code.deleted) - n(tests.deleted),
+    ]
 }
 
 /// The deliveries one point (or a series' window total) summarizes.
@@ -134,98 +215,12 @@ impl Series {
     }
 }
 
-fn parse_complexities(raw: Option<&str>) -> Result<Option<BTreeSet<&'static str>>, String> {
-    let requested: Vec<&str> = raw
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect();
-    if requested.is_empty() {
-        return Ok(None);
-    }
-    let mut set = BTreeSet::new();
-    for value in requested {
-        let bucket = if value == "unassessed" {
-            UNSET_BUCKET
-        } else {
-            value
-        };
-        let Some(known) = COMPLEXITIES.iter().find(|known| **known == bucket) else {
-            return Err(format!(
-                "unknown complexity '{value}': expected low, medium, hard, xhard or unassessed"
-            ));
-        };
-        set.insert(*known);
-    }
-    Ok(Some(set))
-}
-
-pub(in crate::api) async fn diagnostics_diff_stats(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
-    Query(q): Query<DiffStatsQuery>,
-) -> Response {
-    let complexities = match parse_complexities(q.complexity.as_deref()) {
-        Ok(complexities) => complexities,
-        Err(message) => {
-            return map_runtime_error(orbit_common::OrbitError::InvalidInput(message));
-        }
-    };
-    let range = match trend_range(&DiagnosticsQuery {
-        outcome: None,
-        since: q.since,
-        month: q.month,
-        limit: None,
-    }) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
-    let complexity_key = complexities
-        .as_ref()
-        .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
-        .unwrap_or_default();
-    let key = (
-        "diff_stats".to_string(),
-        format!("range={}|complexity={}", range.key, complexity_key),
-    );
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            diff_stats_trend(&compute_runtime, &range, complexities.as_ref())
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
-}
-
-/// One delivery's measures, in [`MEASURES`] order.
-fn measures(row: &LandedDiffStats) -> [i64; 7] {
-    let n = |value: u64| i64::try_from(value).unwrap_or(i64::MAX);
-    let (code, tests, other) = (&row.code, &row.tests, &row.other);
-    [
-        n(code.added),
-        n(code.deleted),
-        n(tests.added),
-        n(tests.deleted),
-        n(other.added),
-        n(other.deleted),
-        n(code.added) + n(tests.added) - n(code.deleted) - n(tests.deleted),
-    ]
-}
-
 fn diff_stats_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     complexities: Option<&BTreeSet<&'static str>>,
-) -> Result<Value, orbit_common::OrbitError> {
-    let rows = run_read(
-        runtime,
-        RunCommand::landed_diff_stats(TrendWindow::read_since_with_day_lead(range)),
-    )?;
+) -> Result<Value, orbit_core::OrbitError> {
+    let rows = runtime.landed_diff_stats(TrendWindow::read_since_with_day_lead(range))?;
     let window = TrendWindow::with_day_lead(range, rows.first().map(|row| row.landed_at));
     let bucket_count = window.bucket_count();
     let lead_count = window.lead_count();
@@ -242,45 +237,17 @@ fn diff_stats_trend(
         }
     }
 
-    // Deliveries in the lead buckets before the window, under the same
-    // complexity filter: Per day sums them into the first trailing day.
-    let lead_rows: Vec<(usize, _)> = rows
-        .iter()
-        .filter_map(|row| {
-            window
-                .lead_bucket_of(row.landed_at)
-                .map(|index| (index, row))
-        })
-        .filter(|(_, row)| {
-            complexities.is_none_or(|selected| {
-                selected.contains(complexity_bucket(row.complexity.as_deref()))
-            })
-        })
-        .collect();
-
-    // The busiest crews in the window get their own series; ties break by
-    // name. A crew seen only in the lead ranks after every crew in the window,
-    // so the window's ranking stands and lead-only work still has a series.
-    let mut crew_counts: BTreeMap<Option<&str>, (u64, u64)> = BTreeMap::new();
+    // The busiest crews get their own series; ties break by name.
+    let mut crew_counts: BTreeMap<Option<&str>, u64> = BTreeMap::new();
     for (_, row) in &in_window {
-        crew_counts.entry(row.crew.as_deref()).or_default().0 += 1;
-    }
-    for (_, row) in &lead_rows {
-        crew_counts.entry(row.crew.as_deref()).or_default().1 += 1;
+        *crew_counts.entry(row.crew.as_deref()).or_default() += 1;
     }
     let has_unassigned = crew_counts.remove(&None).is_some();
     let mut ranked: Vec<_> = crew_counts
         .into_iter()
-        .filter_map(|(crew, counts)| crew.map(|name| (name, counts)))
+        .filter_map(|(crew, count)| crew.map(|name| (name, count)))
         .collect();
-    ranked.sort_by(
-        |(left, (left_n, left_lead)), (right, (right_n, right_lead))| {
-            right_n
-                .cmp(left_n)
-                .then(right_lead.cmp(left_lead))
-                .then(left.cmp(right))
-        },
-    );
+    ranked.sort_by(|(left, left_n), (right, right_n)| right_n.cmp(left_n).then(left.cmp(right)));
     let drawn_count = MAX_CREWS - usize::from(has_unassigned);
     let drawn: Vec<&str> = ranked
         .iter()
@@ -309,14 +276,28 @@ fn diff_stats_trend(
         };
         series.record(*index, values);
     }
-    for (index, row) in &lead_rows {
-        let values = measures(row);
-        overall.record_lead(*index, values);
-        let series = match row.crew.as_deref() {
-            Some(crew) => by_crew.get_mut(crew).unwrap_or(&mut other),
-            None => &mut unassigned,
+    for row in &rows {
+        let Some(index) = window.lead_bucket_of(row.landed_at) else {
+            continue;
         };
-        series.record_lead(*index, values);
+        if complexities.is_some_and(|selected| {
+            !selected.contains(complexity_bucket(row.complexity.as_deref()))
+        }) {
+            continue;
+        }
+        let values = measures(row);
+        overall.record_lead(index, values);
+        match row.crew.as_deref() {
+            Some(crew) => {
+                if let Some(series) = by_crew.get_mut(crew) {
+                    series.record_lead(index, values);
+                } else if folded.contains(&crew) {
+                    other.record_lead(index, values);
+                }
+            }
+            None if has_unassigned => unassigned.record_lead(index, values),
+            None => {}
+        }
     }
     let mut crews: Vec<Value> = drawn
         .iter()

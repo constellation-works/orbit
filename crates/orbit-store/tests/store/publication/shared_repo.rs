@@ -17,7 +17,7 @@ use super::support;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
-use orbit_store::migrate::task::{
+use orbit_store::workflow::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationPublishOutcome,
     PublicationPublishRequest, PublicationPublishStatus, ScannerFailureBehavior,
     publish_task_snapshot,
@@ -28,25 +28,25 @@ const BRANCH_A: &str = "ws/alpha";
 const BRANCH_B: &str = "ws/beta";
 const BRANCH_FOREIGN: &str = "ws/foreign";
 
-const LINEAGE_A: Lineage = Lineage {
-    workspace_id: "ws_shared_alpha",
-    publication_id: "pub_shared_alpha",
-    fingerprint: "ssh://source.test/alpha.git",
-    branch: BRANCH_A,
-};
-
-const LINEAGE_B: Lineage = Lineage {
-    workspace_id: "ws_shared_beta",
-    publication_id: "pub_shared_beta",
-    fingerprint: "ssh://source.test/beta.git",
-    branch: BRANCH_B,
-};
 struct Lineage {
     workspace_id: &'static str,
     publication_id: &'static str,
     fingerprint: &'static str,
     branch: &'static str,
 }
+
+const LINEAGE_A: Lineage = Lineage {
+    workspace_id: "ws_shared_alpha",
+    publication_id: "pub_shared_alpha",
+    fingerprint: "ssh://source.test/alpha.git",
+    branch: BRANCH_A,
+};
+const LINEAGE_B: Lineage = Lineage {
+    workspace_id: "ws_shared_beta",
+    publication_id: "pub_shared_beta",
+    fingerprint: "ssh://source.test/beta.git",
+    branch: BRANCH_B,
+};
 
 struct Fixture {
     registry: TaskRegistryStore,
@@ -120,12 +120,7 @@ impl Fixture {
     }
 
     fn publish(&self, lineage: &Lineage) -> Result<PublicationPublishOutcome, OrbitError> {
-        publish_task_snapshot(
-            &orbit_common::Env::capture(),
-            &self.registry,
-            self.request(lineage),
-            &policy(),
-        )
+        publish_task_snapshot(&self.registry, self.request(lineage), &policy())
     }
 
     fn tip(&self, branch: &str) -> String {
@@ -251,13 +246,8 @@ fn shared_repo_refuses_a_bound_branch_that_is_not_this_lineages_envelope() {
         ..LINEAGE_A
     };
     let request = fixture.request(&mismatched);
-    let error = publish_task_snapshot(
-        &orbit_common::Env::capture(),
-        &fixture.registry,
-        request,
-        &policy(),
-    )
-    .expect_err("another publication id on the bound branch must be refused");
+    let error = publish_task_snapshot(&fixture.registry, request, &policy())
+        .expect_err("another publication id on the bound branch must be refused");
     assert!(
         error.to_string().contains("publication id mismatch"),
         "expected an authority-conflict refusal, got {error}"

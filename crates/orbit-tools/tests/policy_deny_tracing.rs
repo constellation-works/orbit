@@ -3,13 +3,14 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::fs;
+use std::time::{Duration, Instant};
+
 use orbit_common::OrbitError;
 use orbit_common::observability::logging::init_default_subscriber;
 use orbit_common::test_env::{INHERITED_AUTHORITY_ENV, unset};
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::{Value, json};
-use std::fs;
-use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 #[test]
@@ -24,7 +25,7 @@ fn policy_denials_emit_redacted_jsonl_tracing_events() {
         std::env::set_var("HOME", home.path());
         std::env::set_var("RUST_LOG", "warn");
     }
-    init_default_subscriber(&orbit_common::Env::capture(), "warn");
+    init_default_subscriber("warn");
 
     let mut registry = ToolRegistry::new();
     registry.register_builtins();

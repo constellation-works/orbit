@@ -6,7 +6,7 @@ last_validated: 2026-11-16
 
 # Releasing Orbit
 
-How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, signing-key, and MCP Registry details live in [docs/runbooks/RB-15-release.md](docs/runbooks/RB-15-release.md).
+How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, signing-key, and MCP Registry details live in [docs/runbooks/release.md](docs/runbooks/release.md).
 
 ## Branches
 
@@ -63,8 +63,8 @@ The detector can't see hidden flags, output-shape changes or new validation, so 
 
 A breaking on-disk change must ship its migration in the same PR:
 
-- **SQLite schema:** add to `MIGRATIONS` and bump `SUPPORTED_SCHEMA_VERSION` in `crates/orbit-store/src/driver/sqlite/host/schema/mod.rs`.
-- **Everything else** (directories, non-SQLite state files, log and index locations, file formats): add a `LAYOUT_MIGRATIONS` entry and bump `SUPPORTED_LAYOUT_VERSION` in `crates/orbit-store/src/migrate/layout/registry.rs`.
+- **SQLite schema:** add to `MIGRATIONS` and bump `SUPPORTED_SCHEMA_VERSION` in `crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs`.
+- **Everything else** (directories, non-SQLite state files, log and index locations, file formats): add a `LAYOUT_MIGRATIONS` entry and bump `SUPPORTED_LAYOUT_VERSION` in `crates/orbit-store/src/workflow/layout/registry.rs`.
 
 Each entry declares `MigrationCompatibility::Additive` (older binaries can read the state and keep writing), `::ReadCompatible` (older binaries open SQLite state read-only; newer layout state requires an updated binary) or `::Breaking` (older binaries refuse and name the migration). Declare `Breaking` when unsure. The contract is in [docs/design/state-compatibility](docs/design/state-compatibility/2_design.md).
 
@@ -93,7 +93,7 @@ git log v<prev>..HEAD --pretty='%s' --no-merges | grep -oE '\[[A-Z]+-[0-9]+\]' |
 scripts/release-breaking-changes.py --range v<prev>..HEAD
 ```
 
-- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. If Orbit is unavailable, or with `--offline`, it takes task IDs from commit subjects and `Orbit-Task` trailers and says so; task-store tags and execution summaries are missing from that report.
+- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. If Orbit is unavailable, or with `--offline`, it takes task IDs from commit subjects only and says so, so tags and notes are missing from that report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
@@ -172,7 +172,7 @@ make release-check
 ```
 
 - `make build` must be clean. `cargo update --workspace` should re-lock only Orbit crates. Investigate any third-party movement.
-- `make release-check` ([what it checks](docs/runbooks/RB-15-release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
+- `make release-check` ([what it checks](docs/runbooks/release.md#what-make-release-check-enforces)) fails on any local version drift. Before npm and the GitHub Release exist, drift against the previous remote version is expected.
 - If this cycle changed a CLI the npm smoke drives (`orbit init`, `workspace init`, `mcp serve`), update `scripts/smoke-npm-install.sh` in the release commit. The tag-triggered smoke runs the tag's copy of the script, so a later fix can't turn it green.
 - Before publication, the local package check packs and inspects the candidate without lifecycle scripts; the local binary check exercises isolated init, credential-origin rejection, explicit `ORBIT_ROOT` discovery and agent authority refusals against `make build`'s output. Neither proves the published download/signature chain. Run the default smoke after npm publication for that proof.
 - If `install.sh` changed, test it locally. The release smoke fetches it from the tag.
@@ -247,7 +247,7 @@ git push origin v<X.Y.Z>      # branch first, so CI resolves the tag against a p
 
    Keep this gap short, because plugin installs can't fetch the pinned version until npm has it.
 3. Re-run Actions → `smoke-npm-install` → **Run workflow** with the release tag in the `tag` input. The tag-triggered run usually fails because npm didn't have the version yet. This post-publish run must be green.
-4. Optionally publish the MCP Registry record ([runbook](docs/runbooks/RB-15-release.md#publish-the-official-mcp-registry-record)).
+4. Optionally publish the MCP Registry record ([runbook](docs/runbooks/release.md#publish-the-official-mcp-registry-record)).
 
 ### 10b. Promote to `main`
 
@@ -302,7 +302,7 @@ Publishing a release does not update Cursor's curated marketplace, and there is 
 
 1. Submit or update the listing at <https://cursor.com/marketplace/publish> using `https://github.com/constellation-works/orbit` and the `plugin/` subdirectory. Don't add `.cursor-plugin`. The stale listing **2280865** (`danieljhkim/orbit` at 0.5.1) stays as-is.
 2. Install through Cursor plugin search and check the version and the `npx -y @orbit-tools/cli@<version> mcp serve` pin. If review stalls, email `marketplace-publishing@cursor.com` yourself, never from CI.
-Details are in the [runbook](docs/runbooks/RB-15-release.md#cursor-marketplace-listing).
+Details are in the [runbook](docs/runbooks/release.md#cursor-marketplace-listing).
 
 ## Release CI
 
@@ -320,7 +320,7 @@ Pushing a `v*` tag runs `.github/workflows/release.yml`:
 | `smoke-install-macos` / `smoke-install-ubuntu` | Installs from the tag's `install.sh` and runs `orbit --version` |
 | `smoke-install-ubuntu-2204-bundled-bwrap` | Removes host Bubblewrap on Ubuntu 22.04 to reach the installer fallback, then checks the bundled binary is installed and passes the capability probe |
 
-A release that shipped without desktop bundles, such as v0.29.0, can get its missing desktop assets afterwards from the workflow's manual run: Actions → `release` → **Run workflow**, with `tag` set to the existing release tag. It runs only the desktop jobs, builds the tag's source with the current workflow, and attaches missing assets under the same rules. It refuses a tag without a GitHub Release, and it ignores `ORBIT_DESKTOP_RELEASE`. See the [runbook](docs/runbooks/RB-15-release.md#desktop-backfill).
+A release that shipped without desktop bundles, such as v0.29.0, can get its missing desktop assets afterwards from the workflow's manual run: Actions → `release` → **Run workflow**, with `tag` set to the existing release tag. It runs only the desktop jobs, builds the tag's source with the current workflow, and attaches missing assets under the same rules. It refuses a tag without a GitHub Release, and it ignores `ORBIT_DESKTOP_RELEASE`. See the [runbook](docs/runbooks/release.md#desktop-backfill).
 
 npm isn't published from CI. The separate `smoke-npm-install.yml` workflow runs weekly, on every tag, and on demand.
 
@@ -330,7 +330,7 @@ Common failures:
 - **Homebrew step fails:** `TAP_GITHUB_TOKEN` expired, or tap branch protection rejected the push.
 - **Desktop job fails:** the CLI release has already published, so nothing is blocked. A missing Apple secret skips only the macOS leg, and the preflight's warning names it. An expired certificate or a revoked app-specific password shows up as a signing or notarization error. Fix a broken secret and re-run the failed jobs: `publish-desktop` adds only missing assets, hashing downloaded published bundles even if a rebuild differs. It uploads the checksum manifest and signature last; a complete retry verifies them without uploading again. Conflicting metadata from an older partial upload requires a new release rather than replacement assets. A release that published a Linux-only manifest can't gain a macOS bundle later, because that is a manifest conflict by design: macOS ships in the next release. Tag pushes, backfills, and reruns of the same tag share one queue, so a later attempt waits for the publisher already uploading and then applies that conflict check before it adds a disk image. A version mismatch means `desktop/Cargo.toml` wasn't bumped, so fix it in the next patch.
 - **Installer smoke fails:** there's a regression in the tagged `install.sh`.
-- **npm smoke red after publish:** either the tagged script speaks an old CLI contract, or the published artifact is bad. Triage with the [runbook](docs/runbooks/RB-15-release.md#npm-install-smoke-two-artifacts). Fix a script-only problem on `agent-main` without a patch release, and don't re-dispatch the old tag after the script has moved on.
+- **npm smoke red after publish:** either the tagged script speaks an old CLI contract, or the published artifact is bad. Triage with the [runbook](docs/runbooks/release.md#npm-install-smoke-two-artifacts). Fix a script-only problem on `agent-main` without a patch release, and don't re-dispatch the old tag after the script has moved on.
 
 ## When something goes wrong
 

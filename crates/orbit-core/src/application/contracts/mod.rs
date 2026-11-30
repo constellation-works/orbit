@@ -14,15 +14,9 @@
 //! They are owned by the `orbit-clock` crate and re-exported here [ORB-22688].
 
 mod claimed_leaf;
-
-mod conflict_repair;
-
 mod crew_draw;
 mod distributed_gate;
 mod drain_entry;
-
-mod engine_host;
-
 mod experiment;
 mod filing_tags;
 mod host_provider_hold;
@@ -38,7 +32,6 @@ mod schedule_display;
 mod tool_invocation;
 
 pub use claimed_leaf::{ClaimedLeafStage, DrainClaimedLeaf};
-pub(crate) use conflict_repair::ConflictSourceRepairRoute;
 pub(crate) use crew_draw::{
     AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw,
     INSPECTION_CREW_UNAVAILABLE, InspectionPool, PROVIDER_LIMIT_REASSIGNMENT_PREFIX,
@@ -46,8 +39,7 @@ pub(crate) use crew_draw::{
 };
 pub use distributed_gate::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 pub use drain_entry::DrainEntryPoint;
-pub(crate) use engine_host::EngineHostPort;
-pub(crate) use experiment::ExperimentCrewPool;
+pub(in crate::application) use experiment::ExperimentCrewPool;
 pub(crate) use filing_tags::{
     CI_FAILURE_TAG, CODE_SCANNING_TAG, DEPENDABOT_TAG, RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
@@ -58,14 +50,13 @@ pub use orbit_clock::{
     save_clock_settings,
 };
 pub(crate) use owner_source_identity::OwnerSourceIdentityRefusal;
-pub(crate) use pilot::SUPERSEDED_BY_SOURCE;
+pub(in crate::application) use pilot::SUPERSEDED_BY_SOURCE;
 pub(crate) use pilot::{PilotFingerprints, PilotTaskReservation};
 pub(crate) use published_delivery::PublishedDelivery;
 pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
-pub(crate) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
+pub(in crate::application) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub(crate) use retry_key::RetryKey;
-pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;
-pub(crate) use review_layer::{review_layer_json, review_layer_json_for_run};
+pub(crate) use review_layer::review_layer_json;
 pub use schedule_display::ScheduleDisplayState;
 pub(crate) use tool_invocation::ToolInvocationPort;

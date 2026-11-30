@@ -2,8 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use orbit_cmd::mcp_clients::{self, require_home_dir, vscode_home_user_dir};
-use orbit_common::Env;
-use orbit_common::OrbitError;
+use orbit_core::OrbitError;
 
 use crate::command::mcp::ORBIT_MCP_SERVER_ID;
 use crate::command::{CommandOutput, Payload};
@@ -11,63 +10,6 @@ use crate::command::{CommandOutput, Payload};
 use super::args::{McpAction, McpProvider, ProviderSelectionMode, ScopeArg};
 use super::format::{load_toml_document, write_or_remove_toml_document};
 use super::providers::*;
-
-/// Resolved file targets for a single provider+scope.
-///
-/// `mcp_path` is the active registry, `legacy_mcp_path` is a migration source,
-/// and `settings_path` is Claude's optional permissions file. Scope determines
-/// whether they live in HOME or in the repo.
-pub(super) struct ConfigTarget {
-    pub(super) mcp_path: PathBuf,
-    pub(super) legacy_mcp_path: Option<PathBuf>,
-    pub(super) settings_path: Option<PathBuf>,
-    pub(super) scope: ScopeArg,
-}
-
-impl ConfigTarget {
-    /// `repo_root` is `None` only for a run that never resolved a checkout
-    /// (federated home scope); workspace scope cannot be targeted without one.
-    pub(super) fn resolve(
-        scope: ScopeArg,
-        provider: &McpProvider,
-        repo_root: Option<&Path>,
-        home_dir: Option<&Path>,
-        env: &Env,
-    ) -> Result<Self, OrbitError> {
-        let repo_root = match (scope, repo_root) {
-            (_, Some(repo_root)) => repo_root,
-            // Home-scope paths are derived from `home_dir` alone.
-            (ScopeArg::Home, None) => Path::new(""),
-            (ScopeArg::Workspace, None) => {
-                return Err(OrbitError::InvalidInput(
-                    "workspace-scope MCP config needs a resolved checkout".to_string(),
-                ));
-            }
-        };
-        let paths = mcp_clients::client_config_paths(
-            scope.client_scope(),
-            provider.client(),
-            repo_root,
-            home_dir,
-            env,
-        )?;
-        Ok(Self {
-            mcp_path: paths.mcp_path,
-            legacy_mcp_path: paths.legacy_mcp_path,
-            settings_path: paths.settings_path,
-            scope,
-        })
-    }
-}
-
-/// Target paths and scope for an `orbit mcp init`/`remove` action.
-pub(super) struct McpActionContext<'a> {
-    pub(super) repo_root: Option<&'a Path>,
-    pub(super) orbit_root: &'a Path,
-    pub(super) home_dir: Option<&'a Path>,
-    pub(super) scope: ScopeArg,
-    pub(super) global_orbit_dir: Option<&'a Path>,
-}
 
 fn server_id_for_action(action: McpAction<'_>) -> &'static str {
     match action {
@@ -90,11 +32,7 @@ fn shared_grok_target(target: &ConfigTarget) -> ConfigTarget {
 /// Remove only the exact Grok TOML shape emitted by older Orbit versions.
 /// A user's own server with the same name but a different launch or extra
 /// settings is left alone, since Orbit has no ownership marker in old files.
-fn cleanup_legacy_grok_path(
-    target: &ConfigTarget,
-    server_id: &str,
-    env: &Env,
-) -> Result<(), OrbitError> {
+fn cleanup_legacy_grok_path(target: &ConfigTarget, server_id: &str) -> Result<(), OrbitError> {
     let Some(path) = target.legacy_mcp_path.as_ref().filter(|path| path.exists()) else {
         return Ok(());
     };
@@ -129,7 +67,7 @@ fn cleanup_legacy_grok_path(
             doc.remove("mcp_servers");
         }
     }
-    write_or_remove_toml_document(path, &doc, env)?;
+    write_or_remove_toml_document(path, &doc)?;
     if !path.exists()
         && let Some(parent) = path.parent()
         && parent
@@ -208,32 +146,27 @@ fn legacy_grok_entry(
 
 pub(super) fn run_action(
     action: McpAction<'_>,
+    repo_root: Option<&Path>,
+    orbit_root: &Path,
     selection: ProviderSelectionMode,
-    context: &McpActionContext<'_>,
-    env: &Env,
+    home_dir: Option<PathBuf>,
+    scope: ScopeArg,
 ) -> Result<Vec<McpProvider>, OrbitError> {
-    let providers = resolve_providers(selection, context.repo_root, context.home_dir);
+    let providers = resolve_providers(selection, repo_root, home_dir.as_deref());
     // Local launches carry a non-default catalog. Federated launches ignore
     // it inside `ServerLaunch::with_orbit_root`.
-    let embedded =
-        super::workspace::embedded_launch_root(context.orbit_root, context.global_orbit_dir);
+    let embedded = super::workspace::embedded_launch_root(orbit_root);
     for provider in &providers {
-        let target = ConfigTarget::resolve(
-            context.scope,
-            provider,
-            context.repo_root,
-            context.home_dir,
-            env,
-        )?;
+        let target = ConfigTarget::resolve(scope, provider, repo_root, home_dir.as_deref())?;
         match action {
             McpAction::Init(launch) => {
                 let launch = launch.with_orbit_root(embedded.as_deref());
                 match provider {
-                    McpProvider::Claude => apply_claude_init(&target, launch, env)?,
-                    McpProvider::Codex => apply_toml_init(&target, launch, true, env)?,
-                    McpProvider::Gemini => apply_gemini_init(&target, launch, env)?,
+                    McpProvider::Claude => apply_claude_init(&target, launch)?,
+                    McpProvider::Codex => apply_toml_init(&target, launch, true)?,
+                    McpProvider::Gemini => apply_gemini_init(&target, launch)?,
                     McpProvider::Antigravity => {
-                        apply_simple_json_init(&target, "mcpServers", launch, env)?
+                        apply_simple_json_init(&target, "mcpServers", launch)?
                     }
                     McpProvider::Grok => {
                         if target.legacy_mcp_path.is_some() {
@@ -247,20 +180,15 @@ pub(super) fn run_action(
                                 &shared_grok_target(&target),
                                 launch,
                                 inherited.as_ref(),
-                                env,
                             )?;
-                            cleanup_legacy_grok_path(&target, server_id_for_action(action), env)?;
+                            cleanup_legacy_grok_path(&target, server_id_for_action(action))?;
                         } else {
-                            apply_toml_init(&target, launch, false, env)?;
+                            apply_toml_init(&target, launch, false)?;
                         }
                     }
-                    McpProvider::Cursor => {
-                        apply_simple_json_init(&target, "mcpServers", launch, env)?
-                    }
-                    McpProvider::Vscode => apply_simple_json_init(&target, "servers", launch, env)?,
-                    McpProvider::Windsurf => {
-                        apply_simple_json_init(&target, "mcpServers", launch, env)?
-                    }
+                    McpProvider::Cursor => apply_simple_json_init(&target, "mcpServers", launch)?,
+                    McpProvider::Vscode => apply_simple_json_init(&target, "servers", launch)?,
+                    McpProvider::Windsurf => apply_simple_json_init(&target, "mcpServers", launch)?,
                 }
             }
             McpAction::Remove | McpAction::RemoveFederated => {
@@ -270,34 +198,78 @@ pub(super) fn run_action(
                     ORBIT_MCP_SERVER_ID
                 };
                 match provider {
-                    McpProvider::Claude => apply_claude_remove(&target, server_id, env)?,
-                    McpProvider::Codex => apply_toml_remove(&target, server_id, env)?,
-                    McpProvider::Gemini => apply_gemini_remove(&target, server_id, env)?,
+                    McpProvider::Claude => apply_claude_remove(&target, server_id)?,
+                    McpProvider::Codex => apply_toml_remove(&target, server_id)?,
+                    McpProvider::Gemini => apply_gemini_remove(&target, server_id)?,
                     McpProvider::Antigravity => {
-                        apply_simple_json_remove(&target, "mcpServers", server_id, env)?
+                        apply_simple_json_remove(&target, "mcpServers", server_id)?
                     }
                     McpProvider::Grok => {
                         if target.legacy_mcp_path.is_some() {
-                            apply_claude_remove(&shared_grok_target(&target), server_id, env)?;
-                            cleanup_legacy_grok_path(&target, server_id, env)?;
+                            apply_claude_remove(&shared_grok_target(&target), server_id)?;
+                            cleanup_legacy_grok_path(&target, server_id)?;
                         } else {
-                            apply_toml_remove(&target, server_id, env)?;
+                            apply_toml_remove(&target, server_id)?;
                         }
                     }
                     McpProvider::Cursor => {
-                        apply_simple_json_remove(&target, "mcpServers", server_id, env)?
+                        apply_simple_json_remove(&target, "mcpServers", server_id)?
                     }
-                    McpProvider::Vscode => {
-                        apply_simple_json_remove(&target, "servers", server_id, env)?
-                    }
+                    McpProvider::Vscode => apply_simple_json_remove(&target, "servers", server_id)?,
                     McpProvider::Windsurf => {
-                        apply_simple_json_remove(&target, "mcpServers", server_id, env)?
+                        apply_simple_json_remove(&target, "mcpServers", server_id)?
                     }
                 }
             }
         }
     }
     Ok(providers)
+}
+
+/// Resolved file targets for a single provider+scope.
+///
+/// `mcp_path` is the active registry, `legacy_mcp_path` is a migration source,
+/// and `settings_path` is Claude's optional permissions file. Scope determines
+/// whether they live in HOME or in the repo.
+pub(super) struct ConfigTarget {
+    pub(super) mcp_path: PathBuf,
+    pub(super) legacy_mcp_path: Option<PathBuf>,
+    pub(super) settings_path: Option<PathBuf>,
+    pub(super) scope: ScopeArg,
+}
+
+impl ConfigTarget {
+    /// `repo_root` is `None` only for a run that never resolved a checkout
+    /// (federated home scope); workspace scope cannot be targeted without one.
+    pub(super) fn resolve(
+        scope: ScopeArg,
+        provider: &McpProvider,
+        repo_root: Option<&Path>,
+        home_dir: Option<&Path>,
+    ) -> Result<Self, OrbitError> {
+        let repo_root = match (scope, repo_root) {
+            (_, Some(repo_root)) => repo_root,
+            // Home-scope paths are derived from `home_dir` alone.
+            (ScopeArg::Home, None) => Path::new(""),
+            (ScopeArg::Workspace, None) => {
+                return Err(OrbitError::InvalidInput(
+                    "workspace-scope MCP config needs a resolved checkout".to_string(),
+                ));
+            }
+        };
+        let paths = mcp_clients::client_config_paths(
+            scope.client_scope(),
+            provider.client(),
+            repo_root,
+            home_dir,
+        )?;
+        Ok(Self {
+            mcp_path: paths.mcp_path,
+            legacy_mcp_path: paths.legacy_mcp_path,
+            settings_path: paths.settings_path,
+            scope,
+        })
+    }
 }
 
 fn resolve_providers(
@@ -319,7 +291,7 @@ pub(super) fn auto_detected_providers(
     let claude_repo = repo_root.is_some_and(|root| root.join(".claude").is_dir());
     // A bare `~/.claude` directory is not evidence that Claude Code is
     // installed: `orbit init` creates `~/.claude/skills/` for its own skill
-    // links (orbit-core's workspace init), so a directory test would detect
+    // links (`orbit_core::bootstrap::init`), so a directory test would detect
     // Claude on every host Orbit has ever touched. Require a config file
     // Claude Code itself writes, the way every other home probe below does.
     let claude_home = home_dir
@@ -411,17 +383,8 @@ pub(super) fn action_payload(
     home_dir: Option<&Path>,
     scope: ScopeArg,
     workspace_id: Option<&str>,
-    env: &Env,
 ) -> Result<CommandOutput, OrbitError> {
-    let text = format_action_summary(
-        action,
-        providers,
-        repo_root,
-        home_dir,
-        scope,
-        workspace_id,
-        env,
-    )?;
+    let text = format_action_summary(action, providers, repo_root, home_dir, scope, workspace_id)?;
     let scope_label = match scope {
         ScopeArg::Workspace => "workspace",
         ScopeArg::Home => "home",
@@ -436,6 +399,7 @@ pub(super) fn action_payload(
     Ok(Payload::detail(doc, text).into())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn format_action_summary(
     action: McpAction<'_>,
     providers: &[McpProvider],
@@ -443,7 +407,6 @@ fn format_action_summary(
     home_dir: Option<&Path>,
     scope: ScopeArg,
     workspace_id: Option<&str>,
-    env: &Env,
 ) -> Result<String, OrbitError> {
     if providers.is_empty() {
         return Ok(format!("mcp {}: no providers selected", action.label()));
@@ -485,7 +448,7 @@ fn format_action_summary(
             let home = require_home_dir(home_dir)?;
             let mut targets = Vec::with_capacity(providers.len());
             for provider in providers {
-                let target = ConfigTarget::resolve(scope, provider, repo_root, Some(home), env)?;
+                let target = ConfigTarget::resolve(scope, provider, repo_root, Some(home))?;
                 targets.push(format!(
                     "{} -> {}",
                     provider.label(),

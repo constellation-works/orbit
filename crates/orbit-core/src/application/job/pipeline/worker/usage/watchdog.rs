@@ -15,7 +15,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::{self, ProcessStartKey, ProcessTreeProcess};
 use orbit_config::{MemoryLimit, MemoryUnit};
-use orbit_store::contract::WorkerResourceLimitEvidence;
+use orbit_store::contracts::{WorkerResourceLimitEvidence, WorkerResourceLimitStoreBackend};
 use orbit_types::workflow::{JobRun, JobRunState};
 
 use super::tree::TreeSampler;
@@ -48,7 +48,7 @@ impl OrbitRuntime {
         run: &JobRun,
         read_tree: impl FnMut() -> Option<Vec<ProcessTreeProcess>> + Send + 'static,
     ) -> Result<Option<WorkerWatchdog>, OrbitError> {
-        let settings = self.settings().worker_containment();
+        let settings = self.context.settings().worker_containment();
         if !settings.enabled {
             return Ok(None);
         }
@@ -86,9 +86,7 @@ impl OrbitRuntime {
                             top_processes: top,
                         };
                         let message = describe_watchdog_breach(&evidence);
-                        if let Err(error) =
-                            store.write(|tx| tx.worker_resource_limit().put(&evidence))
-                        {
+                        if let Err(error) = store.record_worker_resource_limit_evidence(&evidence) {
                             tracing::error!(%error, "could not persist watchdog resource evidence");
                         }
                         let started_at = run.started_at.unwrap_or(run.scheduled_at);

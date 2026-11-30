@@ -55,12 +55,14 @@
 //! under the workspace confinement `orbit.task.artifact.put` already applies,
 //! and sends the bytes.
 
+use std::path::Path;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::governance::task::{
     TASK_ID_WIRE_ALIAS, normalize_task_id_alias, task_id_alias_conflict_error,
 };
-use orbit_common::{Env, OrbitError, RemoteToolCode};
+use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, media_type_for_artifact_path};
 use orbit_types::tool::{
     CLAIMED_OWNER_TOOLS, ToolSessionContext, WorkerInvocation, is_claimed_owner_tool,
@@ -68,7 +70,6 @@ use orbit_types::tool::{
 };
 use orbit_types::workflow::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE;
 use serde_json::{Map, Value, json};
-use std::path::Path;
 
 use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;
@@ -82,53 +83,17 @@ const NOTICE_POST: &str = "orbit.notice.post";
 const NOTICE_SHOW: &str = "orbit.notice.show";
 const NOTICE_CLOSE: &str = "orbit.notice.close";
 
-/// The fields a claimed worker's `orbit.task.show` may carry. The binding
-/// supplies the workspace and the broker the view, so neither is accepted.
-const TASK_SHOW_FIELDS: [&str; 9] = [
-    "id",
-    "fields",
-    "field",
-    "run_id",
-    "model",
-    "limit",
-    "comments_offset",
-    "history_offset",
-    "artifacts_offset",
-];
-
-/// The fields that select the owner's bounded, paginated task view.
-const TASK_SHOW_PAGE_FIELDS: [&str; 4] = [
-    "limit",
-    "comments_offset",
-    "history_offset",
-    "artifacts_offset",
-];
-
-/// The fields a claimed worker's `orbit.task.artifact.get` may carry.
-const GET_FIELDS: [&str; 3] = ["id", "path", "model"];
-
-/// The fields a claimed worker's `orbit.notice.post` may carry.
-const NOTICE_POST_FIELDS: [&str; 13] = [
-    "kind",
-    "title",
-    "body",
-    "scope",
-    "dedupe_key",
-    "linked_task",
-    "close_on_linked_done",
-    "evidence",
-    "hosts",
-    "expires_in_hours",
-    "expires_at",
-    "model",
-    "orchestrator",
-];
-
-/// The fields a claimed worker's `orbit.notice.show` may carry.
-const NOTICE_SHOW_FIELDS: [&str; 3] = ["id", "model", "orchestrator"];
-
-/// The fields a claimed worker's `orbit.notice.close` may carry.
-const NOTICE_CLOSE_FIELDS: [&str; 5] = ["id", "dedupe_key", "reason", "model", "orchestrator"];
+/// Whether this process is a claimed worker whose owner is another machine:
+/// the only caller whose coordination calls need the bridge. A worker on its
+/// owner's machine reaches the owner store in process and keeps that route.
+pub(super) fn remote_owner<'a>(
+    binding: Option<&'a WorkerInvocation>,
+    process_machine_id: Option<&str>,
+) -> Option<&'a WorkerInvocation> {
+    let binding = binding?;
+    let local = process_machine_id?;
+    (binding.execution.machine_id == local && binding.owner_machine_id != local).then_some(binding)
+}
 
 /// How a claimed worker's coordination call leaves the nested `orbit`.
 #[derive(Debug)]
@@ -143,38 +108,6 @@ pub enum ClaimedOwnerRoute {
     Refused(OrbitError),
 }
 
-/// A claimed worker's coordination call as the nested `orbit` (CLI or MCP)
-/// makes it: who calls, from which machine, and the call itself.
-#[derive(Debug, Clone, Copy)]
-pub struct ClaimedOwnerCall<'a> {
-    /// The worker's claim binding, when the process runs one.
-    pub binding: Option<&'a WorkerInvocation>,
-    /// This process's machine identity.
-    pub process_machine_id: Option<&'a str>,
-    /// The tool the worker calls.
-    pub name: &'a str,
-    /// The call's input.
-    pub input: &'a Value,
-    /// The caller's working directory.
-    pub cwd: &'a Path,
-    /// The caller's workspace root.
-    pub workspace_root: &'a Path,
-    /// The entry point the call arrived through.
-    pub entry_point: ToolEntryPoint,
-}
-
-/// Whether this process is a claimed worker whose owner is another machine:
-/// the only caller whose coordination calls need the bridge. A worker on its
-/// owner's machine reaches the owner store in process and keeps that route.
-pub(super) fn remote_owner<'a>(
-    binding: Option<&'a WorkerInvocation>,
-    process_machine_id: Option<&str>,
-) -> Option<&'a WorkerInvocation> {
-    let binding = binding?;
-    let local = process_machine_id?;
-    (binding.execution.machine_id == local && binding.owner_machine_id != local).then_some(binding)
-}
-
 /// Route a claimed worker's coordination call from the nested `orbit` (CLI
 /// or MCP) to its run's broker.
 ///
@@ -182,60 +115,58 @@ pub(super) fn remote_owner<'a>(
 /// tool, a local owner's call other than a `review-*` read or put, no remote
 /// owner, or an unsandboxed worker without a broker, which can reach the
 /// owner itself.
+#[allow(clippy::too_many_arguments)]
 pub fn bridge_claimed_owner_call(
-    env: &orbit_common::Env,
     global_root: &Path,
-    call: ClaimedOwnerCall<'_>,
+    binding: Option<&WorkerInvocation>,
+    process_machine_id: Option<&str>,
+    name: &str,
+    input: &Value,
+    cwd: &Path,
+    workspace_root: &Path,
+    entry_point: ToolEntryPoint,
 ) -> Option<ClaimedOwnerRoute> {
-    bridge_claimed_owner_call_with_env(env, global_root, call)
-}
-
-pub(in crate::adapter::command::dispatch) fn bridge_claimed_owner_call_with_env(
-    env: &Env,
-    global_root: &Path,
-    call: ClaimedOwnerCall<'_>,
-) -> Option<ClaimedOwnerRoute> {
-    let socket = env.orbit_plugin_broker().map(Path::new);
+    let socket = std::env::var_os("ORBIT_PLUGIN_BROKER").map(std::path::PathBuf::from);
     // The bridge and the broker behind it key on the operation a family
     // call reaches; the owner's dispatch receives the family call again.
-    let (name, input) = if tool_family(call.name).is_some() {
-        let (operation, input) = tool_family_operation_call(call.name, call.input.clone());
+    let (name, input) = if tool_family(name).is_some() {
+        let (operation, input) = tool_family_operation_call(name, input.clone());
         (
             std::borrow::Cow::Owned(operation),
             std::borrow::Cow::Owned(input),
         )
     } else {
         (
-            std::borrow::Cow::Borrowed(call.name),
-            std::borrow::Cow::Borrowed(call.input),
+            std::borrow::Cow::Borrowed(name),
+            std::borrow::Cow::Borrowed(input),
         )
     };
     bridge_through(
-        socket,
+        socket.as_deref(),
         global_root,
-        ClaimedOwnerCall {
-            name: &name,
-            input: &input,
-            ..call
-        },
+        binding,
+        process_machine_id,
+        &name,
+        &input,
+        cwd,
+        workspace_root,
+        entry_point,
     )
 }
 
 /// [`bridge_claimed_owner_call`] with the broker socket, if any, given.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bridge_through(
     socket: Option<&Path>,
     global_root: &Path,
-    call: ClaimedOwnerCall<'_>,
+    binding: Option<&WorkerInvocation>,
+    process_machine_id: Option<&str>,
+    name: &str,
+    input: &Value,
+    cwd: &Path,
+    workspace_root: &Path,
+    entry_point: ToolEntryPoint,
 ) -> Option<ClaimedOwnerRoute> {
-    let ClaimedOwnerCall {
-        binding,
-        process_machine_id,
-        name,
-        input,
-        cwd,
-        workspace_root,
-        entry_point,
-    } = call;
     if !crate::runtime::is_coordination_tool(name) {
         return None;
     }
@@ -506,9 +437,7 @@ fn claim_binding<'a>(
     review_artifact: bool,
 ) -> Result<&'a WorkerInvocation, OrbitError> {
     let binding = runtime
-        .run()
-        .claim_owner()
-        .map(|owner| owner.binding())
+        .worker_invocation()
         .ok_or_else(|| denied("this run is not bound to a claim"))?;
     let machine = runtime.automation_machine_identity();
     let served = remote_owner(Some(binding), machine).is_some()
@@ -572,6 +501,54 @@ fn refuse_unaccepted_field(
          {accepted}"
     )))
 }
+
+/// The fields a claimed worker's `orbit.task.show` may carry. The binding
+/// supplies the workspace and the broker the view, so neither is accepted.
+const TASK_SHOW_FIELDS: [&str; 9] = [
+    "id",
+    "fields",
+    "field",
+    "run_id",
+    "model",
+    "limit",
+    "comments_offset",
+    "history_offset",
+    "artifacts_offset",
+];
+
+/// The fields that select the owner's bounded, paginated task view.
+const TASK_SHOW_PAGE_FIELDS: [&str; 4] = [
+    "limit",
+    "comments_offset",
+    "history_offset",
+    "artifacts_offset",
+];
+
+/// The fields a claimed worker's `orbit.task.artifact.get` may carry.
+const GET_FIELDS: [&str; 3] = ["id", "path", "model"];
+
+/// The fields a claimed worker's `orbit.notice.post` may carry.
+const NOTICE_POST_FIELDS: [&str; 13] = [
+    "kind",
+    "title",
+    "body",
+    "scope",
+    "dedupe_key",
+    "linked_task",
+    "close_on_linked_done",
+    "evidence",
+    "hosts",
+    "expires_in_hours",
+    "expires_at",
+    "model",
+    "orchestrator",
+];
+
+/// The fields a claimed worker's `orbit.notice.show` may carry.
+const NOTICE_SHOW_FIELDS: [&str; 3] = ["id", "model", "orchestrator"];
+
+/// The fields a claimed worker's `orbit.notice.close` may carry.
+const NOTICE_CLOSE_FIELDS: [&str; 5] = ["id", "dedupe_key", "reason", "model", "orchestrator"];
 
 /// Check a claimed worker's `orbit.task.show` request, of any task in the
 /// claimed workspace, and say whether it asks for a bounded page.

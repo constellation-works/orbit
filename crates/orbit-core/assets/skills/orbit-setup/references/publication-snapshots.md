@@ -8,47 +8,47 @@ orbit task publication status --json
 ```
 
 Publishing reads the owner's canonical tasks and validates complete bundles
-before advancing the remote branch. It publishes a whole workspace snapshot,
-not a task selection. Host configuration, credentials, locks, scheduler
-state and execution telemetry are independent stores, excluded and not
-recoverable from it; task fields and history remain task data.
+before advancing the remote branch. It publishes a workspace snapshot, not an
+individual task selection. It excludes host configuration, credentials, locks,
+scheduler state, and execution telemetry as independent stores; those are not
+recoverable from a task publication. Task fields and history remain task data.
 
 | Policy | Result |
 |---|---|
-| `--attachments fail` (default) | Refuse a snapshot containing attachments. Use when accidental exposure must stop publication. |
+| `--attachments fail` (default) | Refuse a task snapshot containing attachments. Useful when accidental attachment exposure must stop publication. |
 | `--attachments omit` | Publish task content without attachment blobs/manifests; record an omission ledger with task ID, path, size, and hash. Recovery is explicitly incomplete. |
 | `--attachments include` | Include validated attachments subject to size, path, and sensitivity checks. |
 
-Included attachments default to 10 MiB per file and 100 MiB total
-(`--max-file-bytes`, `--max-total-bytes`). Repeat `--deny-pattern` to add
-rejected path globs; built-in denials cover `.env`, `.env.*`, PEM/key files,
-`id_rsa` and `credentials.json`. Path, manifest, size and content-integrity
-checks apply even if scanning is waived.
+Included attachments default to 10 MiB per file and 100 MiB total; adjust with
+`--max-file-bytes` and `--max-total-bytes`. Repeat `--deny-pattern` to add rejected
+path globs. Built-in denials cover `.env`, `.env.*`, PEM/key files, `id_rsa`, and
+`credentials.json`. Path, manifest, size, and content-integrity checks still
+apply even if scanning is waived.
 
-The shipped CLI has no sensitivity-scanner configuration, so include fails
-closed unless the operator deliberately passes
-`--attachments include --allow-unscanned-attachments`, which makes the data
-neither safe nor private. Prefer `omit` when blobs are unnecessary; review
-content and audience before opting into unchecked inclusion.
+The shipped CLI has no sensitivity-scanner configuration. Include therefore
+fails closed unless the operator deliberately uses
+`--attachments include --allow-unscanned-attachments`. That flag does not make
+the data safe or private. Prefer `omit` when blobs are unnecessary; review the
+content and intended audience before explicitly opting into unchecked inclusion.
 
 Unchanged validated content can be a no-op. New content advances a monotonic
-generation by fast-forward compare-and-swap push against the observed tip. A
-moved, deleted, divergent or unexpected branch is an authority conflict:
-Orbit never merges snapshots, picks by timestamp or overwrites the remote.
-Inspect the binding and remote evidence before repairing authority.
+generation with a fast-forward, compare-and-swap push against the observed tip.
+A moved, deleted, divergent, or unexpected branch is an authority conflict;
+Orbit does not merge competing snapshots, choose by timestamp, or overwrite the
+remote. Inspect the binding and remote evidence before repairing authority.
 
-`status` reports `never-published`, `current` or `authority-conflict` by
-comparing the owner-local last-success record with the validated remote tip.
-An absent bound branch with no recorded success is `never-published`,
-whatever other branches exist. **Current means publication bookkeeping
-agrees, not that tasks are unchanged since.** Publish again to capture later
-mutations.
+`status` reports `never-published`, `current`, or `authority-conflict` by comparing
+the owner-local last-success record with the validated remote tip. A lineage
+whose bound branch is absent and which has no recorded success is
+`never-published`, regardless of what other branches the repository holds. **Current
+means that publication bookkeeping agrees; it does not prove that tasks have
+not changed since publication.** Publish again to capture later task mutations.
 
 ## Inspect without adopting live state
 
-Take expected identity values from the owner (e.g.
-`workspace publication show --json`); an unknown repository's labels are no
-authority proof.
+Obtain expected identity values from the owner, for example from
+`workspace publication show --json`; do not trust labels from an unknown
+repository as their own authority proof.
 
 ```bash
 orbit task publication inspect \
@@ -59,30 +59,30 @@ orbit task publication inspect \
   --remote <publication-git-url> --branch main --json
 ```
 
-`--commit <full-object-id>` pins a historical commit. Inspection fetches and
-validates identity, envelope, bundle content and attachment integrity, and
-returns labelled content and completeness; it imports no tasks and does not
-make a replica an owner. Answering from a snapshot, report commit,
-generation, authority and omissions; a historic snapshot is no live answer
-about task status.
+Add `--commit <full-object-id>` to pin an exact historical commit. Inspection
+fetches and validates identity, envelope, bundle content, and attachment
+integrity. It returns labelled snapshot content and completeness information;
+it does not import tasks or turn a replica into an owner. Report the commit,
+generation, authority, and omissions when answering from a snapshot. A historic
+snapshot is not a live answer about task status.
 
 ## Restore deliberately
 
-Run `orbit task publication restore` with the same identity arguments plus
-`--confirm`; inspect and preferably pin `--commit` first. The destination
-must be the same logical workspace, owned locally by the same authority
-machine ID, with an owner checkout and matching source identity. Copying a
-publication to a new host does not satisfy this; restore is not an
-ownership transfer.
+Use the same identity arguments with `orbit task publication restore`, plus
+`--confirm`. Inspect and preferably pin `--commit` first. The selected destination
+must be the same logical workspace, owned locally by the same authority machine
+ID, with an owner checkout and matching source identity. Copying a publication
+to a new host does not satisfy this ownership contract; this command is not an
+ownership-transfer procedure.
 
-Recovery requires an empty destination task set by default. With
-`--allow-identical-retry`, collisions must be byte-identical; divergent
-records are refused, never merged or overwritten. Check
+By default recovery requires an empty destination task set. With
+`--allow-identical-retry`, existing collisions must be byte-identical; divergent
+records are refused rather than merged or silently overwritten. Check
 `restored_task_ids`, `already_present_task_ids`, `completeness`,
-`omitted_attachments` and the projection result before claiming recovery. An
-omitted-attachment snapshot stays incomplete after restore.
+`omitted_attachments`, and the projection result before claiming recovery.
+An omitted-attachment snapshot remains incomplete after restore.
 
-Task publication is one recovery artifact. Back up the global `config.toml`
-(including `[machine]` identity) and other required configuration through
-the operator's separate process; never rewrite machine IDs or registry files
-to bypass a restore denial.
+Task publication is only one recovery artifact. Preserve the global
+`config.toml` (including its `[machine]` identity) and other required
+configuration through the operator's separate backup process;
+never rewrite machine IDs or registry files to bypass a restore denial.

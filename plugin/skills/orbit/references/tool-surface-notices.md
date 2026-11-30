@@ -43,7 +43,7 @@ Who you post as comes from your session, never from input:
 |---|---|---|---|
 | operator | operator capability | anything; closes anything | 720 h |
 | orchestrator | an agent session with orchestrator attribution naming a configured crew (`--orchestrator` or a per-call `orchestrator`) | any scope and kind; edits and closes orchestrator- and agent-authored notices, never the operator's | 168 h warn, incident and info, 72 h maintenance |
-| agent | a managed run with a validated worker binding or a host-attested activity binding (via the run broker); a run-stamped `orbit tool run` alone is refused | `workspace` scope, `incident` or `info`, with `linked_task` or evidence; edits and closes only its own task's notices | 24 h (also the default) |
+| agent | a managed run (worker binding or run-stamped `orbit tool run`) | `workspace` scope, `incident` or `info`, with `linked_task` or evidence; edits and closes only its own task's notices | 24 h (also the default) |
 
 A resident cycle posts as the agent of its mandate's assignment, with its own
 terms: it may also post `warn`, needs no linked task or evidence, and keeps one
@@ -54,10 +54,7 @@ Each post of
 a resident's notice renews it: a warn lasts 72 h from the post, at most 168 h.
 An omitted key on a resident's warn is `resident:<mandate>:` plus the usual
 derived key. Keys under `resident:` are refused for every other poster. Its
-limits are 10 open non-status notices per mandate, with its mandatory status
-line exempt from that count. All open notices, including the status line,
-count toward the 20-per-workspace limit; the post rate is 30 an hour per
-mandate. See
+limits are 10 open notices and 30 posts an hour per mandate. See
 [Resident cycle](resident-cycle-escalate.md#6-status-line-and-warns).
 
 Anyone else is refused `notice_poster_unidentified`. Defaults when no expiry is
@@ -90,11 +87,8 @@ run posts only for a problem outside its task that affects other agents,
 with a linked task (prefer the fix) or evidence, after checking the brief's
 open notices; re-posting the same subject corroborates it.
 
-`orbit.notice.close` takes `id` or `dedupe_key` and a `reason`; the operator
-may close any notice, an orchestrator may close its own crew's notices and any
-orchestrator- or agent-authored notice, and a managed agent (a resident cycle
-included) may close only its own task's notices. A notice that is
-already closed or expired comes back unchanged with `already_inactive: true`. A notice
+`orbit.notice.close` takes `id` or `dedupe_key` and a `reason`; a notice that is
+already closed or expired comes back with `already_inactive: true`. A notice
 whose linked task reaches `done` closes itself. `orbit.notice.list` filters by
 `status` (`open` by default, `closed`, `expired` or `all`), `include_global`,
 `scope`, `kind`, `linked_task`, `author_class`, `host` and `limit` (1–200, default 50), and orders

@@ -32,10 +32,22 @@ impl BoundProcess {
             ));
         }
         #[cfg(target_os = "linux")]
-        let process = match pidfd_open(pid as libc::pid_t) {
-            Ok(fd) => Self { pid, fd },
-            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
-            Err(error) => return Err(error),
+        let process = {
+            use std::os::fd::FromRawFd;
+            // SAFETY: pidfd_open returns a new descriptor owned by this call.
+            let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+            if raw < 0 {
+                let error = io::Error::last_os_error();
+                return if error.raw_os_error() == Some(libc::ESRCH) {
+                    Ok(None)
+                } else {
+                    Err(error)
+                };
+            }
+            Self {
+                pid,
+                fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(raw as i32) },
+            }
         };
         #[cfg(target_os = "macos")]
         let process = match darwin_info(pid)? {
@@ -128,11 +140,21 @@ impl BoundProcess {
     pub fn signal(&self, signal: libc::c_int) -> io::Result<bool> {
         #[cfg(target_os = "linux")]
         let error = {
-            use std::os::fd::AsFd;
-            match pidfd_send_signal(self.fd.as_fd(), signal) {
-                Ok(()) => return Ok(true),
-                Err(error) => error,
+            use std::os::fd::AsRawFd;
+            // SAFETY: valid owned pidfd, signal, no siginfo, no flags.
+            let rc = unsafe {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    self.fd.as_raw_fd(),
+                    signal,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                )
+            };
+            if rc == 0 {
+                return Ok(true);
             }
+            io::Error::last_os_error()
         };
         #[cfg(target_os = "macos")]
         let error = {
@@ -194,74 +216,6 @@ impl BoundProcess {
     }
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-impl BoundProcess {
-    /// Test-only PID substitution to simulate numeric PID reuse without
-    /// exhausting host PIDs. Exists only in test builds for the sibling
-    /// `process::tests::signal` harness; production keeps `pid` private.
-    pub(super) fn set_pid_for_test(&mut self, pid: u32) {
-        self.pid = pid;
-    }
-}
-
-// XNU's libproc ABI (PROC_PIDT_BSDINFOWITHUNIQID). The BSD and unique identity
-// are returned in one kernel snapshot. See apple-oss-distributions/xnu,
-// bsd/sys/proc_info_private.h and bsd/kern/proc_info.c.
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct DarwinUniqueInfo {
-    uuid: [u8; 16],
-    unique_id: u64,
-    parent_unique_id: u64,
-    id_version: i32,
-    original_parent_version: i32,
-    reserved: [u64; 2],
-}
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct DarwinInfo {
-    bsd: libc::proc_bsdinfo,
-    unique: DarwinUniqueInfo,
-}
-
-/// Open a pidfd for `pid`. The OS error is captured before anything can
-/// overwrite `errno`; callers map `ESRCH` (gone) and `ENOSYS` (pre-5.3 kernel).
-#[cfg(target_os = "linux")]
-pub(crate) fn pidfd_open(pid: libc::pid_t) -> io::Result<std::os::fd::OwnedFd> {
-    use std::os::fd::FromRawFd;
-    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor.
-    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    if let Ok(fd) = i32::try_from(raw)
-        && fd >= 0
-    {
-        // SAFETY: the kernel just returned this descriptor to this call alone.
-        return Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
-    }
-    Err(io::Error::last_os_error())
-}
-
-/// Send `signal` (0 probes permission and existence) through a pidfd, with no
-/// siginfo and no flags. The OS error is returned unmapped.
-#[cfg(target_os = "linux")]
-pub fn pidfd_send_signal(fd: std::os::fd::BorrowedFd<'_>, signal: libc::c_int) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    // SAFETY: a valid borrowed pidfd, a signal number, no siginfo, no flags.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            signal,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
 /// Snapshot numeric group members for subsequent identity binding. This list
 /// never authorizes signalling: bind every member and recheck the leader before
 /// use. Callers must report incomplete teardown if unbound members remain.
@@ -288,7 +242,23 @@ pub fn process_group_members(pgid: libc::pid_t) -> io::Result<Vec<u32>> {
     }
     #[cfg(target_os = "macos")]
     {
-        let pids = super::identity::darwin_list_pgrp_pids(pgid)?;
+        // SAFETY: null/zero requests the number of process slots.
+        let size = unsafe { libc::proc_listpgrppids(pgid, std::ptr::null_mut(), 0) };
+        if size <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut pids = vec![0i32; size as usize + 64];
+        let bytes =
+            i32::try_from(pids.len() * std::mem::size_of::<i32>()).map_err(io::Error::other)?;
+        // SAFETY: the vector provides exactly `bytes` writable bytes.
+        let written = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), bytes) };
+        if written <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if written as usize >= pids.len() {
+            return Err(io::Error::other("process group snapshot overflow"));
+        }
+        pids.truncate(written as usize);
         Ok(pids
             .into_iter()
             .filter_map(|pid| u32::try_from(pid).ok().filter(|pid| *pid > 1))
@@ -302,6 +272,26 @@ pub fn process_group_members(pgid: libc::pid_t) -> io::Result<Vec<u32>> {
             "process group snapshot unavailable",
         ))
     }
+}
+
+// XNU's libproc ABI (PROC_PIDT_BSDINFOWITHUNIQID). The BSD and unique identity
+// are returned in one kernel snapshot. See apple-oss-distributions/xnu,
+// bsd/sys/proc_info_private.h and bsd/kern/proc_info.c.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct DarwinUniqueInfo {
+    uuid: [u8; 16],
+    unique_id: u64,
+    parent_unique_id: u64,
+    id_version: i32,
+    original_parent_version: i32,
+    reserved: [u64; 2],
+}
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct DarwinInfo {
+    bsd: libc::proc_bsdinfo,
+    unique: DarwinUniqueInfo,
 }
 
 #[cfg(target_os = "macos")]
@@ -318,5 +308,15 @@ fn darwin_info(pid: u32) -> io::Result<Option<DarwinInfo>> {
         Ok(None)
     } else {
         Err(error)
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+impl BoundProcess {
+    /// Test-only PID substitution to simulate numeric PID reuse without
+    /// exhausting host PIDs. Exists only in test builds for the sibling
+    /// `process::tests::signal` harness; production keeps `pid` private.
+    pub(super) fn set_pid_for_test(&mut self, pid: u32) {
+        self.pid = pid;
     }
 }

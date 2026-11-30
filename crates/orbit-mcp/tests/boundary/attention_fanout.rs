@@ -1,6 +1,10 @@
 //! The attention fan-out on the federated mux: authority per host, unreadable
 //! destinations as items, the outer deadline, and one cursor across hosts.
 
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
 use orbit_common::OrbitError;
 use orbit_mcp::McpHost;
 use orbit_mcp::federated::{
@@ -9,9 +13,6 @@ use orbit_mcp::federated::{
 };
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use crate::scripted_destination::{OWNER_MACHINE, workspace};
 
@@ -20,17 +21,11 @@ const FOLLOWER_MACHINE: &str = "hm_follower";
 #[derive(Clone)]
 enum Behaviour {
     Answer(Value),
-    SelectorRefusal {
-        remote: bool,
-    },
+    SelectorRefusal { remote: bool },
     Down,
     AnswersAs(&'static str),
     WithoutAttention,
     Slow(Duration),
-    /// The reading host's own open fails, and the failure's wording repeats the
-    /// SSH-only refusal. A probe that serves the local destination must report
-    /// it: only the probe's transport may leave the reader out [ORB-28043].
-    LocalOpenRefused,
 }
 
 /// Destinations whose behaviour a test changes between polls.
@@ -38,8 +33,6 @@ enum Behaviour {
 struct Fleet {
     behaviours: Arc<Mutex<HashMap<String, Behaviour>>>,
     hops: Arc<Mutex<Vec<(String, Value)>>>,
-    /// An SSH-only probe: it has no route to the implicit local destination.
-    ssh_only: bool,
 }
 
 impl Fleet {
@@ -51,22 +44,23 @@ impl Fleet {
     }
 }
 
+fn snapshot(machine_id: &str) -> DestinationSnapshot {
+    DestinationSnapshot {
+        machine_id: machine_id.to_string(),
+        // Both hosts list the workspace the owner owns.
+        workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
+        ..Default::default()
+    }
+}
+
 impl DestinationProbe for Fleet {
     fn probe(&self, destination: &Destination) -> Result<DestinationSnapshot, OrbitError> {
         Ok(snapshot(&destination.machine_id))
     }
 
-    fn serves_local(&self) -> bool {
-        !self.ssh_only
-    }
-
     fn open_route(&self, destination: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
         let behaviour = self.behaviours.lock().unwrap()[&destination.machine_id].clone();
         match behaviour {
-            Behaviour::LocalOpenRefused => Err(OrbitError::UnreachableDestination(format!(
-                "{}: local destination cannot be opened over SSH",
-                destination.machine_id
-            ))),
             Behaviour::Down => Err(OrbitError::UnreachableDestination(format!(
                 "{}: ssh: connect to host owner port 22: Connection refused\nsecond line",
                 destination.machine_id
@@ -146,15 +140,6 @@ impl RoutedSession for Route {
     }
 }
 
-fn snapshot(machine_id: &str) -> DestinationSnapshot {
-    DestinationSnapshot {
-        machine_id: machine_id.to_string(),
-        // Both hosts list the workspace the owner owns.
-        workspaces: vec![workspace("ws_orbit", Some(OWNER_MACHINE))],
-        ..Default::default()
-    }
-}
-
 fn item(kind: &str, machine_id: &str, task: &str, fingerprint: &str) -> Value {
     json!({
         "id": format!("att_{kind}_{task}"),
@@ -199,7 +184,6 @@ fn mux(fleet: &Fleet, budget: Duration) -> FederatedMcpHost {
     .with_attention_fanout(AttentionFanout {
         budget,
         host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
-        host_registry_root: None,
     })
 }
 
@@ -482,7 +466,6 @@ fn an_unread_owner_of_a_named_workspace_is_degraded() {
     .with_attention_fanout(AttentionFanout {
         budget: Duration::from_secs(20),
         host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
-        host_registry_root: None,
     });
     let response = attention(
         &mux,
@@ -508,185 +491,5 @@ fn an_unread_owner_of_a_named_workspace_is_degraded() {
     assert!(
         message.starts_with("No items found; ") && message.contains("could not be read"),
         "an empty list with an unread owner is not all-clear: {message}"
-    );
-}
-
-/// A wait grant is minted by one host's own session, so a fan-out refuses it
-/// before any hop: no destination is read, and none is marked unhealthy for a
-/// refusal this mux caused. A `wait_grant: false` is no grant and never reaches
-/// a hop [ORB-27452].
-#[test]
-fn a_fan_out_refuses_a_wait_grant_before_any_hop() {
-    let fleet = Fleet::default();
-    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
-    fleet.set(OWNER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
-    let mux = mux(&fleet, Duration::from_secs(20));
-
-    for input in [
-        json!({"all": true, "wait_grant": true}),
-        json!({"host": "dk-server-2", "wait_grant": true}),
-        json!({"workspace": "ws_orbit", "wait_grant": true}),
-    ] {
-        let error = mux
-            .call_tool(
-                "orbit_attention",
-                input.clone(),
-                ToolSessionContext::default(),
-            )
-            .expect_err("a fan-out must refuse a wait grant");
-        match &error {
-            OrbitError::RemoteTool { code, .. } => {
-                assert_eq!(code.as_str(), "wait_grant_not_permitted", "{input}");
-            }
-            other => panic!("{input}: expected wait_grant_not_permitted, got {other:?}"),
-        }
-    }
-    assert!(
-        fleet.hops.lock().unwrap().is_empty(),
-        "a refused grant reached a hop: {:?}",
-        fleet.hops.lock().unwrap()
-    );
-
-    attention(&mux, json!({"all": true, "wait_grant": false}));
-    let hops = fleet.hops.lock().unwrap().clone();
-    assert!(!hops.is_empty(), "the non-grant read fanned out no hop");
-    assert!(
-        hops.iter().all(|(_, hop)| hop.get("wait_grant").is_none()),
-        "a hop carried wait_grant: {hops:?}"
-    );
-}
-
-/// The reading host itself behind an SSH-only probe is left out of the
-/// fan-out before any hop, never reported as unreachable, while a genuinely
-/// down remote is still `host_unhealthy` [ORB-28012] [ORB-28043].
-#[test]
-fn local_destination_behind_ssh_probe_is_left_out_not_unreachable() {
-    use orbit_mcp::federated::federated_membership;
-    use orbit_registry::hosts::HostRoute;
-
-    const LOCAL_MACHINE: &str = "hm_reader";
-    let destinations = federated_membership(
-        LOCAL_MACHINE,
-        "mac",
-        vec![HostRoute {
-            ssh: "owner.example".to_string(),
-            machine_id: OWNER_MACHINE.to_string(),
-        }],
-    );
-    assert!(
-        destinations
-            .iter()
-            .any(|destination| destination.machine_id == LOCAL_MACHINE && destination.is_local()),
-        "the registry membership includes the reading host itself: {destinations:?}"
-    );
-    assert!(
-        destinations
-            .iter()
-            .any(|destination| destination.machine_id == OWNER_MACHINE && !destination.is_local()),
-        "the registry membership includes the remote: {destinations:?}"
-    );
-
-    let fleet = Fleet {
-        ssh_only: true,
-        ..Fleet::default()
-    };
-    // Even a reader that would answer is never opened: an SSH-only probe has no route to it.
-    fleet.set(LOCAL_MACHINE, Behaviour::Answer(candidate_read(vec![])));
-    fleet.set(OWNER_MACHINE, Behaviour::Down);
-    let mux = FederatedMcpHost::new(destinations, Arc::new(fleet.clone())).with_attention_fanout(
-        AttentionFanout {
-            budget: Duration::from_secs(20),
-            host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
-            host_registry_root: None,
-        },
-    );
-
-    let response = attention(&mux, json!({"all": true}));
-    assert!(
-        !fleet
-            .hops
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(machine, _)| machine == LOCAL_MACHINE),
-        "the SSH-only probe opened the reading host: {:?}",
-        fleet.hops.lock().unwrap()
-    );
-    let degraded = response["degraded"].as_array().unwrap();
-    assert!(
-        !degraded.iter().any(|entry| {
-            entry["message"]
-                .as_str()
-                .is_some_and(|message| message.contains(LOCAL_MACHINE))
-        }),
-        "the reading host itself is degraded: {response}"
-    );
-    assert_eq!(
-        degraded.len(),
-        1,
-        "only the down remote is degraded: {response}"
-    );
-    assert_eq!(degraded[0]["code"], "unreachable_destination", "{response}");
-
-    let items = response["items"].as_array().unwrap();
-    assert!(
-        !items.iter().any(|item| {
-            item["host"]["machine_id"] == LOCAL_MACHINE && item["kind"] == "host_unhealthy"
-        }),
-        "the reading host itself is host_unhealthy: {response}"
-    );
-    assert_eq!(kinds(&response), ["host_unhealthy"], "{response}");
-    assert_eq!(items[0]["host"]["machine_id"], OWNER_MACHINE, "{response}");
-    assert_eq!(
-        items[0]["detail"]["cause"], "unreachable_destination",
-        "{response}"
-    );
-}
-
-/// A reader the probe can open is read in-process, so its failure is reported
-/// even when the failure's wording repeats the SSH-only refusal. Only the
-/// probe's transport leaves a destination out, so rewording a failure can
-/// neither hide a local read failure nor create one [ORB-28043].
-#[test]
-fn local_read_failure_is_reported_even_when_its_text_repeats_the_ssh_refusal() {
-    use orbit_mcp::federated::federated_membership;
-    use orbit_registry::hosts::HostRoute;
-
-    const LOCAL_MACHINE: &str = "hm_reader";
-    let destinations = federated_membership(
-        LOCAL_MACHINE,
-        "mac",
-        vec![HostRoute {
-            ssh: "owner.example".to_string(),
-            machine_id: OWNER_MACHINE.to_string(),
-        }],
-    );
-    let fleet = Fleet::default();
-    fleet.set(LOCAL_MACHINE, Behaviour::LocalOpenRefused);
-    fleet.set(OWNER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
-    let mux = FederatedMcpHost::new(destinations, Arc::new(fleet.clone())).with_attention_fanout(
-        AttentionFanout {
-            budget: Duration::from_secs(20),
-            host_names: BTreeMap::from([(OWNER_MACHINE.to_string(), "dk-server-2".to_string())]),
-            host_registry_root: None,
-        },
-    );
-
-    let response = attention(&mux, json!({"all": true}));
-    let degraded = response["degraded"].as_array().unwrap();
-    assert!(
-        degraded.iter().any(|entry| {
-            entry["scope"] == "host:mac" && entry["code"] == "unreachable_destination"
-        }),
-        "the reader's own failed open must be degraded: {response}"
-    );
-    let items = response["items"].as_array().unwrap();
-    assert!(
-        items.iter().any(|item| {
-            item["host"]["machine_id"] == LOCAL_MACHINE
-                && item["kind"] == "host_unhealthy"
-                && item["detail"]["cause"] == "unreachable_destination"
-        }),
-        "the reader's own failed open must be host_unhealthy: {response}"
     );
 }

@@ -1,10 +1,6 @@
 //! Public operator retry of the existing authorized landing.
 
 use super::*;
-use orbit_common::env_vars::{HOME, ORBIT_MANAGED_RUN_CONTEXT, ORBIT_RUN_ID};
-use orbit_core::unit::landing;
-use orbit_engine::HostEnvironment;
-use orbit_engine::ReviewGate;
 
 /// Reproduces the missing public same-handoff retry seam. The old stopped
 /// attempt survives, the normal landing action completes, and replay keeps
@@ -75,10 +71,11 @@ fn a_stopped_authorized_handoff_retries_once_through_the_public_operator_tool() 
     assert_eq!(response["run_id"], replay["run_id"]);
     assert_eq!(replay["submitted"], false);
     assert_eq!(
-        landing::landing_attempts(runtime).unwrap()[0].attempt,
+        runtime.landing_attempts().unwrap()[0].attempt,
         stopped.attempt + 1
     );
-    let historical = landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt)
+    let historical = runtime
+        .landing_attempt_record(&request.handoff_id, stopped.attempt)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -89,7 +86,9 @@ fn a_stopped_authorized_handoff_retries_once_through_the_public_operator_tool() 
     assert_eq!(landed["phase"], "landed");
     assert_eq!(owner.pair.owner_status(&task), "done");
     assert_eq!(
-        landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt).unwrap(),
+        runtime
+            .landing_attempt_record(&request.handoff_id, stopped.attempt)
+            .unwrap(),
         Some(stopped),
         "completed same-handoff retry preserves the first failed-attempt diagnostic"
     );
@@ -135,7 +134,8 @@ fn terminal_owner_jobs_reconcile_dispatched_attempts_through_the_operator_tool()
         let mut changed = request.clone();
         changed.reason = "changed decision".into();
         assert!(retry_tool(runtime, &changed, McpCapability::Operator).is_err());
-        let history = landing::landing_attempt_record(runtime, &request.handoff_id, prior.attempt)
+        let history = runtime
+            .landing_attempt_record(&request.handoff_id, prior.attempt)
             .unwrap()
             .unwrap();
         assert_eq!(history.state, LandingAttemptState::Stopped);
@@ -188,8 +188,8 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                 // Attach a real terminal owner job with matching-looking input
                 // but without this attempt's dispatch key. Worker/foreign labels
                 // and a terminal status cannot substitute for the exact binding.
-                ReviewGate::record_handoff_landing(
-                    &orbit_core::test_support::EngineHost::new(runtime),
+                RuntimeHost::record_handoff_landing(
+                    runtime,
                     &orbit_engine::HandoffLandingUpdate {
                         handoff_id: request.handoff_id.clone(),
                         step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
@@ -215,7 +215,7 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                     .unwrap();
                 let foreign = jobs
                     .insert_job_run(
-                        orbit_core::unit::landing::LANDING_JOB,
+                        orbit_core::application::landing::LANDING_JOB,
                         1,
                         Utc::now(),
                         Some(json!({"handoff_id": request.handoff_id, "task_id": prior.task_id})),
@@ -234,31 +234,23 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                         },
                     )
                     .unwrap();
-                prior = landing::landing_attempts(runtime).unwrap().remove(0);
+                prior = runtime.landing_attempts().unwrap().remove(0);
                 request.expected_latest_attempt = prior.attempt;
             }
             _ => unreachable!(),
         }
-        let before = landing::landing_attempts(runtime).unwrap();
+        let before = runtime.landing_attempts().unwrap();
         assert!(
             retry_tool(runtime, &request, McpCapability::Operator).is_err(),
             "{case}"
         );
-        assert_eq!(
-            landing::landing_attempts(runtime).unwrap(),
-            before,
-            "{case}"
-        );
+        assert_eq!(runtime.landing_attempts().unwrap(), before, "{case}");
         if matches!(case, "missing" | "foreign" | "missing_with_intent") {
             assert!(
-                landing::land_handoff(runtime, &request.handoff_id).is_err(),
+                runtime.land_handoff(&request.handoff_id).is_err(),
                 "the shared dispatch boundary also refuses {case} evidence"
             );
-            assert_eq!(
-                landing::landing_attempts(runtime).unwrap(),
-                before,
-                "{case}"
-            );
+            assert_eq!(runtime.landing_attempts().unwrap(), before, "{case}");
         }
         assert!(
             jobs.automation_job_for_key(&format!(
@@ -275,8 +267,8 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
 
 fn publish_retry_intent(owner: &OwnerLocal, prior: &LandingAttempt) {
     let accepted = owner.accepted(&prior.claim_id);
-    ReviewGate::record_handoff_landing(
-        &orbit_core::test_support::EngineHost::new(&owner.pair.wire.owner),
+    RuntimeHost::record_handoff_landing(
+        &owner.pair.wire.owner,
         &orbit_engine::HandoffLandingUpdate {
             handoff_id: prior.handoff_id.clone(),
             step: orbit_engine::HandoffLandingStep::PublishIntent {
@@ -363,45 +355,25 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
 }
 
 fn replica_and_managed_callers_cannot_recover_a_terminal_owner_job() {
-    let (owner, _task, request, prior) = retry_fixture(false, Some(JobRunState::Cancelled));
+    let (owner, _task, request, _prior) = retry_fixture(false, Some(JobRunState::Cancelled));
     let runtime = &owner.pair.wire.owner;
-    let before = landing::landing_attempts(runtime).unwrap();
+    let before = runtime.landing_attempts().unwrap();
     let replica = runtime
         .clone()
         .with_coordination_write_owner(Some("another-owner".into()));
     assert!(retry_tool(&replica, &request, McpCapability::Operator).is_err());
     assert!(retry_tool(runtime, &request, McpCapability::Agent).is_err());
     {
-        let run_id = prior.job_run_id.as_deref().expect("owner landing run id");
-        let _managed = orbit_common::test_env::scoped([
-            (ORBIT_MANAGED_RUN_CONTEXT, Some("1")),
-            (ORBIT_RUN_ID, Some(run_id)),
-        ]);
-        // The runtime reads the managed-run marker from the Env it is built with.
-        let managed = orbit_core::test_support::with_runtime_env(
-            runtime.clone(),
-            orbit_common::Env::capture(),
-        );
-        let error = retry_tool(&managed, &request, McpCapability::Operator)
-            .expect_err("a managed run must not retry an owner handoff");
-        assert!(
-            matches!(
-                error,
-                OrbitError::CapabilityDenied(ref reason) if reason == "managed runs cannot retry owner handoffs"
-            ),
-            "{error}"
-        );
+        let _managed = orbit_common::test_env::scoped([("ORBIT_MANAGED_RUN_CONTEXT", Some("1"))]);
+        assert!(retry_tool(runtime, &request, McpCapability::Operator).is_err());
     }
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), before);
+    assert_eq!(runtime.landing_attempts().unwrap(), before);
 }
 
 fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     let (owner, task, mut request, stopped) = stopped_retry_fixture();
     let runtime = &owner.pair.wire.owner;
-    let home = std::env::var(HOME).unwrap();
-    // Each table row has its own home. Use the fixture's home for redaction
-    // throughout submission and replay instead of the process-start snapshot.
-    let _home = orbit_common::test_env::scoped([(HOME, Some(home.as_str()))]);
+    let home = std::env::var("HOME").unwrap();
     request.reason = format!("provider state refreshed under {home}/provider");
     let result = retry_tool(runtime, &request, McpCapability::Operator);
 
@@ -423,7 +395,7 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     sanitized_request.reason = "provider state refreshed under ~/provider".into();
     assert_eq!(receipt.request, sanitized_request);
     assert_eq!(receipt.attempt, stopped.attempt + 1);
-    let attempt = landing::landing_attempts(runtime).unwrap().remove(0);
+    let attempt = runtime.landing_attempts().unwrap().remove(0);
     let run_id = owner
         .pair
         .follower_jobs
@@ -441,8 +413,9 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     assert_eq!(response["submitted"], true);
     assert_eq!(response["redactions_applied"], true);
 
-    let rows =
-        orbit_core::app::audit::list_audit_events(runtime, None, None, None, None, 100).unwrap();
+    let rows = runtime
+        .list_audit_events(None, None, None, None, 100)
+        .unwrap();
     let audit = rows
         .iter()
         .find(|row| {
@@ -462,14 +435,14 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     assert_eq!(replay["run_id"], response["run_id"]);
     assert_eq!(replay["attempt"], response["attempt"]);
     assert_eq!(replay["submitted"], false);
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), vec![attempt]);
+    assert_eq!(runtime.landing_attempts().unwrap(), vec![attempt]);
     assert_eq!(owner.land(&task).unwrap()["phase"], "landed");
-    let settled = landing::landing_attempts(runtime).unwrap();
+    let settled = runtime.landing_attempts().unwrap();
     let replay = retry_tool(runtime, &request, McpCapability::Operator).unwrap();
     assert_eq!(replay["run_id"], response["run_id"]);
     assert_eq!(replay["attempt"], response["attempt"]);
     assert_eq!(replay["submitted"], false);
-    assert_eq!(landing::landing_attempts(runtime).unwrap(), settled);
+    assert_eq!(runtime.landing_attempts().unwrap(), settled);
     assert_eq!(
         boundary
             .landing_retry_receipt(&request.handoff_id, &request.request_key)
@@ -477,7 +450,9 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
         Some(receipt)
     );
     assert_eq!(
-        landing::landing_attempt_record(runtime, &request.handoff_id, stopped.attempt).unwrap(),
+        runtime
+            .landing_attempt_record(&request.handoff_id, stopped.attempt)
+            .unwrap(),
         Some(stopped)
     );
 }
@@ -497,7 +472,7 @@ fn retry_tool_input(
     input: Value,
     capability: McpCapability,
 ) -> Result<Value, OrbitError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+    runtime.run_tool_with_context(
         "orbit.task.retry_handoff",
         input,
         ToolContext {
@@ -554,8 +529,8 @@ fn retry_fixture_with_evidence(
     let task = owner.pair.claimed_task(&leaf);
     let accepted = owner.accepted(&owner.claim_of(&leaf));
     if stop {
-        ReviewGate::record_handoff_landing(
-            &orbit_core::test_support::EngineHost::new(runtime),
+        RuntimeHost::record_handoff_landing(
+            runtime,
             &orbit_engine::HandoffLandingUpdate {
                 handoff_id: accepted.handoff_id.clone(),
                 step: orbit_engine::HandoffLandingStep::Stop { repairable: false },
@@ -565,7 +540,7 @@ fn retry_fixture_with_evidence(
         )
         .unwrap();
     }
-    let stopped = landing::landing_attempts(runtime).unwrap().remove(0);
+    let stopped = runtime.landing_attempts().unwrap().remove(0);
     // Acquire the actual child before settling its run. Cancellation is public;
     // Failed is produced by the real observer after a running child exits.
     let run_id = stopped.job_run_id.as_deref().unwrap();
@@ -610,7 +585,7 @@ fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
             "{field}"
         );
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap().remove(0),
+            runtime.landing_attempts().unwrap().remove(0),
             stopped,
             "refusal changes no attempt: {field}"
         );
@@ -629,7 +604,7 @@ fn competing_operator_retries_reserve_one_attempt_and_refuse_stale_inputs() {
         "{responses:?}"
     );
     assert_eq!(
-        landing::landing_attempts(runtime).unwrap()[0].attempt,
+        runtime.landing_attempts().unwrap()[0].attempt,
         stopped.attempt + 1
     );
     let winner = if responses[0].is_ok() {
@@ -657,8 +632,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         let context = ClaimInvocation::trusted_operator(
             stopped.task_id.clone(),
             stopped.claim_id.clone(),
-            orbit_core::runtime::context::ActorIdentity::from_env(&orbit_common::Env::capture())
-                .label,
+            orbit_core::ActorIdentity::from_env().label,
         )
         .with_handoff_observation(HandoffObservation {
             candidate: accepted.handoff.candidate.clone(),
@@ -680,24 +654,21 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
                 &ClaimMutation::RetryLanding(request.clone()),
             )
             .unwrap();
-        assert_eq!(
-            landing::landing_attempts(runtime).unwrap()[0].job_run_id,
-            None
-        );
+        assert_eq!(runtime.landing_attempts().unwrap()[0].job_run_id, None);
         if crash == "revoked_before_submit" {
-            orbit_core::app::review::revoke_handoff_as_operator(
-                runtime,
-                &request.handoff_id,
-                &orbit_core::app::review::ExpectedCandidate {
-                    candidate_commit: request.expected_candidate_commit.clone(),
-                    base_commit: request.expected_base_commit.clone(),
-                },
-                "operator",
-                "authority withdrawn before retry submission",
-                "operator-revoke",
-                "revoke-reserved",
-            )
-            .unwrap();
+            runtime
+                .revoke_handoff_as_operator(
+                    &request.handoff_id,
+                    &orbit_core::application::review::ExpectedCandidate {
+                        candidate_commit: request.expected_candidate_commit.clone(),
+                        base_commit: request.expected_base_commit.clone(),
+                    },
+                    "operator",
+                    "authority withdrawn before retry submission",
+                    "operator-revoke",
+                    "revoke-reserved",
+                )
+                .unwrap();
             assert!(retry_tool(runtime, &request, McpCapability::Operator).is_err());
             assert!(
                 owner
@@ -720,12 +691,12 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
                 .pair
                 .follower_jobs
                 .insert_automation_job_run(
-                    orbit_core::unit::landing::LANDING_JOB,
+                    orbit_core::application::landing::LANDING_JOB,
                     json!({"handoff_id": request.handoff_id, "task_id": stopped.task_id}),
                     &format!("landing:{}:{}", request.handoff_id, stopped.attempt + 1),
                 )
                 .unwrap();
-            let orbit_store::contract::KeyedJobRunAdmission::Admitted(run) = admission else {
+            let orbit_store::contracts::KeyedJobRunAdmission::Admitted(run) = admission else {
                 panic!("one new run")
             };
             // This crash window intentionally stops at persistence: no worker
@@ -733,9 +704,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
             owner.workers.persisted_only(&run.run_id);
             run.run_id
         } else {
-            let recovered = landing::dispatch_landing_requests(runtime)
-                .unwrap()
-                .remove(0);
+            let recovered = runtime.dispatch_landing_requests().unwrap().remove(0);
             assert_eq!(recovered.attempt, stopped.attempt + 1);
             recovered.run_id
         };
@@ -743,9 +712,7 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         assert_eq!(replay["run_id"], run_id);
         assert_eq!(replay["submitted"], false);
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap()[0]
-                .job_run_id
-                .as_deref(),
+            runtime.landing_attempts().unwrap()[0].job_run_id.as_deref(),
             Some(run_id.as_str())
         );
         assert_eq!(
@@ -758,8 +725,8 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
                 .follower_jobs
                 .mark_job_run_running(&run_id, Utc::now(), std::process::id())
                 .unwrap();
-            ReviewGate::record_handoff_landing(
-                &orbit_core::test_support::EngineHost::new(runtime),
+            RuntimeHost::record_handoff_landing(
+                runtime,
                 &orbit_engine::HandoffLandingUpdate {
                     handoff_id: request.handoff_id.clone(),
                     step: orbit_engine::HandoffLandingStep::PublishIntent {
@@ -774,12 +741,12 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
             competing.request_key = "another-live-retry".into();
             competing.expected_latest_attempt = stopped.attempt + 1;
             competing.expected_latest_state = LandingAttemptState::Dispatched;
-            let before = landing::landing_attempts(runtime).unwrap();
+            let before = runtime.landing_attempts().unwrap();
             assert!(
                 retry_tool(runtime, &competing, McpCapability::Operator).is_err(),
                 "a live owner job cannot get a second uncertain-intent attempt"
             );
-            assert_eq!(landing::landing_attempts(runtime).unwrap(), before);
+            assert_eq!(runtime.landing_attempts().unwrap(), before);
         }
     }
 }
@@ -790,19 +757,19 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
         let runtime = &owner.pair.wire.owner;
         match case {
             "revoked" => {
-                orbit_core::app::review::revoke_handoff_as_operator(
-                    runtime,
-                    &request.handoff_id,
-                    &orbit_core::app::review::ExpectedCandidate {
-                        candidate_commit: request.expected_candidate_commit.clone(),
-                        base_commit: request.expected_base_commit.clone(),
-                    },
-                    "operator",
-                    "authority withdrawn",
-                    "operator-revoke",
-                    "revoke-before-retry",
-                )
-                .unwrap();
+                runtime
+                    .revoke_handoff_as_operator(
+                        &request.handoff_id,
+                        &orbit_core::application::review::ExpectedCandidate {
+                            candidate_commit: request.expected_candidate_commit.clone(),
+                            base_commit: request.expected_base_commit.clone(),
+                        },
+                        "operator",
+                        "authority withdrawn",
+                        "operator-revoke",
+                        "revoke-before-retry",
+                    )
+                    .unwrap();
             }
             "changed_candidate" => {
                 let accepted = owner.accepted(&stopped.claim_id);
@@ -835,20 +802,20 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
                 );
             }
             "repair_pending" => {
-                landing::land_handoff(runtime, &request.handoff_id).unwrap();
+                runtime.land_handoff(&request.handoff_id).unwrap();
                 owner.base_moves(MOVED);
                 owner.land(&task).unwrap_err();
                 assert_eq!(owner.claim_phase(&stopped.claim_id), "repair_pending");
             }
             _ => unreachable!(),
         }
-        let before = landing::landing_attempts(runtime).unwrap();
+        let before = runtime.landing_attempts().unwrap();
         assert!(
             retry_tool(runtime, &request, McpCapability::Operator).is_err(),
             "{case}"
         );
         assert_eq!(
-            landing::landing_attempts(runtime).unwrap(),
+            runtime.landing_attempts().unwrap(),
             before,
             "{case} preserves all attempts"
         );
@@ -891,45 +858,45 @@ fn an_operator_retry_and_revoke_bound_their_reason_and_key_in_core() {
     let error = retry_tool(runtime, &spaced_key, McpCapability::Operator).unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
 
-    let exact = orbit_core::app::review::ExpectedCandidate {
+    let exact = orbit_core::application::review::ExpectedCandidate {
         candidate_commit: request.expected_candidate_commit.clone(),
         base_commit: request.expected_base_commit.clone(),
     };
-    let error = orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
-        &request.handoff_id,
-        &exact,
-        "operator",
-        &"r".repeat(2001),
-        "operator-revoke",
-        "revoke-bound",
-    )
-    .unwrap_err();
+    let error = runtime
+        .revoke_handoff_as_operator(
+            &request.handoff_id,
+            &exact,
+            "operator",
+            &"r".repeat(2001),
+            "operator-revoke",
+            "revoke-bound",
+        )
+        .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
-    let error = orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
-        &request.handoff_id,
-        &exact,
-        "operator",
-        "withdrawn",
-        "operator-revoke",
-        "has space",
-    )
-    .unwrap_err();
+    let error = runtime
+        .revoke_handoff_as_operator(
+            &request.handoff_id,
+            &exact,
+            "operator",
+            "withdrawn",
+            "operator-revoke",
+            "has space",
+        )
+        .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
 
-    let padded = orbit_core::app::review::ExpectedCandidate {
+    let padded = orbit_core::application::review::ExpectedCandidate {
         candidate_commit: format!(" {} ", request.expected_candidate_commit),
         base_commit: format!(" {} ", request.expected_base_commit),
     };
-    orbit_core::app::review::revoke_handoff_as_operator(
-        runtime,
-        &request.handoff_id,
-        &padded,
-        "operator",
-        " withdrawn ",
-        "operator-revoke",
-        "revoke-trimmed",
-    )
-    .expect("padded candidate, base and reason are trimmed and the revoke lands");
+    runtime
+        .revoke_handoff_as_operator(
+            &request.handoff_id,
+            &padded,
+            "operator",
+            " withdrawn ",
+            "operator-revoke",
+            "revoke-trimmed",
+        )
+        .expect("padded candidate, base and reason are trimmed and the revoke lands");
 }

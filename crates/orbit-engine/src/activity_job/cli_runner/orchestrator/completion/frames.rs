@@ -6,16 +6,6 @@ use orbit_agent::{
 };
 use serde_json::Value;
 
-/// The provider-failure predicates both response-correction guards share: a
-/// correction must never relabel a provider-owned failure as a formatting issue.
-pub(super) const PROVIDER_FAILURE_PREDICATES: [fn(&str) -> bool; 5] = [
-    provider_authentication_failure,
-    provider_usage_limit,
-    provider_quota_exceeded,
-    provider_capacity_exhausted,
-    provider_content_refusal,
-];
-
 /// Stdout's JSON frames, for the provider-owned failure readers below.
 ///
 /// A slice `StreamDeserializer` truncates its input at the first parse error,
@@ -169,9 +159,15 @@ pub(super) fn claude_structured_output_exhaustion(provider: &str, stdout: &[u8])
         .chain(error_messages.iter().copied())
         .any(|message| {
             message.to_ascii_lowercase().contains("api error")
-                || PROVIDER_FAILURE_PREDICATES
-                    .into_iter()
-                    .any(|matches| matches(message))
+                || [
+                    provider_authentication_failure as fn(&str) -> bool,
+                    provider_usage_limit,
+                    provider_quota_exceeded,
+                    provider_capacity_exhausted,
+                    provider_content_refusal,
+                ]
+                .into_iter()
+                .any(|matches| matches(message))
         })
     {
         return None;

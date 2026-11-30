@@ -1,20 +1,15 @@
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
-use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
-    PluginApply, TaskStatus,
-};
-use serde_json::{Value, json};
-
 use super::support::{Fixture, error_code, isolated};
+use orbit_core::application::task::TaskAddParams;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_types::task::{
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskStatus,
+};
+use serde_json::json;
 
 #[test]
 fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
     use orbit_core::application::task::TaskUpdateParams;
-    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
-        TaskRegistryStore, task_registry_path,
-    };
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TaskArtifact;
 
     isolated(
@@ -109,7 +104,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 "block_triage".into(),
                 chrono::Utc::now(),
             );
-            orbit_core::test_support::EngineHost::new(runtime)
+            runtime
                 .apply_task_automation_update(
                     &task.id,
                     TaskAutomationUpdate {
@@ -147,10 +142,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
 
 /// A blocked task holding one open block-triage request, as block triage
 /// raises it, and that request.
-fn blocked_task_with_request(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    title: &str,
-) -> DecisionRequest {
+fn blocked_task_with_request(runtime: &orbit_core::OrbitRuntime, title: &str) -> DecisionRequest {
     let task = runtime
         .add_task(TaskAddParams {
             title: title.into(),
@@ -161,10 +153,7 @@ fn blocked_task_with_request(
     raise_block_triage(runtime, &task.id)
 }
 
-fn raise_block_triage(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    task_id: &str,
-) -> DecisionRequest {
+fn raise_block_triage(runtime: &orbit_core::OrbitRuntime, task_id: &str) -> DecisionRequest {
     let blocked_at = runtime
         .get_task_history(task_id)
         .unwrap()
@@ -188,7 +177,7 @@ fn raise_block_triage(
         "block_triage".into(),
         chrono::Utc::now(),
     );
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -222,9 +211,7 @@ fn listed_ids(listed: &serde_json::Value) -> Vec<String> {
 #[test]
 fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
     use orbit_core::application::task::TaskUpdateParams;
-    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
-        TaskRegistryStore, task_registry_path,
-    };
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TaskArtifact;
     use std::os::unix::fs::PermissionsExt;
 
@@ -375,188 +362,6 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
                     ))
                     .status()
                     .is_success()
-            );
-        },
-    );
-}
-
-/// A `plugin_request` answer runs the plugin's apply tool at operator
-/// ceiling, so the dashboard takes the operator session for it; with that
-/// session an uninstalled plugin refuses `plugin_unavailable` and the
-/// request stays open.
-#[test]
-fn plugin_request_answers_need_the_operator_session() {
-    isolated(
-        "decisions::plugin_request_answers_need_the_operator_session",
-        || {
-            let fixture = Fixture::new();
-            let runtime = &fixture.runtime;
-            let task = runtime
-                .add_task(TaskAddParams {
-                    title: "Holds a plugin decision".into(),
-                    ..Default::default()
-                })
-                .unwrap();
-            let digest = format!("sha256:{}", "a".repeat(64));
-            let mut request = DecisionRequest::new(
-                task.id.to_string(),
-                DecisionGate::PluginRequest,
-                vec![DecisionAnswer {
-                    risk_tier: Default::default(),
-                    id: "accept".into(),
-                    label: "Accept".into(),
-                    consequence: "The plugin records the acceptance".into(),
-                    option: None,
-                }],
-                DecisionBinding::PluginObject {
-                    plugin: "demo".into(),
-                    subject: "result-1".into(),
-                    revision: "r1".into(),
-                    manifest_digest: digest.clone(),
-                },
-                "plugin".into(),
-                chrono::Utc::now(),
-            );
-            request.plugin_apply = Some(Box::new(PluginApply {
-                plugin: "demo".into(),
-                subject: "result-1".into(),
-                tool: "demo.settle".into(),
-                manifest_digest: digest,
-                input: json!({"result": "result-1"}),
-                revision: "r1".into(),
-                requested_by: None,
-            }));
-            orbit_core::test_support::EngineHost::new(runtime)
-                .apply_task_automation_update(
-                    &task.id,
-                    TaskAutomationUpdate {
-                        append_history: vec![request.history_entry("plugin:demo")],
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            let path = format!("/api/decisions/{}/answer", request.id);
-            error_code(
-                fixture
-                    .server(false)
-                    .send("POST", &path, json!({"answer": "accept"})),
-                403,
-                "authorization_denied",
-            );
-            error_code(
-                fixture
-                    .server(true)
-                    .send("POST", &path, json!({"answer": "accept"})),
-                403,
-                "plugin_unavailable",
-            );
-            let open = runtime.get_task_decision_requests(&task.id).unwrap();
-            assert_eq!(open[0].state, DecisionRequestState::Open);
-        },
-    );
-}
-
-#[test]
-fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
-    isolated(
-        "decisions::decision_read_route_and_list_parameters_serve_the_shared_contract",
-        || {
-            let fixture = Fixture::new();
-            let request = blocked_task_with_request(&fixture.runtime, "Waits on triage");
-            let server = fixture.server(true);
-            let ws = "workspace=ws_http_fixture";
-
-            let shown =
-                super::support::json_ok(server.get(&format!("/api/decisions/{}?{ws}", request.id)));
-            assert_eq!(
-                shown,
-                fixture
-                    .runtime
-                    .run_tool("orbit.decision.show", json!({"id": request.id}))
-                    .unwrap(),
-                "the read route serves the show form"
-            );
-            assert_eq!(shown["state"], "open");
-            error_code(
-                server.get(&format!("/api/decisions/dr-missing?{ws}")),
-                404,
-                "request_not_found",
-            );
-
-            let open = super::support::json_ok(server.get(&format!("/api/decisions?{ws}")));
-            assert_eq!(open["items"][0]["id"], request.id.as_str(), "{open}");
-            assert_eq!(open["total"], 1, "{open}");
-            assert!(open.get("truncated").is_none(), "{open}");
-
-            let first_open_page = super::support::json_ok(
-                server.get(&format!("/api/decisions?{ws}&state=open&offset=0")),
-            );
-            assert_eq!(first_open_page["items"][0]["id"], request.id.as_str());
-            assert_eq!(first_open_page["total"], 1, "{first_open_page}");
-            assert_eq!(first_open_page["truncated"], false, "{first_open_page}");
-
-            let rows = super::support::json_ok(server.get(&format!(
-                "/api/decisions?{ws}&state=open&state=answered&gate=block_triage,agent_request&projection=summary&limit=5&q={}",
-                request.task_id
-            )));
-            assert_eq!(rows["total"], 1, "{rows}");
-            assert_eq!(rows["truncated"], false, "{rows}");
-            assert_eq!(rows["items"][0]["id"], request.id.as_str());
-            assert!(rows["items"][0].get("answers").is_none(), "{rows}");
-
-            for query in ["state=closed", "projection=brief", "limit=0", "limit=many"] {
-                let response = server.get(&format!("/api/decisions?{ws}&{query}"));
-                assert_eq!(response.status().as_u16(), 400, "{query}");
-            }
-
-            let comma_states = super::support::json_ok(
-                server.get(&format!("/api/decisions?{ws}&state=answered,open")),
-            );
-            assert_eq!(comma_states["total"], 1, "{comma_states}");
-            assert_eq!(comma_states["items"][0]["id"], request.id.as_str());
-
-            let repeated_gates = super::support::json_ok(server.get(&format!(
-                "/api/decisions?{ws}&gate=script_grant&gate=block_triage"
-            )));
-            assert_eq!(repeated_gates["total"], 1, "{repeated_gates}");
-            assert_eq!(repeated_gates["items"][0]["id"], request.id.as_str());
-
-            let other_states = super::support::json_ok(
-                server.get(&format!("/api/decisions?{ws}&state=answered,superseded")),
-            );
-            assert_eq!(other_states["total"], 0, "{other_states}");
-            assert!(other_states["items"].as_array().unwrap().is_empty());
-
-            let refuse = |query: &str, error: &str| {
-                let response = server.get(&format!("/api/decisions?{ws}&{query}"));
-                let status = response.status().as_u16();
-                let body: Value = response.json().expect("HTTP JSON body");
-                assert_eq!(status, 400, "{query}: {body}");
-                assert_eq!(body["error"], error, "{query}");
-                assert!(
-                    body.get("items").is_none(),
-                    "{query} must not list decisions: {body}"
-                );
-            };
-            refuse("task_id=", "task_id must not be empty");
-            refuse("task_id=%20", "task_id must not be empty");
-            refuse("gate=", "gate must not be empty");
-            refuse("gate=block_triage,", "gate must not be empty");
-            refuse("state=", "state must not be empty");
-            refuse("projection=", "projection must not be empty");
-            refuse("include_closed=", "include_closed must be true or false");
-            refuse(
-                &format!("task_id=other&task_id={}", request.task_id),
-                "task_id must appear once",
-            );
-            refuse(
-                "projection=summary&projection=full",
-                "projection must appear once",
-            );
-            refuse("limit=5&limit=1", "limit must appear once");
-            refuse(
-                "include_closed=true&include_closed=false",
-                "include_closed must appear once",
             );
         },
     );

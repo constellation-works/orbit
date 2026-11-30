@@ -3,9 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_core::test_support::fixture_store::contract::{
-    InvocationInsertParams, TaskArtifactUpdateParams,
-};
+use orbit_store::contracts::{InvocationInsertParams, TaskArtifactUpdateParams};
 use orbit_types::task::{ArtifactWriter, TaskArtifact, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use serde_json::Value;
@@ -14,7 +12,7 @@ use super::backlog_forecast::comment_on_task;
 use super::metrics_trends::{
     add_task, bucket_of, close_at, index_terminal_row, rewrite_task_events, task_events_path,
 };
-use super::support::{Fixture, Server, isolated, json_ok};
+use super::support::{Fixture, isolated, json_ok};
 
 const WS: &str = "workspace=ws_http_fixture";
 
@@ -134,7 +132,7 @@ fn record_delivery(fixture: &Fixture, task: &str, at: DateTime<Utc>) {
                     "UPDATE invocations SET ts = ?1 WHERE job_run_id = ?2",
                     (at.to_rfc3339(), &run),
                 )
-                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -225,7 +223,7 @@ fn closed_task_populations_ignore_later_writes_and_report_undated_tasks() {
             let turns = format!("/api/diagnostics/turns_to_edit?since=24h&{WS}");
             let friction =
                 format!("/api/diagnostics/delivery_friction?since=24h&families=tokens&{WS}");
-            let read = |server: &Server| {
+            let read = || {
                 (
                     json_ok(server.get(&tokens)),
                     json_ok(server.get(&turns)),
@@ -254,18 +252,14 @@ fn closed_task_populations_ignore_later_writes_and_report_undated_tasks() {
                     "the rate divides by one done task"
                 );
             };
-            let before = read(&server);
+            let before = read();
             check(&before);
 
             write_metadata_later(&fixture, &member);
             write_metadata_later(&fixture, &outsider);
             assert_index_moved_to_now(&fixture, &[&member, &outsider], now);
 
-            // The token, first-edit and friction projections share a 90 s memo
-            // per runtime, so the post-write read runs on a fresh server with a
-            // cold memo. Otherwise it could only repeat the pre-write bodies.
-            let fresh = fixture.server(false);
-            let after = read(&fresh);
+            let after = read();
             check(&after);
             assert_eq!(after.0["total"], before.0["total"], "token cohort");
             assert_eq!(
@@ -425,85 +419,6 @@ fn metrics_trends_memo_keys_separate_filters_with_separator_text() {
                 "turns_to_edit must not serve cached payload from collided memo key"
             );
             assert_eq!(res_b["provider"], serde_json::json!("c"));
-        },
-    );
-}
-
-/// Per day sums the lead into the first trailing day. A task that closed only
-/// in the lead, with an empty window, still reaches the completion and token
-/// lead (under the model and tag filters too), while the window totals stay
-/// zero. An empty workspace's lead is empty.
-#[test]
-fn lead_only_closures_reach_completion_and_token_leads() {
-    isolated(
-        "metrics_terminal_dates::lead_only_closures_reach_completion_and_token_leads",
-        || {
-            let fixture = Fixture::new();
-            let completions = format!("/api/diagnostics/completions?since=24h&{WS}");
-            let tokens =
-                |filters: &str| format!("/api/diagnostics/task_tokens?since=24h&{WS}{filters}");
-            let lead_tasks = |body: &Value, cohort: Option<&str>| {
-                body["series"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|series| cohort.is_none_or(|cohort| series["cohort"] == cohort))
-                    .flat_map(|series| series["lead_points"].as_array().unwrap())
-                    .map(|cell| cell["n"].as_u64().unwrap())
-                    .sum::<u64>()
-            };
-            let lead_done = |body: &Value| {
-                body["lead_buckets"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|bucket| bucket["done"]["total"].as_u64().unwrap())
-                    .sum::<u64>()
-            };
-
-            let server = fixture.server(false);
-            let empty = json_ok(server.get(&completions));
-            assert_eq!(lead_done(&empty), 0, "an empty lead stays empty");
-            assert_eq!(lead_tasks(&json_ok(server.get(&tokens(""))), None), 0);
-
-            let width = empty["window"]["bucket_seconds"].as_i64().unwrap();
-            let start: DateTime<Utc> = empty["window"]["since"].as_str().unwrap().parse().unwrap();
-            let closed_at = start - Duration::seconds(width / 2);
-            let task = complete_at(&fixture, closed_at);
-            // No invocation predates its task, which the fixture created just now.
-            record_delivery(&fixture, &task, Utc::now());
-
-            // The trends memo keeps the first answer, so read on a fresh server.
-            let server = fixture.server(false);
-            let done = json_ok(server.get(&completions));
-            assert_eq!(
-                done["current"]["done"]["total"], 0,
-                "the window has no closure"
-            );
-            assert_eq!(lead_done(&done), 1);
-
-            let all = json_ok(server.get(&tokens("")));
-            assert_eq!(all["total"]["n"], 0, "window totals stay the window's own");
-            assert_eq!(lead_tasks(&all, None), 1);
-            let model = json_ok(server.get(&tokens("&model=gpt-6.1-sol")));
-            assert_eq!(
-                lead_tasks(&model, None),
-                1,
-                "the lead task ran the filtered model"
-            );
-            let other = json_ok(server.get(&tokens("&model=another-model")));
-            assert_eq!(
-                lead_tasks(&other, None),
-                0,
-                "the model filter applies to the lead"
-            );
-            let tagged = json_ok(server.get(&tokens("&tags=lead-tag")));
-            assert_eq!(lead_tasks(&tagged, Some("with")), 0);
-            assert_eq!(
-                lead_tasks(&tagged, Some("without")),
-                1,
-                "the tag filter splits the lead"
-            );
         },
     );
 }

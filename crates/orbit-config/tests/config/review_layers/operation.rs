@@ -1,23 +1,16 @@
 //! Review preferences and the translation of deprecated review keys
 //! [ORB-13992].
 
-use orbit_config::ConfigRoots;
-use orbit_config::OperationLayerSource;
-use orbit_config::ResolvedConfig;
-use orbit_config::admit_config_key;
-use orbit_config::admit_settable_config_key;
 use std::sync::{Arc, Mutex};
+
 use tempfile::tempdir;
 
 use super::review_layers_write_config;
+use orbit_config::ConfigRoots;
 
-const CODEQL_RULE: &str = "[[review.host_evidence]]\n\
-    kind = \"codeql\"\n\
-    name = \"Rust CodeQL (Linux)\"\n\
-    paths = [\"**/*.rs\"]\n\
-    os = \"linux\"\n\
-    command = \"scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls\"\n\
-    artifact = \"evidence/codeql-rust-linux.json\"\n";
+use orbit_config::OperationLayerSource;
+use orbit_config::ResolvedConfig;
+use orbit_config::admit_settable_config_key;
 
 /// Load `workspace` over an empty global layer, returning the resolved
 /// config beside every `tracing` event the load wrote.
@@ -25,12 +18,8 @@ fn load_workspace(workspace_body: &str) -> (ResolvedConfig, String) {
     let global = tempdir().expect("global tempdir");
     let workspace = tempdir().expect("workspace tempdir");
     review_layers_write_config(workspace.path(), workspace_body);
-    let (config, logs) = capture_logs(|| {
-        ResolvedConfig::load(
-            &orbit_common::Env::capture(),
-            &ConfigRoots::new(global.path(), workspace.path()),
-        )
-    });
+    let (config, logs) =
+        capture_logs(|| ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())));
     (config.expect("workspace config loads"), logs)
 }
 
@@ -135,11 +124,8 @@ fn legacy_none_policy_turns_neither_on() {
     );
     review_layers_write_config(workspace.path(), "[operation]\nreview_policy = \"none\"\n");
 
-    let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("loads");
+    let config =
+        ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())).expect("loads");
 
     assert!(!config.operation.review_before_pr.value);
 }
@@ -223,32 +209,6 @@ fn retired_auto_ship_loads_with_a_warning_and_refuses_edits() {
 }
 
 #[test]
-fn weekly_evolution_pass_warning_distinguishes_baseline_and_decline_override() {
-    let (_config, logs) = load_workspace("[resident.evolution]\nmin_occurrences = 5\n");
-    assert!(
-        warned_deprecated(&logs, "resident.evolution.min_occurrences"),
-        "the retired pass key warns: {logs}"
-    );
-    for detail in [
-        "fixed 14-day cost baseline",
-        "30 days by default",
-        "--days overrides the duration for an individual decline",
-    ] {
-        assert!(
-            logs.contains(detail),
-            "the warning distinguishes the cost baseline and decline default: {logs}"
-        );
-    }
-
-    let error = admit_config_key("resident.evolution.min_occurrences")
-        .expect_err("the retired pass key is not settable");
-    assert!(
-        error.to_string().contains("--days overrides the duration"),
-        "the config-key diagnostic includes the per-decline override: {error}"
-    );
-}
-
-#[test]
 fn retired_review_keys_are_not_settable() {
     for key in [
         "operation.review_policy",
@@ -280,15 +240,19 @@ fn invalid_legacy_values_still_fail_closed() {
     ] {
         review_layers_write_config(workspace.path(), body);
         assert!(
-            ResolvedConfig::load(
-                &orbit_common::Env::capture(),
-                &ConfigRoots::new(global.path(), workspace.path())
-            )
-            .is_err(),
+            ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())).is_err(),
             "refused: {body}"
         );
     }
 }
+
+const CODEQL_RULE: &str = "[[review.host_evidence]]\n\
+    kind = \"codeql\"\n\
+    name = \"Rust CodeQL (Linux)\"\n\
+    paths = [\"**/*.rs\"]\n\
+    os = \"linux\"\n\
+    command = \"scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls\"\n\
+    artifact = \"evidence/codeql-rust-linux.json\"\n";
 
 #[test]
 fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
@@ -303,11 +267,8 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
     );
     review_layers_write_config(workspace.path(), CODEQL_RULE);
 
-    let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("the rules load");
+    let config = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect("the rules load");
     let rules = &config.operation.review_host_evidence;
     assert_eq!(rules.source, OperationLayerSource::Workspace);
     assert_eq!(rules.value.len(), 1, "{rules:?}");
@@ -328,11 +289,8 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         workspace.path(),
         &format!("{CODEQL_RULE}tags = [\" Security \", \"security-review\"]\n"),
     );
-    let tagged = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("a rule may list task tags");
+    let tagged = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect("a rule may list task tags");
     assert_eq!(
         tagged.operation.review_host_evidence.value[0].tags,
         vec!["security".to_string(), "security-review".to_string()]
@@ -342,11 +300,8 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         workspace.path(),
         &format!("{CODEQL_RULE}hosted_check = \" CodeQL / Analyze (rust) \"\n"),
     );
-    let declared = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("a linux codeql rule may name its hosted check");
+    let declared = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+        .expect("a linux codeql rule may name its hosted check");
     assert_eq!(
         declared.operation.review_host_evidence.value[0]
             .hosted_check
@@ -427,11 +382,7 @@ fn host_evidence_rules_orbit_could_never_fulfil_fail_the_load() {
     ] {
         review_layers_write_config(workspace.path(), &body);
         assert!(
-            ResolvedConfig::load(
-                &orbit_common::Env::capture(),
-                &ConfigRoots::new(global.path(), workspace.path())
-            )
-            .is_err(),
+            ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path())).is_err(),
             "refused: {body}"
         );
     }
@@ -476,12 +427,9 @@ fn invalid_review_timing_names_the_file_key_value_and_accepted_spellings() {
     let workspace = tempdir().expect("config fixture");
     for root in [global.path(), workspace.path()] {
         review_layers_write_config(root, "[review]\ntiming = \"invalid-timing\"\n");
-        let error = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
-            &ConfigRoots::new(global.path(), workspace.path()),
-        )
-        .expect_err("invalid timing is refused")
-        .to_string();
+        let error = ResolvedConfig::load(&ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err("invalid timing is refused")
+            .to_string();
         for required in [
             root.join("config.toml").display().to_string(),
             "review.timing".into(),

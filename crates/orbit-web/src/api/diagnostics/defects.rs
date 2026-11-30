@@ -6,8 +6,7 @@
 
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::OrbitRuntime;
 use orbit_types::task::TaskType;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -16,7 +15,6 @@ use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Lineage series, bottom of the stack first.
@@ -37,51 +35,6 @@ const ORIGINS: [&str; 11] = [
     "friction-curation",
     "other",
 ];
-
-#[derive(Clone)]
-struct Counts {
-    total: u64,
-    lineage: [u64; LINEAGES.len()],
-    origin: [u64; ORIGINS.len()],
-}
-
-impl Default for Counts {
-    fn default() -> Self {
-        Self {
-            total: 0,
-            lineage: [0; LINEAGES.len()],
-            origin: [0; ORIGINS.len()],
-        }
-    }
-}
-
-impl Counts {
-    fn record(&mut self, regression_from_types: &[Option<TaskType>], tags: &[String]) {
-        self.total += 1;
-        let lineage = lineage(regression_from_types);
-        let origin = origin(tags);
-        if let Some(index) = LINEAGES.iter().position(|key| *key == lineage) {
-            self.lineage[index] += 1;
-        }
-        if let Some(index) = ORIGINS.iter().position(|key| *key == origin) {
-            self.origin[index] += 1;
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        let series = |keys: &[&str], counts: &[u64]| {
-            keys.iter()
-                .zip(counts)
-                .map(|(key, count)| ((*key).to_string(), json!(count)))
-                .collect::<Map<_, _>>()
-        };
-        json!({
-            "total": self.total,
-            "lineage": series(&LINEAGES, &self.lineage),
-            "origin": series(&ORIGINS, &self.origin),
-        })
-    }
-}
 
 pub(in crate::api) async fn diagnostics_defects(
     State(state): State<DashboardState>,
@@ -150,14 +103,56 @@ fn origin(tags: &[String]) -> &'static str {
     }
 }
 
+#[derive(Clone)]
+struct Counts {
+    total: u64,
+    lineage: [u64; LINEAGES.len()],
+    origin: [u64; ORIGINS.len()],
+}
+
+impl Default for Counts {
+    fn default() -> Self {
+        Self {
+            total: 0,
+            lineage: [0; LINEAGES.len()],
+            origin: [0; ORIGINS.len()],
+        }
+    }
+}
+
+impl Counts {
+    fn record(&mut self, regression_from_types: &[Option<TaskType>], tags: &[String]) {
+        self.total += 1;
+        let lineage = lineage(regression_from_types);
+        let origin = origin(tags);
+        if let Some(index) = LINEAGES.iter().position(|key| *key == lineage) {
+            self.lineage[index] += 1;
+        }
+        if let Some(index) = ORIGINS.iter().position(|key| *key == origin) {
+            self.origin[index] += 1;
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let series = |keys: &[&str], counts: &[u64]| {
+            keys.iter()
+                .zip(counts)
+                .map(|(key, count)| ((*key).to_string(), json!(count)))
+                .collect::<Map<_, _>>()
+        };
+        json!({
+            "total": self.total,
+            "lineage": series(&LINEAGES, &self.lineage),
+            "origin": series(&ORIGINS, &self.origin),
+        })
+    }
+}
+
 fn defect_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
-) -> Result<Value, orbit_common::OrbitError> {
-    let filings = run_read(
-        runtime,
-        RunCommand::task_defect_filings(TrendWindow::read_since_with_day_lead(range)),
-    )?;
+) -> Result<Value, orbit_core::OrbitError> {
+    let filings = runtime.task_defect_filings(TrendWindow::read_since_with_day_lead(range))?;
     let window = TrendWindow::with_day_lead(range, filings.first().map(|filing| filing.filed_at));
     let mut buckets = vec![Counts::default(); window.bucket_count()];
     let mut lead = vec![Counts::default(); window.lead_count()];

@@ -145,11 +145,9 @@ kind `finding_invalid` and the same evidence instead.
 Before attempting or claiming a sandbox deferral, read and follow this
 subsection. Only a required affected-test gate may qualify, and it must exit 0
 while printing only notices for tests whose nested sandbox the agent lane
-refuses: `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux,
+refuses: `DEFERRED: bubblewrap unavailable:` on Linux,
 `SKIP: sandbox-exec cannot apply a profile:` on macOS, or `DEFERRED: ps denied:`
-on a claimed macOS leaf. Older recorded evidence may still use
-`DEFERRED: bubblewrap unavailable:`; new notices name the lane sandbox as the
-cause.
+on a claimed macOS leaf.
 
 A single gate may report multiple notice kinds only
 when every corresponding sandbox probe refuses in the implementer's lane.

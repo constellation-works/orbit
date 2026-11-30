@@ -3,8 +3,6 @@
 // implementation is only part of the macOS build.
 
 #[cfg(target_os = "macos")]
-use orbit_common::OrbitError;
-#[cfg(target_os = "macos")]
 use std::fs::{File, OpenOptions};
 #[cfg(target_os = "macos")]
 use std::io::{self, Read, Write};
@@ -14,6 +12,9 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+use orbit_common::OrbitError;
 
 #[cfg(target_os = "macos")]
 use super::script::ScriptSandboxRequest;

@@ -1,8 +1,7 @@
 ---
 title: "Bounded application approvals — Design"
 owner: claude
-created_date: 2026-11-01
-updated_date: 2026-11-28
+last_updated: 2026-11-14
 last_validated: 2026-11-01
 status: Draft
 feature: application-approvals
@@ -10,14 +9,14 @@ doc_role: design
 type: design
 summary: "Design: options compared, threat model, consent schema v2 with typed field constraints, admission algorithm, office action map, audit record, migration and implementation slices for bounded application approvals"
 tags: [application-approvals, application-authority, plugins, security]
-paths: ["crates/orbit-runtime/src/host/application_consent/**", "crates/orbit-types/src/tool/application.rs", "crates/orbit-common/src/governance/authorization/catalog/application.rs", "crates/orbit-core/src/application/application_authority.rs", "crates/orbit-tools/src/plugin/callback/**"]
+paths: ["crates/orbit-runtime/src/application_consent/**", "crates/orbit-types/src/tool/application.rs", "crates/orbit-common/src/governance/authorization/catalog/application.rs", "crates/orbit-core/src/application/application_authority.rs", "crates/orbit-tools/src/plugin/callback/**"]
 related_features: [plugins, human-decision-channel, auditability, state-compatibility]
 related_artifacts: [ORB-20852, ORB-20362, ORB-20363]
 ---
 
 # Bounded application approvals — Design
 
-This doc specifies the mechanisms behind [1_overview.md](./1_overview.md). It compares the
+This doc specifies the mechanisms behind [1_scope.md](./1_scope.md). It compares the
 three candidate flows and states the chosen flow's threat model, consent schema,
 admission algorithm and audit record. It then maps each office app approval action to
 allowed or refused, gives the migration for existing consents, and lists the
@@ -27,138 +26,10 @@ admission, while §6 retains the original office action map. Line numbers are fo
 and drift between revisions; the symbols are the anchors. orbit-office
 paths are from that repository at `b5654763e`, written as `orbit-office/<path>`.
 
-## Shape
-
-The chosen flow is option (a) of the three the task asked to compare:
-**parameterised consent scopes**. [2_design.md §2](./2_design.md#2-options-compared)
-compares it with (b), a per-click decision request, and (c), an operator-held approval
-surface in Orbit.
-
-### Constrained scopes
-
-A consent scope keeps today's exact form (`operation.input`). It gains a second form:
-`operation.fields`, a closed map from input field to a typed constraint. Every field
-the call sends must be in the map, and every non-optional field in the map must be sent.
-The constraint kinds form a closed set:
-
-| Constraint | Admits |
-|---|---|
-| `const`, `one_of` | an exact value, or one of at most 16 |
-| `text` | a string up to `max_chars`, no control characters except newline and tab, unchanged by credential redaction |
-| `token` | an ASCII identifier (`[A-Za-z0-9._:-]`) up to `max_len` |
-| `sha256` | 64 lowercase hex characters |
-| `workspace` | a selector that resolves to the consent's workspace |
-| `task` | the id of a task in this workspace whose **current** state satisfies a predicate: required tags, allowed statuses, and optionally "artifact `<path>` has sha256 equal to field `<f>`" |
-| `transition` | a target status allowed only from listed current statuses of the call's task |
-| `bound` | (callbacks only) equal to the value the entry call was admitted with |
-| `artifact_json` | (callbacks only) equal to the JSON value at a pointer inside the entry's digest-verified artifact |
-| `subset_of` | an array whose elements all come from a listed set |
-| `optional` | wraps another constraint; the field may be absent |
-
-There are no regular expressions, wildcards or defaults.
-[2_design.md §4](./2_design.md#4-consent-schema-v2) gives the exact schema.
-
-### Bound callbacks
-
-Inside an app-bound plugin call, a callback is admitted when it satisfies a listed
-callback's constraints. Its `id` must either be `bound` to the entry's admitted task or
-be pinned on first use. Two read callbacks become admissible: `orbit.task.show`, with
-listed non-secret fields, and `orbit.task.artifact` action `get` on a constant path. When the
-entry bound an artifact digest, every later read and write in that invocation rechecks
-the digest against current state.
-
-### Ceilings and fixed refusals
-
-A closed per-tool ceiling table replaces `APPLICATION_BUILTIN_OPERATIONS`. A consent may
-narrow a ceiling, never exceed it. Application authority never admits a transition that
-first approves work for dispatch: `proposed`, `someday` or `blocked` to `backlog`. It never admits
-`orbit.routine.control`, `orbit.auto_task` action `mint`, dispatch, force, tool grants or consent
-administration.
-
-### Configuration
-
-Consent is host state, not workspace config. The one setting is the expiry cap, read
-only from the global `config.toml` (a `machine.*` key, which a workspace file cannot
-supply), so a checkout cannot lengthen the authority it is granted.
-
-| Limit | Value | Meaning |
-|---|---|---|
-| Consented operation size | 8 KiB per operation in a v2 consent; a v1 (exact-only) request keeps its 4 KiB total | A constrained profile for one app is about 3-5 KiB |
-| Plugin callback session record | 8 KiB | Current `MAX_SESSION_BYTES` in `crates/orbit-tools/src/plugin/callback/session.rs`; the proposed 16 KiB increase has not shipped |
-| Constrained-scope consent expiry | 30 days, fixed since [ORB-22808] | Renewed with `orbit application rotate` |
-| Scope rate limit | optional `rate_limit`, default none | `admissions` (1-10000) per `window_seconds` (1-86400) |
-| `text` / `token` maxima | 4096 chars / 128 bytes | Per field |
-
-### Surfaces
-
-- `orbit application consent` and `rotate` accept constrained scopes and refuse an
-  invalid constraint or one that exceeds a ceiling, naming the field.
-- `orbit audit list` and `orbit audit show` carry the selected scope name, the bound
-  values, the predicate evidence and text-field digests in the existing `application`
-  object.
-- The office app shows its existing not-permitted message for every action the profile
-  refuses.
-
-## Concerns and honest limitations
-
-- **A stolen credential approves what is pending.** Until expiry or revocation, a holder
-  can accept every pending proposal at its current payload, dismiss approval tasks and
-  send them back. It cannot change a payload, reach another workspace or task kind, or
-  make new work dispatchable. [2_design.md §3](./2_design.md#3-threat-model) bounds it.
-- **Tags classify; they do not authorise.** Agents can tag tasks, so a predicate on tags
-  only selects which work the profile covers. The digest binding and the relayed click
-  carry the approval.
-- **Plugin side effects stay unverified.** Orbit checks what a plugin asks of Orbit, not
-  what it writes elsewhere (Library pages, outbound HTTP). The plugin's pinned manifest
-  digest is the only bound on that, as today.
-
-## Phasing
-
-Slices 1-5 below are implemented ([ORB-21038], [ORB-21039], [ORB-21040], [ORB-21041], [ORB-21042]). The descriptions
-record the delivery sequence; admission no longer waits for those slices. Slice 6 is
-[ORB-20363], and slice 7 is [ORB-21043].
-
-1. **Schema and consent-time validation.** Constrained scopes parse and validate against
-   the ceiling table. Admission still refuses them.
-2. **Entry admission.** Direct constrained calls (dismiss, send-back) and plugin entries
-   are admitted with bindings.
-3. **Bound callbacks.** Read callbacks, bound and pinned ids, digest rechecks, callback
-   session schema 5.
-4. **Audit and documentation.** The new audit fields, their rendering, and the installed
-   `applications.md` reference.
-5. **Auto-task callbacks.** `artifact_json` and the `orbit.auto_task` action `add` and `update`
-   ceilings.
-6. **Office profile** (orbit-office). Consent profile, installer step, close walks that
-   avoid `proposed` to `backlog`, and ORB-20363 re-scoped.
-7. **Compatibility retirement.** After the 30-day window, the writer emits v2 records
-   only.
-
-[2_design.md §9](./2_design.md#9-implementation-slices) records the slices and task IDs.
-
-## Open questions
-
-None open. Daniel answered all three on 2026-11-01; his words are quoted verbatim.
-
-1. **Is a 30-day expiry cap right for constrained consents?** A shorter cap limits a
-   stolen credential. A longer one avoids monthly operator renewal on a one-user host.
-   **Resolved:** "30 can be default but configurable". The cap defaulted to 30
-   days via host-only `machine.application_consent_max_days`. [ORB-22808] fixed
-   it at 30 days and ignores that key. Consent validation enforces 30 days.
-2. **Should a constrained scope carry a rate limit?** For example, at most N admissions
-   per hour per scope. It would blunt bulk misuse of a stolen credential, but accept-all
-   is legitimately bulk.
-   **Resolved:** "configurable, default off". A scope may carry an optional
-   `rate_limit` (admissions per window), validated at consent time. A scope without one
-   has no limit. Constrained admission (slice 2) enforces it.
-3. **Should Orbit bind the gateway draft digest?** Today only the gateway plugin checks
-   it, because the draft lives in plugin state.
-   **Resolved:** "No, plugin checks it". Orbit does not bind it; the gateway plugin
-   keeps the check.
-
 ## 1. What admission does today
 
 The flow has four parts. The runtime implementation is grouped under
-`crates/orbit-runtime/src/host/application_consent/`: `authority.rs` owns consent and
+`crates/orbit-runtime/src/application_consent/`: `authority.rs` owns consent and
 revocation, `validation.rs` owns operation validation, `admission.rs` evaluates
 constraints, and `invocation.rs` owns call admission, audit, rate charging and
 witnesses. The snapshot line references below describe the original
@@ -200,10 +71,10 @@ Other crates are named explicitly.
    row takes the invocation
    (`crates/orbit-core/src/adapter/command/dispatch/execute/audit_store.rs:106-216`) and
    stores it as the redacted `application` JSON column
-   (`crates/orbit-store/src/repository/audit/event/insert.rs:224`).
+   (`crates/orbit-store/src/driver/sqlite/audit_event_store/insert.rs:274`).
 
-Admission runs before the capability chokepoint, in `admit_registered_tool`
-(`crates/orbit-runtime/src/host/exec/tool_exec.rs`), in `run_tool_with_context_and_capability`
+Admission runs before the capability chokepoint in `authorize_registered_tool`
+(`crates/orbit-runtime/src/tool_exec.rs:175`), in `run_tool_with_context_and_capability`
 (`crates/orbit-core/src/adapter/tool_execution.rs:122-135`) and on every plugin callback
 (`crates/orbit-core/src/adapter/command/dispatch/execute/runtime.rs:513-520`).
 App-bound completion callbacks are sent to the host, because the witness is hidden from
@@ -280,7 +151,7 @@ configurable"); [ORB-22808] fixed the cap at 30 days and ignores the key
 audited with its bound values, so misuse is visible after the fact. A scope may carry an
 optional rate limit (Daniel: "configurable, default off"): none is set unless the
 operator writes one ([§4.2](#42-scope-and-operation)). Both answers are recorded in
-[Open questions](#open-questions).
+[1_scope.md](./1_scope.md#open-questions).
 
 ### 3.2 Malicious plugin
 
@@ -442,7 +313,7 @@ application write never forces a transition.
 
 **Always refused**, whatever the consent says: every operation or input that carries an
 Operator floor in the governed-operation catalogue, including the input-dependent floors
-in `authorize_admitted_tool` (`crates/orbit-runtime/src/host/exec/tool_exec.rs`).
+in `authorize_registered_tool` (`crates/orbit-runtime/src/tool_exec.rs:163-227`).
 Consent-time validation derives this from the catalogue, not from a list
 (`application_operator_floored`): a built-in whose governed row admits `Operator`, or an
 input field listed in `INPUT_DEPENDENT_OPERATION_FLOORS` whose operation does. Today that
@@ -582,9 +453,9 @@ Host route (**new**): an app-bound session sends every consented callback tool t
 host, not only the two completion tools. The routed set is the ceiling table's callback
 column (`application_callback_tool` in
 `crates/orbit-common/src/governance/authorization/catalog/application.rs`), so `orbit.task.show` and
-`orbit.task.artifact` action `get` are routed too. The read executors run beside the task
-handlers (`execute_application_read`, `crates/orbit-core/src/app/task/read.rs`),
-because the projection and artifact serialization they reuse are the handlers'.
+`orbit.task.artifact` action `get` are routed too. The read executors run in the adapter
+(`execute_application_read`, `crates/orbit-core/src/adapter/tool_host/task/read.rs`),
+because the projection and artifact serialization they reuse live there.
 
 ### 5.1 Evaluating a constrained operation
 
@@ -609,9 +480,9 @@ check(artifact_json A, v): v == json_pointer(artifact(ctx.bound_task, A.path), A
                      and that artifact's digest == the entry binding
 ```
 
-The evaluator reads state through the kernel's own task access (`Stored::task`): `get` and,
-from slice 2, `artifact_sha256`. The kernel never reaches into `orbit-core`
-(`crates/orbit-runtime/AGENTS.md`). Predicate reads and the write are not one
+The evaluator reads state through `ApplicationPort`: `get_task` and, from slice 2,
+`task_artifact_sha256`. The kernel never reaches into `orbit-core`
+directly (`crates/orbit-runtime/AGENTS.md`). Predicate reads and the write are not one
 transaction. Lifecycle preconditions on the write (the atomic start, `transition.from`
 rechecked by the update itself) close the race for status. The digest recheck closes
 it for payloads.
@@ -632,8 +503,8 @@ it does not establish that the office profile has been installed or exercised.
 | **Approve** (`approve`) | `office.artifact-promote {task}`. Callbacks (`orbit-office/crates/office-tools/src/tools/artifacts/promote.rs`): `orbit.task.show` with fields `id`, `status`, `tags`, `artifacts`, `crew`, `updated_at`, and `orbit.task.artifact` action `get`. Then direct `orbit.task.update` steps toward `done` with `comment` and `execution_summary` | Entry exact; read callbacks not consentable; `in-progress` and `review` statuses; `execution_summary` key | **Allowed** from `review`, `in-progress` and `backlog`. A step from `proposed` to `backlog` is **refused** (approval-for-dispatch). Slice 6 changes the app's `closeSteps` to go from `proposed` straight to `in-progress` (the start transition), as accept does | Ceiling table (no `backlog` from `proposed`), `transition` constraint |
 | **Send back** (`sendBack`) | `orbit.task.update {id, status: backlog, comment}` | Exact input (`application_authority.rs:399`) | **Allowed**: `transition` from `review` to `backlog`, a `task` predicate on the approval tag (exact name fixed by slice 6), `comment` as `text` | `transition` constraint and the `backlog` ceiling rule |
 | **Gateway send** (`send`; `orbit-office/gateway/src/orbit_gateway/drafts.py`) | `gateway.http-send {draft, sha256}`. Callbacks: `orbit.task.show {id, fields}` and `orbit.task.update` with `comment`, `note`, a close walk and `execution_summary` | Entry exact; `orbit.task.show` not consentable; walk statuses; `note` and `execution_summary` keys | **Allowed**: `draft` is a `token`, `sha256` is a `sha256`, and the callback `id` is a `task` predicate with tag `gateway-draft` and `pin: true`. The walk from `proposed` must avoid `backlog`: slice 6 changes the gateway's `_CLOSE_FROM["proposed"]` to start at `in-progress`. Orbit does not bind the draft digest. The gateway plugin checks it, as today (resolved question 3: "No, plugin checks it") | `token` and `pin`, host-route callback list |
-| **Routine control** (`orbit-office/app/packages/server/src/features/routines/index.ts`) | `orbit.routine.control {action: toggle, ...}` | Consent time: not an application built-in (`application_authority.rs:298-302`). Operator-only catalogue row (`orbit.routine.control` in `catalog/operation.rs`) | **Refused (out).** Stays on the operator surfaces: dashboard `routine.toggle` (`DASHBOARD_ROUTINE_TOGGLE` in `catalog/entry.rs`) and the CLI. The app keeps its not-permitted message | Named in the always-refused list (§4.4); no admission change |
-| **Auto-task mint** (`mintAutoTask`, `orbit-office/app/packages/server/src/orbit/client.ts`) | `orbit.auto_task action mint {..., acknowledge_unconditional}` | Consent time (`application_authority.rs:298-302`). The `acknowledge_unconditional` input takes the `orbit.routine.control` floor (`tool_exec.rs:195-205`) | **Refused (out).** Stays on the dashboard `auto_task.mint` row (`DASHBOARD_AUTO_TASK_MINT` in `catalog/entry.rs`) | Named in the always-refused list (§4.4) |
+| **Routine control** (`orbit-office/app/packages/server/src/features/routines/index.ts`) | `orbit.routine.control {action: toggle, ...}` | Consent time: not an application built-in (`application_authority.rs:298-302`). Operator-only catalogue row (`orbit.routine.control` in `catalog/operations.rs`) | **Refused (out).** Stays on the operator surfaces: dashboard `routine.toggle` (`DASHBOARD_ROUTINE_TOGGLE` in `catalog/types.rs`) and the CLI. The app keeps its not-permitted message | Named in the always-refused list (§4.4); no admission change |
+| **Auto-task mint** (`mintAutoTask`, `orbit-office/app/packages/server/src/orbit/client.ts`) | `orbit.auto_task action mint {..., acknowledge_unconditional}` | Consent time (`application_authority.rs:298-302`). The `acknowledge_unconditional` input takes the `orbit.routine.control` floor (`tool_exec.rs:195-205`) | **Refused (out).** Stays on the dashboard `auto_task.mint` row (`DASHBOARD_AUTO_TASK_MINT` in `catalog/types.rs`) | Named in the always-refused list (§4.4) |
 
 The app's plain reads (`orbit.task.show` and `orbit.task.artifact` action `get` before an action,
 `service.ts`) and its auto-task enable toggle (`orbit.auto_task action update {name, enabled}`,
@@ -741,7 +612,7 @@ restriction.
    slice 2. Tests: consent refusals for each
    invalid constraint, ceiling breach and always-refused tool, at the `orbit application
    consent` CLI boundary.
-2. **Constrained entry admission.** Add the evaluator (§5.1), scope rate-limit enforcement, task-access reads for
+2. **Constrained entry admission.** Add the evaluator (§5.1), scope rate-limit enforcement, `ApplicationPort` reads for
    the task and artifact digest, invocation `bindings` and `text_digests`, the field-level
    refusal, executor support for `plan`, `execution_summary` and `note`, and the
    `transition` and `backlog` rules. Tests: dismiss and send-back admitted on matching

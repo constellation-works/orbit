@@ -1,21 +1,19 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::skill::{Command, LoadedSkill, Outcome, exec};
+use orbit_core::OrbitRuntime;
+use orbit_core::skill_catalog::LoadedSkill;
 use serde_json::{Value, json};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::command::{CommandOut, Execute, Payload};
 
 #[derive(Args)]
 pub struct SkillListArgs {}
 
-impl ExecuteCore for SkillListArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Listed(skills) = exec(core, Command::List)? else {
-            unreachable!("skill list returned an unrelated outcome");
-        };
+impl Execute for SkillListArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        let skills = runtime.list_file_skills()?;
         let values = skills.iter().map(skill_summary_json).collect::<Vec<_>>();
 
-        use crate::output::common::table::{Column, Table};
+        use crate::output::table::{Column, Table};
         // `orbit skill show <id>` prints a skill's untruncated summary.
         let mut table = Table::new(vec![
             Column::new("ID").fixed(),

@@ -69,12 +69,12 @@ and to read code-scanning and Dependabot alerts. These requests go to the Git
 host you configured, under that host's terms. Scheduled routines that contact
 GitHub or perform delivery are shipped disabled until you enable them. When
 selected by the seeding policy, the local `worktree-gc` and `task-pilot`
-routines seed enabled. Agent memory notes are written only while at least one
-experiment with a memory arm is running. Once none are running, Orbit stops
-writing notes, and any notes already written remain in your workspace's local
-store. The local `host-health` auto-task seeds disabled, like the other shipped
-auto-tasks. Unattended scheduled runs require the host's Orbit scheduler clock
-to be enabled.
+routines seed enabled, as does a local experiment routine that does nothing
+unless a running experiment has a memory arm. Agent memory notes are written
+only while such an experiment runs, and notes already written stay in your
+workspace's local store after it ends. The local `host-health`
+auto-task seeds disabled, like the other shipped auto-tasks. Unattended scheduled runs require the
+host's Orbit scheduler clock to be enabled.
 
 ### Task publication (optional)
 
@@ -111,7 +111,6 @@ under their own terms.
   with `orbit host add` connect over SSH to hosts you name. `orbit host add`,
   `orbit host list`, `orbit host show` and `orbit doctor` open an SSH session
   to each registered host to read its identity, version and workspaces.
-  `orbit host list --no-probe` reads the stored registry locally.
 
 ## Local servers
 
@@ -122,16 +121,14 @@ under their own terms.
   only when the peer's user id is the server's, and refuses a different user
   or a remote TCP client before reading any message.
 - `orbit web serve` (the dashboard) binds `127.0.0.1:7878` and refuses
-  addresses that are not loopback. A Tailscale Serve name you list in
-  `machine.web.trusted_hosts` is admitted only with a Tailscale login you list
-  in `machine.web.trusted_logins`. Its content security policy lets pages load
+  addresses that are not loopback. Its content security policy lets pages load
   scripts, styles, and other resources only from the dashboard itself.
 
 ## Agent plugins
 
 The Claude Code, Codex, and Cursor plugins contain skills (Markdown
 instructions) and an MCP configuration. The Claude Code plugin also has a
-session-start hook and a mod that links task and run IDs in assistant replies.
+session-start hook and a mod that shows your Orbit tasks in the session.
 
 - The MCP configuration starts `npx -y @orbit-tools/cli@<version> mcp serve`
   locally. [Installing and updating Orbit](#installing-and-updating-orbit)
@@ -139,9 +136,10 @@ session-start hook and a mod that links task and run IDs in assistant replies.
 - The session-start hook checks whether your project or working directory is
   inside an `.orbit/` workspace. If it is not, the hook shows a fixed message.
   It makes no network calls.
-- The mod reads the stored host registry and dashboard address locally once
-  at session start. It changes only the displayed reply. Opening a link
-  sends the task or run ID to the dashboard.
+- The mod reads and changes tasks by running `orbit` on your machine. When the
+  checkout is a replica or is not registered on this machine, it runs `orbit`
+  over SSH instead: on the host you set in the plugin's `ownerHost` option, or
+  on a host registered with `orbit host add`.
 
 The MCP server gives your agent access to your local Orbit tasks and tools. What
 the agent then does with that content is governed by its provider; see

@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use orbit_core::app::routine::{pause_routine, resume_routine};
+use orbit_core::OrbitRuntime;
 use orbit_core::application::job::SubmissionKind;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::application::routines::{pause_routine, resume_routine};
 use orbit_types::task::ExecutionLocation;
 use serde_json::{Value, json};
 
@@ -49,9 +49,9 @@ fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
     classify(runtime, drain);
     let shown = as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}));
     let recorded = &shown["drain_last_pass"]["task_pilot_warning"];
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = runtime
+        .workspace_auto_readiness(&[], None, 50, &[])
+        .unwrap();
     let expected = start.as_ref().map_or(Value::Null, |warning| json!(warning));
     assert_eq!(*recorded, expected, "the pass records it: {shown:#}");
     assert_eq!(
@@ -108,15 +108,7 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     );
 
     write_pilot(&repo, MACHINE, true);
-    assert!(
-        pause_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.global_root(),
-            ROUTINE,
-            "fixture"
-        )
-        .unwrap()
-    );
+    assert!(pause_routine(&runtime.global_root(), ROUTINE, "fixture").unwrap());
     let paused = observed(&runtime, &drain).expect("a paused pilot warns");
     names_workspace_and_machine(&paused);
     assert!(
@@ -124,14 +116,7 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
         "{paused}"
     );
 
-    assert!(
-        resume_routine(
-            orbit_core::composition::store_opener(),
-            &runtime.global_root(),
-            ROUTINE
-        )
-        .unwrap()
-    );
+    assert!(resume_routine(&runtime.global_root(), ROUTINE).unwrap());
     assert_eq!(
         observed(&runtime, &drain),
         None,

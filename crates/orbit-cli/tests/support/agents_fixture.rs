@@ -7,10 +7,8 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::{ActorIdentity, JobRun, JobRunState, OrbitRuntime};
 use orbit_types::task::{TaskComplexity, TaskStatus};
-use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
 use crate::isolated_cli_fixture::Fixture;
@@ -127,33 +125,31 @@ impl AgentsFixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run().put(
-                    &self.workspace,
-                    &JobRun {
-                        build: None,
-                        run_id: run_id.into(),
-                        job_id: "task_pr_pipeline".into(),
-                        attempt: 1,
-                        state,
-                        scheduled_at: started,
-                        created_at: started,
-                        started_at: Some(started),
-                        finished_at: Some(finished),
-                        duration_ms: None,
-                        pid: None,
-                        pid_start_time: None,
-                        input: Some(json!({ "task_ids": [task_id] })),
-                        retry_source_run_id: None,
-                        knowledge_metrics: None,
-                        resolved_crew: Some(crew.into()),
-                        crew_model: Some(model.into()),
-                        steps: Vec::new(),
-                        executed_on: None,
-                    },
-                    None,
-                )
-            })
+            .upsert_job_run_for_workspace(
+                &self.workspace,
+                &JobRun {
+                    build: None,
+                    run_id: run_id.into(),
+                    job_id: "task_pr_pipeline".into(),
+                    attempt: 1,
+                    state,
+                    scheduled_at: started,
+                    created_at: started,
+                    started_at: Some(started),
+                    finished_at: Some(finished),
+                    duration_ms: None,
+                    pid: None,
+                    pid_start_time: None,
+                    input: Some(json!({ "task_ids": [task_id] })),
+                    retry_source_run_id: None,
+                    knowledge_metrics: None,
+                    resolved_crew: Some(crew.into()),
+                    crew_model: Some(model.into()),
+                    steps: Vec::new(),
+                    executed_on: None,
+                },
+                None,
+            )
             .unwrap();
     }
 
@@ -240,19 +236,17 @@ impl AgentsFixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.invocation().insert_agent_execution(
-                    &self.workspace,
-                    run_id,
-                    "implement_one",
-                    agent,
-                    Some("model-fixture"),
-                    &orbit_types::telemetry::AgentExecutionIdentity {
-                        crew: Some(crew.into()),
-                        reasoning_effort: effort,
-                    },
-                )
-            })
+            .begin_agent_execution(
+                &self.workspace,
+                run_id,
+                "implement_one",
+                agent,
+                Some("model-fixture"),
+                &orbit_types::telemetry::AgentExecutionIdentity {
+                    crew: Some(crew.into()),
+                    reasoning_effort: effort,
+                },
+            )
             .unwrap()
     }
 
@@ -265,22 +259,20 @@ impl AgentsFixture {
         execution: Option<i64>,
     ) {
         self.runtime
-            .insert_invocation_trace_record(
-                &orbit_core::test_support::fixture_store::InvocationInsertParams {
-                    agent_execution_id: execution,
-                    job_run_id: run_id.into(),
-                    account: None,
-                    activity_id: activity.into(),
-                    agent: "claude".into(),
-                    provider: None,
-                    model: Some(model.into()),
-                    task_ids: vec![task_id.into()],
-                    trace: orbit_types::telemetry::InvocationTrace {
-                        duration_ms: 60_000,
-                        ..Default::default()
-                    },
+            .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
+                agent_execution_id: execution,
+                job_run_id: run_id.into(),
+                account: None,
+                activity_id: activity.into(),
+                agent: "claude".into(),
+                provider: None,
+                model: Some(model.into()),
+                task_ids: vec![task_id.into()],
+                trace: orbit_types::telemetry::InvocationTrace {
+                    duration_ms: 60_000,
+                    ..Default::default()
                 },
-            )
+            })
             .unwrap();
     }
 
@@ -308,21 +300,18 @@ impl AgentsFixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.v2_audit()
-                    .insert(&orbit_core::test_support::V2AuditEventInsertParams {
-                        workspace_id: self.workspace.clone(),
-                        event_id: event_id.clone(),
-                        source: "fixture".into(),
-                        schema_version: 1,
-                        event_type: event_type.into(),
-                        ts,
-                        run_id: run_id.into(),
-                        agent_identity: "system".into(),
-                        parent_event_id: parent_event_id.clone(),
-                        workspace_path: None,
-                        payload_json: payload.to_string(),
-                    })
+            .insert_v2_audit_event(&orbit_core::V2AuditEventInsertParams {
+                workspace_id: self.workspace.clone(),
+                event_id,
+                source: "fixture".into(),
+                schema_version: 1,
+                event_type: event_type.into(),
+                ts,
+                run_id: run_id.into(),
+                agent_identity: "system".into(),
+                parent_event_id,
+                workspace_path: None,
+                payload_json: payload.to_string(),
             })
             .unwrap();
     }

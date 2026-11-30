@@ -88,14 +88,12 @@ pub(in crate::executor::automation::vcs) fn status(status: &PullRequestStatus) -
     "provider_state":optional_text(status.state.as_deref()),
     "merge_state":optional_text(status.merge_state_status.as_deref()),
     "is_draft":status.is_draft, "review":review,
-    "rollup":match status.provider_state().get("statusCheckRollup") {
-        Some(Value::Null) => json!({"state":"null"}),
-        raw => status.status_checks.as_deref().map(|checks| collection(checks, check))
-            .unwrap_or_else(|| json!({"state":match raw {
-                None => "missing",
-                _ => "unreadable",
-            }})),
-    }})
+    "rollup":status.status_checks.as_deref().map(|checks| collection(checks, check))
+        .unwrap_or_else(|| json!({"state":match status.provider_state().get("statusCheckRollup") {
+            None => "missing",
+            Some(Value::Null) => "null",
+            _ => "unreadable",
+        }}))})
 }
 
 /// An allowlisted projection of the actual required-check response, including

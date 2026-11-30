@@ -8,8 +8,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod env_reference;
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};

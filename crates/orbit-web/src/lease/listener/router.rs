@@ -1,5 +1,9 @@
 //! Lease listener routes and authentication response helpers.
 
+use super::LeaseListenerConfig;
+use super::admission::{ListenerGate, lease_listener_gate, listener_address_gate};
+use super::backend::{INTAKE_TIMEOUT, IntakeLeaseBackend};
+use crate::api::leases::lease_router;
 use axum::Router;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware;
@@ -14,11 +18,6 @@ use std::time::Duration;
 use tokio::sync::{Semaphore, watch};
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
-
-use super::LeaseListenerConfig;
-use super::admission::{ListenerGate, lease_listener_gate, listener_address_gate};
-use super::backend::{INTAKE_TIMEOUT, IntakeLeaseBackend};
-use crate::api::leases::lease_router;
 
 /// The listener's whole router, with address admission on every route and
 /// token admission on lease routes. Supply [`ConnectInfo`](axum::extract::ConnectInfo).

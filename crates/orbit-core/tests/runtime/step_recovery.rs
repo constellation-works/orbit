@@ -13,25 +13,20 @@
 //! `external_blocker` decision ends the step as a typed blocker that final
 //! recovery skips.
 
-/// [ORB-14822] The host commits a recovery's repair before the retry.
-mod repair_commit;
-
-use orbit_engine::test_support::impl_test_host;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::{
-    DispatchError, ResolvedActivityTools, ResolvedCliExecutor, StepRecoveryDecisionRead,
-    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate,
-    TaskAutomationUpdate, V2AuditWriter, execute_job_with_resume,
-    resolve_job_catalog_refs_for_execution,
+    DispatchError, ResolvedActivityTools, ResolvedCliExecutor, RuntimeHost,
+    StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
+    StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate, V2AuditWriter,
+    execute_job_with_resume, resolve_job_catalog_refs_for_execution,
 };
-use orbit_engine::{Recovery, ReviewGate};
 use orbit_types::task::{ContextWideningStep, ExecutionLocation};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::activity_job::{
@@ -41,6 +36,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::dispatch_admission::isolated;
+
+/// [ORB-14822] The host commits a recovery's repair before the retry.
+mod repair_commit;
 
 const ORIGINAL_FAILURE: &str = "required validation is red on the candidate (exit 3; failing: actual_failure). Candidate log: `validation/run-observed/0.json`; base log: `validation/run-observed/0.baseline.json`. Base verdict: passed";
 /// The recovery draw's resolved model, which authors the host's repair
@@ -102,11 +100,10 @@ fn fixture() -> Fixture {
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "seed"]);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let root_path = root.path().to_path_buf();
     Fixture {
-        _root: root,
-        root: root_path,
+        root: root.path().to_path_buf(),
         repo,
+        _root: root,
         runtime,
     }
 }
@@ -232,250 +229,209 @@ impl RecoveryHost<'_> {
     }
 }
 
-impl_test_host! {
-    impl Dispatch for RecoveryHost<'_> {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _config: &Value,
-            input: &Value,
-            _context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            if action == "checkpoint" {
-                // `HEAD` in a recorded output names the worktree's live head.
-                let head = git_stdout(
-                    Path::new(input["workspace_path"].as_str().unwrap()),
-                    &["rev-parse", "HEAD"],
-                );
-                let output = input["output"]
-                    .to_string()
-                    .replace("\"HEAD\"", &format!("\"{head}\""));
-                return Ok(serde_json::from_str(&output).unwrap());
-            }
-            if action != "deliver" {
-                self.hooks
-                    .lock()
-                    .unwrap()
-                    .push((action.to_string(), input.clone()));
-                return Ok(json!({}));
-            }
-            let worktree = Path::new(input["workspace_path"].as_str().unwrap());
-            self.attempts_saw.lock().unwrap().push((
-                git_stdout(worktree, &["rev-parse", "HEAD"]),
-                git_stdout(worktree, &["status", "--porcelain"]),
-            ));
-            let call = self.deliveries.fetch_add(1, Ordering::SeqCst);
-            if call > 0 && self.retry_refusal {
-                return Err(DispatchError::DeliveryRefused {
-                    action: action.to_string(),
-                    refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
-                    message: "delivery_evidence_stale: pull request reports head other".to_string(),
-                });
-            }
-            if call > 0 && self.retry_succeeds {
-                return Ok(json!({"delivered": true}));
-            }
-            Err(DispatchError::DeterministicActionFailed {
+impl orbit_engine::test_support::NullRuntimeHost for RecoveryHost<'_> {
+    fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
+        RuntimeHost::final_recovery_log_tail(self.runtime, run_id)
+    }
+
+    fn run_deterministic(
+        &self,
+        action: &str,
+        _config: &Value,
+        input: &Value,
+        _context: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        if action == "checkpoint" {
+            // `HEAD` in a recorded output names the worktree's live head.
+            let head = git_stdout(
+                Path::new(input["workspace_path"].as_str().unwrap()),
+                &["rev-parse", "HEAD"],
+            );
+            let output = input["output"]
+                .to_string()
+                .replace("\"HEAD\"", &format!("\"{head}\""));
+            return Ok(serde_json::from_str(&output).unwrap());
+        }
+        if action != "deliver" {
+            self.hooks
+                .lock()
+                .unwrap()
+                .push((action.to_string(), input.clone()));
+            return Ok(json!({}));
+        }
+        let worktree = Path::new(input["workspace_path"].as_str().unwrap());
+        self.attempts_saw.lock().unwrap().push((
+            git_stdout(worktree, &["rev-parse", "HEAD"]),
+            git_stdout(worktree, &["status", "--porcelain"]),
+        ));
+        let call = self.deliveries.fetch_add(1, Ordering::SeqCst);
+        if call > 0 && self.retry_refusal {
+            return Err(DispatchError::DeliveryRefused {
                 action: action.to_string(),
-                message: if call == 0 {
-                    ORIGINAL_FAILURE
-                } else {
-                    RETRY_FAILURE
-                }
-                .to_string(),
-            })
+                refusal: orbit_types::workflow::DeliveryRefusal::HeadChanged,
+                message: "delivery_evidence_stale: pull request reports head other".to_string(),
+            });
         }
-
-        fn resolve_cli_executor(
-            &self,
-            _provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            Ok(ResolvedCliExecutor {
-                command: self.provider.display().to_string(),
-                args: Vec::new(),
-                inspection_args: None,
-                image_input: None,
-            })
+        if call > 0 && self.retry_succeeds {
+            return Ok(json!({"delivered": true}));
         }
+        Err(DispatchError::DeterministicActionFailed {
+            action: action.to_string(),
+            message: if call == 0 {
+                ORIGINAL_FAILURE
+            } else {
+                RETRY_FAILURE
+            }
+            .to_string(),
+        })
     }
-}
 
-impl_test_host! {
-    impl HostEnvironment for RecoveryHost<'_> {
-        fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
-            let mut environment = self.runtime.validation_environment();
-            if self.change_validation_env && self.validation_env_marker.exists() {
-                if let Some((_, value)) = environment
+    fn resolve_cli_executor(&self, _provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        Ok(ResolvedCliExecutor {
+            command: self.provider.display().to_string(),
+            args: Vec::new(),
+            inspection_args: None,
+            image_input: None,
+        })
+    }
+
+    fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
+        let mut environment = self.runtime.validation_environment();
+        if self.change_validation_env && self.validation_env_marker.exists() {
+            if let Some((_, value)) = environment
+                .env
+                .iter_mut()
+                .find(|(name, _)| name == "CARGO_HOME")
+            {
+                *value = "/changed/cargo-home".to_string();
+            } else {
+                environment
                     .env
-                    .iter_mut()
-                    .find(|(name, _)| name == "CARGO_HOME")
-                {
-                    *value = "/changed/cargo-home".to_string();
-                } else {
-                    environment
-                        .env
-                        .push(("CARGO_HOME".to_string(), "/changed/cargo-home".to_string()));
-                }
+                    .push(("CARGO_HOME".to_string(), "/changed/cargo-home".to_string()));
             }
-            environment
         }
+        environment
     }
-}
 
-impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost<'_> {} }
-
-impl_test_host! {
-    impl RunLifecycle for RecoveryHost<'_> {
-        fn worker_invocation(&self) -> Option<WorkerInvocation> {
-            self.claimed.then(|| WorkerInvocation {
-                owner_machine_id: "hm_owner".to_string(),
-                owner_workspace_id: "ws_owner".to_string(),
-                owner_destination: "owner".to_string(),
-                task_id: TASK.to_string(),
-                claim_id: "claim-1".to_string(),
-                execution: ExecutionLocation {
-                    machine_id: "hm_follower".to_string(),
-                    machine_name: None,
-                },
-                bound_run_id: "leaf".to_string(),
-            })
-        }
-
-        /// A follower's drain tracks the worker it launched.
-        fn register_worker_process(&self, _pid: u32) -> Result<(), OrbitError> {
-            Ok(())
-        }
-
-        fn register_worker_pid_namespace(&self, _pid: u32) -> Result<(), OrbitError> {
-            Ok(())
-        }
-
-        fn update_task_from_activity(
-            &self,
-            _task_id: &str,
-            _update: TaskActivityUpdate,
-        ) -> Result<orbit_types::task::Task, OrbitError> {
-            self.task_write("update_task_from_activity")
-        }
-
-        fn apply_task_automation_update(
-            &self,
-            _task_id: &str,
-            _update: TaskAutomationUpdate,
-        ) -> Result<(), OrbitError> {
-            self.task_write("apply_task_automation_update")
-        }
-
-        fn widen_task_context_files(
-            &self,
-            _task_id: &str,
-            _run_id: &str,
-            _step: ContextWideningStep,
-            _activity: &str,
-            _paths: &[String],
-        ) -> Result<Vec<String>, OrbitError> {
-            self.task_write("widen_task_context_files")
-        }
+    fn tool_context_for_activity(
+        &self,
+        run_id: Option<&str>,
+        fs_profile: Option<&str>,
+        fs_audit: Option<std::sync::Arc<dyn orbit_tools::FsAuditLogger>>,
+        proc_allowed_programs: Option<&[String]>,
+    ) -> orbit_tools::ToolContext {
+        self.runtime
+            .tool_context_for_activity(run_id, fs_profile, fs_audit, proc_allowed_programs)
     }
-}
 
-impl_test_host! {
-    impl Recovery for RecoveryHost<'_> {
-        fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
-            Recovery::final_recovery_log_tail(
-                &orbit_core::test_support::EngineHost::new(self.runtime),
-                run_id,
-            )
-        }
-
-        fn tool_context_for_activity(
-            &self,
-            run_id: Option<&str>,
-            fs_profile: Option<&str>,
-            fs_audit: Option<std::sync::Arc<dyn orbit_tools::FsAuditLogger>>,
-            proc_allowed_programs: Option<&[String]>,
-        ) -> orbit_tools::ToolContext {
-            orbit_core::test_support::EngineHost::new(self.runtime).tool_context_for_activity(
-                run_id,
-                fs_profile,
-                fs_audit,
-                proc_allowed_programs,
-            )
-        }
-
-        fn agent_crew_config_for_input(
-            &self,
-            input: &Value,
-        ) -> Result<Option<orbit_engine::CrewConfig>, DispatchError> {
-            // The recovery draw resolves a crew model, which authors the host's
-            // repair commit [ORB-16768]. No crew exercises the historical fallback.
-            let Some(model) = self.recovery_model else {
-                return Ok(None);
-            };
-            let recovery = input
-                .get("crew_config_key")
-                .and_then(Value::as_str)
-                .is_some_and(|key| {
-                    key == "workflow.purpose_crews.failure_recovery"
-                        || key == "workflow.purpose_crews.auto_fix"
-                });
-            Ok(recovery.then(|| orbit_engine::CrewConfig {
-                name: None,
-                provider: None,
-                model: Some(model.to_string()),
-                reasoning_effort: None,
-                env: Vec::new(),
-                account: None,
-                vision_disabled: false,
-            }))
-        }
-
-        /// The runtime's registry, without task-store lookups: a follower holds
-        /// no copy of the owner's task.
-        fn resolve_activity_tool_denials(
-            &self,
-            _run_id: Option<&str>,
-            _task_ids: &[String],
-            activity: &str,
-            disallow_list: &[String],
-        ) -> Result<ResolvedActivityTools, DispatchError> {
-            orbit_core::test_support::EngineHost::new(self.runtime).resolve_activity_tool_denials(
-                None,
-                &[],
-                activity,
-                disallow_list,
-            )
-        }
+    fn agent_crew_config_for_input(
+        &self,
+        input: &Value,
+    ) -> Result<Option<orbit_engine::CrewConfig>, DispatchError> {
+        // The recovery draw resolves a crew model, which authors the host's
+        // repair commit [ORB-16768]. No crew exercises the historical fallback.
+        let Some(model) = self.recovery_model else {
+            return Ok(None);
+        };
+        let recovery = input
+            .get("crew_config_key")
+            .and_then(Value::as_str)
+            .is_some_and(|key| {
+                key == "workflow.purpose_crews.failure_recovery"
+                    || key == "workflow.purpose_crews.auto_fix"
+            });
+        Ok(recovery.then(|| orbit_engine::CrewConfig {
+            name: None,
+            provider: None,
+            model: Some(model.to_string()),
+            reasoning_effort: None,
+            env: Vec::new(),
+            account: None,
+            vision_disabled: false,
+        }))
     }
-}
 
-impl_test_host! {
-    impl ReviewGate for RecoveryHost<'_> {
-        fn allocate_step_recovery_decision(
-            &self,
-            request: &StepRecoveryDecisionRequest,
-        ) -> Result<Option<StepRecoveryDecisionSlot>, OrbitError> {
-            let slot = orbit_core::test_support::EngineHost::new(self.runtime)
-                .allocate_step_recovery_decision(request)?;
-            self.slots.lock().unwrap().extend(slot.clone());
-            Ok(slot)
-        }
-
-        fn read_step_recovery_decision(
-            &self,
-            slot: &StepRecoveryDecisionSlot,
-        ) -> Result<StepRecoveryDecisionRead, OrbitError> {
-            if self.read_failure {
-                return Err(OrbitError::Io("injected decision read failure".to_string()));
-            }
-            orbit_core::test_support::EngineHost::new(self.runtime)
-                .read_step_recovery_decision(slot)
-        }
+    /// The runtime's registry, without task-store lookups: a follower holds
+    /// no copy of the owner's task.
+    fn resolve_activity_tool_denials(
+        &self,
+        _task_ids: &[String],
+        activity: &str,
+        disallow_list: &[String],
+    ) -> Result<ResolvedActivityTools, DispatchError> {
+        self.runtime
+            .resolve_activity_tool_denials(&[], activity, disallow_list)
     }
-}
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecoveryHost<'_> {}
+    fn worker_invocation(&self) -> Option<WorkerInvocation> {
+        self.claimed.then(|| WorkerInvocation {
+            owner_machine_id: "hm_owner".to_string(),
+            owner_workspace_id: "ws_owner".to_string(),
+            owner_destination: "owner".to_string(),
+            task_id: TASK.to_string(),
+            claim_id: "claim-1".to_string(),
+            execution: ExecutionLocation {
+                machine_id: "hm_follower".to_string(),
+                machine_name: None,
+            },
+            bound_run_id: "leaf".to_string(),
+        })
+    }
+
+    /// A follower's drain tracks the worker it launched.
+    fn register_worker_process(&self, _pid: u32) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
+    fn register_worker_pid_namespace(&self, _pid: u32) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
+    fn allocate_step_recovery_decision(
+        &self,
+        request: &StepRecoveryDecisionRequest,
+    ) -> Result<Option<StepRecoveryDecisionSlot>, OrbitError> {
+        let slot = self.runtime.allocate_step_recovery_decision(request)?;
+        self.slots.lock().unwrap().extend(slot.clone());
+        Ok(slot)
+    }
+
+    fn read_step_recovery_decision(
+        &self,
+        slot: &StepRecoveryDecisionSlot,
+    ) -> Result<StepRecoveryDecisionRead, OrbitError> {
+        if self.read_failure {
+            return Err(OrbitError::Io("injected decision read failure".to_string()));
+        }
+        self.runtime.read_step_recovery_decision(slot)
+    }
+
+    fn update_task_from_activity(
+        &self,
+        _task_id: &str,
+        _update: TaskActivityUpdate,
+    ) -> Result<orbit_types::task::Task, OrbitError> {
+        self.task_write("update_task_from_activity")
+    }
+
+    fn apply_task_automation_update(
+        &self,
+        _task_id: &str,
+        _update: TaskAutomationUpdate,
+    ) -> Result<(), OrbitError> {
+        self.task_write("apply_task_automation_update")
+    }
+
+    fn widen_task_context_files(
+        &self,
+        _task_id: &str,
+        _run_id: &str,
+        _step: ContextWideningStep,
+        _activity: &str,
+        _paths: &[String],
+    ) -> Result<Vec<String>, OrbitError> {
+        self.task_write("widen_task_context_files")
+    }
 }
 
 /// The failing step under the shipped recovery activity, in a job with a
@@ -613,7 +569,7 @@ fn run(fixture: &Fixture, case: &Case<'_>) -> Observed {
     let run_id = format!("run-{}", case.name);
     let audit = V2AuditWriter::with_disk_sinks(
         &dir.join("audit"),
-        fixture.runtime.stores().host_store().clone(),
+        fixture.runtime.v2_audit_store().unwrap(),
         fixture.runtime.workspace_id().unwrap(),
         &run_id,
         "fixture",
@@ -970,7 +926,8 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
     };
     let source: Value = serde_json::from_slice(&std::fs::read(&source_slot.path).unwrap()).unwrap();
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        fixture
+            .runtime
             .read_step_recovery_decision(source_slot)
             .unwrap(),
         StepRecoveryDecisionRead::Verified {
@@ -993,7 +950,8 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
         ("external_blocker_without_blocker", "needs a blocker"),
         ("retry_with_blocker", "only an external_blocker"),
     ] {
-        let slot = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        let slot = fixture
+            .runtime
             .allocate_step_recovery_decision(&StepRecoveryDecisionRequest {
                 run_id: source_slot.run_id.clone(),
                 failed_step_id: source_slot.failed_step_id.clone(),
@@ -1040,9 +998,7 @@ fn evidence_for_another_invocation_or_an_unsafe_path_admits_no_retry() {
             _ => {}
         }
         std::fs::write(&slot.path, bytes).unwrap();
-        let read = orbit_core::test_support::EngineHost::new(&fixture.runtime)
-            .read_step_recovery_decision(&slot)
-            .unwrap();
+        let read = fixture.runtime.read_step_recovery_decision(&slot).unwrap();
         let StepRecoveryDecisionRead::Invalid { diagnostic } = read else {
             panic!("{name}: hostile captured-provider bytes authorize nothing: {read:?}");
         };

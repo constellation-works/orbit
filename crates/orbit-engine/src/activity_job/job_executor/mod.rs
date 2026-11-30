@@ -15,25 +15,6 @@
 //! `loop.did_not_converge`). The retry wrapper emits `step.retry` between
 //! attempts and `step.denied` when a denial bypasses retry.
 
-mod audit;
-mod auto_task;
-mod concurrency;
-mod exec_ctx;
-mod execute;
-mod fan_out;
-mod final_recovery;
-mod loop_block;
-pub(crate) mod loop_clock;
-mod parallel;
-mod recovery;
-mod reviewer;
-mod script;
-mod steering_gate;
-mod step;
-mod target;
-mod templating;
-mod validate;
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -56,7 +37,29 @@ use super::dispatcher::{
     DispatchError, V2DispatchInput, dispatch_v2_activity_without_run_id_injection,
     dispatch_v2_target_activity,
 };
-use crate::context::{Dispatch, Recovery, RuntimeHost};
+use crate::context::RuntimeHost;
+
+mod audit;
+mod auto_task;
+mod concurrency;
+mod exec_ctx;
+mod execute;
+mod fan_out;
+mod final_recovery;
+mod loop_block;
+pub(crate) mod loop_clock;
+mod parallel;
+mod recovery;
+mod reviewer;
+mod script;
+mod steering_gate;
+mod step;
+mod target;
+mod templating;
+mod validate;
+
+#[cfg(test)]
+mod tests;
 
 use self::audit::*;
 use self::auto_task::*;
@@ -82,12 +85,8 @@ pub use self::execute::{
 };
 pub use self::templating::{
     evaluate_job_step_when_at_admission, render_job_step_input_at_admission,
-    render_job_step_input_from_state,
 };
 pub use self::validate::{validate_job, validate_job_deterministic_actions};
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Debug, Clone)]
 pub struct JobOutcome {

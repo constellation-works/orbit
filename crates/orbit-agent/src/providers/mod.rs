@@ -15,13 +15,6 @@ pub(crate) mod muse;
 pub(crate) mod ollama;
 mod usage_window;
 
-use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
-use orbit_types::workflow::activity_job::Provider;
-use serde_json::Value;
-use std::borrow::Cow;
-
-use crate::types::AgentInvocationSpec;
-
 pub use antigravity::{
     antigravity_background_task_diagnostic, antigravity_print_timeout_diagnostic,
     antigravity_terminal_error_diagnostic, apply_antigravity_print_timeout,
@@ -29,6 +22,13 @@ pub use antigravity::{
 pub use long_prompt::provider_long_prompt_requests;
 pub use muse::{muse_terminal_failure_diagnostic, muse_terminal_rejects_model};
 pub use usage_window::{ProviderUsageSnapshot, provider_usage_snapshot, provider_usage_windows};
+
+use std::borrow::Cow;
+
+use crate::types::AgentInvocationSpec;
+use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
+use orbit_types::workflow::activity_job::Provider;
+use serde_json::Value;
 
 /// Builds the `AgentInvocationSpec` for a provider, combining CLI args and stdin.
 /// Every runtime shares this structure; callers set provider-specific env and

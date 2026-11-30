@@ -1,6 +1,6 @@
 //! The workspace seeding policy over Orbit's shipped default routines and
 //! auto-tasks (`seeding.routines`, `seeding.auto_tasks`; design
-//! `docs/design/distributions/2_design.md`).
+//! `docs/design/distributions/1_scope.md`).
 //!
 //! Every seeding path — `orbit workspace init`, re-init, `orbit workspace
 //! sync` and the create-only seeding host `orbit init` runs after an upgrade —
@@ -22,9 +22,9 @@ use orbit_config::{
 use serde::Serialize;
 
 use crate::OrbitRuntime;
-use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES};
-use crate::app::auto_task::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask};
-use crate::app::routine::{DEFAULT_ROUTINE_FILES, RETIRED_ROUTINE_FILES};
+use crate::application::auto_tasks::DEFAULT_AUTO_TASK_FILES;
+use crate::application::auto_tasks::retired::{RETIRED_AUTO_TASK_FILES, RetiredAutoTask};
+use crate::application::routines::seed::{DEFAULT_ROUTINE_FILES, RETIRED_ROUTINE_FILES};
 
 // `orbit-config` admits policy names against its own lists; these keep them
 // equal to the embedded asset tables, so a default added or retired here
@@ -55,63 +55,6 @@ const _: () = assert!(
     ),
     "orbit_config::DEMOTED_DEFAULT_AUTO_TASKS must not name a shipped or retired auto-task"
 );
-// A reference copy is bundled for its consumers only, so it must be one of the
-// demoted names: that keeps it out of seeding and admitted in `seeding.auto_tasks`.
-const _: () = assert!(
-    reference_names_are_demoted(REFERENCE_AUTO_TASK_FILES, DEMOTED_DEFAULT_AUTO_TASKS),
-    "every REFERENCE_AUTO_TASK_FILES name must be in orbit_config::DEMOTED_DEFAULT_AUTO_TASKS"
-);
-
-/// What a workspace's seeding policy leaves out, as `orbit workspace show`
-/// and the doctor report it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct SeedingPolicyExclusions {
-    /// Shipped default routines (file stems) the policy does not seed.
-    pub routines: Vec<&'static str>,
-    /// Shipped default auto-tasks the policy does not seed.
-    pub auto_tasks: Vec<&'static str>,
-}
-
-impl SeedingPolicyExclusions {
-    /// The shipped defaults `policies` leaves out, in shipped order.
-    pub fn of(policies: &WorkspaceSeedingPolicies) -> Self {
-        let excluded = |files: &'static [(&'static str, &'static str)], policy: &SeedingPolicy| {
-            files
-                .iter()
-                .map(|(name, _)| *name)
-                .filter(|name| !policy.includes(name))
-                .collect()
-        };
-        Self {
-            routines: excluded(DEFAULT_ROUTINE_FILES, &policies.routines),
-            auto_tasks: excluded(DEFAULT_AUTO_TASK_FILES, &policies.auto_tasks),
-        }
-    }
-
-    /// The excluded names of one kind as a set, for catalog filtering.
-    pub(crate) fn routine_set(&self) -> BTreeSet<String> {
-        self.routines
-            .iter()
-            .map(|name| (*name).to_string())
-            .collect()
-    }
-
-    /// The excluded auto-task names as a set.
-    pub(crate) fn auto_task_set(&self) -> BTreeSet<String> {
-        self.auto_tasks
-            .iter()
-            .map(|name| (*name).to_string())
-            .collect()
-    }
-}
-
-impl OrbitRuntime {
-    /// This workspace's seeding policies, read from the config layers this
-    /// runtime resolves (`seeding.routines`, `seeding.auto_tasks`).
-    pub fn workspace_seeding_policies(&self) -> Result<WorkspaceSeedingPolicies, OrbitError> {
-        workspace_seeding_policies(&self.global_root(), &self.shared_root())
-    }
-}
 
 const fn same_str(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
@@ -149,25 +92,6 @@ const fn retired_auto_task_names_match(files: &[RetiredAutoTask], names: &[&str]
     let mut index = 0;
     while index < files.len() {
         if !same_str(files[index].name, names[index]) {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
-
-const fn reference_names_are_demoted(reference: &[(&str, &str)], demoted: &[&str]) -> bool {
-    let mut index = 0;
-    while index < reference.len() {
-        let mut found = false;
-        let mut other = 0;
-        while other < demoted.len() {
-            if same_str(reference[index].0, demoted[other]) {
-                found = true;
-            }
-            other += 1;
-        }
-        if !found {
             return false;
         }
         index += 1;
@@ -220,4 +144,55 @@ pub(crate) fn seeded_defaults(
         .filter(|(name, _)| policy.includes(name))
         .copied()
         .collect()
+}
+
+/// What a workspace's seeding policy leaves out, as `orbit workspace show`
+/// and the doctor report it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SeedingPolicyExclusions {
+    /// Shipped default routines (file stems) the policy does not seed.
+    pub routines: Vec<&'static str>,
+    /// Shipped default auto-tasks the policy does not seed.
+    pub auto_tasks: Vec<&'static str>,
+}
+
+impl SeedingPolicyExclusions {
+    /// The shipped defaults `policies` leaves out, in shipped order.
+    pub fn of(policies: &WorkspaceSeedingPolicies) -> Self {
+        let excluded = |files: &'static [(&'static str, &'static str)], policy: &SeedingPolicy| {
+            files
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| !policy.includes(name))
+                .collect()
+        };
+        Self {
+            routines: excluded(DEFAULT_ROUTINE_FILES, &policies.routines),
+            auto_tasks: excluded(DEFAULT_AUTO_TASK_FILES, &policies.auto_tasks),
+        }
+    }
+
+    /// The excluded names of one kind as a set, for catalog filtering.
+    pub(crate) fn routine_set(&self) -> BTreeSet<String> {
+        self.routines
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect()
+    }
+
+    /// The excluded auto-task names as a set.
+    pub(crate) fn auto_task_set(&self) -> BTreeSet<String> {
+        self.auto_tasks
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect()
+    }
+}
+
+impl OrbitRuntime {
+    /// This workspace's seeding policies, read from the config layers this
+    /// runtime resolves (`seeding.routines`, `seeding.auto_tasks`).
+    pub fn workspace_seeding_policies(&self) -> Result<WorkspaceSeedingPolicies, OrbitError> {
+        workspace_seeding_policies(&self.global_root(), &self.shared_root())
+    }
 }

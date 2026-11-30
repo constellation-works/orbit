@@ -1,7 +1,5 @@
 //! A recovery host carries evidence to its claim owner without task-write tools.
 
-use orbit_engine::test_support::impl_test_host;
-use orbit_engine::{Recovery, RunLifecycle, RuntimeHostRunSettings};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::claimed_review::ToOwner;
@@ -70,8 +68,8 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
     let evidence = json!({"execution_summary": "Outcome: success\nChanges: repaired claimed candidate.",
         "task_artifacts": [{"path": "recovery/repair.log", "source_path": ".orbit/tmp/repair.log"}]});
     let persist = |id: &str| {
-        Recovery::persist_final_recovery_evidence(
-            &orbit_core::test_support::EngineHost::new(&bound),
+        RuntimeHost::persist_final_recovery_evidence(
+            &bound,
             &leaf,
             id,
             &pair.follower_repo,
@@ -147,25 +145,63 @@ struct ClaimedRecoveryHost {
     worktree_output: Value,
 }
 
-impl_test_host! {
-    impl Dispatch for ClaimedRecoveryHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            config: &Value,
-            input: &Value,
-            context: ToolContext,
-        ) -> Result<Value, DispatchError> {
-            match action {
-                "setup" => Ok(self.worktree_output.clone()),
-                "fail_validate" => Err(DispatchError::DeterministicActionFailed {
-                    action: "claim_validate".into(),
-                    message: "candidate check failed".into(),
-                }),
-                "decide" => {
-                    let repo = Path::new(self.worktree_output["workspace_path"].as_str().unwrap());
-                    std::fs::write(repo.join("candidate.txt"), "repaired\nTOKEN=x\n").unwrap();
-                std::fs::write(repo.join(".env"), "PROTECTED_ENV_CANARY=x\n").unwrap();
+impl orbit_engine::test_support::NullRuntimeHost for ClaimedRecoveryHost {
+    fn list_run_tasks(&self, run: &str) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
+        self.bound.list_run_tasks(run)
+    }
+
+    fn get_task(&self, task: &str) -> Result<orbit_types::task::Task, OrbitError> {
+        self.bound.get_task(task)
+    }
+
+    fn apply_task_automation_update(
+        &self,
+        task_id: &str,
+        update: TaskAutomationUpdate,
+    ) -> Result<(), OrbitError> {
+        RuntimeHost::apply_task_automation_update(&self.bound, task_id, update)
+    }
+
+    fn read_run_state(&self, run: &str) -> Result<Option<PipelineState>, OrbitError> {
+        self.bound.read_run_state(run)
+    }
+
+    fn get_job_run(&self, run: &str) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
+        self.bound.get_job_run(run)
+    }
+
+    fn required_validation_commands(&self) -> Vec<String> {
+        self.bound.required_validation_commands()
+    }
+
+    fn attach_task_validation_log(
+        &self,
+        task: &str,
+        run: &str,
+        path: &str,
+        content: Vec<u8>,
+    ) -> Result<(), OrbitError> {
+        self.bound
+            .attach_task_validation_log(task, run, path, content)
+    }
+
+    fn run_deterministic(
+        &self,
+        action: &str,
+        config: &Value,
+        input: &Value,
+        context: ToolContext,
+    ) -> Result<Value, DispatchError> {
+        match action {
+            "setup" => Ok(self.worktree_output.clone()),
+            "fail_validate" => Err(DispatchError::DeterministicActionFailed {
+                action: "claim_validate".into(),
+                message: "candidate check failed".into(),
+            }),
+            "decide" => {
+                let repo = Path::new(self.worktree_output["workspace_path"].as_str().unwrap());
+                std::fs::write(repo.join("candidate.txt"), "repaired\n").unwrap();
+                std::fs::write(repo.join(".env"), "TOKEN=x\n").unwrap();
                 Ok(json!({
                     "decision": "resume",
                     "fault": "implementer",
@@ -174,147 +210,58 @@ impl_test_host! {
                     "rationale": "repaired candidate",
                 }))
             }
-            _ => orbit_core::test_support::EngineHost::new(&self.bound)
-                .run_deterministic(action, config, input, context),
+            _ => self.bound.run_deterministic(action, config, input, context),
         }
     }
+
+    fn checkpoint_step(
+        &self,
+        run_id: &str,
+        index: u32,
+        step_id: &str,
+        output: &Value,
+        compound: &BTreeMap<String, Value>,
+        script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
+    ) -> Result<(), DispatchError> {
+        self.bound
+            .checkpoint_step(run_id, index, step_id, output, compound, script_outputs)
     }
-}
 
-impl_test_host! {
-    impl HostEnvironment for ClaimedRecoveryHost {
-        fn required_validation_commands(&self) -> Vec<String> {
-            orbit_core::test_support::EngineHost::new(&self.bound).required_validation_commands()
-        }
+    fn persist_final_recovery_evidence(
+        &self,
+        run_id: &str,
+        task_id: &str,
+        workspace: &Path,
+        evidence: &Value,
+    ) -> Result<(), OrbitError> {
+        RuntimeHost::persist_final_recovery_evidence(
+            &self.bound,
+            run_id,
+            task_id,
+            workspace,
+            evidence,
+        )
     }
-}
 
-impl_test_host! {
-    impl RuntimeHostRunSettings for ClaimedRecoveryHost {
-        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
-            RuntimeHostRunSettings::run_settings(&orbit_core::test_support::EngineHost::new(
-                &self.bound,
-            ))
-        }
+    fn final_recovery_log_tail(&self, run: &str) -> Result<Option<String>, OrbitError> {
+        self.bound.final_recovery_log_tail(run)
     }
-}
 
-impl_test_host! {
-    impl RunLifecycle for ClaimedRecoveryHost {
-        fn list_run_tasks(&self, run: &str) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
-            self.bound.list_run_tasks(run)
-        }
-
-        fn get_task(&self, task: &str) -> Result<orbit_types::task::Task, OrbitError> {
-            self.bound.get_task(task)
-        }
-
-        fn apply_task_automation_update(
-            &self,
-            task_id: &str,
-            update: TaskAutomationUpdate,
-        ) -> Result<(), OrbitError> {
-            RunLifecycle::apply_task_automation_update(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
-                task_id,
-                update,
-            )
-        }
-
-        fn read_run_state(&self, run: &str) -> Result<Option<PipelineState>, OrbitError> {
-            self.bound.read_run_state(run)
-        }
-
-        fn get_job_run(
-            &self,
-            run: &str,
-        ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).get_job_run(run)
-        }
+    fn admit_final_recovery(
+        &self,
+        run: &str,
+        request: &FinalRecoveryAdmissionRequest,
+    ) -> Result<FinalRecoveryAdmission, OrbitError> {
+        self.bound.admit_final_recovery(run, request)
     }
-}
 
-impl_test_host! {
-    impl Recovery for ClaimedRecoveryHost {
-        fn checkpoint_step(
-            &self,
-            run_id: &str,
-            index: u32,
-            step_id: &str,
-            output: &Value,
-            compound: &BTreeMap<String, Value>,
-            script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
-        ) -> Result<(), DispatchError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).checkpoint_step(
-                run_id,
-                index,
-                step_id,
-                output,
-                compound,
-                script_outputs,
-            )
-        }
-
-        fn persist_final_recovery_evidence(
-            &self,
-            run_id: &str,
-            task_id: &str,
-            workspace: &Path,
-            evidence: &Value,
-        ) -> Result<(), OrbitError> {
-            Recovery::persist_final_recovery_evidence(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
-                run_id,
-                task_id,
-                workspace,
-                evidence,
-            )
-        }
-
-        fn final_recovery_log_tail(&self, run: &str) -> Result<Option<String>, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound).final_recovery_log_tail(run)
-        }
-
-        fn admit_final_recovery(
-            &self,
-            run: &str,
-            request: &FinalRecoveryAdmissionRequest,
-        ) -> Result<FinalRecoveryAdmission, OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound)
-                .admit_final_recovery(run, request)
-        }
-
-        fn apply_final_recovery(
-            &self,
-            run: &str,
-            application: &FinalRecoveryApplication,
-        ) -> Result<FinalRecoveryApplied, OrbitError> {
-            Recovery::apply_final_recovery(
-                &orbit_core::test_support::EngineHost::new(&self.bound),
-                run,
-                application,
-            )
-        }
+    fn apply_final_recovery(
+        &self,
+        run: &str,
+        application: &FinalRecoveryApplication,
+    ) -> Result<FinalRecoveryApplied, OrbitError> {
+        RuntimeHost::apply_final_recovery(&self.bound, run, application)
     }
-}
-
-impl_test_host! {
-    impl ReviewGate for ClaimedRecoveryHost {
-        fn attach_task_validation_log(
-            &self,
-            task: &str,
-            run: &str,
-            path: &str,
-            content: Vec<u8>,
-        ) -> Result<(), OrbitError> {
-            orbit_core::test_support::EngineHost::new(&self.bound)
-                .attach_task_validation_log(task, run, path, content)
-        }
-    }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for ClaimedRecoveryHost {}
 }
 
 struct ClaimedRecoveryFixture {
@@ -476,7 +423,7 @@ fn run_refused_recovery_commit(fixture: &ClaimedRecoveryFixture, audit_root: &Pa
         .unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         audit_root,
-        orbit_store::Store::open_in_memory().unwrap(),
+        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
         "ws_fixture",
         &fixture.leaf,
         "fixture",
@@ -588,8 +535,8 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
 
     // Claim fence preservation on the active claim:
     // - Cannot write an artifact to another task.
-    let foreign_err = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&accepted.bound),
+    let foreign_err = RuntimeHost::apply_task_automation_update(
+        &accepted.bound,
         &accepted.other,
         TaskAutomationUpdate {
             upsert_artifacts: vec![TaskArtifact::from_text(
@@ -620,7 +567,7 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
             "orbit.task.update",
             json!({
                 "id": accepted.task,
-                "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
+                "_worker_update": orbit_store::contracts::ClaimWorkerUpdate {
                     evidence: ClaimEvidence {
                         artifacts: vec![TaskArtifact::from_text("direct.patch", "diff")],
                         ..Default::default()
@@ -653,8 +600,8 @@ fn claimed_final_recovery_refused_commit_routes_patch_to_owner_or_fallback() {
     // - Once the claim is no longer active, artifact writes are refused as stale_claim.
     accepted.pair.leaf_fails_with(&accepted.leaf, "claim ended");
     accepted.pair.pass(&accepted.drain);
-    let stale_err = RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&accepted.bound),
+    let stale_err = RuntimeHost::apply_task_automation_update(
+        &accepted.bound,
         &accepted.task,
         TaskAutomationUpdate {
             upsert_artifacts: vec![TaskArtifact::from_text(

@@ -1,23 +1,21 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use chrono::{DateTime, Utc};
+use std::fs;
+use std::path::Path;
+
+use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
-use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
+use orbit_core::{ActorIdentity, OrbitRuntime};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate, blocked_workflow_failure_update};
 use orbit_types::task::{
     ExecutionLocation, ExternalRef, TaskComplexity, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
-use std::fs;
-use std::path::Path;
 
 use crate::isolated_cli_fixture;
 use isolated_cli_fixture::Fixture;
@@ -100,7 +98,7 @@ fn local_read_projections_return_registered_keys_task_flow_and_artifact_manifest
     assert_eq!(fixture.json(&["task", "show", id, "--json"]), before);
 }
 
-fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_json() {
+fn task_show_formats_status_history_and_whole_second_timestamps_without_changing_json() {
     let fixture = Fixture::new();
     let id = fixture.json(&["task", "list", "--json"])[0]["id"]
         .as_str()
@@ -132,11 +130,8 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
         to_status: None,
         operation_id: None,
         decision: None,
-        surface: None,
-        caller: None,
     };
-    orbit_core::test_support::EngineHost::new(&runtime)
-        .apply_task_automation_update(&id, TaskAutomationUpdate {
+    runtime.apply_task_automation_update(&id, TaskAutomationUpdate {
         append_history: vec![entry("decision_requested", &note), entry("resident_action", r#"{"tool":"orbit.task.show","phase":"started","input_digest":"sha256:secret-digest","key":"secret-operation-id"}"#), entry("fixture_event", "ordinary note")],
         ..Default::default()
     }).unwrap();
@@ -211,35 +206,56 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
     );
     assert!(human.contains("status proposed → backlog"), "{human}");
     assert!(human.contains("timestamp comment"), "{human}");
-    for label in ["Created: ", "Updated: "] {
-        let stamp = human
+    assert!(
+        human
             .lines()
-            .find_map(|line| line.strip_prefix(label))
-            .unwrap_or_else(|| panic!("no {label}line: {human}"));
-        assert!(is_short_utc(stamp), "{label}{stamp}");
-    }
-    let mut bracketed = 0;
+            .any(|line| line.starts_with("Created: ") && line.ends_with('Z'))
+    );
+    assert!(
+        human
+            .lines()
+            .any(|line| line.starts_with("Updated: ") && line.ends_with('Z'))
+    );
+    assert!(
+        human
+            .lines()
+            .any(|line| line.starts_with("  [") && line.contains("timestamp comment"))
+    );
     for line in human.lines() {
         if let Some(rest) = line.trim_start().strip_prefix('[')
             && let Some((stamp, _)) = rest.split_once(']')
         {
-            bracketed += 1;
-            assert!(is_short_utc(stamp), "history stamp: {line}");
+            assert_eq!(
+                stamp.len(),
+                20,
+                "timestamp must have seconds and a zone: {line}"
+            );
+            assert!(
+                !stamp.contains('.'),
+                "timestamp must not have fractions: {line}"
+            );
+            assert!(
+                stamp.ends_with('Z'),
+                "timestamp must include a zone: {line}"
+            );
         }
-    }
-    assert!(bracketed > 0, "{human}");
-    // Machine output keeps the full RFC 3339 UTC value.
-    let json = serde_json::from_slice::<serde_json::Value>(&before).unwrap();
-    for field in ["created_at", "updated_at"] {
-        let stamp = json[field].as_str().unwrap();
-        assert!(
-            stamp.contains('T') && !stamp.contains(' '),
-            "{field}: {stamp}"
-        );
-        assert!(
-            chrono::DateTime::parse_from_rfc3339(stamp).is_ok(),
-            "{stamp}"
-        );
+        for label in ["Created: ", "Updated: "] {
+            if let Some(stamp) = line.strip_prefix(label) {
+                assert_eq!(
+                    stamp.len(),
+                    20,
+                    "timestamp must have seconds and a zone: {line}"
+                );
+                assert!(
+                    !stamp.contains('.'),
+                    "timestamp must not have fractions: {line}"
+                );
+                assert!(
+                    stamp.ends_with('Z'),
+                    "timestamp must include a zone: {line}"
+                );
+            }
+        }
     }
 
     let after = fixture
@@ -305,10 +321,7 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
         runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &run, None)
-            })
+            .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &run, None)
             .unwrap();
         let task = runtime
             .add_task(TaskAddParams {
@@ -330,7 +343,7 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
                 "task-show-fixture".into(),
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        runtime
             .apply_task_automation_update(
                 &task.id.to_string(),
                 TaskAutomationUpdate {
@@ -529,7 +542,7 @@ fn task_show_and_list_json_match_the_tool_host_projection() {
 
 /// A run-blocked task with an escalation recorded without another status change.
 fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_id: &str) {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {
@@ -567,15 +580,10 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
 }
 
 fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
-    let at = DateTime::parse_from_rfc3339(at)
+    let formatted = DateTime::parse_from_rfc3339(at)
         .unwrap()
-        .with_timezone(&Utc);
-    // The fixture recorded the decision moments ago, so it is today (UTC).
-    let formatted = if at.date_naive() == Utc::now().date_naive() {
-        at.format("%H:%M").to_string()
-    } else {
-        at.format("%m-%d %H:%M").to_string()
-    };
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(SecondsFormat::Secs, true);
     (
         format!(
             "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
@@ -865,8 +873,8 @@ fn local_read_projection_contracts() {
             local_read_projections_return_registered_keys_task_flow_and_artifact_manifest as fn(),
         ),
         (
-            "task_show_formats_status_history_and_short_utc_timestamps_without_changing_json",
-            task_show_formats_status_history_and_short_utc_timestamps_without_changing_json
+            "task_show_formats_status_history_and_whole_second_timestamps_without_changing_json",
+            task_show_formats_status_history_and_whole_second_timestamps_without_changing_json
                 as fn(),
         ),
         (
@@ -920,7 +928,7 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
         "reason": "fixture budget spent",
     })
     .to_string();
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -933,8 +941,6 @@ fn task_show_text_names_retry_exhaustion_classification_and_attempts() {
                     to_status: None,
                     operation_id: None,
                     decision: None,
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -983,7 +989,7 @@ fn task_show_explains_latest_block() {
     let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
         .unwrap()
         .with_actor(ActorIdentity::human("block-readout-fixture"));
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &id,
             blocked_workflow_failure_update(
@@ -1037,7 +1043,7 @@ fn task_show_explains_latest_block() {
         ])["block"]
     );
 
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -1049,7 +1055,7 @@ fn task_show_explains_latest_block() {
     let queued = fixture.json(&["task", "show", &id, "--json"]);
     assert!(queued.get("block").is_none());
     assert!(queued.get("next_step").is_none());
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -1118,10 +1124,7 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &run, None)
-        })
+        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &run, None)
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &id, run_id);
 
@@ -1194,10 +1197,7 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonlocal_run, None)
-        })
+        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &nonlocal_run, None)
         .unwrap();
     block_with_final_recovery(&runtime, &fixture.repo, &nonlocal_id, nonlocal_run_id);
     let nonlocal_cli = fixture.json(&["task", "show", &nonlocal_id, "--json"]);
@@ -1266,10 +1266,7 @@ fn task_show_offers_resume_for_resumable_escalated_run() {
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&runtime.workspace_id().unwrap(), &nonresumable_run, None)
-        })
+        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &nonresumable_run, None)
         .unwrap();
     block_with_final_recovery(
         &runtime,
@@ -1333,7 +1330,7 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
         .unwrap();
     // The requeue back to backlog with a discarded candidate keeps the
     // old ref; it does not clear `external_refs`.
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &task.id.to_string(),
             TaskAutomationUpdate {
@@ -1344,7 +1341,7 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
         )
         .unwrap();
     // The fresh run opens its own pull request, appended after the old one.
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .apply_task_automation_update(
             &task.id.to_string(),
             TaskAutomationUpdate {
@@ -1497,24 +1494,4 @@ fn task_list_and_compact_write_response_order_external_refs_like_show() {
         expected,
         "compact write response agrees with show: {written}"
     );
-}
-
-/// The CLI's short UTC time forms: `HH:MM`, `MM-DD HH:MM` or
-/// `YYYY-MM-DD HH:MM`, never a seconds or zone suffix.
-fn is_short_utc(stamp: &str) -> bool {
-    let digits =
-        |text: &str, count: usize| text.len() == count && text.bytes().all(|b| b.is_ascii_digit());
-    let (date, clock) = stamp
-        .rsplit_once(' ')
-        .map_or(("", stamp), |(date, clock)| (date, clock));
-    let clock_ok = clock
-        .split_once(':')
-        .is_some_and(|(hour, minute)| digits(hour, 2) && digits(minute, 2));
-    let date_ok = match date.split('-').collect::<Vec<_>>().as_slice() {
-        [""] => true,
-        [month, day] => digits(month, 2) && digits(day, 2),
-        [year, month, day] => digits(year, 4) && digits(month, 2) && digits(day, 2),
-        _ => false,
-    };
-    clock_ok && date_ok
 }

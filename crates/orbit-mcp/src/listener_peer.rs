@@ -7,6 +7,90 @@
 //! never consulted. A missing, unreadable, or ambiguous record is a refusal:
 //! a remote TCP peer has no local socket to inspect.
 
+use std::net::SocketAddr;
+
+/// Why an accepted peer is not admitted. `None` from [`peer_refusal`] admits.
+pub(crate) type PeerRefusal = Option<&'static str>;
+
+/// Uids of the two established rows for one connection.
+///
+/// `client` owns the socket whose local address is the accepted peer.
+/// `server` owns the reversed row. Tests supply both so a lookup that reads
+/// the reversed row cannot pass as the client. Production always passes `None`.
+#[derive(Clone, Copy)]
+pub(crate) struct TcpUidRows {
+    client: u32,
+    server: u32,
+}
+
+impl TcpUidRows {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn new(client: u32, server: u32) -> Self {
+        Self { client, server }
+    }
+}
+
+/// `Some` when the peer must be closed before any byte is read.
+pub(crate) fn peer_refusal(
+    local: SocketAddr,
+    peer: SocketAddr,
+    allowed_uid: u32,
+    rows: Option<TcpUidRows>,
+) -> PeerRefusal {
+    match client_uid(local, peer, rows) {
+        ClientUid::Uid(uid) if uid == allowed_uid => None,
+        ClientUid::Uid(_) => Some("peer uid differs from the server"),
+        ClientUid::Missing => Some("no local socket matches the peer"),
+        ClientUid::Ambiguous => Some("more than one uid matches the peer"),
+        ClientUid::Unreadable => Some("peer uid could not be read"),
+    }
+}
+
+/// Effective uid of this process, captured when the listener binds.
+///
+/// Callers of [`crate::McpListener::bind`] cannot supply a uid. `uid_t` is
+/// `u32` on the platforms Orbit ships.
+#[cfg(unix)]
+pub(crate) fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn current_euid() -> u32 {
+    // No peer credential is available, so the listener admits nobody.
+    u32::MAX
+}
+
+enum ClientUid {
+    Uid(u32),
+    Missing,
+    Ambiguous,
+    Unreadable,
+}
+
+fn client_uid(local: SocketAddr, peer: SocketAddr, rows: Option<TcpUidRows>) -> ClientUid {
+    // The fixture is the same two-row table the Linux reader parses, built
+    // from the accepted addresses. It runs ahead of the platform lookup so
+    // the direction check does not depend on a second operating-system user.
+    if let Some(rows) = rows {
+        return table::from_rows(local, peer, rows);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::client_uid(local, peer)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::client_uid(local, peer)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (local, peer);
+        ClientUid::Missing
+    }
+}
+
 /// `/proc/net/tcp` row parser. Linux reads that file; the test fixture builds
 /// the same text from the accepted addresses and uses this parser, so a
 /// reversed-row mistake fails the fixture on every platform.
@@ -165,132 +249,6 @@ mod macos {
     /// `SOCK_MAXADDRLEN` in `<sys/socket.h>`.
     const SOCK_MAXADDRLEN: usize = 255;
 
-    #[repr(C)]
-    struct SocketFdInfo {
-        _pfi: ProcFileInfo,
-        psi: SocketInfo,
-    }
-
-    #[repr(C)]
-    struct ProcFileInfo {
-        _fi_openflags: u32,
-        _fi_status: u32,
-        _fi_offset: libc::off_t,
-        _fi_type: i32,
-        _fi_guardflags: u32,
-    }
-
-    #[repr(C)]
-    struct SocketInfo {
-        _soi_stat: libc::vinfo_stat,
-        _soi_so: u64,
-        _soi_pcb: u64,
-        _soi_type: libc::c_int,
-        _soi_protocol: libc::c_int,
-        _soi_family: libc::c_int,
-        _soi_options: libc::c_short,
-        _soi_linger: libc::c_short,
-        _soi_state: libc::c_short,
-        _soi_qlen: libc::c_short,
-        _soi_incqlen: libc::c_short,
-        _soi_qlimit: libc::c_short,
-        _soi_timeo: libc::c_short,
-        _soi_error: libc::c_ushort,
-        _soi_oobmark: u32,
-        _soi_rcv: SockBufInfo,
-        _soi_snd: SockBufInfo,
-        soi_kind: libc::c_int,
-        _rfu_1: u32,
-        soi_proto: SocketInfoProto,
-    }
-
-    #[repr(C)]
-    struct SockBufInfo {
-        _sbi_cc: u32,
-        _sbi_hiwat: u32,
-        _sbi_mbcnt: u32,
-        _sbi_mbmax: u32,
-        _sbi_lowat: u32,
-        _sbi_flags: libc::c_short,
-        _sbi_timeo: libc::c_short,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    union SocketInfoProto {
-        pri_tcp: TcpSockInfo,
-        /// Largest member of the kernel union. Present so `size_of` matches
-        /// `socket_fdinfo` even though the bytes are not read.
-        _pri_un: UnSockInfo,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct TcpSockInfo {
-        tcpsi_ini: InSockInfo,
-        tcpsi_state: libc::c_int,
-        _tcpsi_timer: [libc::c_int; 4],
-        _tcpsi_mss: libc::c_int,
-        _tcpsi_flags: u32,
-        _rfu_1: u32,
-        _tcpsi_tp: u64,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct InSockInfo {
-        insi_fport: libc::c_int,
-        insi_lport: libc::c_int,
-        _insi_gencnt: u64,
-        _insi_flags: u32,
-        _insi_flow: u32,
-        insi_vflag: u8,
-        _insi_ip_ttl: u8,
-        _rfu_1: u32,
-        insi_faddr: InSiAddr,
-        insi_laddr: InSiAddr,
-        _insi_v4: InSiV4,
-        _insi_v6: InSiV6,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct InSiV4 {
-        _in4_tos: u8,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct InSiV6 {
-        _in6_hlim: u8,
-        _in6_cksum: libc::c_int,
-        _in6_ifindex: libc::c_ushort,
-        _in6_hops: libc::c_short,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    union InSiAddr {
-        ina_46: In4In6Addr,
-        ina_6: libc::in6_addr,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct In4In6Addr {
-        _i46a_pad32: [u32; 3],
-        addr4: libc::in_addr,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct UnSockInfo {
-        _unsi_conn_so: u64,
-        _unsi_conn_pcb: u64,
-        _unsi_addr: [u8; SOCK_MAXADDRLEN],
-        _unsi_caddr: [u8; SOCK_MAXADDRLEN],
-    }
-
     pub(super) fn client_uid(local: SocketAddr, peer: SocketAddr) -> ClientUid {
         let pids = match list_pids() {
             Ok(pids) => pids,
@@ -422,12 +380,24 @@ mod macos {
     }
 
     fn process_uid(pid: libc::pid_t) -> Option<u32> {
-        let pid = u32::try_from(pid).ok()?;
-        Some(
-            orbit_common::process::identity::darwin_bsd_info(pid, false)
-                .ok()??
-                .uid,
-        )
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+        let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()).ok()?;
+        // SAFETY: `info` is writable for `size` bytes. The result is read only
+        // when the kernel reports a full `proc_bsdinfo`.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        // SAFETY: `proc_pidinfo` wrote exactly `size_of::<proc_bsdinfo>()` bytes.
+        Some(unsafe { info.assume_init() }.pbi_uid)
     }
 
     fn endpoints(ini: &InSockInfo) -> Option<(StdSocketAddr, StdSocketAddr)> {
@@ -464,88 +434,130 @@ mod macos {
     fn same_endpoint(left: StdSocketAddr, right: SocketAddr) -> bool {
         left.port() == right.port() && left.ip() == right.ip()
     }
-}
 
-use std::net::SocketAddr;
-
-/// Why an accepted peer is not admitted. `None` from [`peer_refusal`] admits.
-pub(crate) type PeerRefusal = Option<&'static str>;
-
-/// Uids of the two established rows for one connection.
-///
-/// `client` owns the socket whose local address is the accepted peer.
-/// `server` owns the reversed row. Tests supply both so a lookup that reads
-/// the reversed row cannot pass as the client. Production always passes `None`.
-#[derive(Clone, Copy)]
-pub(crate) struct TcpUidRows {
-    client: u32,
-    server: u32,
-}
-
-impl TcpUidRows {
-    #[cfg(feature = "test-support")]
-    pub(crate) fn new(client: u32, server: u32) -> Self {
-        Self { client, server }
+    #[repr(C)]
+    struct SocketFdInfo {
+        _pfi: ProcFileInfo,
+        psi: SocketInfo,
     }
-}
 
-enum ClientUid {
-    Uid(u32),
-    Missing,
-    Ambiguous,
-    Unreadable,
-}
-
-/// `Some` when the peer must be closed before any byte is read.
-pub(crate) fn peer_refusal(
-    local: SocketAddr,
-    peer: SocketAddr,
-    allowed_uid: u32,
-    rows: Option<TcpUidRows>,
-) -> PeerRefusal {
-    match client_uid(local, peer, rows) {
-        ClientUid::Uid(uid) if uid == allowed_uid => None,
-        ClientUid::Uid(_) => Some("peer uid differs from the server"),
-        ClientUid::Missing => Some("no local socket matches the peer"),
-        ClientUid::Ambiguous => Some("more than one uid matches the peer"),
-        ClientUid::Unreadable => Some("peer uid could not be read"),
+    #[repr(C)]
+    struct ProcFileInfo {
+        _fi_openflags: u32,
+        _fi_status: u32,
+        _fi_offset: libc::off_t,
+        _fi_type: i32,
+        _fi_guardflags: u32,
     }
-}
 
-/// Effective uid of this process, captured when the listener binds.
-///
-/// Callers of [`crate::McpListener::bind`] cannot supply a uid. `uid_t` is
-/// `u32` on the platforms Orbit ships.
-#[cfg(unix)]
-pub(crate) fn current_euid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
-}
+    #[repr(C)]
+    struct SocketInfo {
+        _soi_stat: libc::vinfo_stat,
+        _soi_so: u64,
+        _soi_pcb: u64,
+        _soi_type: libc::c_int,
+        _soi_protocol: libc::c_int,
+        _soi_family: libc::c_int,
+        _soi_options: libc::c_short,
+        _soi_linger: libc::c_short,
+        _soi_state: libc::c_short,
+        _soi_qlen: libc::c_short,
+        _soi_incqlen: libc::c_short,
+        _soi_qlimit: libc::c_short,
+        _soi_timeo: libc::c_short,
+        _soi_error: libc::c_ushort,
+        _soi_oobmark: u32,
+        _soi_rcv: SockBufInfo,
+        _soi_snd: SockBufInfo,
+        soi_kind: libc::c_int,
+        _rfu_1: u32,
+        soi_proto: SocketInfoProto,
+    }
 
-#[cfg(not(unix))]
-pub(crate) fn current_euid() -> u32 {
-    // No peer credential is available, so the listener admits nobody.
-    u32::MAX
-}
+    #[repr(C)]
+    struct SockBufInfo {
+        _sbi_cc: u32,
+        _sbi_hiwat: u32,
+        _sbi_mbcnt: u32,
+        _sbi_mbmax: u32,
+        _sbi_lowat: u32,
+        _sbi_flags: libc::c_short,
+        _sbi_timeo: libc::c_short,
+    }
 
-fn client_uid(local: SocketAddr, peer: SocketAddr, rows: Option<TcpUidRows>) -> ClientUid {
-    // The fixture is the same two-row table the Linux reader parses, built
-    // from the accepted addresses. It runs ahead of the platform lookup so
-    // the direction check does not depend on a second operating-system user.
-    if let Some(rows) = rows {
-        return table::from_rows(local, peer, rows);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union SocketInfoProto {
+        pri_tcp: TcpSockInfo,
+        /// Largest member of the kernel union. Present so `size_of` matches
+        /// `socket_fdinfo` even though the bytes are not read.
+        _pri_un: UnSockInfo,
     }
-    #[cfg(target_os = "linux")]
-    {
-        linux::client_uid(local, peer)
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct TcpSockInfo {
+        tcpsi_ini: InSockInfo,
+        tcpsi_state: libc::c_int,
+        _tcpsi_timer: [libc::c_int; 4],
+        _tcpsi_mss: libc::c_int,
+        _tcpsi_flags: u32,
+        _rfu_1: u32,
+        _tcpsi_tp: u64,
     }
-    #[cfg(target_os = "macos")]
-    {
-        macos::client_uid(local, peer)
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct InSockInfo {
+        insi_fport: libc::c_int,
+        insi_lport: libc::c_int,
+        _insi_gencnt: u64,
+        _insi_flags: u32,
+        _insi_flow: u32,
+        insi_vflag: u8,
+        _insi_ip_ttl: u8,
+        _rfu_1: u32,
+        insi_faddr: InSiAddr,
+        insi_laddr: InSiAddr,
+        _insi_v4: InSiV4,
+        _insi_v6: InSiV6,
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (local, peer);
-        ClientUid::Missing
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct InSiV4 {
+        _in4_tos: u8,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct InSiV6 {
+        _in6_hlim: u8,
+        _in6_cksum: libc::c_int,
+        _in6_ifindex: libc::c_ushort,
+        _in6_hops: libc::c_short,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    union InSiAddr {
+        ina_46: In4In6Addr,
+        ina_6: libc::in6_addr,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct In4In6Addr {
+        _i46a_pad32: [u32; 3],
+        addr4: libc::in_addr,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct UnSockInfo {
+        _unsi_conn_so: u64,
+        _unsi_conn_pcb: u64,
+        _unsi_addr: [u8; SOCK_MAXADDRLEN],
+        _unsi_caddr: [u8; SOCK_MAXADDRLEN],
     }
 }

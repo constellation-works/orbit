@@ -10,18 +10,27 @@ use std::fmt::Write as _;
 
 use clap::Args;
 use orbit_common::governance::codebase::CodebaseVerb;
-use orbit_core::Core;
-use orbit_core::app::codebase::{self, Command, Input};
+use orbit_core::OrbitRuntime;
 use serde_json::Value;
 
 use super::operation_args::Invocation;
-use crate::command::{CommandOut, ExecuteCore, Payload};
-use crate::output::common::payload::Block;
-use crate::output::common::table::{Column, Table};
+use crate::command::{CommandOut, Execute, Payload};
+use crate::output::payload::Block;
+use crate::output::table::{Column, Table};
 
 /// Rows of each ranking the text view shows; `--json` carries every row the
 /// payload ranks.
 const TEXT_ROWS: usize = 10;
+
+/// A path ranking as the text views name it.
+struct Ranking {
+    key: &'static str,
+    label: &'static str,
+    /// What the numerator counts.
+    numerator: &'static str,
+    /// What the denominator counts.
+    denominator: &'static str,
+}
 
 /// The dimensions a regression is broken down and filtered by.
 const REGRESSION_DIMENSIONS: [&str; 4] = ["nature", "escape", "layer", "detected_by"];
@@ -60,16 +69,6 @@ const PATH_RANKINGS: &[Ranking] = &[
     },
 ];
 
-/// A path ranking as the text views name it.
-struct Ranking {
-    key: &'static str,
-    label: &'static str,
-    /// What the numerator counts.
-    numerator: &'static str,
-    /// What the denominator counts.
-    denominator: &'static str,
-}
-
 #[derive(Args)]
 #[command(about = orbit_common::governance::codebase::CODEBASE.cli_about)]
 pub struct CodebaseCommand {
@@ -77,11 +76,10 @@ pub struct CodebaseCommand {
     pub command: Invocation<CodebaseVerb>,
 }
 
-impl ExecuteCore for CodebaseCommand {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for CodebaseCommand {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         let Invocation { spec, input } = self.command;
-        let value =
-            codebase::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value()?;
+        let value = runtime.run_tool(spec.tool_name, Value::Object(input))?;
         let blocks = match spec.verb {
             CodebaseVerb::Analytics => analytics_blocks(&value),
             CodebaseVerb::Show => show_blocks(&value),
@@ -115,7 +113,11 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
             .map(ranking_label)
             .collect::<Vec<_>>()
             .join(", ");
-        table.add_row(vec![marked_path(row), rankings, percent(&row["top_rate"])]);
+        table.add_row(vec![
+            text(&row["path"]),
+            rankings,
+            percent(&row["top_rate"]),
+        ]);
     }
     blocks.push(Block::table(table));
 
@@ -130,7 +132,7 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
         )));
         let mut table = rate_table("PATH");
         for (index, row) in rows(section).iter().take(TEXT_ROWS).enumerate() {
-            table.add_row(rate_row(index, marked_path(row), row));
+            table.add_row(rate_row(index, text(&row["path"]), row));
         }
         blocks.push(Block::table(table));
         if ranking.key == "regressions" {
@@ -143,52 +145,16 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
         "\nChange coupling: reserved together ÷ reserved either ({} pairs below minimum support)",
         count(&coupling["below_support"]),
     )));
-    let mut table = Table::new(vec![
-        Column::new("#").number(),
-        Column::new("PATHS").path_pair(),
-        Column::new("ABSENT MEMBER").fixed().keep_when_uniform(true),
-        Column::new("RATE").number(),
-        Column::new("COUNT").number(),
-    ])
-    .empty_message("nothing reaches the minimum support in this window");
+    let mut table = rate_table("PATHS");
     for (index, row) in rows(coupling).iter().take(TEXT_ROWS).enumerate() {
-        let paths: Vec<&str> = row["paths"]
+        let paths = row["paths"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .collect();
-        let is_absent = |path: &str| {
-            row["absent_paths_at_head"]
-                .as_array()
-                .is_some_and(|missing| missing.iter().any(|item| item.as_str() == Some(path)))
-        };
-        let first_absent = paths.first().is_some_and(|path| is_absent(path));
-        let second_absent = paths.get(1).is_some_and(|path| is_absent(path));
-        let absent_member = match (first_absent, second_absent) {
-            (false, false) => "NONE",
-            (true, false) => "FIRST",
-            (false, true) => "SECOND",
-            (true, true) => "BOTH",
-        };
-        let paths = paths
-            .into_iter()
-            .map(|path| {
-                if is_absent(path) {
-                    format!("{path} [absent at HEAD]")
-                } else {
-                    path.to_string()
-                }
-            })
             .collect::<Vec<_>>()
             .join(" <-> ");
-        table.add_row(vec![
-            (index + 1).to_string(),
-            paths,
-            absent_member.to_string(),
-            percent(&row["rate"]),
-            fraction(row),
-        ]);
+        table.add_row(rate_row(index, paths, row));
     }
     blocks.push(Block::table(table));
 
@@ -197,9 +163,6 @@ fn analytics_blocks(value: &Value) -> Vec<Block> {
          regression cross-tabs. Follow a path to its tasks with `orbit codebase show <path>`.",
         count(&value["row_limit"]),
     )));
-    if value["rollup"] == "file" {
-        blocks.push(Block::prose("Paths marked absent at HEAD are missing from the checkout; use --rollup dir for directory history."));
-    }
     blocks
 }
 
@@ -256,14 +219,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     let rankings = &value["rankings"];
     let mut blocks = vec![Block::text(format!(
         "{}\n{}",
-        marked_path(value),
+        text(&value["path"]),
         selection_line(value)
     ))];
-    if value["absent_at_head"] == true {
-        blocks.push(Block::prose(
-            "Path absent at HEAD; use --rollup dir for directory history.",
-        ));
-    }
 
     let mut table = Table::new(vec![
         Column::new("RANKING").fixed(),
@@ -341,14 +299,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
             .into_iter()
             .find(|candidate| *candidate != path)
             .unwrap_or_default();
-        let label = if strings(&pair["absent_paths_at_head"]).contains(&other) {
-            format!("{other} [absent at HEAD]")
-        } else {
-            other
-        };
         let _ = writeln!(
             out,
-            "  #{} {label}  {} ({})",
+            "  #{} {other}  {} ({})",
             count(&pair["rank"]),
             percent(&pair["rate"]),
             fraction(pair),
@@ -498,15 +451,6 @@ fn strings(value: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(str::to_string)
         .collect()
-}
-
-fn marked_path(row: &Value) -> String {
-    let path = text(&row["path"]);
-    if row["absent_at_head"] == true {
-        format!("{path} [absent at HEAD]")
-    } else {
-        path
-    }
 }
 
 fn text(value: &Value) -> String {

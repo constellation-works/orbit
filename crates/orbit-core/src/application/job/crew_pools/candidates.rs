@@ -6,7 +6,8 @@ use orbit_config::{
 };
 use orbit_types::identity::Crew;
 use orbit_types::task::{
-    CrewSource, RedrawReason, Task, TaskComplexity, TaskPriority, TaskStatus, TaskType,
+    CrewSource, RedrawReason, Task, TaskComplexity, TaskOsRequirement, TaskPriority, TaskStatus,
+    TaskType,
 };
 use serde_json::Value;
 
@@ -23,7 +24,7 @@ use super::draw::{
 };
 use super::model_access::{MuseModelRefusals, is_muse_crew, model_access_hold};
 use super::purpose::task_crew_purpose;
-use super::types::{COMPLEXITIES, CapturedCrewPool, CapturedCrewPools, POOLS_KEY, PoolHost};
+use super::types::{COMPLEXITIES, CapturedCrewPool, CapturedCrewPools, POOLS_KEY};
 
 impl OrbitRuntime {
     pub(super) fn capture_auto_crew_pools(
@@ -343,13 +344,13 @@ impl OrbitRuntime {
             let crew_settings = self.admission_crew_settings();
             let pool =
                 canonical_crew_pool(&policy.review_crew.value, &crew_settings.crews, &source_key)?;
-            self.pool_member_candidates(&pool.entries, &source_key, PoolHost::Executing)?
+            self.pool_member_candidates(&pool.entries, &source_key, None)?
         } else if matches!(source, CrewSource::Purpose(_)) {
             self.purpose_assignment_candidates(task)?
         } else if matches!(source, CrewSource::Type { .. }) {
             self.type_assignment_candidates(task)?
         } else if let Some(tier) = source.pool_tier() {
-            self.complexity_pool_candidates(Some(tier), pools, PoolHost::Executing)?
+            self.complexity_pool_candidates(Some(tier), pools)?
         } else {
             None
         };
@@ -553,8 +554,6 @@ impl OrbitRuntime {
             rule_fingerprint: None,
             created_at: now,
             updated_at: now,
-            context_creation_sealed_at: None,
-            hold: None,
             not_before: None,
         };
         let (crews, draw_source) = if type_source {
@@ -638,17 +637,12 @@ impl OrbitRuntime {
     /// The task's validated pool assignment or explicit pin, else its purpose
     /// pool, its type pool, its complexity pool, else the default chain,
     /// before any provider failure hold.
-    ///
-    /// The pool members are those `host`'s hosts can run: this host for
-    /// admission, or a pulling executor's OS when the owner redraws a pulled
-    /// task's crew for it.
     pub(crate) fn unheld_task_crew_candidates(
         &self,
         task: &Task,
         pools: &CapturedCrewPools,
-        host: PoolHost<'_>,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_task_crew_candidates_for(task, pools, true, host)
+        self.unheld_task_crew_candidates_for(task, pools, true)
     }
 
     /// A claimed leaf's snapshot is owned by another host. Resolve its
@@ -659,7 +653,7 @@ impl OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_task_crew_candidates_for(task, pools, false, PoolHost::Executing)
+        self.unheld_task_crew_candidates_for(task, pools, false)
     }
 
     fn unheld_task_crew_candidates_for(
@@ -667,7 +661,6 @@ impl OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
         include_experiment: bool,
-        host: PoolHost<'_>,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
         // Each pool's `@auto` members resolve against the task before the
         // assigned member is looked for, so a task keeps its member while
@@ -681,11 +674,8 @@ impl OrbitRuntime {
                 })
                 .transpose()
         };
-        if include_experiment
-            && let Some(pool) =
-                crate::app::port::JobExperiment(self).job_experiment_crew_pool(&task.id)?
-        {
-            return resolved(self.pool_member_candidates(&pool.entries, &pool.source, host)?)?
+        if include_experiment && let Some(pool) = self.job_experiment_crew_pool(&task.id)? {
+            return resolved(self.pool_member_candidates(&pool.entries, &pool.source, None)?)?
                 .ok_or_else(|| {
                     OrbitError::PolicyDenied(format!(
                         "crew pool from {} has no enabled member that can run on this host",
@@ -718,7 +708,7 @@ impl OrbitRuntime {
         if (unassigned || automatic)
             && let Some(purpose) = task_crew_purpose(&task.tags)
             && let Some((candidates, pool_source)) =
-                resolved(self.purpose_pool_candidates_on(purpose, false, host)?)?
+                resolved(self.purpose_pool_candidates(purpose, false)?)?
         {
             if purpose_source == Some(purpose.as_str())
                 && let Some(candidate) = candidates.iter().find(|candidate| {
@@ -743,7 +733,7 @@ impl OrbitRuntime {
             && let Some(route) =
                 self.task_type_pool_route(task.complexity, &task.tags, &task.context_files)
             && let Some((candidates, pool_source)) =
-                resolved(self.type_pool_candidates(&route, host)?)?
+                resolved(self.type_pool_candidates(&route, None)?)?
         {
             if type_source == Some(&route.crew_source())
                 && let Some(candidate) = candidates.iter().find(|candidate| {
@@ -762,7 +752,7 @@ impl OrbitRuntime {
         // default one.
         if automatic {
             if let Some((candidates, pool_source)) =
-                resolved(self.complexity_pool_candidates(task.complexity, pools, host)?)?
+                resolved(self.complexity_pool_candidates(task.complexity, pools)?)?
             {
                 if task
                     .complexity
@@ -797,9 +787,7 @@ impl OrbitRuntime {
                 "task.crew".to_string(),
             ));
         }
-        if let Some(drawn) =
-            resolved(self.complexity_pool_candidates(task.complexity, pools, host)?)?
-        {
+        if let Some(drawn) = resolved(self.complexity_pool_candidates(task.complexity, pools)?)? {
             return Ok(drawn);
         }
         Ok((
@@ -818,17 +806,35 @@ impl OrbitRuntime {
     /// `workflow.default_crew` — and dispatch refuses that too if it is
     /// disabled. Enabled state is read from the current configuration, not the
     /// captured pool, so disabling a crew takes effect for the next draw.
-    ///
-    /// `host` names whose hosts must be able to run a member: this host for
-    /// admission and fallbacks, any serving host whose OS the task's tags
-    /// admit for the creation draw (so an owner whose pool holds a
-    /// follower-only crew can draw it and let the task wait for that
-    /// follower), or a pulling executor's OS for the owner's claim redraw.
     pub(crate) fn complexity_pool_candidates(
         &self,
         complexity: Option<TaskComplexity>,
         pools: &CapturedCrewPools,
-        host: PoolHost<'_>,
+    ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
+        self.complexity_pool_candidates_on(complexity, pools, None)
+    }
+
+    /// The creation-time counterpart of [`Self::complexity_pool_candidates`]:
+    /// a crew counts when any host serving with this one can run its
+    /// executor and its OS limit intersects the task's tags, so an owner
+    /// whose pool holds a follower-only crew can draw
+    /// it and let the task wait for that follower. Only creation and
+    /// complexity re-rates draw this way; admission, provider holds and
+    /// activity fallbacks keep the executing-host filter above.
+    pub(crate) fn creation_complexity_pool_candidates(
+        &self,
+        complexity: Option<TaskComplexity>,
+        pools: &CapturedCrewPools,
+        task_os: &TaskOsRequirement,
+    ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
+        self.complexity_pool_candidates_on(complexity, pools, Some(task_os))
+    }
+
+    fn complexity_pool_candidates_on(
+        &self,
+        complexity: Option<TaskComplexity>,
+        pools: &CapturedCrewPools,
+        task_os: Option<&TaskOsRequirement>,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
         let Some(pool) = complexity
             .and_then(|complexity| pools.get(complexity.as_str()))
@@ -838,17 +844,17 @@ impl OrbitRuntime {
         };
         let crew_settings = self.admission_crew_settings();
         let entries = canonical_crew_pool_entries(&pool.crews, &crew_settings.crews, &pool.source)?;
-        self.pool_member_candidates(&entries, &pool.source, host)
+        self.pool_member_candidates(&entries, &pool.source, task_os)
     }
 
-    /// The enabled members of one complexity or type pool that `host`'s
-    /// hosts can run, or `None` when none remain: this host, any serving host
-    /// (the creation filter) or a pulling executor's OS (the claim redraw).
+    /// The enabled members of one complexity or type pool that this host
+    /// (`task_os` `None`) or any serving host (`task_os` set, the creation
+    /// filter) can run, or `None` when none remain.
     pub(super) fn pool_member_candidates(
         &self,
         entries: &[CrewPoolEntry],
         source: &str,
-        host: PoolHost<'_>,
+        task_os: Option<&TaskOsRequirement>,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
         let mut enabled = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -872,25 +878,23 @@ impl OrbitRuntime {
         let declared = self.declared_executor_host_os()?;
         // Resolve the serving set once: it reads this workspace's claim
         // records, which no candidate's answer can change.
-        let serving = matches!(host, PoolHost::Serving(_)).then(|| self.serving_host_oses());
+        let serving = task_os.map(|_| self.serving_host_oses());
         let crews = enabled
             .into_iter()
-            .filter(|candidate| match host {
-                PoolHost::Serving(requirement) => requirement
-                    .intersect_executor(
-                        &candidate.crew.name,
-                        &candidate.crew.assignment.provider,
-                        executor_host_os(&candidate.crew.assignment.provider, &declared),
-                    )
-                    .is_ok(),
-                PoolHost::Executing | PoolHost::Executor(_) => true,
+            .filter(|candidate| {
+                task_os.is_none_or(|requirement| {
+                    requirement
+                        .intersect_executor(
+                            &candidate.crew.name,
+                            &candidate.crew.assignment.provider,
+                            executor_host_os(&candidate.crew.assignment.provider, &declared),
+                        )
+                        .is_ok()
+                })
             })
-            .filter(|candidate| match (&serving, host) {
-                (Some(oses), _) => self.crew_runs_on_hosts(&candidate.crew, &declared, oses),
-                (None, PoolHost::Executor(os)) => {
-                    Self::crew_runs_on_os(&candidate.crew, &declared, os)
-                }
-                (None, _) => self.crew_runs_on_host(&candidate.crew, &declared),
+            .filter(|candidate| match &serving {
+                Some(oses) => self.crew_runs_on_hosts(&candidate.crew, &declared, oses),
+                None => self.crew_runs_on_host(&candidate.crew, &declared),
             })
             .collect::<Vec<_>>();
         if crews.is_empty() {
@@ -912,7 +916,7 @@ impl OrbitRuntime {
     ) -> Result<Option<Vec<CrewCandidate>>, OrbitError> {
         let pools = self.capture_auto_crew_pools(&Value::Null)?;
         Ok(self
-            .complexity_pool_candidates(Some(tier), &pools, PoolHost::Executing)?
+            .complexity_pool_candidates(Some(tier), &pools)?
             .map(|(candidates, _)| candidates))
     }
 

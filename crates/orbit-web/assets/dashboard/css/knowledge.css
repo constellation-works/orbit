@@ -8,8 +8,7 @@
   font-size: var(--text-md);
 }
 
-#friction-status-filter,
-.decision-filter-select {
+#friction-status-filter {
   min-width: 116px;
   height: 32px;
   background: var(--bg-elev);
@@ -21,8 +20,7 @@
   font-size: var(--text-md);
 }
 
-#friction-status-filter:focus-visible,
-.decision-filter-select:focus-visible {
+#friction-status-filter:focus-visible {
   border-color: var(--accent);
 }
 
@@ -64,11 +62,9 @@
 }
 
 @media (max-width: 520px) {
-  #friction-search,
-  #decisions-search { flex: 1 1 100%; }
+  #friction-search { flex: 1 1 100%; }
   .friction-filter-control { flex: 1 1 100%; }
-  #friction-status-filter,
-  .decision-filter-select { flex: 1; }
+  #friction-status-filter { flex: 1; }
   .friction-pagination {
     flex: 1 1 100%;
     margin-left: 0;
@@ -192,8 +188,7 @@
    instead of being clipped when the detail is taller than the screen. */
 /* The content column scrolls under a fixed 60px top bar, so the pane
    pins just inside the column's padding and fills what is left of it. */
-#friction-detail-panel,
-#decision-detail-panel {
+#friction-detail-panel {
   position: sticky;
   top: 16px;
   align-self: start;
@@ -201,13 +196,11 @@
   display: flex;
   flex-direction: column;
 }
-#friction-detail-panel > .body,
-#decision-detail-panel > .body {
+#friction-detail-panel > .body {
   overflow-y: auto;
   min-height: 0;
 }
-.friction-accordion-detail,
-.decision-accordion-detail {
+.friction-accordion-detail {
   display: none;
 }
 
@@ -215,15 +208,13 @@
    Tasks interaction pattern: the selected row owns an inline detail
    immediately beneath it, and the separate pane leaves the layout. */
 @media (max-width: 1000px) {
-  #friction-detail-panel,
-  #decision-detail-panel {
+  #friction-detail-panel {
     display: none;
   }
   .friction-row-toggle {
     display: inline-flex;
   }
-  .friction-accordion-detail,
-  .decision-accordion-detail {
+  .friction-accordion-detail {
     display: flex;
     flex-direction: column;
     background: var(--bg);
@@ -231,8 +222,7 @@
     animation: fadeIn 0.3s ease;
   }
 }
-#friction-detail,
-#decision-detail {
+#friction-detail {
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -244,127 +234,11 @@
    detail's classes. These rules only give those classes the same room here
    that .task-detail-pane gives them, and the container the footer's narrow
    padding is measured against. */
-.friction-pane,
-.decision-pane {
+.friction-pane {
   container: task-pane / inline-size;
 }
-.friction-pane > .task-pane-head,
-.decision-pane > .task-pane-head { flex: none; }
-.friction-pane > .task-pane-head .task-levers,
-.decision-pane > .task-pane-head .task-levers { margin-top: var(--space-12); }
-.friction-pane > .friction-content,
-.decision-pane > .decision-content { flex: 1 0 auto; display: flex; flex-direction: column; }
+.friction-pane > .task-pane-head { flex: none; }
+.friction-pane > .task-pane-head .task-levers { margin-top: var(--space-12); }
+.friction-pane > .friction-content { flex: 1 0 auto; display: flex; flex-direction: column; }
 /* The During task id reads at the size of the other metadata values. */
-.friction-pane .property-row.fact .task-delivery-relation,
-.decision-pane .property-row.fact .task-delivery-relation { font-size: var(--text-md); }
-
-/* Knowledge › Decisions (js/decision-history.js): closed requests, read-only.
-   The list, pager and detail pane reuse the Frictions classes above; these
-   rules only cover what a decision adds. */
-.decision-warnings {
-  padding: var(--space-8) var(--space-16);
-  border-bottom: 1px solid var(--hair);
-  color: var(--warn-fg);
-  font-size: var(--text-sm);
-}
-.decision-warnings[hidden] { display: none; }
-.knowledge-row .decision-gate { font-family: var(--font-sans); }
-.knowledge-row .decision-chosen {
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.decision-pane .decision-content {
-  gap: var(--space-12);
-  padding: var(--space-12) var(--space-16) var(--space-16);
-}
-.decision-pane .decision-section-title {
-  margin: 0;
-  color: var(--fg-dim);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.decision-pane .decision-open-line {
-  margin: 0;
-  padding: var(--space-8) var(--space-12);
-  border: 1px solid var(--warn-line);
-  border-radius: var(--radius);
-  background: var(--warn-wash);
-  color: var(--fg-soft);
-  font-size: var(--text-md);
-}
-.decision-pane .decision-options,
-.decision-pane .decision-same-topic {
-  display: grid;
-  align-content: start;
-  gap: var(--space-8);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.decision-pane .decision-history-option {
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-}
-.decision-pane .decision-history-option.chosen { border-color: var(--accent-line); }
-.decision-pane .decision-option-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-6) var(--space-8);
-  color: var(--fg);
-  font-size: var(--text-md);
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.decision-pane .decision-option-consequence {
-  color: var(--fg-dim);
-  font-size: var(--text-sm);
-  overflow-wrap: anywhere;
-}
-.decision-pane .decision-note-text {
-  margin: 0;
-  padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--fg-soft);
-  font-size: var(--text-md);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.decision-pane .decision-empty-line {
-  margin: 0;
-  color: var(--fg-dim);
-  font-size: var(--text-sm);
-}
-.decision-pane .decision-same-topic button.decision-topic-row {
-  display: grid;
-  gap: var(--space-2);
-  width: 100%;
-  padding: var(--space-8) var(--space-10);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--text-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.decision-pane .decision-same-topic button.decision-topic-row:hover { background: var(--bg-hover); }
-.decision-pane .decision-same-topic button.decision-topic-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.decision-pane .decision-topic-row .decision-topic-meta {
-  color: var(--fg-dim);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
+.friction-pane .property-row.fact .task-delivery-relation { font-size: var(--text-md); }

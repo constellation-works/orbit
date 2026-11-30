@@ -1,5 +1,8 @@
 //! The federated mux host: one MCP surface over many configured destinations.
 
+use std::str::FromStr;
+use std::sync::Arc;
+
 use orbit_common::governance::authorization::{
     self, CallerCapabilities, CallerEnvelope, OperationSurface,
 };
@@ -11,8 +14,6 @@ use orbit_types::tool::{
 };
 use orbit_types::workspace::WorkspaceStatus;
 use serde_json::{Map, Value, json};
-use std::str::FromStr;
-use std::sync::Arc;
 
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;

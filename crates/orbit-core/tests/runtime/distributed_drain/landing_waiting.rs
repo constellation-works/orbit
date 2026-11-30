@@ -2,7 +2,6 @@
 
 use super::*;
 use chrono::TimeDelta;
-use orbit_core::unit::landing;
 use orbit_types::workflow::handoff::LandingWaitGate;
 
 struct WaitingOwner {
@@ -50,16 +49,13 @@ impl WaitingOwner {
         git(repo, &["commit", "-q", "-m", "candidate"]);
         git(repo, &["checkout", "-q", "main"]);
         delivered.candidate = orbit_engine::observe_candidate(
-            &orbit_common::Env::capture(),
-            orbit_engine::CandidateCheckout {
-                workspace_path: repo,
-                source: Some(&delivered.candidate.source_branch),
-                base_branch: "main",
-                landing_branch: "main",
-                delivery: HandoffDelivery::PullRequest { number: 42 },
-                fallback_repository: "owner/repository",
-                base_sync: orbit_engine::BaseSyncMode::Local,
-            },
+            repo,
+            Some(&delivered.candidate.source_branch),
+            "main",
+            "main",
+            HandoffDelivery::PullRequest { number: 42 },
+            "owner/repository",
+            orbit_engine::BaseSyncMode::Local,
         )
         .unwrap();
         let forge = pair._root.path().join("waiting-forge");
@@ -78,9 +74,8 @@ impl WaitingOwner {
         install_waiting_forge();
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
-        let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
-        if landing::landing_attempts(runtime).unwrap().is_empty() {
+        let accepted = runtime.accepted_task_handoff(&delivered.claim_id).unwrap();
+        if runtime.landing_attempts().unwrap().is_empty() {
             let context = ClaimInvocation::trusted_operator(
                 delivered.task_id.clone(),
                 delivered.claim_id.clone(),
@@ -105,9 +100,9 @@ impl WaitingOwner {
                     },
                 )
                 .unwrap();
-            landing::dispatch_landing_requests(runtime).unwrap();
+            runtime.dispatch_landing_requests().unwrap();
         }
-        pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
+        pair.follower_jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -128,7 +123,11 @@ impl WaitingOwner {
     }
 
     fn attempt(&self) -> LandingAttempt {
-        landing::landing_attempts(&self.owner.pair.wire.owner)
+        self.owner
+            .pair
+            .wire
+            .owner
+            .landing_attempts()
             .unwrap()
             .remove(0)
     }
@@ -136,19 +135,14 @@ impl WaitingOwner {
     /// Run the public landing action against the current forge phase. It must
     /// refuse, leaving the stopped attempt production recorded.
     fn land_refused(&self, context: &str) {
-        let result = orbit_engine::test_support::with_vcs_retry_wait(
-            |_| {},
-            || {
-                orbit_engine::execute_deterministic_action(
-                    &orbit_core::test_support::EngineHost::new(&self.owner.pair.wire.owner),
-                    "handoff_land",
-                    &json!({}),
-                    &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
-                    false,
-                    &Default::default(),
-                    None,
-                )
-            },
+        let result = orbit_engine::execute_deterministic_action(
+            &self.owner.pair.wire.owner,
+            "handoff_land",
+            &json!({}),
+            &json!({"handoff_id":self.handoff, "max_wait_seconds":0}),
+            false,
+            &Default::default(),
+            None,
         );
         assert!(
             result.is_err(),
@@ -175,83 +169,38 @@ impl WaitingOwner {
     fn dispatch(
         &self,
         now: chrono::DateTime<Utc>,
-    ) -> Vec<orbit_core::unit::landing::LandingDispatch> {
-        landing::dispatch_landing_requests_at(&self.owner.pair.wire.owner, now).unwrap()
+    ) -> Vec<orbit_core::application::landing::LandingDispatch> {
+        self.owner
+            .pair
+            .wire
+            .owner
+            .dispatch_landing_requests_at(now)
+            .unwrap()
     }
 }
 
 fn waiting_gates_resume_and_land_the_same_handoff() {
-    for (gate, pending_phase, recovered_phase) in [
-        (
-            LandingWaitGate::BaseChecksPending,
-            "base_pending",
-            "base_green",
-        ),
-        (LandingWaitGate::RequiredChecksPending, "pending", "green"),
-        (
-            LandingWaitGate::ForgeObservationUnavailable,
-            "transient_status",
-            "green",
-        ),
-        (
-            LandingWaitGate::ForgeObservationUnavailable,
-            "transient_checks",
-            "green",
-        ),
-        (
-            LandingWaitGate::ForgeObservationUnavailable,
-            "transient_merge_capabilities",
-            "green",
-        ),
+    for gate in [
+        LandingWaitGate::BaseChecksPending,
+        LandingWaitGate::RequiredChecksPending,
     ] {
         let fixture = WaitingOwner::new();
-        fixture.phase(pending_phase);
+        fixture.phase(if gate == LandingWaitGate::BaseChecksPending {
+            "base_pending"
+        } else {
+            "pending"
+        });
         let stopped = fixture.stop(gate);
         let due = stopped.updated_at + TimeDelta::seconds(60);
-        if gate == LandingWaitGate::ForgeObservationUnavailable {
-            let evidence: Value =
-                serde_json::from_str(stopped.evidence.as_deref().unwrap()).unwrap();
-            let reason = evidence["reason"]["value"].as_str().unwrap();
-            assert!(
-                reason.contains("waiting-gate")
-                    && reason.contains("orbit task retry-handoff")
-                    && !reason.contains("orbit job resume")
-                    && !reason.contains("resuming the held run"),
-                "held stop reason must describe waiting-gate/handoff retry: {reason}"
-            );
-            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
-            let context =
-                orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
-            assert!(
-                !orbit_engine::landing_wait_gate_cleared(&host, &context, gate).unwrap(),
-                "{pending_phase}: waiting gate must stay closed while the forge is unavailable"
-            );
-        }
         assert!(
             fixture.dispatch(due).is_empty(),
             "unchanged pending gate consumes no attempt"
         );
-        if pending_phase == "transient_merge_capabilities" {
-            assert!(
-                fixture.dispatch(due + TimeDelta::hours(1)).is_empty(),
-                "persisting merge-capability outage must not consume retries across sweeps"
-            );
-            assert_eq!(fixture.attempt(), stopped);
-        }
-        fixture.phase(recovered_phase);
-        if gate == LandingWaitGate::ForgeObservationUnavailable {
-            let host = orbit_core::test_support::EngineHost::new(&fixture.owner.pair.wire.owner);
-            let context =
-                orbit_engine::ReviewGate::handoff_landing_context(&host, &fixture.handoff).unwrap();
-            assert!(
-                orbit_engine::landing_wait_gate_cleared(&host, &context, gate).unwrap(),
-                "{pending_phase}: waiting gate must clear once the forge responds"
-            );
-            assert!(
-                !fixture.forge.join("merged").exists(),
-                "waiting-gate probe must not mutate the forge"
-            );
-        }
+        fixture.phase(if gate == LandingWaitGate::BaseChecksPending {
+            "base_green"
+        } else {
+            "green"
+        });
         assert!(
             fixture
                 .dispatch(due - TimeDelta::milliseconds(1))
@@ -262,7 +211,7 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
         assert_eq!(
             retried.len(),
             1,
-            "cleared {gate:?} ({pending_phase}) resumes without an operator"
+            "cleared {gate:?} resumes without an operator"
         );
         assert_eq!(retried[0].handoff_id, fixture.handoff);
         assert_eq!(retried[0].attempt, 2);
@@ -281,7 +230,12 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
             "the owner requested the merge"
         );
         assert_eq!(
-            landing::landing_attempt_record(&fixture.owner.pair.wire.owner, &fixture.handoff, 1)
+            fixture
+                .owner
+                .pair
+                .wire
+                .owner
+                .landing_attempt_record(&fixture.handoff, 1)
                 .unwrap(),
             Some(stopped)
         );
@@ -309,50 +263,42 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
 }
 
 fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
-    for (gate, stop_phase) in [
-        (LandingWaitGate::RequiredChecksPending, "pending"),
-        (
-            LandingWaitGate::ForgeObservationUnavailable,
-            "transient_checks",
-        ),
-    ] {
-        let fixture = WaitingOwner::new();
-        for number in 1..=4 {
-            fixture.phase(stop_phase);
-            let stopped = fixture.stop(gate);
-            assert_eq!(stopped.attempt, number);
-            fixture.phase("green");
-            let due = stopped.updated_at + TimeDelta::seconds(60 * (1_i64 << (number - 1)));
-            assert!(
-                fixture
-                    .dispatch(due - TimeDelta::milliseconds(1))
-                    .is_empty()
-            );
-            let retried = fixture.dispatch(due);
-            if number == 4 {
-                assert!(
-                    retried.is_empty(),
-                    "three retries exhaust this handoff's budget for {gate:?}"
-                );
-            } else {
-                assert_eq!(retried.len(), 1);
-            }
-        }
-        let history = fixture
-            .owner
-            .pair
-            .wire
-            .owner
-            .get_task_history(&fixture.task)
-            .unwrap();
-        assert_eq!(
-            history
-                .iter()
-                .filter(|entry| entry.event == "landing_retry_reserved")
-                .count(),
-            3
+    let fixture = WaitingOwner::new();
+    for number in 1..=4 {
+        fixture.phase("pending");
+        let stopped = fixture.stop(LandingWaitGate::RequiredChecksPending);
+        assert_eq!(stopped.attempt, number);
+        fixture.phase("green");
+        let due = stopped.updated_at + TimeDelta::seconds(60 * (1_i64 << (number - 1)));
+        assert!(
+            fixture
+                .dispatch(due - TimeDelta::milliseconds(1))
+                .is_empty()
         );
+        let retried = fixture.dispatch(due);
+        if number == 4 {
+            assert!(
+                retried.is_empty(),
+                "three retries exhaust this handoff's budget"
+            );
+        } else {
+            assert_eq!(retried.len(), 1);
+        }
     }
+    let history = fixture
+        .owner
+        .pair
+        .wire
+        .owner
+        .get_task_history(&fixture.task)
+        .unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "landing_retry_reserved")
+            .count(),
+        3
+    );
 
     // Candidate failure, content conflict and provider review refusal retain
     // their normal public landing outcomes instead of becoming retry authority.
@@ -441,7 +387,7 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
     fixture.phase("green");
     let provider = WaitingOwnerProvider(runtime.clone());
     for dry_run in [true, false] {
-        orbit_core::test_support::run_sweep_at(
+        run_sweep_at_with_providers(
             &runtime.global_root(),
             SweepOptions {
                 dry_run,
@@ -452,7 +398,6 @@ fn the_owner_clock_resumes_waiting_landings_but_dry_runs_do_not() {
                 machine_name: "owner".into(),
             },
             &provider,
-            chrono::Utc::now(),
         )
         .unwrap();
         assert_eq!(fixture.attempt().attempt, if dry_run { 1 } else { 2 });
@@ -497,22 +442,18 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         git(&repo, &["commit", "-q", "-m", "candidate"]);
         git(&repo, &["checkout", "-q", "main"]);
         delivered.candidate = orbit_engine::observe_candidate(
-            &orbit_common::Env::capture(),
-            orbit_engine::CandidateCheckout {
-                workspace_path: &repo,
-                source: Some(&branch),
-                base_branch: "main",
-                landing_branch: "main",
-                delivery: HandoffDelivery::PullRequest { number },
-                fallback_repository: "owner/repository",
-                base_sync: orbit_engine::BaseSyncMode::Local,
-            },
+            &repo,
+            Some(&branch),
+            "main",
+            "main",
+            HandoffDelivery::PullRequest { number },
+            "owner/repository",
+            orbit_engine::BaseSyncMode::Local,
         )
         .unwrap();
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
-        let accepted =
-            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
+        let accepted = runtime.accepted_task_handoff(&delivered.claim_id).unwrap();
         let context = ClaimInvocation::trusted_operator(
             delivered.task_id.clone(),
             delivered.claim_id.clone(),
@@ -540,8 +481,8 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         approved.push((delivered.claim_id.clone(), accepted.handoff_id.clone()));
     }
     // Dispatch as the authorized-handoff path does, opening each landing job.
-    landing::dispatch_landing_requests(&pair.wire.owner).unwrap();
-    pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
+    pair.wire.owner.dispatch_landing_requests().unwrap();
+    pair.follower_jobs = orbit_store::compose::workspace_job_run_store(
         pair.wire.owner.sqlite_store().unwrap(),
         pair.wire.owner.workspace_id().unwrap(),
     );
@@ -592,7 +533,7 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     // The fixture's dispatch opened one landing job per handoff. Ending both
     // jobs leaves each handoff open without a live job, so the next pass
     // reaches the landing path for both.
-    let attempts = landing::landing_attempts(runtime).unwrap();
+    let attempts = runtime.landing_attempts().unwrap();
     assert_eq!(
         attempts.len(),
         2,
@@ -610,7 +551,8 @@ fn an_invalidated_pending_landing_does_not_starve_later_landings() {
     let (failing_claim, _) = &approved[0];
     let (_, valid) = &approved[1];
     invalidate_landing_context(runtime, failing_claim);
-    let dispatched = landing::dispatch_landing_requests_at(runtime, Utc::now())
+    let dispatched = runtime
+        .dispatch_landing_requests_at(Utc::now())
         .expect("one failing landing request does not fail the owner pass");
     let handoffs: Vec<&str> = dispatched.iter().map(|d| d.handoff_id.as_str()).collect();
     assert_eq!(handoffs, vec![valid.as_str()], "{dispatched:?}");
@@ -631,18 +573,15 @@ p = (f / 'phase').read_text()
 a = sys.argv[1:]
 head = c['candidate']['commit']
 base = c['base']['commit']
-check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if p in ['green','base_green','transient_merge_capabilities'] else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
+check = {'__typename':'CheckRun','name':'Test','status':'COMPLETED' if p in ['green','base_green'] else 'IN_PROGRESS','conclusion':'SUCCESS','isRequired':True,'checkSuite':{'workflowRun':{'workflow':{'name':'CI'}}}}
 if p.startswith('base_') or p == 'candidate_failed':
     check['status'] = 'COMPLETED'
     check['conclusion'] = 'FAILURE'
-pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p in ['green','transient_merge_capabilities'] else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
+pr = {'number':42,'state':'MERGED' if (f / 'merged').exists() else 'OPEN','isDraft':False,'mergedAt':'2026-11-08T00:00:00Z' if (f / 'merged').exists() else None,'mergeStateStatus':'CLEAN' if p == 'green' else 'BLOCKED','reviewDecision':'APPROVED','headRefName':c['source_branch'],'headRefOid':head,'baseRefName':c['base_branch'],'mergeCommit':{'oid':head} if (f / 'merged').exists() else None,'url':'https://github.com/owner/repository/pull/42','statusCheckRollup':[check]}
 if p == 'review':
     pr['reviewDecision'] = 'REVIEW_REQUIRED'
 if p == 'conflict':
     pr['mergeStateStatus'] = 'DIRTY'
-if p == 'transient_status' and a[:2] == ['pr','view']:
-    sys.stderr.write('error connecting to api.github.com: tls: handshake timeout\n')
-    sys.exit(1)
 if a[:2] == ['pr','view']:
     out = pr
 elif any(x.endswith('/pulls/42/merge') for x in a):
@@ -655,13 +594,7 @@ elif a[:2] == ['repo','view']:
     out = {'nameWithOwner':'owner/repository'}
 elif 'graphql' in a:
     query = ' '.join(a)
-    if p == 'transient_checks' and 'autoMergeAllowed' not in query:
-        sys.stderr.write('gh: Something went wrong while executing your query (graphql)\n')
-        sys.exit(1)
     if 'autoMergeAllowed' in query:
-        if p == 'transient_merge_capabilities':
-            sys.stderr.write('gh: Something went wrong while executing your query (graphql)\n')
-            sys.exit(1)
         out = {'data':{'repository':{'autoMergeAllowed':False,'mergeCommitAllowed':True,'rebaseMergeAllowed':False,'squashMergeAllowed':False,'pullRequest':{'baseRefName':c['base_branch'],'baseRef':{'branchProtectionRule':{'requiresLinearHistory':False}}}}}}
     else:
         out = {'data':{'repository':{'pullRequest':{'headRefOid':head,'commits':{'nodes':[{'commit':{'oid':head,'statusCheckRollup':{'contexts':{'pageInfo':{'hasNextPage':False},'nodes':[check]}},'checkSuites':{'pageInfo':{'hasNextPage':False},'nodes':[]}}}]}}}}}

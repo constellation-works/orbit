@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     self, CallerCapabilities, CallerEnvelope, OperationSurface,
@@ -18,8 +20,6 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Map, Value};
-use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 
 use super::name_map::{advertise_tool_names, advertise_tool_names_in_schema, build_name_map};
 use super::presentation;
@@ -135,9 +135,16 @@ impl OrbitToolServer {
         }
     }
 
-    /// Canonical tool and operation IDs withheld from this session's `tools/list`
-    /// by host plugin toggles or caller capability authorization.
-    fn hidden_canonical_tools(&self) -> BTreeSet<String> {
+    /// Drop tools hidden by the host or refused by the session's fixed grants.
+    /// Applied after the response cache, which holds the full surface, so a
+    /// toggle flipped mid-session shows on the next `tools/list`. This only
+    /// changes advertisement; direct calls retain their authorization checks.
+    fn without_hidden_tools(
+        &self,
+        mut result: ListToolsResult,
+        definitions: &[McpToolDefinition],
+        name_map: &super::CachedNameMap,
+    ) -> Result<ListToolsResult, McpError> {
         let context = self.session_context();
         let caller = CallerCapabilities::resolve(&CallerEnvelope::mcp_session(&context));
         let mut hidden = self.host.hidden_tool_names(&context);
@@ -162,59 +169,6 @@ impl OrbitToolServer {
             .map(|family| family.name.to_string())
             .collect::<Vec<_>>();
         hidden.extend(hidden_families);
-        hidden
-    }
-
-    fn error_surface(&self, names: &HashMap<String, String>) -> orbit_common::McpErrorSurface {
-        let hidden = self.hidden_canonical_tools();
-        let can_call = |advertised: &str, action: Option<&str>| -> bool {
-            let Some(canonical) = names.get(advertised) else {
-                return false;
-            };
-            if hidden.contains(canonical) || !self.host.serves_tool_call(advertised, action) {
-                return false;
-            }
-            if let Some(action_name) = action
-                && let Some(family) = tool_family(canonical)
-            {
-                let Some(entry) = family.action(action_name) else {
-                    return false;
-                };
-                if hidden.contains(entry.operation) {
-                    return false;
-                }
-            }
-            true
-        };
-        orbit_common::McpErrorSurface {
-            run_list: can_call("orbit_run", Some("list")),
-            task_show: can_call("orbit_task_show", None),
-            task_list: can_call("orbit_task_list", None),
-            search: can_call("orbit_search", None),
-            workspace_list: can_call("orbit_workspace_list", None),
-        }
-    }
-
-    fn tool_error_result_for_session(&self, err: &OrbitError) -> CallToolResult {
-        if let Ok(surface) = self.load_tool_surface()
-            && let Ok(name_map) = &surface.name_map
-        {
-            return crate::error::tool_error_result_for_surface(err, self.error_surface(name_map));
-        }
-        tool_error_result(err)
-    }
-
-    /// Drop tools hidden by the host or refused by the session's fixed grants.
-    /// Applied after the response cache, which holds the full surface, so a
-    /// toggle flipped mid-session shows on the next `tools/list`. This only
-    /// changes advertisement; direct calls retain their authorization checks.
-    fn without_hidden_tools(
-        &self,
-        mut result: ListToolsResult,
-        definitions: &[McpToolDefinition],
-        name_map: &super::CachedNameMap,
-    ) -> Result<ListToolsResult, McpError> {
-        let hidden = self.hidden_canonical_tools();
         if presentation::reader(definitions, McpPresentationRead::Task)
             .is_some_and(|reader| hidden.contains(&reader.schema.name))
         {
@@ -272,13 +226,6 @@ impl OrbitToolServer {
         trusted.self_reported_actor = announced.self_reported_actor;
         // Replaced, like the actor claim: a re-initialize never inherits it.
         trusted.mcp_client_name = announced.mcp_client_name;
-        if trusted.transport == Some(orbit_types::tool::McpTransport::SshMcp) {
-            if let Some(origin_session_id) = announced.origin_session_id {
-                trusted.origin_session_id = Some(origin_session_id);
-            }
-            trusted.write_surface = announced.write_surface;
-            trusted.write_caller = announced.write_caller;
-        }
         trusted.trace_id = None;
         self.replace_session_context(trusted);
     }
@@ -310,7 +257,7 @@ impl OrbitToolServer {
             let result = self.dispatch_presentation(request).await;
             return Ok(match result {
                 Ok(value) => mcp_tool_call_result(value),
-                Err(error) => self.tool_error_result_for_session(&error),
+                Err(error) => tool_error_result(&error),
             });
         }
         if let Some(canonical) = crate::internal_drain_name(request.name.as_ref()) {
@@ -324,7 +271,7 @@ impl OrbitToolServer {
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
             return Ok(match result {
                 Ok(value) => mcp_tool_call_result(value),
-                Err(error) => self.tool_error_result_for_session(&error),
+                Err(error) => tool_error_result(&error),
             });
         }
         let mut call_context = self.context_for_tool_call();
@@ -406,9 +353,8 @@ impl OrbitToolServer {
                 "pass `workspace` with a selector copied from `orbit_workspace_list`"
             };
             return Ok(tool_error_result(&OrbitError::InvalidInput(format!(
-                "tool '{}' requires an explicit workspace selector from discovery: \
-                 {trigger}{guidance}",
-                orbit_types::tool::mcp_advertised_tool_name(&canonical)
+                "tool '{canonical}' requires an explicit workspace selector from discovery: \
+                 {trigger}{guidance}"
             ))));
         }
         let host = Arc::clone(&self.host);
@@ -430,10 +376,7 @@ impl OrbitToolServer {
                 }
                 Ok(mcp_tool_call_result(value))
             }
-            Ok(Err(error)) => Ok(crate::error::tool_error_result_for_surface(
-                &error,
-                self.error_surface(&name_map),
-            )),
+            Ok(Err(error)) => Ok(tool_error_result(&error)),
             Err(join_error) => {
                 let error = OrbitError::Execution(format!(
                     "tool '{canonical}' worker panicked or was cancelled: {join_error}"
@@ -812,30 +755,14 @@ pub(super) fn session_context_from_initialize(
 ) -> ToolSessionContext {
     // rmcp moves wire `_meta` to the request context. Prefer params-level meta
     // for in-process callers, then fall back to the transport-level value.
-    let request_meta = request.meta.as_ref().map(|meta| &meta.0);
-    let workspace = meta_string(request_meta, "workspace")
+    let workspace = meta_string(request.meta.as_ref().map(|meta| &meta.0), "workspace")
         .or_else(|| meta_string(Some(&transport_meta.0), "workspace"));
-    let orbit_field = |key: &str| {
-        request_meta
-            .and_then(|meta| meta.get("orbit"))
-            .or_else(|| transport_meta.0.get("orbit"))
-            .and_then(|orbit| orbit.get(key))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-    };
-    let write_surface = orbit_field("write_surface")
-        .and_then(|raw| raw.parse::<orbit_types::task::TaskWriteSurface>().ok());
 
     ToolSessionContext {
         workspace,
         self_reported_actor: self_reported_actor_from_initialize(request, transport_meta),
         mcp_client_name: Some(request.client_info.name.trim().to_string())
             .filter(|name| !name.is_empty()),
-        origin_session_id: orbit_field("origin_session_id"),
-        write_surface,
-        write_caller: orbit_field("write_caller"),
         ..ToolSessionContext::default()
     }
 }

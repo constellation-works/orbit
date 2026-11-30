@@ -1,18 +1,18 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::storage::timestamp::parse_stored_timestamp;
-use orbit_store::contract::{RoutineFireIntentParams, RoutineFireState};
+use orbit_store::contracts::{RoutineFireIntentParams, RoutineFireState, RoutineStoreBackend};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::OverlapPolicy;
-use orbit_types::workflow::automation::ConditionGuardMiss;
 use std::collections::BTreeMap;
 use std::time::Instant;
+
+use crate::condition::GuardVerdict;
+use orbit_types::workflow::automation::ConditionGuardMiss;
 
 use super::super::loader::LoadedRoutine;
 use super::contract::{RoutineDispatch, RoutineSweepReport, RunOwnerLiveness, SweepOptions};
 use super::core::BREAKER_BYPASS_FIRE_REASON;
-use super::report::{action, duration_from_minutes, skipped};
-use crate::condition::GuardVerdict;
+use super::report::{action, duration_from_minutes, parse_rfc3339, skipped};
 
 pub(super) struct FireRequest<'a> {
     pub(super) slot: &'a str,
@@ -26,7 +26,7 @@ pub(super) struct FireRequest<'a> {
 }
 
 pub(super) fn fire(
-    store: &orbit_store::Store,
+    store: &dyn RoutineStoreBackend,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
     request: FireRequest<'_>,
@@ -43,7 +43,7 @@ pub(super) fn fire(
     let name = &definition.name;
 
     if definition.policy.overlap == OverlapPolicy::Forbid
-        && store.read()?.routine().blocking_fire(name)?.is_some()
+        && store.routine_blocking_fire(name)?.is_some()
     {
         // Stale in-flight entries past the policy timeout were already
         // reclaimed by the outcome sync at the top of the pass, so anything
@@ -60,25 +60,20 @@ pub(super) fn fire(
             && !unscheduled;
         if consume && !options.dry_run {
             // `guard_miss: skip` consumes the slot as a recorded skip.
-            let claimed = record_fire_intent(
-                store,
-                &RoutineFireIntentParams {
-                    routine_name: name.clone(),
-                    slot: slot.to_string(),
-                    attempt,
-                    source_workspace: routine.source_workspace.clone(),
-                },
-                true,
-            )?;
+            let claimed = store.routine_record_fire_intent(&RoutineFireIntentParams {
+                routine_name: name.clone(),
+                slot: slot.to_string(),
+                attempt,
+                source_workspace: routine.source_workspace.clone(),
+            })?;
             if claimed {
-                store.write(|tx| {
-                    tx.routine().update_fire(
-                        (name, slot, attempt),
-                        RoutineFireState::Skipped,
-                        None,
-                        Some(&format!("{reason}: {detail}")),
-                    )
-                })?;
+                store.routine_mark_fire_outcome(
+                    name,
+                    slot,
+                    attempt,
+                    RoutineFireState::Skipped,
+                    Some(&format!("{reason}: {detail}")),
+                )?;
             }
         }
         return Ok(RoutineSweepReport {
@@ -100,7 +95,11 @@ pub(super) fn fire(
         attempt,
         source_workspace: routine.source_workspace.clone(),
     };
-    let claimed = record_fire_intent(store, &intent, !unscheduled)?;
+    let claimed = if unscheduled {
+        store.routine_record_unscheduled_fire_intent(&intent)?
+    } else {
+        store.routine_record_fire_intent(&intent)?
+    };
     if !claimed {
         return Ok(RoutineSweepReport {
             slot: Some(slot.to_string()),
@@ -116,14 +115,7 @@ pub(super) fn fire(
         slot,
     ) {
         Ok(run_id) => {
-            store.write(|tx| {
-                tx.routine().update_fire(
-                    (name, slot, attempt),
-                    RoutineFireState::Dispatched,
-                    Some(&run_id),
-                    None,
-                )
-            })?;
+            store.routine_mark_fire_dispatched(name, slot, attempt, &run_id)?;
             Ok(RoutineSweepReport {
                 routine: name.clone(),
                 source: routine.source_workspace.clone(),
@@ -140,14 +132,13 @@ pub(super) fn fire(
             // record it as `Failed` — retryable under the same slot within
             // `policy.retries` — rather than the terminal `Error`
             // the outcome sync reserves for an ambiguous crash-orphaned intent.
-            store.write(|tx| {
-                tx.routine().update_fire(
-                    (name, slot, attempt),
-                    RoutineFireState::Failed,
-                    None,
-                    Some(&format!("dispatch failed: {error}")),
-                )
-            })?;
+            store.routine_mark_fire_outcome(
+                name,
+                slot,
+                attempt,
+                RoutineFireState::Failed,
+                Some(&format!("dispatch failed: {error}")),
+            )?;
             Ok(RoutineSweepReport {
                 routine: name.clone(),
                 source: routine.source_workspace.clone(),
@@ -167,16 +158,14 @@ pub(super) fn fire(
 /// without it, a sweep that crashed between intent and dispatch would block
 /// `overlap: forbid` forever).
 pub(super) fn sync_unresolved_fires(
-    store: &orbit_store::Store,
+    store: &dyn RoutineStoreBackend,
     routines_by_name: &BTreeMap<String, &LoadedRoutine>,
     dispatch: &dyn RoutineDispatch,
     now_utc: DateTime<Utc>,
     deadline: Instant,
 ) -> Result<BTreeMap<String, String>, OrbitError> {
     let mut errors = BTreeMap::new();
-    // Release the read snapshot before reconciling outcomes through the writer.
-    let unresolved = store.read()?.routine().unresolved_fires()?;
-    for fire in unresolved {
+    for fire in store.routine_unresolved_fires()? {
         if Instant::now() >= deadline {
             break;
         }
@@ -197,7 +186,7 @@ pub(super) fn sync_unresolved_fires(
                 continue;
             }
         };
-        let created_at = match parse_stored_timestamp(&fire.created_at) {
+        let created_at = match parse_rfc3339(&fire.created_at) {
             Ok(value) => value,
             Err(_) => continue,
         };
@@ -207,14 +196,13 @@ pub(super) fn sync_unresolved_fires(
             // A recorded intent whose sweep died before dispatch: reclaim it
             // once past the timeout horizon, otherwise leave it for a later pass.
             RoutineFireState::Intent if expired => {
-                store.write(|tx| {
-                    tx.routine().update_fire(
-                        (&fire.routine_name, &fire.slot, fire.attempt),
-                        RoutineFireState::Error,
-                        None,
-                        Some("stale fire intent reclaimed (sweep died before dispatch)"),
-                    )
-                })?;
+                store.routine_mark_fire_outcome(
+                    &fire.routine_name,
+                    &fire.slot,
+                    fire.attempt,
+                    RoutineFireState::Error,
+                    Some("stale fire intent reclaimed (sweep died before dispatch)"),
+                )?;
             }
             RoutineFireState::Dispatched => {
                 let run_id = fire.run_id.as_deref();
@@ -303,14 +291,13 @@ pub(super) fn sync_unresolved_fires(
                 };
 
                 if let Some((state, detail)) = outcome {
-                    store.write(|tx| {
-                        tx.routine().update_fire(
-                            (&fire.routine_name, &fire.slot, fire.attempt),
-                            state,
-                            None,
-                            detail,
-                        )
-                    })?;
+                    store.routine_mark_fire_outcome(
+                        &fire.routine_name,
+                        &fire.slot,
+                        fire.attempt,
+                        state,
+                        detail,
+                    )?;
                 }
             }
             _ => {}
@@ -318,22 +305,4 @@ pub(super) fn sync_unresolved_fires(
     }
 
     Ok(errors)
-}
-
-/// Insert a fire intent and, for a scheduled fire, advance the cursor
-/// atomically. A duplicate intent has already consumed its slot.
-pub fn record_fire_intent(
-    store: &orbit_store::Store,
-    intent: &RoutineFireIntentParams,
-    scheduled: bool,
-) -> Result<bool, OrbitError> {
-    store.write(|tx| {
-        let routine = tx.routine();
-        let now = chrono::Utc::now().to_rfc3339();
-        let inserted = routine.insert_fire(intent, &now)?;
-        if inserted && scheduled {
-            routine.update_cursor_slot(&intent.routine_name, &intent.slot, &now)?;
-        }
-        Ok(inserted)
-    })
 }

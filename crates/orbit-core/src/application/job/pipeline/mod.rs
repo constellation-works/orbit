@@ -1,11 +1,3 @@
-mod admission;
-mod claude_credential;
-mod notices;
-mod parked;
-mod submit;
-mod wait;
-mod worker;
-
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -29,7 +21,7 @@ use chrono::Utc;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_store::contract::{
+use orbit_store::contracts::{
     ChildJobRunAdmissionOutcome, ChildJobRunAdmissionParams, KeyedJobRunAdmission,
     KeyedJobRunParams, TaskReservationReleaseReason,
 };
@@ -60,6 +52,14 @@ use std::os::unix::process::ExitStatusExt;
 #[cfg(unix)]
 use super::run::CANCELLATION_WORKER_EXIT_AUDIT;
 
+mod admission;
+mod claude_credential;
+mod notices;
+mod parked;
+mod submit;
+mod wait;
+mod worker;
+
 pub(crate) use admission::input_hash;
 pub use notices::{SubmissionKind, SubmissionNotices};
 pub use submit::{
@@ -71,9 +71,9 @@ pub(crate) use submit::{ChildPipelineAdmission, ChildSubmission};
 pub(crate) use submit::{PipelineSubmission, SubmittedDefinition};
 #[cfg(test)]
 pub(crate) use wait::PipelineWaitClock;
-pub use wait::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 #[cfg(feature = "test-support")]
-pub use wait::{pipeline_worker_observer_completed, pipeline_workers_spawned};
+pub use wait::pipeline_worker_observer_completed;
+pub use wait::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 pub(crate) use worker::command::mark_process_as_pipeline_worker_binary;
 #[cfg(feature = "test-support")]
 pub(crate) use worker::command::worker_command_override;
@@ -97,6 +97,25 @@ pub(crate) use worker::supervisor::WorkerLaunchError;
 #[cfg(feature = "test-support")]
 pub use worker::supervisor::worker_reap_hook::{WorkerReapPhase, install_worker_reap_hook};
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PipelineInvokeResult {
+    pub run_id: String,
+    pub job_name: String,
+    pub submitted_at: String,
+    pub queued: bool,
+    /// One-based position among runs waiting for a concurrency slot at admission.
+    pub queue_position: Option<usize>,
+}
+
+/// [ORB-12038] A run's own `<run_id>.worker.log`, read for inspection when no
+/// audited CLI-invocation blob exists to explain a terminal outcome. See
+/// [`OrbitRuntime::read_pipeline_worker_log`].
+#[derive(Debug, Clone, Serialize)]
+pub struct PipelineWorkerLogSnapshot {
+    pub path: PathBuf,
+    pub content: Option<String>,
+}
+
 /// [ORB-11998] Run-input field carrying the owning workspace's `.orbit`
 /// directory, as set by routine dispatch (`RuntimeDispatch::submit`). The
 /// executing worker verifies its own resolved workspace against this value
@@ -109,34 +128,6 @@ pub(crate) const ROUTINE_DISPATCH_ORBIT_DIR_FIELD: &str = "__routine_dispatch_or
 /// than an operator finding only a bare `cancelled` state.
 pub(crate) const ROUTINE_DISPATCH_WORKSPACE_MISMATCH_ERROR_CODE: &str =
     "routine_dispatch_workspace_mismatch";
-
-#[derive(Debug, Clone, Serialize)]
-pub struct PipelineInvokeResult {
-    pub run_id: String,
-    pub job_name: String,
-    pub submitted_at: String,
-    pub queued: bool,
-    /// One-based position among runs waiting for a concurrency slot at admission.
-    pub queue_position: Option<usize>,
-}
-
-impl PipelineInvokeResult {
-    /// The submission state surfaces report: `queued` while the run waits for
-    /// a concurrency slot, otherwise `submitted`.
-    #[must_use]
-    pub const fn submission_state(&self) -> &'static str {
-        if self.queued { "queued" } else { "submitted" }
-    }
-}
-
-/// [ORB-12038] A run's own `<run_id>.worker.log`, read for inspection when no
-/// audited CLI-invocation blob exists to explain a terminal outcome. See
-/// `OrbitRuntime::read_pipeline_worker_log`.
-#[derive(Debug, Clone, Serialize)]
-pub struct PipelineWorkerLogSnapshot {
-    pub path: PathBuf,
-    pub content: Option<String>,
-}
 
 /// The refusal for a submission that supplied the reserved trusted-host
 /// admission key it is not entitled to write [ORB-11354].

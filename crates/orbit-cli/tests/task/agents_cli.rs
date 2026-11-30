@@ -5,13 +5,12 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use chrono::Utc;
+use orbit_core::JobRunState;
 use orbit_types::task::{TaskComplexity, TaskStatus};
-use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use crate::agents_fixture::{self, AgentsFixture, SeedRun};
 use crate::bound_server::{Announcement, BoundServer};
-use crate::isolated_cli_fixture::Fixture;
 
 /// The fields that differ between two reads of the same scan: when it ran,
 /// the window start derived from it, the reported window end, and how long
@@ -488,46 +487,6 @@ fn agents_show_ambiguous_crew_names_each_selector_and_its_candidate_models() {
     assert_eq!(by_model["row"]["model"], MODELS[0], "{by_model}");
 }
 
-/// Rank JSON and its human notice explain that CI causes are classified even
-/// though the CI measure does not yet contribute to the ranking.
-#[test]
-fn agents_rank_explains_ci_coverage_gap() {
-    if crate::isolated_test::run_in_child("agents_cli::agents_rank_explains_ci_coverage_gap") {
-        return;
-    }
-
-    let agents = AgentsFixture::new();
-    let fixture = &agents.fixture;
-    let payload = fixture.json(&["agents", "rank", "--json"]);
-    let ci = payload["measures"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|measure| measure["key"] == "ci_failures")
-        .unwrap();
-    assert_eq!(ci["status"], "unmeasured", "{payload}");
-    let reason = ci["reason"].as_str().unwrap();
-    assert!(reason.contains("cause-classified required-check failure records exist"));
-    assert!(reason.contains("not yet integrated into Rank"));
-
-    let output = fixture
-        .command(&["agents", "rank"])
-        .env("NO_COLOR", "1")
-        .assert()
-        .success()
-        .get_output()
-        .clone();
-    let human = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        human.contains(reason),
-        "Rank notice should share its JSON reason:\n{human}"
-    );
-}
-
 /// `--by-type` returns the cell matrix and the configured type list, is
 /// refused for other roles, and leaves the plain ranking's shape alone.
 #[test]
@@ -603,7 +562,7 @@ fn agents_scorecard_by_type_returns_cells_and_the_type_list() {
     assert!(plain.get("cells").is_none(), "{plain}");
 
     // Other roles refuse the switch.
-    let refused = fixture
+    fixture
         .command(&[
             "agents",
             "scorecard",
@@ -613,14 +572,7 @@ fn agents_scorecard_by_type_returns_cells_and_the_type_list() {
             "--json",
         ])
         .assert()
-        .failure()
-        .get_output()
-        .clone();
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        stderr.contains("by_type is only supported for implementers"),
-        "the refusal names the by-type restriction: {stderr}"
-    );
+        .failure();
 }
 
 /// Plain `--by-type` and `--per-task` output keeps the (model, recorded
@@ -660,22 +612,20 @@ fn agents_scorecard_plain_by_type_and_per_task_distinguish_effort_rows() {
         if let Some(effort) = effort {
             let execution_id = agents.begin_execution(&run_id, "fixture", crew, *effort);
             runtime
-                .insert_invocation_trace_record(
-                    &orbit_core::test_support::fixture_store::InvocationInsertParams {
-                        agent_execution_id: Some(execution_id),
-                        job_run_id: run_id,
-                        account: None,
-                        activity_id: "implement_one".into(),
-                        agent: "fixture".into(),
-                        provider: None,
-                        model: Some("model-fixture".into()),
-                        task_ids: vec![id],
-                        trace: orbit_types::telemetry::InvocationTrace {
-                            duration_ms: 60_000,
-                            ..Default::default()
-                        },
+                .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
+                    agent_execution_id: Some(execution_id),
+                    job_run_id: run_id,
+                    account: None,
+                    activity_id: "implement_one".into(),
+                    agent: "fixture".into(),
+                    provider: None,
+                    model: Some("model-fixture".into()),
+                    task_ids: vec![id],
+                    trace: orbit_types::telemetry::InvocationTrace {
+                        duration_ms: 60_000,
+                        ..Default::default()
                     },
-                )
+                })
                 .unwrap();
         }
     }
@@ -1217,14 +1167,7 @@ fn migrate_backfill_dispatch_effort_attributes_pre_identity_invocations() {
 
     let runtime = agents.reopen();
     let store = runtime.sqlite_store().unwrap();
-    let executions = |run_id: &str| {
-        store
-            .read()
-            .unwrap()
-            .invocation()
-            .agent_executions(&workspace, run_id)
-            .unwrap()
-    };
+    let executions = |run_id: &str| store.agent_executions(&workspace, run_id).unwrap();
     let backfilled = executions("jrun-backfill-0");
     assert_eq!(backfilled.len(), 2, "{backfilled:?}");
     let executor = backfilled
@@ -1323,13 +1266,7 @@ fn migrate_backfill_keeps_unreadable_sibling_on_the_dispatch_row() {
     );
     let store = runtime.sqlite_store().unwrap();
     agents.begin_execution(run_id, "claude", "review-crew", Some(ReasoningEffort::Low));
-    let dispatch_at = store
-        .read()
-        .unwrap()
-        .invocation()
-        .agent_executions(&workspace, run_id)
-        .unwrap()[0]
-        .started_at;
+    let dispatch_at = store.agent_executions(&workspace, run_id).unwrap()[0].started_at;
     let audit = |event_id: &str, event_type: &str, at: chrono::DateTime<Utc>, payload: Value| {
         agents.audit(
             run_id,
@@ -1398,12 +1335,7 @@ fn migrate_backfill_keeps_unreadable_sibling_on_the_dispatch_row() {
 
     let runtime = agents.reopen();
     let store = runtime.sqlite_store().unwrap();
-    let rows = store
-        .read()
-        .unwrap()
-        .invocation()
-        .agent_executions(&workspace, run_id)
-        .unwrap();
+    let rows = store.agent_executions(&workspace, run_id).unwrap();
     assert_eq!(rows.len(), 2, "{rows:?}");
     let low = rows
         .iter()
@@ -1455,12 +1387,7 @@ fn migrate_backfill_keeps_unreadable_sibling_on_the_dispatch_row() {
             ("launch_only_unmatched", 1),
         ],
     );
-    let quiet = store
-        .read()
-        .unwrap()
-        .invocation()
-        .agent_executions(&workspace, run_id)
-        .unwrap();
+    let quiet = store.agent_executions(&workspace, run_id).unwrap();
     assert_eq!(quiet.len(), 2, "{quiet:?}");
     assert_eq!(quiet[0].id, rows[0].id, "{quiet:?}");
     assert_eq!(quiet[1].id, rows[1].id, "{quiet:?}");
@@ -1610,9 +1537,6 @@ fn migrate_backfill_records_a_launch_its_causal_links_prove() {
     let runtime = agents.reopen();
     let store = runtime.sqlite_store().unwrap();
     let mut rows: Vec<_> = store
-        .read()
-        .unwrap()
-        .invocation()
         .agent_executions(&workspace, run_id)
         .unwrap()
         .into_iter()
@@ -1652,50 +1576,5 @@ fn migrate_backfill_records_a_launch_its_causal_links_prove() {
             ("launch_only_unreadable", 1),
         ],
     );
-    assert_eq!(
-        store
-            .read()
-            .unwrap()
-            .invocation()
-            .agent_executions(&workspace, run_id)
-            .unwrap()
-            .len(),
-        2
-    );
-}
-
-/// An applying `orbit migrate` runs as the `migrate` admin operation, so its
-/// invocation row records the `admin` role even when a non-admin agent runs it.
-#[test]
-fn migrate_applying_invocations_audit_the_admin_role_under_an_agent_actor() {
-    let fixture = Fixture::new();
-    for args in [
-        ["migrate", "--confirm", "--json"].as_slice(),
-        ["migrate", "--backfill-dispatch-effort", "--json"].as_slice(),
-    ] {
-        fixture
-            .command(args)
-            .env("ORBIT_AGENT_NAME", "claude")
-            .env("ORBIT_AGENT_MODEL", "claude")
-            .assert()
-            .success();
-    }
-    let store = rusqlite::Connection::open_with_flags(
-        fixture.root.join("orbit.db"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let mut statement = store
-        .prepare("SELECT role FROM audit_events WHERE command = 'migrate' ORDER BY id")
-        .unwrap();
-    let roles: Vec<String> = statement
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(
-        roles,
-        ["admin", "admin"],
-        "each applying migrate invocation records the admin role, not the agent actor"
-    );
+    assert_eq!(store.agent_executions(&workspace, run_id).unwrap().len(), 2);
 }

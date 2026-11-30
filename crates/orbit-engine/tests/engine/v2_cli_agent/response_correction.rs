@@ -10,8 +10,6 @@
 //! The provider is a scripted `claude` that numbers its invocations and saves
 //! each prompt and argv.
 
-use orbit_engine::test_support::impl_test_host;
-use orbit_engine::{Dispatch, HostEnvironment, Recovery};
 use std::{cell::Cell, sync::Mutex};
 
 use orbit_types::workflow::activity_job::ResponseCorrectionPolicy;
@@ -25,14 +23,6 @@ const VALID: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"summary":"the answer"},"error":null}"#;
 const DECLARED_FAILED: &str = r#"{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"blocked","message":"the checkout was unreadable"}}"#;
 
-const MISSING: &str = "stdout does not contain an Orbit response envelope";
-const PROSE: &str = "The retry budget lives in the supervisor.";
-
-// [ORB-22663] This terminal is a provider-owned formatting failure, not an
-// assistant's JSON tool arguments and not an unrelated workspace-trust warning.
-const STRUCTURED_EXHAUSTED: &str = r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"terminal_reason":"structured_output_retry_exhausted","errors":["Failed to provide valid structured output after 5 attempts"],"usage":{"input_tokens":11,"output_tokens":7}}"#;
-const STRUCTURED_SIGNATURE: &str = "structured_output_retry_exhausted";
-
 /// Records the sandbox each invocation asked the host for.
 struct RecordingHost {
     cli: ScriptHost,
@@ -43,111 +33,84 @@ struct RecordingHost {
     required_tools: Vec<String>,
 }
 
-impl_test_host! {
-    impl Dispatch for RecordingHost {
-        fn resolve_cli_executor(
-            &self,
-            provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            Dispatch::resolve_cli_executor(&self.cli, provider)
-        }
-
-        fn resolve_executor_sandbox(
-            &self,
-            provider: &str,
-            fs_profile: Option<&str>,
-            _subprocess_cwd: Option<&Path>,
-        ) -> Result<Option<orbit_engine::ResolvedSandbox>, DispatchError> {
-            self.sandbox_requests
-                .lock()
-                .unwrap()
-                .push((provider.to_string(), fs_profile.map(str::to_string)));
-            Ok(None)
-        }
+impl orbit_engine::test_support::NullRuntimeHost for RecordingHost {
+    fn persist_invocation_trace(
+        &self,
+        _job_run_id: &str,
+        _activity_id: &str,
+        _input: &Value,
+        invocation: &orbit_engine::DispatchInvocationTrace,
+    ) -> Result<(), DispatchError> {
+        self.superseded_traces
+            .lock()
+            .unwrap()
+            .push(invocation.clone());
+        Ok(())
     }
-}
 
-impl_test_host! {
-    impl HostEnvironment for RecordingHost {
-        fn agent_subprocess_environment(
-            &self,
-            required_env_vars: &[&str],
-        ) -> Vec<(String, String)> {
-            HostEnvironment::agent_subprocess_environment(&self.cli, required_env_vars)
-        }
+    fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {
+        RuntimeHost::agent_subprocess_environment(&self.cli, required_env_vars)
     }
-}
 
-impl_test_host! { impl RuntimeHostRunSettings for RecordingHost {} }
+    fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        RuntimeHost::resolve_cli_executor(&self.cli, provider)
+    }
 
-impl_test_host! { impl RunLifecycle for RecordingHost {} }
+    fn tool_context_for_activity(
+        &self,
+        run_id: Option<&str>,
+        fs_profile: Option<&str>,
+        fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
+        proc_allowed_programs: Option<&[String]>,
+    ) -> orbit_tools::ToolContext {
+        RuntimeHost::tool_context_for_activity(
+            &self.cli,
+            run_id,
+            fs_profile,
+            fs_audit,
+            proc_allowed_programs,
+        )
+    }
 
-impl_test_host! {
-    impl Recovery for RecordingHost {
-        fn persist_invocation_trace(
-            &self,
-            _job_run_id: &str,
-            _activity_id: &str,
-            _input: &Value,
-            invocation: &orbit_engine::DispatchInvocationTrace,
-        ) -> Result<(), DispatchError> {
-            self.superseded_traces
-                .lock()
-                .unwrap()
-                .push(invocation.clone());
-            Ok(())
-        }
-
-        fn tool_context_for_activity(
-            &self,
-            run_id: Option<&str>,
-            fs_profile: Option<&str>,
-            fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
-            proc_allowed_programs: Option<&[String]>,
-        ) -> orbit_tools::ToolContext {
-            Recovery::tool_context_for_activity(
-                &self.cli,
-                run_id,
-                fs_profile,
-                fs_audit,
-                proc_allowed_programs,
-            )
-        }
-
-        fn resolve_activity_tools(
-            &self,
-            _task_ids: &[String],
-            baseline_tools: &[String],
-        ) -> Result<orbit_engine::ResolvedActivityTools, DispatchError> {
-            let mut effective_tools = baseline_tools.to_vec();
-            for tool in &self.required_tools {
-                if !effective_tools.contains(tool) {
-                    effective_tools.push(tool.clone());
-                }
+    fn resolve_activity_tools(
+        &self,
+        _task_ids: &[String],
+        baseline_tools: &[String],
+    ) -> Result<orbit_engine::ResolvedActivityTools, DispatchError> {
+        let mut effective_tools = baseline_tools.to_vec();
+        for tool in &self.required_tools {
+            if !effective_tools.contains(tool) {
+                effective_tools.push(tool.clone());
             }
-            Ok(orbit_engine::ResolvedActivityTools {
-                requested_tools: self.required_tools.clone(),
-                effective_tools,
-                ..Default::default()
-            })
         }
-
-        fn resolve_activity_tool_denials(
-            &self,
-            _run_id: Option<&str>,
-            _task_ids: &[String],
-            _activity: &str,
-            _disallow_list: &[String],
-        ) -> Result<orbit_engine::ResolvedActivityTools, DispatchError> {
-            Ok(orbit_engine::ResolvedActivityTools::default())
-        }
+        Ok(orbit_engine::ResolvedActivityTools {
+            requested_tools: self.required_tools.clone(),
+            effective_tools,
+            ..Default::default()
+        })
     }
-}
 
-impl_test_host! { impl ReviewGate for RecordingHost {} }
+    fn resolve_activity_tool_denials(
+        &self,
+        _task_ids: &[String],
+        _activity: &str,
+        _disallow_list: &[String],
+    ) -> Result<orbit_engine::ResolvedActivityTools, DispatchError> {
+        Ok(orbit_engine::ResolvedActivityTools::default())
+    }
 
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for RecordingHost {}
+    fn resolve_executor_sandbox(
+        &self,
+        provider: &str,
+        fs_profile: Option<&str>,
+        _subprocess_cwd: Option<&Path>,
+    ) -> Result<Option<orbit_engine::ResolvedSandbox>, DispatchError> {
+        self.sandbox_requests
+            .lock()
+            .unwrap()
+            .push((provider.to_string(), fs_profile.map(str::to_string)));
+        Ok(None)
+    }
 }
 
 struct Fixture {
@@ -598,6 +561,9 @@ fn other_failures_do_not_start_a_correction() {
     }
 }
 
+const MISSING: &str = "stdout does not contain an Orbit response envelope";
+const PROSE: &str = "The retry budget lives in the supervisor.";
+
 /// What a clean Claude turn that answered in prose prints.
 fn prose_wrapper() -> String {
     reply(&format!(
@@ -1039,6 +1005,11 @@ fn a_disallow_list_that_predates_a_mutating_tool_still_denies_it() {
         );
     }
 }
+
+// [ORB-22663] This terminal is a provider-owned formatting failure, not an
+// assistant's JSON tool arguments and not an unrelated workspace-trust warning.
+const STRUCTURED_EXHAUSTED: &str = r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"terminal_reason":"structured_output_retry_exhausted","errors":["Failed to provide valid structured output after 5 attempts"],"usage":{"input_tokens":11,"output_tokens":7}}"#;
+const STRUCTURED_SIGNATURE: &str = "structured_output_retry_exhausted";
 
 fn structured_exhaustion_with_stop_reason(stop_reason: Option<&str>) -> String {
     let tool = json!({

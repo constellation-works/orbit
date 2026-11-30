@@ -2,15 +2,15 @@
 //! race between the pilot write and the approval transition is honoured.
 
 use chrono::Utc;
-use orbit_engine::Dispatch;
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 
 use super::pilot_persist::{Workspace, workspace};
+use orbit_core::OrbitRuntime;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -75,7 +75,7 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -164,7 +164,7 @@ fn pilot_with_findings(
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    let applied = orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    let applied = runtime.run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &json!({

@@ -8,11 +8,7 @@ use super::task_support::test_runtime;
 // Rewrite only receipt rows to model bytes persisted by an older process or
 // notes edited independently of their typed authority. Read them back through
 // the public runtime and store APIs below.
-fn rewrite_receipt(
-    runtime: &orbit_core::runtime::OrbitRuntime,
-    id: &str,
-    change: impl Fn(&mut Value),
-) {
+fn rewrite_receipt(runtime: &orbit_core::OrbitRuntime, id: &str, change: impl Fn(&mut Value)) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
     let path = registry
@@ -87,8 +83,7 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
     crate::admission_audit::store_support::tasks(&runtime)
         .apply_desktop_task_mutation(
             &snapshot.task.id,
-            &orbit_store::contract::DesktopTaskMutationParams {
-                write_provenance: None,
+            &orbit_store::contracts::DesktopTaskMutationParams {
                 actor: "codex".into(),
                 request_id: "legacy-edit".into(),
                 payload_digest: orbit_common::security::release::sha256_hex(old_payload.as_bytes()),
@@ -150,8 +145,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
             },
         },
     };
-    let params = orbit_store::contract::DesktopTaskMutationParams {
-        write_provenance: None,
+    let params = orbit_store::contracts::DesktopTaskMutationParams {
         actor: "codex".into(),
         request_id: request.request_id.clone(),
         payload_digest: orbit_common::security::release::sha256_hex(
@@ -231,7 +225,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
                 assert!(core_result.unwrap().replayed, "{shape}");
                 assert_eq!(
                     store_result.unwrap(),
-                    orbit_store::contract::AtomicTaskMutationOutcome::AlreadyApplied,
+                    orbit_store::contracts::AtomicTaskMutationOutcome::AlreadyApplied,
                     "{shape}"
                 );
             }
@@ -245,7 +239,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
                 );
                 assert_eq!(
                     store_result.unwrap(),
-                    orbit_store::contract::AtomicTaskMutationOutcome::Stale
+                    orbit_store::contracts::AtomicTaskMutationOutcome::Stale
                 );
             }
             _ => {
@@ -275,150 +269,10 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
     }
 }
 
-// A resident record is refused rather than redacted: its verbatim quote is the
-// record itself, so a secret inside it must stop the guarded write before any
-// comment or receipt persists.
-fn desktop_refuses_resident_records_that_need_redaction() {
-    let (_root, runtime) = test_runtime();
-    let session = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("resident-redaction-create"), None, None, &session)
-        .unwrap()
-        .snapshot;
-    let id = snapshot.task.id.clone();
-    let comments_before = runtime.get_task_comments(&id).unwrap().len();
-    let secret = "abc123def456ghi789SECRETTOKEN";
-    // The bearer shape is one redact_all recognizes, as in the plain-comment case above.
-    let quote = format!("Authorization: Bearer {secret}");
-    let record = json!({"kind": "resident.answer", "quote": quote}).to_string();
-    let error = match runtime.desktop_task_write(
-        DesktopTaskRequest {
-            request_id: "resident-redaction".into(),
-            operation: DesktopTaskOperation::Comment {
-                id: id.clone(),
-                expected_revision: snapshot.revision.clone(),
-                comment: record,
-            },
-        },
-        None,
-        None,
-        &session,
-    ) {
-        Ok(_) => panic!("a resident record needing redaction must be refused"),
-        Err(error) => error,
-    };
-    assert!(
-        error.to_string().contains("sensitive text"),
-        "refused by the redaction check, not by a later rewrite: {error}"
-    );
-    assert_eq!(
-        runtime.get_task_comments(&id).unwrap().len(),
-        comments_before
-    );
-    assert_eq!(
-        runtime
-            .desktop_task_snapshot(&id, &session)
-            .unwrap()
-            .revision,
-        snapshot.revision,
-        "a refused resident record must not mutate"
-    );
-}
-
-fn desktop_replays_pre_upgrade_redacted_resident_comment() {
-    let (_root, runtime) = test_runtime();
-    let agent = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("legacy-resident-create"), None, None, &agent)
-        .unwrap()
-        .snapshot;
-    let id = snapshot.task.id.clone();
-    let secret = "abc123def456ghi789SECRETTOKEN";
-    let comment =
-        json!({"kind": "resident.answer", "quote": format!("Authorization: Bearer {secret}")})
-            .to_string();
-    let request = DesktopTaskRequest {
-        request_id: "legacy-resident".into(),
-        operation: DesktopTaskOperation::Comment {
-            id: id.clone(),
-            expected_revision: snapshot.revision.clone(),
-            comment: comment.clone(),
-        },
-    };
-    let safe_comment = orbit_common::security::redaction::redact_all(&comment);
-    assert_ne!(safe_comment, comment);
-    let mut old_request = request.clone();
-    if let DesktopTaskOperation::Comment { comment, .. } = &mut old_request.operation {
-        *comment = safe_comment.clone();
-    }
-    super::store_support::tasks(&runtime)
-        .apply_desktop_task_mutation(
-            &id,
-            &orbit_store::contract::DesktopTaskMutationParams {
-                write_provenance: None,
-                actor: "codex".into(),
-                request_id: request.request_id.clone(),
-                payload_digest: orbit_common::security::release::sha256_hex(
-                    &serde_json::to_vec(&old_request).unwrap(),
-                ),
-                expected_revision: snapshot.revision.clone(),
-                fields: DesktopTaskFields::default(),
-                crew_source: None,
-                comment: Some(safe_comment.clone()),
-                status: None,
-                append_history: Vec::new(),
-            },
-        )
-        .unwrap();
-    let comments = runtime.get_task_comments(&id).unwrap();
-    let history = runtime.get_task_history(&id).unwrap();
-    let committed = runtime.desktop_task_snapshot(&id, &agent).unwrap();
-    let replay = runtime
-        .desktop_task_write(request.clone(), None, None, &agent)
-        .unwrap();
-    assert!(replay.replayed);
-    assert_eq!(replay.snapshot.revision, committed.revision);
-    assert_eq!(comments.len(), 1);
-    assert_eq!(comments[0].message, safe_comment);
-    assert!(!format!("{replay:?} {history:?}").contains(secret));
-
-    let mut conflict = request.clone();
-    if let DesktopTaskOperation::Comment { comment, .. } = &mut conflict.operation {
-        *comment = json!({"kind": "resident.answer", "quote": format!("different Authorization: Bearer {secret}")}).to_string();
-    }
-    assert!(
-        runtime
-            .desktop_task_write(conflict, None, None, &agent)
-            .unwrap_err()
-            .to_string()
-            .contains("different payload")
-    );
-    let mut fresh = request;
-    fresh.request_id = "fresh-resident".into();
-    assert!(
-        runtime
-            .desktop_task_write(fresh, None, None, &agent)
-            .unwrap_err()
-            .to_string()
-            .contains("sensitive text")
-    );
-    assert_eq!(
-        runtime.get_task_comments(&id).unwrap().len(),
-        comments.len()
-    );
-    assert_eq!(runtime.get_task_history(&id).unwrap().len(), history.len());
-    assert_eq!(
-        runtime.desktop_task_snapshot(&id, &agent).unwrap().revision,
-        committed.revision
-    );
-}
-
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     desktop_redacts_before_receipt_and_preserves_retries_scenarios,
     desktop_redacts_before_receipt_and_preserves_retries,
     desktop_legacy_edit_receipt_survives_status_contract_extension,
-    desktop_typed_receipts_control_runtime_and_store_replay,
-    desktop_refuses_resident_records_that_need_redaction,
-    desktop_replays_pre_upgrade_redacted_resident_comment
+    desktop_typed_receipts_control_runtime_and_store_replay
 );

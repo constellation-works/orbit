@@ -4,12 +4,6 @@ use super::*;
 
 const AGENT_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-const AGENT_TEST_ANSWER: &str = concat!(
-    r#"{"schemaVersion":1,"status":"success","result":{"summary":"fixture answer","#,
-    r#""findings":["fixture evidence"],"next_steps":["fixture action"],"#,
-    r#""details":{"ok":true}},"error":null}"#,
-);
-
 fn operator_json(fixture: &Fixture, args: &[&str]) -> Value {
     let output = fixture
         .orbit()
@@ -22,6 +16,8 @@ fn operator_json(fixture: &Fixture, args: &[&str]) -> Value {
     assert!(output.status.success(), "{args:?}: {output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
 }
+
+const AGENT_TEST_ANSWER: &str = r#"{"schemaVersion":1,"status":"success","result":{"summary":"fixture answer","findings":["fixture evidence"],"next_steps":["fixture action"],"details":{"ok":true}},"error":null}"#;
 
 fn plant_invoke_provider(fixture: &Fixture, body: &str) {
     let executor_path = fixture.home.join(".orbit/resources/executors/codex.yaml");
@@ -420,19 +416,17 @@ fn agent_effort_is_recorded_after_resolution_and_survives_configuration_changes(
     }
     let runtime = fixture.registered_runtime();
     runtime
-        .insert_invocation_trace_record(
-            &orbit_core::test_support::fixture_store::InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: "historical-effort".into(),
-                activity_id: "implement_one".into(),
-                agent: "codex".into(),
-                provider: Some("codex".into()),
-                account: None,
-                model: Some("gpt-6-sol".into()),
-                task_ids: vec![],
-                trace: Default::default(),
-            },
-        )
+        .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
+            agent_execution_id: None,
+            job_run_id: "historical-effort".into(),
+            activity_id: "implement_one".into(),
+            agent: "codex".into(),
+            provider: Some("codex".into()),
+            account: None,
+            model: Some("gpt-6-sol".into()),
+            task_ids: vec![],
+            trace: Default::default(),
+        })
         .unwrap();
     for (tool, input) in [(
         "orbit.agents.scorecard",
@@ -451,7 +445,7 @@ fn agent_effort_is_recorded_after_resolution_and_survives_configuration_changes(
     }
     let usage = serde_json::to_value(
         runtime
-            .managed_execution_cost(orbit_core::runtime::run::cost::MetricsWindow::Month)
+            .managed_execution_cost(orbit_core::runtime::cost::MetricsWindow::Month)
             .unwrap(),
     )
     .unwrap();

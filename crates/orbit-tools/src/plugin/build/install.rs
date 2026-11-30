@@ -1,11 +1,12 @@
 //! Install declared build outputs and compute their artifact digest.
 
+use std::io::Read;
+use std::path::{Component, Path};
+
 use orbit_common::OrbitError;
 use orbit_types::identity::lower_hex;
 use orbit_types::plugin::{PluginBuildOutput, PluginBuildOutputRecord, artifact_digest_preimage};
 use sha2::{Digest, Sha256};
-use std::io::Read;
-use std::path::{Component, Path};
 
 use super::super::source::MAX_UNPACKED_BYTES;
 

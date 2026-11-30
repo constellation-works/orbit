@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_engine::PullRequestStatus;
-use orbit_store::contract::{ClaimInvocation, HandoffObservation};
+use orbit_store::contracts::{ClaimInvocation, HandoffObservation};
 use serde_json::json;
 
 use super::{MergedPullRequest, RevokedHandoff};
@@ -26,7 +26,7 @@ impl OrbitRuntime {
             "baseRefName":landing.base_branch,"headRefOid":landing.head_sha,
             "mergeCommit":{"oid":landing.merge_commit},
         }}));
-        orbit_engine::verify_handoff_pull_request_head(self.env(), &self.paths().repo_root, candidate, &status)
+        orbit_engine::verify_handoff_pull_request_head(&self.paths().repo_root, candidate, &status)
             .map_err(|error| OrbitError::Execution(format!(
                 "external merge does not verify the accepted handoff: {error}; reconcile_review is required for a merged head with other changes"
             )))?;
@@ -40,8 +40,7 @@ impl OrbitRuntime {
             candidate: candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening,
             required_commands: accepted.required_commands,
-            owner_completion_authority: crate::app::port::TaskDistributed(self)
-                .external_merge_completion_authority(),
+            owner_completion_authority: self.external_merge_completion_authority(),
             review: None,
             known_red: Vec::new(),
             light_delivery: self.owner_light_delivery(&accepted.handoff.task_id, candidate)?,

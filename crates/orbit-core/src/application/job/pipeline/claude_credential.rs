@@ -20,7 +20,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::{CLAUDE_CREDENTIAL_ENV, crew_env_file_problem};
-use orbit_engine::RuntimeHostRunSettings;
+use orbit_engine::RuntimeHost;
 use orbit_engine::activity_job::cli_runner::{
     CLAUDE_WORKER_CREDENTIAL_REMEDY, claude_worker_credential_held,
 };
@@ -29,7 +29,20 @@ use orbit_types::workflow::CrewEnvUnset;
 use orbit_types::workflow::activity_job::Provider;
 
 use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
+
+fn is_claude(crew: &Crew) -> bool {
+    Provider::parse(&crew.assignment.provider).is_ok_and(|provider| provider == Provider::Claude)
+}
+
+/// A Claude crew that relies on the shared worker credential: one whose
+/// `env` sets neither Claude credential name itself.
+fn uses_shared_claude_credential(crew: &Crew) -> bool {
+    is_claude(crew)
+        && !crew
+            .env
+            .iter()
+            .any(|entry| CLAUDE_CREDENTIAL_ENV.contains(&entry.name.as_str()))
+}
 
 /// Why a crew cannot run on this host.
 enum Unrunnable {
@@ -53,8 +66,7 @@ impl OrbitRuntime {
             let file_problems = unset
                 .iter()
                 .filter_map(|entry| {
-                    crew_env_file_problem(&orbit_common::Env::capture(), entry)
-                        .map(|problem| (entry.name.clone(), problem))
+                    crew_env_file_problem(entry).map(|problem| (entry.name.clone(), problem))
                 })
                 .collect();
             return Some(Unrunnable::UnsetEnv(CrewEnvUnset {
@@ -64,8 +76,7 @@ impl OrbitRuntime {
             }));
         }
         (is_claude(crew)
-            && RuntimeHostRunSettings::run_settings(&self.engine_host())
-                .requires_claude_worker_credential
+            && RuntimeHost::requires_claude_worker_credential(self)
             && !claude_worker_credential_held(&policy.crew_agent_subprocess_env(&crew.env, &[])))
         .then_some(Unrunnable::NoClaudeCredential)
     }
@@ -75,7 +86,8 @@ impl OrbitRuntime {
     pub fn configured_crew_env_sources(
         &self,
     ) -> Vec<(String, Vec<orbit_types::identity::CrewEnvVar>)> {
-        self.settings()
+        self.context
+            .settings()
             .crews()
             .values()
             .filter(|crew| crew.enabled)
@@ -137,7 +149,7 @@ impl OrbitRuntime {
         &self,
         requested: Vec<String>,
     ) -> Result<Vec<String>, OrbitError> {
-        let crews = self.settings().crews();
+        let crews = self.context.settings().crews();
         let blocked: Vec<(&Crew, Unrunnable)> = crews
             .values()
             .filter_map(|crew| self.crew_unrunnable(crew).map(|reason| (crew, reason)))
@@ -200,7 +212,7 @@ impl OrbitRuntime {
         if still_passed || !CLAUDE_CREDENTIAL_ENV.iter().any(|name| unset(name)) {
             return Vec::new();
         }
-        let crews = self.settings().crews();
+        let crews = self.context.settings().crews();
         if window.is_empty() {
             return crews
                 .values()
@@ -220,7 +232,8 @@ impl OrbitRuntime {
     /// The submission warning for a drain whose window excludes Claude crews
     /// for want of the credential [ORB-16663]. `None` when none is excluded.
     pub(crate) fn claude_worker_credential_warning(&self) -> Option<String> {
-        self.settings()
+        self.context
+            .settings()
             .crews()
             .values()
             .any(|crew| {
@@ -236,20 +249,6 @@ impl OrbitRuntime {
                 )
             })
     }
-}
-
-fn is_claude(crew: &Crew) -> bool {
-    Provider::parse(&crew.assignment.provider).is_ok_and(|provider| provider == Provider::Claude)
-}
-
-/// A Claude crew that relies on the shared worker credential: one whose
-/// `env` sets neither Claude credential name itself.
-fn uses_shared_claude_credential(crew: &Crew) -> bool {
-    is_claude(crew)
-        && !crew
-            .env
-            .iter()
-            .any(|entry| CLAUDE_CREDENTIAL_ENV.contains(&entry.name.as_str()))
 }
 
 /// One clause per blocked crew; the Claude remediation is named once.

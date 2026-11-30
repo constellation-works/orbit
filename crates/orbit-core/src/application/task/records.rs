@@ -2,12 +2,10 @@
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_search::{LexicalIndex, TaskSidecarSearchText};
-use orbit_store::contract::{
-    TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams, TaskHistoryUpdateParams,
-    TaskRow,
-};
-use orbit_store::{
-    TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository, TaskV2Store,
+use orbit_store::contracts::{
+    TaskArtifactStoreBackend, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentStoreBackend,
+    TaskDocumentUpdateParams, TaskHistoryStoreBackend, TaskHistoryUpdateParams, TaskRow,
+    TaskStoreBackend,
 };
 use orbit_types::task::Task;
 
@@ -36,10 +34,10 @@ impl TaskRecords for OrbitStores {
 ///
 /// Read-only calls use the typed backends exposed by [`OrbitStores`] directly.
 pub(crate) struct TaskRecordService<'a> {
-    store: &'a TaskV2Store,
-    document: &'a TaskDocumentRepository,
-    history: &'a TaskHistoryRepository,
-    artifact: &'a TaskArtifactRepository,
+    store: &'a dyn TaskStoreBackend,
+    document: &'a dyn TaskDocumentStoreBackend,
+    history: &'a dyn TaskHistoryStoreBackend,
+    artifact: &'a dyn TaskArtifactStoreBackend,
     lexical_index: &'a LexicalIndex,
 }
 
@@ -108,10 +106,7 @@ impl TaskRecordService<'_> {
         }
     }
 
-    pub(crate) fn create(&self, mut params: TaskCreateParams) -> Result<Task, OrbitError> {
-        if params.write_provenance.is_none() {
-            params.write_provenance = super::current_task_write_provenance();
-        }
+    pub(crate) fn create(&self, params: TaskCreateParams) -> Result<Task, OrbitError> {
         let task = self.store.create_task(params)?;
         self.index_task(&task);
         Ok(task)
@@ -119,12 +114,9 @@ impl TaskRecordService<'_> {
 
     pub(crate) fn create_with_key(
         &self,
-        mut params: TaskCreateParams,
+        params: TaskCreateParams,
         key: Option<&str>,
     ) -> Result<(Task, bool), OrbitError> {
-        if params.write_provenance.is_none() {
-            params.write_provenance = super::current_task_write_provenance();
-        }
         let (task, replayed) = match key {
             Some(key) => self.store.create_task_idempotent(params, key)?,
             None => return self.create(params).map(|task| (task, false)),
@@ -135,13 +127,10 @@ impl TaskRecordService<'_> {
 
     pub(crate) fn create_guarded(
         &self,
-        mut params: TaskCreateParams,
+        params: TaskCreateParams,
         key: Option<&str>,
         digest: Option<&str>,
     ) -> Result<(Task, bool), OrbitError> {
-        if params.write_provenance.is_none() {
-            params.write_provenance = super::current_task_write_provenance();
-        }
         if let (Some(key), Some(digest)) = (key, digest) {
             let result = self.store.create_desktop_task(params, key, digest)?;
             self.index_task(&result.0);
@@ -252,8 +241,6 @@ impl TaskRecordService<'_> {
             )?;
         }
 
-        let write_provenance = super::current_task_write_provenance();
-
         // Let the artifact store finish its rejection checks before publishing
         // document or status/history edits. Keeping those checks in the store
         // also covers reserved evidence paths and malformed coverage payloads.
@@ -266,7 +253,6 @@ impl TaskRecordService<'_> {
                     writer: params.artifact_writer,
                     actor: params.actor.clone(),
                     upsert_artifacts: params.upsert_artifacts.clone(),
-                    write_provenance: write_provenance.clone(),
                 },
             )?;
         }
@@ -286,7 +272,6 @@ impl TaskRecordService<'_> {
                     dependencies: params.dependencies.clone(),
                     relations: params.relations.clone(),
                     tags: params.tags.clone(),
-                    hold: params.hold.clone(),
                     granted_tools: params.granted_tools.clone(),
                     requires_labels: params.requires_labels.clone(),
                     not_before: params.not_before,
@@ -309,7 +294,6 @@ impl TaskRecordService<'_> {
                     orchestrator: params.orchestrator.clone(),
                     origin: params.origin,
                     context_creation: params.context_creation.clone(),
-                    write_provenance: write_provenance.clone(),
                 },
             )?);
         }
@@ -337,7 +321,6 @@ impl TaskRecordService<'_> {
                             .implemented_by
                             .clone()
                             .filter(|_| attribution_in_history),
-                        write_provenance,
                     },
                 )?,
             );
@@ -383,10 +366,10 @@ impl crate::OrbitRuntime {
     /// never construct it from tool arguments or advisory environment labels.
     pub fn mutate_execution_claim(
         &self,
-        context: Option<&orbit_store::contract::ClaimInvocation>,
+        context: Option<&orbit_store::contracts::ClaimInvocation>,
         mutation_id: &str,
-        mutation: &orbit_store::contract::ClaimMutation,
-    ) -> Result<orbit_store::contract::ClaimMutationResult, OrbitError> {
+        mutation: &orbit_store::contracts::ClaimMutation,
+    ) -> Result<orbit_store::contracts::ClaimMutationResult, OrbitError> {
         Ok(self
             .mutate_execution_claim_outcome(context, mutation_id, mutation)?
             .result)
@@ -397,145 +380,15 @@ impl crate::OrbitRuntime {
     /// authority for a side effect that must follow the commit exactly once.
     pub(crate) fn mutate_execution_claim_outcome(
         &self,
-        context: Option<&orbit_store::contract::ClaimInvocation>,
+        context: Option<&orbit_store::contracts::ClaimInvocation>,
         mutation_id: &str,
-        mutation: &orbit_store::contract::ClaimMutation,
-    ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
-        self.mutate_execution_claim_inner(context, mutation_id, mutation, None)
-    }
-
-    pub(crate) fn mutate_execution_claim_guarded(
-        &self,
-        context: Option<&orbit_store::contract::ClaimInvocation>,
-        mutation_id: &str,
-        mutation: &orbit_store::contract::ClaimMutation,
-        guard: impl Fn() -> Result<(), OrbitError>,
-    ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
-        self.mutate_execution_claim_inner(context, mutation_id, mutation, Some(&guard))
-    }
-
-    /// Refuse a worker whose claim could no longer take its own update: the
-    /// read-side fence that matches [`Self::mutate_execution_claim`]'s.
-    pub(crate) fn verify_worker_claim(
-        &self,
-        context: &orbit_store::contract::ClaimInvocation,
-    ) -> Result<(), OrbitError> {
-        self.stores()
-            .task_coordination()
-            .verify_worker_claim(context)
-    }
-
-    /// A claimed worker's mid-run steering records, behind the same fence
-    /// as [`Self::verify_worker_claim`].
-    pub(crate) fn worker_claim_steering(
-        &self,
-        context: &orbit_store::contract::ClaimInvocation,
-    ) -> Result<orbit_store::contract::ClaimSteeringReading, OrbitError> {
-        self.stores().tasks().worker_claim_steering(context)
-    }
-
-    pub fn inspect_execution_claims(
-        &self,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().tasks().inspect_execution_claims()
-    }
-
-    pub fn inspect_live_execution_claims(
-        &self,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().tasks().inspect_live_execution_claims()
-    }
-
-    pub fn inspect_task_execution_claims(
-        &self,
-        task_id: &str,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().tasks().inspect_task_execution_claims(task_id)
-    }
-
-    /// Repairing counterpart of [`Self::inspect_execution_claims`] for live
-    /// commands: an interrupted coordination commit is recovered first.
-    pub fn resolve_execution_claims(
-        &self,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().task_coordination().resolve_execution_claims()
-    }
-
-    /// Repairing counterpart of [`Self::inspect_live_execution_claims`] for
-    /// live commands: an interrupted coordination commit is recovered first.
-    pub fn resolve_live_execution_claims(
-        &self,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().tasks().resolve_live_execution_claims()
-    }
-
-    /// Repairing counterpart of [`Self::inspect_task_execution_claims`] for
-    /// live commands: an interrupted coordination commit is recovered first.
-    pub fn resolve_task_execution_claims(
-        &self,
-        task_id: &str,
-    ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
-        self.stores().tasks().resolve_task_execution_claims(task_id)
-    }
-
-    /// Retain a CI receipt or defer it under a protecting claim.
-    ///
-    /// The store checks the current claim inside the same boundary that queues
-    /// or retains the receipt. Settlement writes receipts still deferred.
-    pub(crate) fn record_deferred_branch_observation(
-        &self,
-        observation: &orbit_store::contract::DeferredBranchObservation,
-    ) -> Result<orbit_store::contract::BranchObservationOutcome, OrbitError> {
-        let tasks = self.stored().task().writer()?;
-        let outcome = tasks.record_deferred_branch_observation(observation)?;
-        // A retained receipt lands an artifact (and maybe a comment)
-        // outside `update_task`, and both are indexed search fields now:
-        // refresh the owner's chunks or its recorded sidecar coverage
-        // would vouch for text the index does not hold. A deferred
-        // receipt has written nothing yet; settlement lands it inside a
-        // claim commit, and the claim seam in
-        // `mutate_execution_claim_outcome` re-indexes that commit before
-        // it returns, so no later ordinary write is needed.
-        if matches!(
-            outcome,
-            orbit_store::contract::BranchObservationOutcome::Retained
-        ) && let Ok(Some(task)) = tasks.get_task(&observation.task_id)
-        {
-            self.stores().task_records().index_task(&task);
-        }
-        Ok(outcome)
-    }
-
-    fn mutate_execution_claim_inner(
-        &self,
-        context: Option<&orbit_store::contract::ClaimInvocation>,
-        mutation_id: &str,
-        mutation: &orbit_store::contract::ClaimMutation,
-        guard: Option<&dyn Fn() -> Result<(), OrbitError>>,
-    ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
-        let context_with_limits = match (context, mutation) {
-            (Some(context), orbit_store::contract::ClaimMutation::Release(evidence))
-                if evidence
-                    .failure
-                    .as_ref()
-                    .is_some_and(|failure| failure.required_os().is_some()) =>
-            {
-                Some(
-                    context
-                        .clone()
-                        .with_executor_host_os(self.executor_host_os_limits()?),
-                )
-            }
-            _ => None,
-        };
-        let context = context_with_limits.as_ref().or(context);
-        let tasks = self.stored().task().writer()?;
-        let outcome = match guard {
-            Some(guard) => {
-                tasks.mutate_execution_claim_guarded(context, mutation_id, mutation, guard)?
-            }
-            None => tasks.mutate_execution_claim_outcome(context, mutation_id, mutation)?,
-        };
+        mutation: &orbit_store::contracts::ClaimMutation,
+    ) -> Result<orbit_store::contracts::ClaimMutationOutcome, OrbitError> {
+        self.ensure_coordination_task_write_permitted()?;
+        let outcome =
+            self.stores()
+                .tasks()
+                .mutate_execution_claim_outcome(context, mutation_id, mutation)?;
         // A committed claim mutation writes searchable text (evidence
         // summary, comments, artifact paths, plan, external refs, and any
         // deferred branch observation it lands in the same commit) outside
@@ -549,7 +402,100 @@ impl crate::OrbitRuntime {
         // mutation — the next reindex repairs it, as for ordinary writes.
         if outcome.committed
             && let Some(task_id) = context.map(|invocation| invocation.task_id())
-            && let Ok(Some(task)) = tasks.get_task(task_id)
+            && let Ok(Some(task)) = self.stores().tasks().get_task(task_id)
+        {
+            self.stores().task_records().index_task(&task);
+        }
+        Ok(outcome)
+    }
+
+    /// Refuse a worker whose claim could no longer take its own update: the
+    /// read-side fence that matches [`Self::mutate_execution_claim`]'s.
+    pub(crate) fn verify_worker_claim(
+        &self,
+        context: &orbit_store::contracts::ClaimInvocation,
+    ) -> Result<(), OrbitError> {
+        self.stores().tasks().verify_worker_claim(context)
+    }
+
+    /// A claimed worker's mid-run steering records, behind the same fence
+    /// as [`Self::verify_worker_claim`].
+    pub(crate) fn worker_claim_steering(
+        &self,
+        context: &orbit_store::contracts::ClaimInvocation,
+    ) -> Result<orbit_store::contracts::ClaimSteeringReading, OrbitError> {
+        self.stores().tasks().worker_claim_steering(context)
+    }
+
+    pub fn inspect_execution_claims(
+        &self,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().inspect_execution_claims()
+    }
+
+    pub fn inspect_live_execution_claims(
+        &self,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().inspect_live_execution_claims()
+    }
+
+    pub fn inspect_task_execution_claims(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().inspect_task_execution_claims(task_id)
+    }
+
+    /// Repairing counterpart of [`Self::inspect_execution_claims`] for live
+    /// commands: an interrupted coordination commit is recovered first.
+    pub fn resolve_execution_claims(
+        &self,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().resolve_execution_claims()
+    }
+
+    /// Repairing counterpart of [`Self::inspect_live_execution_claims`] for
+    /// live commands: an interrupted coordination commit is recovered first.
+    pub fn resolve_live_execution_claims(
+        &self,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().resolve_live_execution_claims()
+    }
+
+    /// Repairing counterpart of [`Self::inspect_task_execution_claims`] for
+    /// live commands: an interrupted coordination commit is recovered first.
+    pub fn resolve_task_execution_claims(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<orbit_store::contracts::ClaimInspection>, OrbitError> {
+        self.stores().tasks().resolve_task_execution_claims(task_id)
+    }
+
+    /// Retain a CI receipt or defer it under a protecting claim.
+    ///
+    /// The store checks the current claim inside the same boundary that queues
+    /// or retains the receipt. Settlement writes receipts still deferred.
+    pub(crate) fn record_deferred_branch_observation(
+        &self,
+        observation: &orbit_store::contracts::DeferredBranchObservation,
+    ) -> Result<orbit_store::contracts::BranchObservationOutcome, OrbitError> {
+        self.ensure_coordination_task_write_permitted()?;
+        let outcome = self
+            .stores()
+            .tasks()
+            .record_deferred_branch_observation(observation)?;
+        // A retained receipt lands an artifact (and maybe a comment)
+        // outside `update_task`, and both are indexed search fields now:
+        // refresh the owner's chunks or its recorded sidecar coverage
+        // would vouch for text the index does not hold. A deferred
+        // receipt has written nothing yet; settlement lands it inside a
+        // claim commit, and the claim seam in
+        // `mutate_execution_claim_outcome` re-indexes that commit before
+        // it returns, so no later ordinary write is needed.
+        if matches!(
+            outcome,
+            orbit_store::contracts::BranchObservationOutcome::Retained
+        ) && let Ok(Some(task)) = self.stores().tasks().get_task(&observation.task_id)
         {
             self.stores().task_records().index_task(&task);
         }

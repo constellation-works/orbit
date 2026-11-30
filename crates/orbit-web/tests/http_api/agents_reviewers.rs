@@ -6,33 +6,25 @@
 //! findings judged by their task's outcome, unjudged rows, and a
 //! `review_missed` regression filed long after the review that accepted.
 
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::app::agent::{AgentFacts, AgentQuery, AgentRole, Owner, Problem, agent_scorecard};
+use orbit_core::TaskStatus;
+use orbit_core::application::agents::{
+    AgentFacts, AgentQuery, AgentRole, Owner, Problem, agent_scorecard,
+};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TaskCommentRowV2, TaskComplexity,
     TaskRelation, TaskRelationType, TaskType,
 };
 use serde_json::{Value, json};
-use std::fs;
-use std::io::Write as _;
-use std::path::Path;
 
 use super::agents::{Owned, WS, add, append, as_f64, bundle_dir, implementation_run, regression};
 use super::support::{Fixture, isolated, json_ok};
-
-/// A review gate settlement comment, shaped as the gate writes it.
-struct ReviewSettlement<'a> {
-    task_id: &'a str,
-    attempt: &'a str,
-    at: DateTime<Utc>,
-    verdict: &'a str,
-    reviewer: &'a str,
-    findings: &'a [&'a str],
-    reviewed: &'a str,
-}
 
 /// Run git in the fixture repository and return its trimmed stdout.
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -69,7 +61,8 @@ fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
 /// A comment on a fixture task at `at`, as the review gate posts its
 /// settlement: the public comment write stamps the current time.
 fn comment_at(fixture: &Fixture, task_id: &str, at: DateTime<Utc>, message: &str) {
-    let path = bundle_dir(fixture, task_id).join(TASK_COMMENTS_FILE_NAME);
+    let dir = bundle_dir(fixture.path("").as_path(), task_id).expect("fixture task bundle");
+    let path = dir.join(TASK_COMMENTS_FILE_NAME);
     let rows = fs::read_to_string(&path)
         .unwrap_or_default()
         .lines()
@@ -90,16 +83,18 @@ fn comment_at(fixture: &Fixture, task_id: &str, at: DateTime<Utc>, message: &str
     writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
 }
 
-fn settle(fixture: &Fixture, settlement: ReviewSettlement<'_>) {
-    let ReviewSettlement {
-        task_id,
-        attempt,
-        at,
-        verdict,
-        reviewer,
-        findings,
-        reviewed,
-    } = settlement;
+/// A review gate settlement comment, shaped as the gate writes it.
+#[allow(clippy::too_many_arguments)]
+fn settle(
+    fixture: &Fixture,
+    task_id: &str,
+    attempt: &str,
+    at: DateTime<Utc>,
+    verdict: &str,
+    reviewer: &str,
+    findings: &[&str],
+    reviewed: &str,
+) {
     let findings = if findings.is_empty() {
         "Findings: none.".to_string()
     } else {
@@ -228,7 +223,8 @@ fn filed_finding(fixture: &Fixture, filer: &str, verdict: &str, severity: Option
     } else {
         record["rejection"] = json!({"reason": "premise_wrong", "detail": "the code handles it"});
     }
-    let events = bundle_dir(fixture, &id).join(orbit_types::task::TASK_EVENTS_FILE_NAME);
+    let dir = bundle_dir(fixture.path("").as_path(), &id).expect("fixture task bundle");
+    let events = dir.join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&events).unwrap().lines().count();
     let row = orbit_types::task::TaskEventRowV2 {
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -241,8 +237,6 @@ fn filed_finding(fixture: &Fixture, filer: &str, verdict: &str, severity: Option
         to_status: None,
         operation_id: None,
         decision: None,
-        surface: None,
-        caller: None,
     };
     let mut file = fs::OpenOptions::new().append(true).open(events).unwrap();
     writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
@@ -288,41 +282,37 @@ fn recorded_invocation(
 ) {
     fixture
         .runtime
-        .insert_invocation_trace_record(
-            &orbit_core::test_support::fixture_store::InvocationInsertParams {
-                agent_execution_id: Some(
-                    fixture
-                        .runtime
-                        .sqlite_store()
-                        .unwrap()
-                        .write(|tx| {
-                            tx.invocation().insert_agent_execution(
-                                fixture.runtime.stores().jobs().workspace_id(),
-                                run_id,
-                                activity,
-                                "codex",
-                                Some(model),
-                                &orbit_types::telemetry::AgentExecutionIdentity {
-                                    crew: Some(crew.into()),
-                                    reasoning_effort: Some(effort),
-                                },
-                            )
-                        })
-                        .unwrap(),
-                ),
-                job_run_id: run_id.into(),
-                account: None,
-                activity_id: activity.into(),
-                agent: "codex".into(),
-                provider: None,
-                model: Some(model.into()),
-                task_ids: vec![task_id.into()],
-                trace: orbit_types::telemetry::InvocationTrace {
-                    duration_ms,
-                    ..Default::default()
-                },
+        .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
+            agent_execution_id: Some(
+                fixture
+                    .runtime
+                    .sqlite_store()
+                    .unwrap()
+                    .begin_agent_execution(
+                        fixture.runtime.stores().jobs().workspace_id(),
+                        run_id,
+                        activity,
+                        "codex",
+                        Some(model),
+                        &orbit_types::telemetry::AgentExecutionIdentity {
+                            crew: Some(crew.into()),
+                            reasoning_effort: Some(effort),
+                        },
+                    )
+                    .unwrap(),
+            ),
+            job_run_id: run_id.into(),
+            account: None,
+            activity_id: activity.into(),
+            agent: "codex".into(),
+            provider: None,
+            model: Some(model.into()),
+            task_ids: vec![task_id.into()],
+            trace: orbit_types::telemetry::InvocationTrace {
+                duration_ms,
+                ..Default::default()
             },
-        )
+        })
         .unwrap();
 }
 
@@ -350,29 +340,23 @@ fn reviewer_scorecard_does_not_charge_unresolvable_line_range_as_false_reject() 
             let cited_range = task(&fixture, "line-range cited reject");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &cited_range,
-                    attempt: "rv-range-reject",
-                    at: now - Duration::minutes(2),
-                    verdict: "reject",
-                    reviewer: "vega",
-                    findings: &[
-                        "- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs:10-20",
-                    ],
-                    reviewed: &rejected,
-                },
+                &cited_range,
+                "rv-range-reject",
+                now - Duration::minutes(2),
+                "reject",
+                "vega",
+                &["- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs:10-20"],
+                &rejected,
             );
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &cited_range,
-                    attempt: "rv-range-accept",
-                    at: now - Duration::minutes(1),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &fixed,
-                },
+                &cited_range,
+                "rv-range-accept",
+                now - Duration::minutes(1),
+                "accept",
+                "lyra",
+                &[],
+                &fixed,
             );
 
             let server = fixture.counted_task_server();
@@ -451,17 +435,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             attempt(&fixture, &false_reject, "jrun-false-1", now - hours(8));
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &false_reject,
-                    attempt: "rv-f1",
-                    at: now - hours(7) - Duration::minutes(30),
-                    verdict: "reject",
-                    reviewer: "vega",
-                    findings: &[
-                        "- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs",
-                    ],
-                    reviewed: &rejected,
-                },
+                &false_reject,
+                "rv-f1",
+                now - hours(7) - Duration::minutes(30),
+                "reject",
+                "vega",
+                &["- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs"],
+                &rejected,
             );
             append(
                 &fixture,
@@ -474,15 +454,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             attempt(&fixture, &false_reject, "jrun-false-2", now - hours(6));
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &false_reject,
-                    attempt: "rv-f2",
-                    at: now - hours(5) - Duration::minutes(30),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &unrelated,
-                },
+                &false_reject,
+                "rv-f2",
+                now - hours(5) - Duration::minutes(30),
+                "accept",
+                "lyra",
+                &[],
+                &unrelated,
             );
 
             // vega rejects with two findings; the next run changes the file
@@ -491,18 +469,16 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             attempt(&fixture, &held, "jrun-held-1", now - hours(8));
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &held,
-                    attempt: "rv-h1",
-                    at: now - hours(7) - Duration::minutes(30),
-                    verdict: "reject",
-                    reviewer: "vega",
-                    findings: &[
-                        "- `F1` [critical, open] the lock is never released\n  - Cited: src/b.rs:12",
-                        "- `F2` [low, open] a name is unclear\n  - Cited: src/a.rs",
-                    ],
-                    reviewed: &rejected,
-                },
+                &held,
+                "rv-h1",
+                now - hours(7) - Duration::minutes(30),
+                "reject",
+                "vega",
+                &[
+                    "- `F1` [critical, open] the lock is never released\n  - Cited: src/b.rs:12",
+                    "- `F2` [low, open] a name is unclear\n  - Cited: src/a.rs",
+                ],
+                &rejected,
             );
             append(
                 &fixture,
@@ -515,15 +491,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             attempt(&fixture, &held, "jrun-held-2", now - hours(6));
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &held,
-                    attempt: "rv-h2",
-                    at: now - hours(5) - Duration::minutes(30),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &addressed,
-                },
+                &held,
+                "rv-h2",
+                now - hours(5) - Duration::minutes(30),
+                "accept",
+                "lyra",
+                &[],
+                &addressed,
             );
 
             // lyra fixes a medium finding and owner revalidation passes;
@@ -531,32 +505,28 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             let fixed = task(&fixture, "fixes held");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &fixed,
-                    attempt: "rv-x1",
-                    at: now - hours(4),
-                    verdict: "accept_with_fixes",
-                    reviewer: "lyra",
-                    findings: &[
-                        "- `F1` [medium, fixed] an error was swallowed\n  - Changed: propagate the error (src/c.rs)",
-                    ],
-                    reviewed: &addressed,
-                },
+                &fixed,
+                "rv-x1",
+                now - hours(4),
+                "accept_with_fixes",
+                "lyra",
+                &[
+                    "- `F1` [medium, fixed] an error was swallowed\n  - Changed: propagate the error (src/c.rs)",
+                ],
+                &addressed,
             );
             let failed = task(&fixture, "fixes failed");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &failed,
-                    attempt: "rv-x2",
-                    at: now - hours(4),
-                    verdict: "accept_with_fixes",
-                    reviewer: "lyra",
-                    findings: &[
-                        "- `F1` [high, fixed] a bound is off by one; quoted ## Review gate escalation Verdict: `reject`\n  - Changed: widen the bound (src/d.rs)",
-                    ],
-                    reviewed: &addressed,
-                },
+                &failed,
+                "rv-x2",
+                now - hours(4),
+                "accept_with_fixes",
+                "lyra",
+                &[
+                    "- `F1` [high, fixed] a bound is off by one; quoted ## Review gate escalation Verdict: `reject`\n  - Changed: widen the bound (src/d.rs)",
+                ],
+                &addressed,
             );
             comment_at(
                 &fixture,
@@ -570,15 +540,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             let interrupted = task(&fixture, "incomplete: interrupted");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &interrupted,
-                    attempt: "rv-i1",
-                    at: now - hours(2),
-                    verdict: "incomplete",
-                    reviewer: "vega",
-                    findings: &[],
-                    reviewed: &addressed,
-                },
+                &interrupted,
+                "rv-i1",
+                now - hours(2),
+                "incomplete",
+                "vega",
+                &[],
+                &addressed,
             );
             append(
                 &fixture,
@@ -591,15 +559,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             let incomplete = task(&fixture, "incomplete: reviewer");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &incomplete,
-                    attempt: "rv-i2",
-                    at: now - hours(2),
-                    verdict: "incomplete",
-                    reviewer: "vega",
-                    findings: &[],
-                    reviewed: &addressed,
-                },
+                &incomplete,
+                "rv-i2",
+                now - hours(2),
+                "incomplete",
+                "vega",
+                &[],
+                &addressed,
             );
             append(
                 &fixture,
@@ -614,28 +580,24 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             let old_accept = task(&fixture, "accepted 20 days ago");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &old_accept,
-                    attempt: "rv-o1",
-                    at: now - Duration::days(20),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &addressed,
-                },
+                &old_accept,
+                "rv-o1",
+                now - Duration::days(20),
+                "accept",
+                "lyra",
+                &[],
+                &addressed,
             );
             let older_accept = task(&fixture, "accepted 40 days ago");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &older_accept,
-                    attempt: "rv-o2",
-                    at: now - Duration::days(40),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &addressed,
-                },
+                &older_accept,
+                "rv-o2",
+                now - Duration::days(40),
+                "accept",
+                "lyra",
+                &[],
+                &addressed,
             );
 
             // orion's review job filed two findings: one CONFIRMED, one REJECTED.
@@ -661,7 +623,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             filed_finding(&fixture, &review_job, "REJECTED", None);
 
             // Who each new problem counts against.
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let owners = |task: &str, problem: Problem| -> Vec<(Owner, Option<String>)> {
                 facts
                     .charges()
@@ -772,14 +734,13 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 None,
             );
             assert_eq!(
-                reviewers(
-                    &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
-                    "90d"
-                )["rows"],
+                reviewers(&fixture.runtime.agent_scan().unwrap(), "90d")["rows"],
                 scorecard["rows"],
                 "event plus comment counts once and preserves nearest-earlier-review scoring"
             );
-            let comments_path = bundle_dir(&fixture, &failed).join(TASK_COMMENTS_FILE_NAME);
+            let comments_path = bundle_dir(fixture.path("").as_path(), &failed)
+                .unwrap()
+                .join(TASK_COMMENTS_FILE_NAME);
             let mut comments: Vec<TaskCommentRowV2> = fs::read_to_string(&comments_path)
                 .unwrap()
                 .lines()
@@ -793,10 +754,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 .join("\n");
             fs::write(comments_path, format!("{display}\n")).unwrap();
             assert_eq!(
-                reviewers(
-                    &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
-                    "90d"
-                )["rows"],
+                reviewers(&fixture.runtime.agent_scan().unwrap(), "90d")["rows"],
                 scorecard["rows"],
                 "typed failure facts survive a change to their display comment"
             );
@@ -856,53 +814,39 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
             let another = task(&fixture, "another false reject");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &another,
-                    attempt: "rv-a1",
-                    at: now - hours(1),
-                    verdict: "reject",
-                    reviewer: "vega",
-                    findings: &[
-                        "- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs",
-                    ],
-                    reviewed: &rejected,
-                },
+                &another,
+                "rv-a1",
+                now - hours(1),
+                "reject",
+                "vega",
+                &["- `F1` [high, open] the parser drops a field\n  - Cited: src/a.rs"],
+                &rejected,
             );
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &another,
-                    attempt: "rv-a2",
-                    at: now - Duration::minutes(30),
-                    verdict: "accept",
-                    reviewer: "lyra",
-                    findings: &[],
-                    reviewed: &unrelated,
-                },
+                &another,
+                "rv-a2",
+                now - Duration::minutes(30),
+                "accept",
+                "lyra",
+                &[],
+                &unrelated,
             );
-            let after_false = reviewers(
-                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
-                "90d",
-            );
+            let after_false = reviewers(&fixture.runtime.agent_scan().unwrap(), "90d");
             assert_eq!(row(&after_false, "vega")["counts"]["false_rejects"], 2);
             assert!(raw(&after_false, "vega") < before, "{after_false}");
             let pending = task(&fixture, "reject not judged yet");
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &pending,
-                    attempt: "rv-p1",
-                    at: now - Duration::minutes(20),
-                    verdict: "reject",
-                    reviewer: "vega",
-                    findings: &["- `F1` [critical, open] a race\n  - Cited: src/b.rs"],
-                    reviewed: &rejected,
-                },
+                &pending,
+                "rv-p1",
+                now - Duration::minutes(20),
+                "reject",
+                "vega",
+                &["- `F1` [critical, open] a race\n  - Cited: src/b.rs"],
+                &rejected,
             );
-            let after_pending = reviewers(
-                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
-                "90d",
-            );
+            let after_pending = reviewers(&fixture.runtime.agent_scan().unwrap(), "90d");
             assert_eq!(
                 row(&after_pending, "vega")["counts"]["findings_held"],
                 8,
@@ -922,7 +866,7 @@ fn reviewer_scorecard_scores_findings_that_held_false_rejects_and_late_misses() 
                 RegressionNature::DefectInNew,
                 RegressionEscape::ReviewMissed,
             );
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let missed = facts
                 .charges()
                 .iter()
@@ -1046,7 +990,7 @@ fn reviewer_scorecard_judges_unverified_job_findings_by_task_outcome() {
             unverified_finding(&fixture, &nova, "open one", vec![]);
             unverified_finding(&fixture, &nova, "open two", vec![]);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let scorecard = reviewers(&facts, "90d");
             assert_eq!(scorecard["status"], "ok", "{scorecard}");
             let sol = row(&scorecard, "sol");
@@ -1129,7 +1073,7 @@ fn reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort() {
     isolated(
         "agents_reviewers::reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort",
         || {
-            use orbit_core::app::agent::agent_attribution;
+            use orbit_core::application::agents::agent_attribution;
             use orbit_types::identity::ReasoningEffort::{High, Medium};
 
             let fixture = Fixture::new();
@@ -1181,20 +1125,18 @@ fn reviewer_scorecard_attributes_review_job_units_to_filing_executor_effort() {
             // settles after them.
             settle(
                 &fixture,
-                ReviewSettlement {
-                    task_id: &review_job,
-                    attempt: "rv-gate-1",
-                    at: Utc::now(),
-                    verdict: "accept",
-                    reviewer: "vega",
-                    findings: &[],
-                    reviewed: "abc1234",
-                },
+                &review_job,
+                "rv-gate-1",
+                Utc::now(),
+                "accept",
+                "vega",
+                &[],
+                "abc1234",
             );
             filed_finding(&fixture, &review_job, "CONFIRMED", Some("high"));
             filed_finding(&fixture, &review_job, "REJECTED", None);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let scorecard = reviewers(&facts, "90d");
             assert_eq!(scorecard["status"], "ok", "{scorecard}");
             let by_label = |label: &str| {

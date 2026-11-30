@@ -4,14 +4,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
 use orbit_common::{HostRegistryCode, OrbitError};
-use orbit_core::app::DashboardOrigin;
-use orbit_core::app::host::{self, DashboardHostEdit};
 use orbit_registry::hosts::validated_host_root;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::ffi::OsStr;
-use std::path::Path;
 
 use super::blocking;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
@@ -20,11 +16,58 @@ use crate::state::DashboardState;
 // Compatibility shim. Retirement: callers import `crate::state::host_error_code`.
 pub(crate) use crate::state::host_error_code;
 
+/// Always reports the serving host, without a workspace extractor or remote
+/// routing. Beside the resource sample it carries `provider_limits`: the host's
+/// live provider usage readings (readiness's shape), plus `provider_pressures`
+/// and `crew_pressures`. Each is `null` when unavailable, so the top bar polls
+/// resources and weekly pressure in one request.
+pub(super) async fn resources(State(state): State<DashboardState>) -> Response {
+    match blocking("host resource sampling", move || {
+        host_resources_json(&state)
+    })
+    .await
+    {
+        Ok(body) => Json(body).into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// The `/host/resources` body, which the change stream's `host.resources`
+/// notice also carries. Samples the host, so call it off the request worker.
+pub(super) fn host_resources_json(state: &DashboardState) -> Result<Value, OrbitError> {
+    // One pin for both reads: each pin re-stats the registry file and every
+    // registered checkout, so pinning twice taxed the poll per workspace.
+    let pinned = state.pin();
+    let status = state.host_resource_status_pinned(&pinned)?;
+    let mut body = to_json(&status)?;
+    if let Some(object) = body.as_object_mut() {
+        if let Some(Value::Object(limits)) = state.host_provider_limits_pinned(&pinned) {
+            object.extend(limits);
+        } else {
+            for key in ["provider_limits", "provider_pressures", "crew_pressures"] {
+                object.insert(key.into(), Value::Null);
+            }
+        }
+    }
+    Ok(body)
+}
+
+// Settings › Hosts [ORB-14451]. Every route calls the operation `orbit host`
+// calls, on the serving host's host file, and answers with the CLI's JSON
+// shape and error codes. Probes and file reads run on the blocking pool, and
+// each probe has its own federated budget, so an unreachable host never holds
+// a worker or another panel. Mutations pass the router's origin guard and are
+// governed: like a config write, a host-file edit needs the operator session.
+
 #[derive(Debug, Deserialize)]
 pub(super) struct HostListQuery {
     /// `false` lists cached fields only and opens no session.
     #[serde(default = "probe_by_default")]
     probe: bool,
+}
+
+fn probe_by_default() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,53 +115,6 @@ where
     }
 }
 
-/// Always reports the serving host, without a workspace extractor or remote
-/// routing. Beside the resource sample it carries `provider_limits`: the host's
-/// live provider usage readings (readiness's shape), plus `provider_pressures`
-/// and `crew_pressures`. Each is `null` when unavailable, so the top bar polls
-/// resources and weekly pressure in one request.
-pub(super) async fn resources(State(state): State<DashboardState>) -> Response {
-    match blocking("host resource sampling", move || {
-        host_resources_json(&state)
-    })
-    .await
-    {
-        Ok(body) => Json(body).into_response(),
-        Err(response) => *response,
-    }
-}
-
-/// The `/host/resources` body, which the change stream's `host.resources`
-/// notice also carries. Samples the host, so call it off the request worker.
-pub(super) fn host_resources_json(state: &DashboardState) -> Result<Value, OrbitError> {
-    // One pin for both reads: each pin re-stats the registry file and every
-    // registered checkout, so pinning twice taxed the poll per workspace.
-    let pinned = state.pin();
-    let status = state.host_resource_status_pinned(&pinned)?;
-    let mut body = to_json(&status)?;
-    if let Some(object) = body.as_object_mut() {
-        if let Some(Value::Object(limits)) = state.host_provider_limits_pinned(&pinned) {
-            object.extend(limits);
-        } else {
-            for key in ["provider_limits", "provider_pressures", "crew_pressures"] {
-                object.insert(key.into(), Value::Null);
-            }
-        }
-    }
-    Ok(body)
-}
-
-// Settings › Hosts [ORB-14451]. Every route calls the operation `orbit host`
-// calls, on the serving host's host file, and answers with the CLI's JSON
-// shape and error codes. Probes and file reads run on the blocking pool, and
-// each probe has its own federated budget, so an unreachable host never holds
-// a worker or another panel. Mutations pass the router's origin guard and are
-// governed: like a config write, a host-file edit needs the operator session.
-
-fn probe_by_default() -> bool {
-    true
-}
-
 /// `GET /api/hosts[?probe=false]`: `orbit host list --json`, read from the
 /// last valid host file, plus the error of a newer file that failed to load
 /// and whether this session may edit it.
@@ -134,11 +130,7 @@ pub(super) async fn list_hosts(
                 None => failure("internal_error", "host file not loaded".into(), None),
             });
         };
-        let list = host::list_registered_hosts(
-            orbit_cmd::hosts::ports(),
-            &snapshot.registry,
-            query.probe,
-        )?;
+        let list = orbit_cmd::hosts::list_registered_hosts(&snapshot.registry, query.probe)?;
         let mut body = to_json(&list)?;
         if let Some(object) = body.as_object_mut() {
             object.insert("generation".into(), json!(snapshot.generation));
@@ -166,37 +158,10 @@ pub(super) async fn show_host(
                 None => failure("internal_error", "host file not loaded".into(), None),
             });
         };
-        let detail =
-            host::show_registered_host(orbit_cmd::hosts::ports(), &snapshot.registry, &host)?;
+        let detail = orbit_cmd::hosts::show_registered_host(&snapshot.registry, &host)?;
         Ok(Json(to_json(&detail)?).into_response())
     })
     .await
-}
-
-/// Run one admitted host edit and leave its `dashboard.operations` row, for
-/// the session this server answers on.
-fn audited_edit(
-    state: &DashboardState,
-    root: &Path,
-    edit: DashboardHostEdit<'_>,
-) -> Result<host::HostChange, OrbitError> {
-    let origin = DashboardOrigin {
-        host: state
-            .env()
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(str::to_string),
-        session: Some(state.web_session_id().to_string()),
-        ..Default::default()
-    };
-    host::dashboard_edit(
-        orbit_cmd::hosts::ports(),
-        root,
-        state.env(),
-        state.session(),
-        origin,
-        edit,
-    )
 }
 
 /// `POST /api/hosts`: `orbit host add`. The ssh target is validated before
@@ -205,21 +170,15 @@ pub(super) async fn add_host(
     State(state): State<DashboardState>,
     AuthorizedHostJson(body): AuthorizedHostJson<HostAddBody>,
 ) -> Response {
+    let root = state.global_root().to_path_buf();
     host_blocking("host add", move || {
-        let root = validated_host_root(state.global_root())?;
+        let root = validated_host_root(&root)?;
         let name = body
             .name
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        let change = audited_edit(
-            &state,
-            &root,
-            DashboardHostEdit::Add {
-                ssh: &body.ssh,
-                name,
-            },
-        )?;
+        let change = orbit_cmd::hosts::add_host(&root, &body.ssh, name)?;
         Ok((StatusCode::CREATED, Json(to_json(&change)?)).into_response())
     })
     .await
@@ -231,16 +190,10 @@ pub(super) async fn rename_host(
     UrlPath(host): UrlPath<String>,
     AuthorizedHostJson(body): AuthorizedHostJson<HostRenameBody>,
 ) -> Response {
+    let root = state.global_root().to_path_buf();
     host_blocking("host rename", move || {
-        let root = validated_host_root(state.global_root())?;
-        let change = audited_edit(
-            &state,
-            &root,
-            DashboardHostEdit::Rename {
-                host: &host,
-                name: &body.name,
-            },
-        )?;
+        let root = validated_host_root(&root)?;
+        let change = orbit_cmd::hosts::rename_host(&root, &host, &body.name)?;
         Ok(Json(to_json(&change)?).into_response())
     })
     .await
@@ -257,21 +210,17 @@ pub(super) async fn remove_host(
     if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
         return authorization_denied(denial);
     }
+    let root = state.global_root().to_path_buf();
     host_blocking("host remove", move || {
-        let root = validated_host_root(state.global_root())?;
-        let edit = DashboardHostEdit::Remove {
-            host: &host,
-            force: query.force,
-        };
-        match audited_edit(&state, &root, edit) {
+        let root = validated_host_root(&root)?;
+        match orbit_cmd::hosts::remove_host(&root, &host, query.force) {
             Ok(change) => Ok(Json(to_json(&change)?).into_response()),
             Err(error) if error.host_registry_code() == Some(HostRegistryCode::HostInUse) => {
-                let dependents =
-                    host::dependents_of(orbit_cmd::hosts::ports().pull_drains, &root, &host)
-                        .ok()
-                        .flatten()
-                        .map(|dependents| to_json(&dependents))
-                        .transpose()?;
+                let dependents = orbit_cmd::hosts::dependents_of(&root, &host)
+                    .ok()
+                    .flatten()
+                    .map(|dependents| to_json(&dependents))
+                    .transpose()?;
                 Ok(failure(
                     host_error_code(&error),
                     error.to_string(),

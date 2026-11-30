@@ -47,11 +47,6 @@ pub(super) fn install_owned_with_identity_gate(
 /// each worker is reaped and its supervisor observer has completed, so the
 /// caller may delete the marker and temporary root only after no substitute
 /// remains. Drop performs the same bounded cleanup on failure/unwind paths.
-/// Launches count once the parent publishes their record, whether or not the
-/// worker has identified itself, so a worker still held there is settled like
-/// an identified one. When settling fails, a root given to
-/// [`OwnedWorkers::retain_workspace`] is kept.
-/// A release marker that cannot be written is reported after the same settling.
 #[cfg(unix)]
 pub(super) struct OwnedWorkers {
     marker: std::path::PathBuf,
@@ -63,10 +58,6 @@ pub(super) struct OwnedWorkers {
     // Rendezvous for the delayed-reap regression, consumed at most once.
     before_kill_signal: Option<Box<dyn FnOnce() + Send>>,
     after_kill_deadline: Option<Box<dyn FnOnce() + Send>>,
-    // Launches that predate this guard belong to someone else's teardown.
-    before_install: Vec<(String, u32)>,
-    // This guard's share of the workspace root, kept when teardown fails.
-    root: Option<std::sync::Arc<tempfile::TempDir>>,
 }
 
 #[cfg(unix)]
@@ -88,21 +79,9 @@ fn reaped(pid: u32) -> bool {
 
 #[cfg(unix)]
 pub(super) fn install_owned_workers(path: &Path, repo: std::path::PathBuf) -> OwnedWorkers {
-    install_owned_workers_with_identity_gate(path, repo, "")
-}
-
-/// As [`install_owned_workers`], with each substitute held at `identity_gate`
-/// before its identity line (see [`install_owned_with_identity_gate`]).
-#[cfg(unix)]
-pub(super) fn install_owned_workers_with_identity_gate(
-    path: &Path,
-    repo: std::path::PathBuf,
-    identity_gate: &str,
-) -> OwnedWorkers {
     use std::io::BufRead;
     use std::sync::atomic::Ordering;
-    let listener = install_owned_with_identity_gate(path, identity_gate);
-    let before_install = orbit_core::test_support::pipeline_workers_spawned(&repo);
+    let listener = install_owned(path);
     let workers: std::sync::Arc<std::sync::Mutex<Vec<OwnedWorker>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -161,8 +140,6 @@ pub(super) fn install_owned_workers_with_identity_gate(
         cleaned: false,
         before_kill_signal: None,
         after_kill_deadline: None,
-        before_install,
-        root: None,
     }
 }
 
@@ -176,21 +153,6 @@ impl OwnedWorkers {
         }
     }
 
-    /// Hand the guard a share of the fixture's workspace root. When teardown
-    /// cannot confirm that every worker is reaped and observed, the guard
-    /// keeps its share, so the root outlives a worker that may still use it.
-    pub(super) fn retain_workspace(&mut self, root: std::sync::Arc<tempfile::TempDir>) {
-        self.root = Some(root);
-    }
-
-    /// Launches recorded for this workspace since the guard was installed.
-    fn launched_since_install(&self) -> Vec<(String, u32)> {
-        orbit_core::test_support::pipeline_workers_spawned(&self.repo)
-            .into_iter()
-            .filter(|launch| !self.before_install.contains(launch))
-            .collect()
-    }
-
     fn cleanup(&mut self, expected: &[String], timeout: Duration) -> Result<(), String> {
         use std::io::Write as _;
         use std::sync::atomic::Ordering;
@@ -198,12 +160,8 @@ impl OwnedWorkers {
             return Ok(());
         }
         self.cleaned = true;
-        // A marker that cannot be written must not skip settling: the workers
-        // still need release, the acceptor still needs joining, and the root
-        // still needs its retention decision. The failure is reported last.
-        let marker_error = std::fs::write(&self.marker, "")
-            .err()
-            .map(|error| format!("write release marker: {error}"));
+        std::fs::write(&self.marker, "")
+            .map_err(|error| format!("write release marker: {error}"))?;
         let deadline = Instant::now() + timeout;
         let mut killed = false;
         let mut quiet_since: Option<Instant> = None;
@@ -252,10 +210,7 @@ impl OwnedWorkers {
             let expected_owned = expected
                 .iter()
                 .all(|run| snapshot.iter().any(|(owned, _)| owned == run));
-            // A launch counts once its record is published, so a worker still
-            // held before identifying itself is settled like an identified one.
-            let launched = self.launched_since_install();
-            let all_settled = snapshot.iter().chain(&launched).all(|(run, pid)| {
+            let all_settled = snapshot.iter().all(|(run, pid)| {
                 reaped(*pid)
                     && orbit_core::test_support::pipeline_worker_observer_completed(
                         &self.repo, run, *pid,
@@ -309,7 +264,7 @@ impl OwnedWorkers {
             }
             if Instant::now() >= deadline {
                 break Err(format!(
-                    "workers not reaped/observed before deadline: {snapshot:?} launched={launched:?} expected_owned={expected_owned}"
+                    "workers not reaped/observed before deadline: {snapshot:?} expected_owned={expected_owned}"
                 ));
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -318,17 +273,7 @@ impl OwnedWorkers {
         if let Some(acceptor) = self.acceptor.take() {
             let _ = acceptor.join();
         }
-        if result.is_err()
-            && let Some(root) = self.root.take()
-        {
-            // Never release this share: the root stays while a worker may use it.
-            std::mem::forget(root);
-        }
-        match (marker_error, result) {
-            (None, result) => result,
-            (Some(marker), Ok(())) => Err(marker),
-            (Some(marker), Err(settle)) => Err(format!("{marker}; {settle}")),
-        }
+        result
     }
 }
 
@@ -386,7 +331,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
             "schemaVersion: 2\nkind: Job\nmetadata:\n  name: delayed_reap\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
         )
         .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
+        let runtime = orbit_core::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
             .unwrap()
             .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
         let marker = root.path().join("worker-release");
@@ -423,7 +368,7 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         let process = BoundProcess::bind(pid, None).unwrap().unwrap();
         // The in-process executor has already settled this run, as in the
         // drain tests. Only substitute/observer teardown remains.
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -460,380 +405,6 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
     }
 }
 
-/// A substitute launched and held before its identity handshake must keep its
-/// workspace through an assertion unwind: teardown cannot confirm its exit, so
-/// the guard keeps the root. The test removes that root only after the
-/// substitute is reaped and its startup observer has completed.
-#[cfg(unix)]
-#[test]
-fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind() {
-    use orbit_core::runtime::OrbitRuntime;
-    use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
-    use std::sync::Arc;
-
-    if !crate::dispatch_admission::isolated(
-        "worker_fixture::a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind",
-    ) {
-        return;
-    }
-    fn until(what: &str, mut ready: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !ready() {
-            assert!(Instant::now() < deadline, "{what} timed out");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    let root =
-        Arc::new(tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap());
-    let root_path = root.path().to_path_buf();
-    let global = root_path.join("global");
-    let repo = root_path.join("repo");
-    let jobs_dir = global.join("resources/jobs");
-    std::fs::create_dir_all(&jobs_dir).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        jobs_dir.join("held_identity.yaml"),
-        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: held_identity\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
-    )
-    .unwrap();
-    let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    gate.set_nonblocking(true).unwrap();
-    let gate_addr = gate.local_addr().unwrap().to_string();
-    let marker = root_path.join("worker-release");
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
-
-    let mut held = None;
-    let mut launched = None;
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // Moved in: the unwind drops the guard, then this share of the root.
-        let root = root;
-        let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
-        owned.retain_workspace(root.clone());
-        let run = runtime
-            .submit_pipeline_run("held_identity", serde_json::json!({}), None, None)
-            .unwrap()
-            .run_id;
-        // The substitute connects to the gate only after its control socket,
-        // and it writes no identity until the gate permits it.
-        let mut accepted = None;
-        until("the substitute reached its identity gate", || {
-            gate.accept()
-                .map(|(stream, _)| accepted = Some(stream))
-                .is_ok()
-        });
-        held = accepted;
-        let pid = pipeline_workers_spawned(&repo)
-            .into_iter()
-            .find_map(|(recorded, pid)| (recorded == run).then_some(pid))
-            .expect("the launch is recorded before submission returns");
-        launched = Some((run, pid));
-        assert!(
-            owned.workers.lock().unwrap().is_empty(),
-            "no identity is announced while the substitute is held"
-        );
-        panic!("assertion unwind while the substitute is held before its identity");
-    }));
-    assert!(unwound.is_err(), "the unwind reached the guard");
-    let (run, pid) = launched.expect("the substitute was launched before the unwind");
-    assert!(
-        root_path.exists(),
-        "an unwind must not delete a workspace whose substitute is still held"
-    );
-    assert!(!reaped(pid), "the held substitute is still alive");
-    assert!(
-        !pipeline_worker_observer_completed(&repo, &run, pid),
-        "its startup observer is still active"
-    );
-
-    // Opening the gate lets the substitute identify itself. Its control socket
-    // is closed, so it exits on the release read and its observer reaps it.
-    let mut held: std::net::TcpStream = held.expect("the gate connection");
-    held.write_all(&[1]).unwrap();
-    until("the held substitute is reaped", || reaped(pid));
-    until("its startup observer completes", || {
-        pipeline_worker_observer_completed(&repo, &run, pid)
-    });
-    // Nothing uses the root now, so the test removes it; the guard's share
-    // was retained, so this is the only deletion.
-    std::fs::remove_dir_all(&root_path).unwrap();
-}
-
-/// A release marker that cannot be written (a directory stands at its path)
-/// must not skip teardown: cleanup reports the I/O failure, joins the acceptor
-/// within a bound, and keeps the workspace while the gated substitute and its
-/// observer are still active.
-#[cfg(unix)]
-#[test]
-fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
-    use orbit_core::runtime::OrbitRuntime;
-    use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
-    use std::sync::Arc;
-
-    if !crate::dispatch_admission::isolated(
-        "worker_fixture::an_unwritable_release_marker_still_settles_and_keeps_the_workspace",
-    ) {
-        return;
-    }
-    fn until(what: &str, mut ready: impl FnMut() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !ready() {
-            assert!(Instant::now() < deadline, "{what} timed out");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    let root =
-        Arc::new(tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap());
-    let root_path = root.path().to_path_buf();
-    let global = root_path.join("global");
-    let repo = root_path.join("repo");
-    let jobs_dir = global.join("resources/jobs");
-    std::fs::create_dir_all(&jobs_dir).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::write(
-        jobs_dir.join("held_marker.yaml"),
-        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: held_marker\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n",
-    )
-    .unwrap();
-    let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    gate.set_nonblocking(true).unwrap();
-    let gate_addr = gate.local_addr().unwrap().to_string();
-    // A directory at the marker path makes the marker write fail with EISDIR.
-    let marker = root_path.join("worker-release");
-    std::fs::create_dir(&marker).unwrap();
-    let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-        .unwrap()
-        .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
-
-    let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
-    owned.retain_workspace(root.clone());
-    let run = runtime
-        .submit_pipeline_run("held_marker", serde_json::json!({}), None, None)
-        .unwrap()
-        .run_id;
-    let mut held = None;
-    until("the substitute reached its identity gate", || {
-        gate.accept().map(|(stream, _)| held = Some(stream)).is_ok()
-    });
-    let pid = pipeline_workers_spawned(&repo)
-        .into_iter()
-        .find_map(|(recorded, pid)| (recorded == run).then_some(pid))
-        .expect("the launch is recorded before submission returns");
-
-    let started = Instant::now();
-    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        owned.release_and_wait(std::slice::from_ref(&run));
-    }))
-    .expect_err("an unwritable marker is reported to the caller");
-    let error = panic.downcast_ref::<String>().expect("teardown panic text");
-    assert!(
-        error.contains("write release marker"),
-        "the marker failure is reported: {error}"
-    );
-    assert!(
-        error.contains("before deadline"),
-        "the held worker is still unsettled: {error}"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(45),
-        "teardown is bounded: {:?}",
-        started.elapsed()
-    );
-    drop(owned);
-    drop(runtime);
-    drop(root);
-    assert!(root_path.exists(), "the workspace outlives the held worker");
-    assert!(!reaped(pid), "the held substitute is still alive");
-    assert!(
-        !pipeline_worker_observer_completed(&repo, &run, pid),
-        "its startup observer is still active"
-    );
-
-    // Opening the gate lets the substitute continue; its control socket is
-    // closed, so it exits and its observer reaps it.
-    let mut held: std::net::TcpStream = held.expect("the gate connection");
-    held.write_all(&[1]).unwrap();
-    until("the held substitute is reaped", || reaped(pid));
-    until("its startup observer completes", || {
-        pipeline_worker_observer_completed(&repo, &run, pid)
-    });
-    std::fs::remove_dir_all(&root_path).unwrap();
-}
-
-/// The ownership shape of the drain fixtures: the fixture struct owns the
-/// workspace root as an `Arc`, and the guard, declared after it, holds a
-/// second share. Locals drop in reverse order, so the guard settles first.
-#[cfg(unix)]
-struct CallerWorkspace {
-    root: std::sync::Arc<tempfile::TempDir>,
-    repo: std::path::PathBuf,
-    runtime: orbit_core::runtime::OrbitRuntime,
-}
-
-#[cfg(unix)]
-impl CallerWorkspace {
-    fn new(job: &str) -> Self {
-        let root = std::sync::Arc::new(
-            tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
-        );
-        let global = root.path().join("global");
-        let repo = root.path().join("repo");
-        let jobs_dir = global.join("resources/jobs");
-        std::fs::create_dir_all(&jobs_dir).unwrap();
-        std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-        std::fs::write(
-            jobs_dir.join(format!("{job}.yaml")),
-            format!(
-                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: {job}\nspec:\n  state: enabled\n  steps:\n    - id: nap\n      spec:\n        type: deterministic\n        action: sleep\n        config: {{}}\n"
-            ),
-        )
-        .unwrap();
-        let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
-            .unwrap()
-            .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
-        Self {
-            root,
-            repo,
-            runtime,
-        }
-    }
-}
-
-#[cfg(unix)]
-fn until(what: &str, mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready() {
-        assert!(Instant::now() < deadline, "{what} timed out");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// A fixture that owns its root, as the drain fixtures do, keeps it through
-/// an assertion unwind while a held substitute may still use it. Only the
-/// guard's retained share survives the fixture's own drop.
-#[cfg(unix)]
-#[test]
-fn a_fixture_owned_root_survives_an_unwind_with_a_held_worker() {
-    use orbit_core::test_support::{pipeline_worker_observer_completed, pipeline_workers_spawned};
-
-    if !crate::dispatch_admission::isolated(
-        "worker_fixture::a_fixture_owned_root_survives_an_unwind_with_a_held_worker",
-    ) {
-        return;
-    }
-    let gate = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    gate.set_nonblocking(true).unwrap();
-    let gate_addr = gate.local_addr().unwrap().to_string();
-
-    let mut root_path = None;
-    let mut held = None;
-    let mut launched = None;
-    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let fixture = CallerWorkspace::new("held_fixture_root");
-        root_path = Some(fixture.root.path().to_path_buf());
-        let marker = fixture.root.path().join("release-workers");
-        let mut owned =
-            install_owned_workers_with_identity_gate(&marker, fixture.repo.clone(), &gate_addr);
-        owned.retain_workspace(fixture.root.clone());
-        let run = fixture
-            .runtime
-            .submit_pipeline_run("held_fixture_root", serde_json::json!({}), None, None)
-            .unwrap()
-            .run_id;
-        let mut accepted = None;
-        until("the substitute reached its identity gate", || {
-            gate.accept()
-                .map(|(stream, _)| accepted = Some(stream))
-                .is_ok()
-        });
-        held = accepted;
-        let pid = pipeline_workers_spawned(&fixture.repo)
-            .into_iter()
-            .find_map(|(recorded, pid)| (recorded == run).then_some(pid))
-            .expect("the launch is recorded before submission returns");
-        launched = Some((run, fixture.repo.clone(), pid));
-        panic!("assertion unwind while the substitute is held before its identity");
-    }));
-    assert!(unwound.is_err(), "the unwind reached the guard");
-    let root_path = root_path.expect("the fixture was built");
-    let (run, repo, pid) = launched.expect("the substitute was launched before the unwind");
-    assert!(
-        root_path.exists(),
-        "the fixture's drop must not delete a root a held substitute may use"
-    );
-    assert!(!reaped(pid), "the held substitute is still alive");
-    assert!(
-        !pipeline_worker_observer_completed(&repo, &run, pid),
-        "its startup observer is still active"
-    );
-
-    let mut held: std::net::TcpStream = held.expect("the gate connection");
-    held.write_all(&[1]).unwrap();
-    until("the held substitute is reaped", || reaped(pid));
-    until("its startup observer completes", || {
-        pipeline_worker_observer_completed(&repo, &run, pid)
-    });
-    std::fs::remove_dir_all(&root_path).unwrap();
-}
-
-/// Ordinary teardown settles every worker, so the guard's share is released
-/// with it and the fixture's drop removes the root.
-#[cfg(unix)]
-#[test]
-fn ordinary_teardown_releases_a_fixture_owned_root() {
-    use orbit_core::test_support::pipeline_worker_observer_completed;
-    use orbit_types::workflow::JobRunState;
-
-    if !crate::dispatch_admission::isolated(
-        "worker_fixture::ordinary_teardown_releases_a_fixture_owned_root",
-    ) {
-        return;
-    }
-    let fixture = CallerWorkspace::new("ordinary_fixture_root");
-    let root_path = fixture.root.path().to_path_buf();
-    let marker = root_path.join("release-workers");
-    let mut owned = install_owned_workers(&marker, fixture.repo.clone());
-    owned.retain_workspace(fixture.root.clone());
-    let run = fixture
-        .runtime
-        .submit_pipeline_run("ordinary_fixture_root", serde_json::json!({}), None, None)
-        .unwrap()
-        .run_id;
-    until("the substitute identified itself", || {
-        !owned.workers.lock().unwrap().is_empty()
-    });
-    let pid = owned.workers.lock().unwrap()[0].pid;
-    // The in-process executor would settle the run; only substitute and
-    // observer teardown remain.
-    let jobs = orbit_core::runtime::JobRuns::shared(
-        fixture.runtime.sqlite_store().unwrap(),
-        fixture.runtime.workspace_id().unwrap(),
-    );
-    jobs.mark_job_run_running(&run, chrono::Utc::now(), std::process::id())
-        .unwrap();
-    jobs.finalize_job_run(&run, JobRunState::Success, chrono::Utc::now(), None)
-        .unwrap();
-    owned.release_and_wait(std::slice::from_ref(&run));
-    assert!(reaped(pid));
-    assert!(pipeline_worker_observer_completed(&fixture.repo, &run, pid));
-    assert!(root_path.exists(), "the fixture still owns the root");
-    assert!(
-        std::sync::Arc::strong_count(&fixture.root) > 1,
-        "the guard still holds its share until it drops"
-    );
-    drop(owned);
-    assert_eq!(
-        std::sync::Arc::strong_count(&fixture.root),
-        1,
-        "settled teardown gives its share back"
-    );
-    drop(fixture);
-    assert!(!root_path.exists(), "ordinary teardown removes the root");
-}
-
 /// Non-Unix fallback: no owned handshake exists there, so retain the
 /// original marker-only contract.
 #[cfg(not(unix))]
@@ -854,10 +425,6 @@ impl OwnedWorkers {
     pub(super) fn release_and_wait(&mut self, _expected: &[String]) {
         std::fs::write(&self.marker, "").unwrap();
     }
-
-    /// No launch record exists here to confirm an exit, so the root is not
-    /// retained: the non-Unix contract stays marker-only.
-    pub(super) fn retain_workspace(&mut self, _root: std::sync::Arc<tempfile::TempDir>) {}
 }
 
 fn install_with_control(path: &Path, mode: &str, control: &str, identity_gate: &str) {

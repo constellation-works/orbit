@@ -1,52 +1,18 @@
-use crate::test_support::impl_test_host;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use orbit_agent::loop_engine::audit::BlobStore;
-use orbit_common::{OrbitError, StorageLayer};
+use orbit_common::OrbitError;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 
 use super::super::super::audit_writer::V2AuditWriter;
 use super::super::super::dispatcher::{DispatchError, ResolvedCliExecutor, ResolvedSandbox};
 use crate::context::ResolvedActivityTools;
 
-/// The registry [`TestHost::resolve_activity_tool_denials`] resolves against.
-const TEST_REGISTERED_TOOLS: &[&str] = &[
-    "orbit.task.show",
-    "orbit.search",
-    "orbit.workflow.ship",
-    "proc.spawn",
-    "github.run.list",
-];
-
-/// A persistence-refresh failure a test forces on the post-run path, by the
-/// error class the real store reports for it.
-pub(in crate::activity_job::cli_runner) enum RefreshFailure {
-    /// A store refusal that no retry clears.
-    Store(String),
-    /// A store refused as read-only or access-denied.
-    ReadOnly(String),
-    /// SQLite lock contention that outlasted the busy timeout.
-    LockBusy(String),
-}
-
-impl RefreshFailure {
-    fn error(&self) -> OrbitError {
-        match self {
-            Self::Store(message) => OrbitError::Store(message.clone()),
-            Self::ReadOnly(message) => OrbitError::StorageAccessDenied {
-                layer: StorageLayer::Store,
-                message: message.clone(),
-            },
-            Self::LockBusy(message) => OrbitError::StorageLockBusy {
-                layer: StorageLayer::Store,
-                message: message.clone(),
-            },
-        }
-    }
+pub(in crate::activity_job::cli_runner) fn sh_args(script: &str) -> Vec<String> {
+    vec!["-c".to_string(), script.to_string()]
 }
 
 /// A host that launches `command` as the provider CLI and otherwise keeps the
@@ -54,21 +20,18 @@ impl RefreshFailure {
 /// resolve against a fixed registry. Sandbox and a
 /// persistence-refresh failure are optional so a test can force one post-run
 /// check without standing up the rest of the runtime.
-#[derive(Default)]
 pub(in crate::activity_job::cli_runner) struct TestHost {
     command: String,
     sandbox: Option<ResolvedSandbox>,
-    refresh_failure: Option<RefreshFailure>,
-    /// The first this many refreshes fail; `None` fails every refresh.
-    refresh_failing_calls: Option<u32>,
-    refresh_calls: AtomicU32,
+    refresh_error: Option<String>,
 }
 
 impl TestHost {
     pub(in crate::activity_job::cli_runner) fn with_command(command: String) -> Self {
         Self {
             command,
-            ..Self::default()
+            sandbox: None,
+            refresh_error: None,
         }
     }
 
@@ -83,102 +46,64 @@ impl TestHost {
 
     pub(in crate::activity_job::cli_runner) fn fail_persistence_refresh(
         mut self,
-        failure: RefreshFailure,
+        message: impl Into<String>,
     ) -> Self {
-        self.refresh_failure = Some(failure);
+        self.refresh_error = Some(message.into());
         self
     }
-
-    /// Fail only the first `calls` refreshes, so a bounded retry can clear it.
-    pub(in crate::activity_job::cli_runner) fn fail_persistence_refresh_for(
-        mut self,
-        failure: RefreshFailure,
-        calls: u32,
-    ) -> Self {
-        self.refresh_failure = Some(failure);
-        self.refresh_failing_calls = Some(calls);
-        self
-    }
-
-    /// How many persistence refreshes the post-run path requested.
-    pub(in crate::activity_job::cli_runner) fn persistence_refresh_calls(&self) -> u32 {
-        self.refresh_calls.load(Ordering::SeqCst)
-    }
 }
 
-impl_test_host! {
-    impl Dispatch for TestHost {
-        fn resolve_cli_executor(
-            &self,
-            _provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            Ok(ResolvedCliExecutor {
-                command: self.command.clone(),
-                args: Vec::new(),
-                inspection_args: None,
-                image_input: None,
-            })
-        }
-
-        fn resolve_executor_sandbox(
-            &self,
-            _provider: &str,
-            _fs_profile: Option<&str>,
-            _subprocess_cwd: Option<&Path>,
-        ) -> Result<Option<ResolvedSandbox>, DispatchError> {
-            Ok(self.sandbox.clone())
-        }
+impl crate::test_support::NullRuntimeHost for TestHost {
+    fn resolve_cli_executor(&self, _provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        Ok(ResolvedCliExecutor {
+            command: self.command.clone(),
+            args: Vec::new(),
+            inspection_args: None,
+            image_input: None,
+        })
     }
-}
 
-impl_test_host! {
-    impl HostEnvironment for TestHost {
-        fn refresh_persistence_after_cli_provider(&self) -> Result<(), OrbitError> {
-            let call = self.refresh_calls.fetch_add(1, Ordering::SeqCst) + 1;
-            match &self.refresh_failure {
-                Some(failure) if self.refresh_failing_calls.is_none_or(|calls| call <= calls) => {
-                    Err(failure.error())
-                }
-                _ => Ok(()),
-            }
+    /// Deny mode over the fixed [`TEST_REGISTERED_TOOLS`] registry.
+    fn resolve_activity_tool_denials(
+        &self,
+        _task_ids: &[String],
+        _activity: &str,
+        disallow_list: &[String],
+    ) -> Result<ResolvedActivityTools, DispatchError> {
+        Ok(ResolvedActivityTools {
+            effective_tools: orbit_types::workflow::tools_allowed_by_disallow_list(
+                disallow_list,
+                TEST_REGISTERED_TOOLS.iter().copied(),
+            ),
+            ..Default::default()
+        })
+    }
+
+    fn resolve_executor_sandbox(
+        &self,
+        _provider: &str,
+        _fs_profile: Option<&str>,
+        _subprocess_cwd: Option<&Path>,
+    ) -> Result<Option<ResolvedSandbox>, DispatchError> {
+        Ok(self.sandbox.clone())
+    }
+
+    fn refresh_persistence_after_cli_provider(&self) -> Result<(), OrbitError> {
+        match &self.refresh_error {
+            Some(message) => Err(OrbitError::Store(message.clone())),
+            None => Ok(()),
         }
     }
 }
 
-impl_test_host! { impl RuntimeHostRunSettings for TestHost {} }
-
-impl_test_host! { impl RunLifecycle for TestHost {} }
-
-impl_test_host! {
-    impl Recovery for TestHost {
-        /// Deny mode over the fixed [`TEST_REGISTERED_TOOLS`] registry.
-        fn resolve_activity_tool_denials(
-            &self,
-            _run_id: Option<&str>,
-            _task_ids: &[String],
-            _activity: &str,
-            disallow_list: &[String],
-        ) -> Result<ResolvedActivityTools, DispatchError> {
-            Ok(ResolvedActivityTools {
-                effective_tools: orbit_types::workflow::tools_allowed_by_disallow_list(
-                    disallow_list,
-                    TEST_REGISTERED_TOOLS.iter().copied(),
-                ),
-                ..Default::default()
-            })
-        }
-    }
-}
-
-impl_test_host! { impl ReviewGate for TestHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for TestHost {}
-}
-
-pub(in crate::activity_job::cli_runner) fn sh_args(script: &str) -> Vec<String> {
-    vec!["-c".to_string(), script.to_string()]
-}
+/// The registry [`TestHost::resolve_activity_tool_denials`] resolves against.
+const TEST_REGISTERED_TOOLS: &[&str] = &[
+    "orbit.task.show",
+    "orbit.search",
+    "orbit.workflow.ship",
+    "proc.spawn",
+    "github.run.list",
+];
 
 /// An audit writer persisting envelopes and blobs to an in-memory store and
 /// `audit_root/blobs`, so tests read back what a real run would keep.
@@ -189,7 +114,7 @@ pub(in crate::activity_job::cli_runner) fn persisted_writer(
 ) -> Arc<V2AuditWriter> {
     V2AuditWriter::with_disk_sinks(
         audit_root,
-        orbit_store::Store::open_in_memory().expect("open sqlite store"),
+        Arc::new(orbit_store::Store::open_in_memory().expect("open sqlite store")),
         "ws-test",
         run_id,
         agent_identity,
@@ -215,7 +140,6 @@ pub(in crate::activity_job::cli_runner) fn test_agent_loop_spec_for(
     AgentLoopSpec::for_provider(String::new(), provider, timeout.as_secs())
 }
 
-#[cfg(unix)]
 pub(in crate::activity_job::cli_runner) fn write_executable(path: &Path, contents: &str) {
     use std::os::unix::fs::PermissionsExt;
 

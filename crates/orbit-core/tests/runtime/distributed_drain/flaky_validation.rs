@@ -1,9 +1,8 @@
 //! Accepted claimed evidence uses the same owner friction dedupe as local delivery.
 
 use super::*;
-use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
-use orbit_engine::ReviewGate;
-use orbit_store::contract::FrictionListFilter;
+use orbit_store::contracts::FrictionListFilter;
+use orbit_store::friction_store::FrictionStore;
 use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{FLAKY_VALIDATION_EVENT, FlakyValidation};
 
@@ -93,21 +92,16 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
     // The local validator records this signature first. Accepted remote evidence
     // must reuse it, including a retried acceptance after a lost reply.
     let local_task = backlog_task(owner, &pair.owner_repo, "src/local.rs", None);
-    ReviewGate::record_flaky_validation(
-        &orbit_core::test_support::EngineHost::new(owner),
-        &local_task,
-        &flaky,
-    )
-    .unwrap();
+    RuntimeHost::record_flaky_validation(owner, &local_task, &flaky).unwrap();
     for _ in 0..2 {
-        orbit_core::app::review::accept_task_handoff(
-            owner,
-            &context,
-            "accept-flaky",
-            delivered.clone(),
-            observation.clone(),
-        )
-        .unwrap();
+        owner
+            .accept_task_handoff(
+                &context,
+                "accept-flaky",
+                delivered.clone(),
+                observation.clone(),
+            )
+            .unwrap();
     }
     let history = owner.get_task_history(&delivered.task_id).unwrap();
     assert!(

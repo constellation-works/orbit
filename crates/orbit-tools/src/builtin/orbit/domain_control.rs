@@ -1,5 +1,5 @@
 //! Domain controls reused by MCP clients; application code owns all effects.
-
+use crate::{OrbitBuiltinAction, Tool, ToolContext, ToolExecutionKind};
 use orbit_common::{
     OrbitError,
     protocol::tool_input::{reject_unknown_tool_fields, required_string},
@@ -7,10 +7,15 @@ use orbit_common::{
 use orbit_types::tool::ToolSchema;
 use serde_json::{Value, json};
 
-use crate::{OrbitBuiltinAction, Tool, ToolContext, ToolExecutionKind};
-
 pub struct RoutineControlTool;
-
+pub(super) fn ensure_operator_leaf(ctx: &ToolContext) -> Result<(), OrbitError> {
+    if ctx.is_managed_run() {
+        return Err(OrbitError::CapabilityDenied(
+            "managed runs cannot control automation or submit catalog jobs".into(),
+        ));
+    }
+    Ok(())
+}
 impl Tool for RoutineControlTool {
     fn execution_kind(&self) -> ToolExecutionKind {
         ToolExecutionKind::Mutating
@@ -84,23 +89,6 @@ impl Tool for RoutineControlTool {
     }
 }
 
-pub(super) fn ensure_operator_leaf(ctx: &ToolContext) -> Result<(), OrbitError> {
-    if ctx.is_managed_run() {
-        return Err(OrbitError::CapabilityDenied(
-            "managed runs cannot control automation or submit catalog jobs".into(),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn mode_field_error(error: OrbitError, mode: &str) -> OrbitError {
-    let suggestions = error.did_you_mean().unwrap_or_default().to_vec();
-    OrbitError::invalid_input_with_suggestions(
-        format!("{error}; not accepted with {mode}; drop it"),
-        suggestions,
-    )
-}
-
 /// Translate the bounded domain view to the existing shared projection implementation.
 pub(super) fn bounded_read(
     ctx: &ToolContext,
@@ -115,8 +103,9 @@ pub(super) fn bounded_read(
         )));
     }
     required_string(&input, &["workspace"], "workspace")?;
-    reject_unknown_tool_fields(&input, allowed)
-        .map_err(|error| mode_field_error(error, "view: bounded"))?;
+    reject_unknown_tool_fields(&input, allowed).map_err(|error| {
+        OrbitError::InvalidInput(format!("{error}; not accepted with view: bounded; drop it"))
+    })?;
     if let Some(object) = input.as_object_mut() {
         object.remove("view");
     }

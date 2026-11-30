@@ -2,49 +2,10 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "../github_log_goldens/mod.rs"]
-mod github_log_goldens;
+use std::collections::BTreeSet;
 
 use orbit_tools::{ToolContext, ToolRegistry};
 use orbit_types::tool::tool_family;
-use std::collections::BTreeSet;
-
-const RETIRED_AGENT_TOOL_NAMES: &[&str] = &[
-    "git.push",
-    "github.pr.comment",
-    "github.pr.comment.reply",
-    "github.pr.comments",
-    "github.pr.create",
-    "github.pr.merge",
-    "github.pr.review",
-    "github.pr.review.comment",
-    "github.pr.view",
-    "orbit.adr.add",
-    "orbit.adr.show",
-    "orbit.adr.list",
-    "orbit.adr.restore",
-    "orbit.adr.update",
-    "orbit.adr.supersede",
-    "orbit.state.get",
-    "orbit.state.set",
-];
-
-const INACTIVE_TOOL_NAMES: &[&str] = &[
-    // Candidate inspection stays on the CLI surface.
-    "orbit.auto_task.show",
-    "orbit.task.locks",
-    "orbit.task.locks.release",
-    "orbit.task.locks.reserve",
-    // ORB-10709: workspace claim, a coordination hold like the task locks.
-    "orbit.workspace.claim.acquire",
-    "orbit.workspace.claim.release",
-    "orbit.workspace.claim.show",
-    "orbit.friction.stats",
-    // Admin/destructive ops — CLI path retains them, agent MCP surface does
-    // not expose them.
-    "orbit.task.delete",
-    "orbit.task.lint",
-];
 
 #[test]
 fn registry_validated_task_tools_reject_unknown_and_mistyped_fields_at_dispatch() {
@@ -186,6 +147,43 @@ fn task_add_retired_fields_keep_their_replacement_hints_at_dispatch() {
     assert!(message.contains("unknown field 'titel'"), "{message}");
     assert!(message.contains("(did you mean 'title'?)"), "{message}");
 }
+
+const RETIRED_AGENT_TOOL_NAMES: &[&str] = &[
+    "git.push",
+    "github.pr.comment",
+    "github.pr.comment.reply",
+    "github.pr.comments",
+    "github.pr.create",
+    "github.pr.merge",
+    "github.pr.review",
+    "github.pr.review.comment",
+    "github.pr.view",
+    "orbit.adr.add",
+    "orbit.adr.show",
+    "orbit.adr.list",
+    "orbit.adr.restore",
+    "orbit.adr.update",
+    "orbit.adr.supersede",
+    "orbit.state.get",
+    "orbit.state.set",
+];
+
+const INACTIVE_TOOL_NAMES: &[&str] = &[
+    // Candidate inspection stays on the CLI surface.
+    "orbit.auto_task.show",
+    "orbit.task.locks",
+    "orbit.task.locks.release",
+    "orbit.task.locks.reserve",
+    // ORB-10709: workspace claim, a coordination hold like the task locks.
+    "orbit.workspace.claim.acquire",
+    "orbit.workspace.claim.release",
+    "orbit.workspace.claim.show",
+    "orbit.friction.stats",
+    // Admin/destructive ops — CLI path retains them, agent MCP surface does
+    // not expose them.
+    "orbit.task.delete",
+    "orbit.task.lint",
+];
 
 #[test]
 fn unused_tools_are_not_registered_in_public_surface() {
@@ -600,6 +598,9 @@ fn folded_tools_are_gone_and_their_siblings_take_the_inputs() {
     has("orbit.task.show", "run_id", "string");
 }
 
+#[path = "../github_log_goldens/mod.rs"]
+mod github_log_goldens;
+
 #[test]
 fn unknown_task_tools_only_suggest_active_visible_and_granted_replacements() {
     use orbit_common::{NotFoundKind, OrbitError};
@@ -667,29 +668,5 @@ fn unknown_task_tools_only_suggest_active_visible_and_granted_replacements() {
     assert_eq!(
         error.to_string(),
         "tool not found: orbit.task.get; see `orbit tool list` or MCP `tools/list` for valid tool names"
-    );
-}
-
-#[test]
-fn every_builtin_registry_description_is_within_length_bound() {
-    const MAX_BUILTIN_TOOL_DESCRIPTION_CHARS: usize = 300;
-    let mut registry = ToolRegistry::new();
-    registry.register_builtins();
-
-    let mut over = Vec::new();
-    for schema in registry.all_schemas() {
-        if !schema.builtin {
-            continue;
-        }
-        let len = schema.description.chars().count();
-        if len > MAX_BUILTIN_TOOL_DESCRIPTION_CHARS {
-            over.push(format!("{len:>4} chars: {}", schema.name));
-        }
-    }
-    assert!(
-        over.is_empty(),
-        "builtin registry tool descriptions must stay <= {MAX_BUILTIN_TOOL_DESCRIPTION_CHARS} \
-         characters (move detailed policy/rules into the installed Orbit skill references):\n{}",
-        over.join("\n")
     );
 }

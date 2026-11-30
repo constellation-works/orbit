@@ -44,10 +44,6 @@ pub const RESERVED_CLI_COMMANDS: &[&str] = &[
     "help",
 ];
 
-/// The rule a plugin name segment meets, phrased for a diagnostic.
-pub const SEGMENT_RULE: &str =
-    "start with a lowercase letter, then use lowercase letters, digits or '-'";
-
 // `_` is deliberately not allowed: the MCP surface flattens the canonical
 // `<namespace>.<verb>` name to `<namespace>_<verb>` (§4.6), and an
 // underscore in either half would let two different plugins produce the
@@ -71,17 +67,6 @@ pub fn is_valid_namespace(name: &str) -> bool {
 /// Whether `verb` is an acceptable `spec.tools[].name`.
 pub fn is_valid_verb(verb: &str) -> bool {
     is_valid_segment(verb)
-}
-
-/// Why `name` is refused as a plugin namespace, phrased for a config
-/// diagnostic. `orbit` passes the segment rule and is refused only as the
-/// reserved first-party prefix, so it gets that reason instead.
-pub fn namespace_refusal(name: &str) -> &'static str {
-    if name == ORBIT_NAMESPACE_PREFIX {
-        "'orbit' is reserved as the first-party tool prefix"
-    } else {
-        SEGMENT_RULE
-    }
 }
 
 /// Canonical registry name of a plugin tool.

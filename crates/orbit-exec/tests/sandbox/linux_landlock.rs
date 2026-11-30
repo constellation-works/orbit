@@ -10,14 +10,15 @@
 //! whole point of the change is that a compiled grant list is not evidence: the
 //! child has to actually fail to open the file.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use orbit_exec::{
     EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
     WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, linux_landlock_read_boundary,
     probe_landlock, spawn_under_linux_landlock, spawn_under_linux_landlock_boundary,
 };
 use orbit_types::policy::ResolvedFsProfile;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 const DEFAULT_DENY_READ: &[&str] = &["**/.env", "**/.env.*", "**/*.env", "**/*.env.*"];
 
@@ -106,13 +107,7 @@ impl Fixture {
             environment_mode: EnvironmentMode::ClearAndSet(self.environment.clone()),
             debug: false,
         };
-        spawn_under_linux_landlock(
-            &orbit_common::Env::capture(),
-            &request,
-            &self.root(),
-            profile,
-        )
-        .expect("spawn confined child")
+        spawn_under_linux_landlock(&request, &self.root(), profile).expect("spawn confined child")
     }
 }
 
@@ -149,70 +144,6 @@ impl Output {
             self.stdout,
             self.stderr
         );
-    }
-}
-
-/// A `$HOME` holding `gh`'s sign-in and an `$ORBIT_ROOT` holding the plugin
-/// secret store, both named by the child's environment. The host grants
-/// follow that environment (`$GH_CONFIG_DIR` defaults under `$HOME`), so each
-/// tree is reachable through a tool state grant unless the deny carves it.
-struct HostToolState {
-    fixture: Fixture,
-    gh_token: PathBuf,
-    plugin_secret: PathBuf,
-    orbit_sibling: PathBuf,
-    boundary: LandlockBoundary,
-}
-
-impl HostToolState {
-    fn new() -> Self {
-        let fixture = Fixture::new();
-        let home = fixture.host_root().join("home");
-        let orbit_root = fixture.host_root().join("orbit");
-        let gh_token = home.join(".config/gh/hosts.yml");
-        let plugin_secret = orbit_root.join("state/plugin-secrets/x");
-        let orbit_sibling = orbit_root.join("bin/visible.txt");
-        for (path, contents) in [
-            (&gh_token, "GH_TOKEN_SENTINEL"),
-            (&plugin_secret, "PLUGIN_SECRET_SENTINEL"),
-            (&orbit_sibling, "ORBIT_SIBLING_SENTINEL"),
-        ] {
-            fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
-            fs::write(path, contents).expect("write host file");
-        }
-        let fixture = fixture
-            .with_env("HOME", &home)
-            .with_env("ORBIT_ROOT", &orbit_root);
-        let boundary = LandlockBoundary {
-            read: vec![fixture.root()],
-            read_denies: vec![
-                home.join(".config/gh"),
-                orbit_root.join("state/plugin-secrets"),
-            ],
-            read_exclusions: Vec::new(),
-            write: vec![],
-            write_files: vec![],
-            deny_tcp: false,
-        };
-        Self {
-            fixture,
-            gh_token,
-            plugin_secret,
-            orbit_sibling,
-            boundary,
-        }
-    }
-
-    fn request(&self, script: &str) -> ExecRequest {
-        ExecRequest {
-            program: "/bin/sh".to_string(),
-            args: vec!["-c".to_string(), script.to_string()],
-            current_dir: Some(self.fixture.root().display().to_string()),
-            timeout_ms: Some(10_000),
-            stdin_mode: StdinMode::Null,
-            environment_mode: EnvironmentMode::ClearAndSet(self.fixture.environment.clone()),
-            debug: false,
-        }
     }
 }
 
@@ -774,13 +705,8 @@ fn a_profile_that_cannot_be_compiled_refuses_to_spawn() {
         environment_mode: EnvironmentMode::ClearAndSet(fixture.environment.clone()),
         debug: false,
     };
-    let error = spawn_under_linux_landlock(
-        &orbit_common::Env::capture(),
-        &request,
-        &missing,
-        &profile(&["**"]),
-    )
-    .expect_err("a workspace that does not resolve must not spawn");
+    let error = spawn_under_linux_landlock(&request, &missing, &profile(&["**"]))
+        .expect_err("a workspace that does not resolve must not spawn");
 
     assert!(
         error.to_string().contains("landlock workspace"),
@@ -803,8 +729,7 @@ fn spawn_bounded(fixture: &Fixture, boundary: &LandlockBoundary, script: &str) -
         debug: false,
     };
     Output::of(
-        spawn_under_linux_landlock_boundary(&orbit_common::Env::capture(), &request, boundary, &[])
-            .expect("spawn bounded child"),
+        spawn_under_linux_landlock_boundary(&request, boundary, &[]).expect("spawn bounded child"),
     )
 }
 
@@ -954,13 +879,8 @@ fn a_bounded_child_with_deny_tcp_cannot_connect() {
             environment_mode: EnvironmentMode::ClearAndSet(fixture.environment.clone()),
             debug: false,
         };
-        let error = spawn_under_linux_landlock_boundary(
-            &orbit_common::Env::capture(),
-            &request,
-            &boundary,
-            &[],
-        )
-        .expect_err("an older ABI fails closed instead of spawning");
+        let error = spawn_under_linux_landlock_boundary(&request, &boundary, &[])
+            .expect_err("an older ABI fails closed instead of spawning");
         assert!(error.to_string().contains("Landlock ABI"), "{error}");
         return;
     }
@@ -1180,12 +1100,8 @@ fn a_write_root_inside_a_caller_read_exclusion_cannot_read_the_excluded_tree() {
         ..boundary
     };
     let key = data.join("key");
-    let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
-        &fixture_request(&fixture),
-        &boundary,
-    )
-    .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&fixture_request(&fixture), &boundary)
+        .expect("compile boundary");
     assert!(
         !grants_read(&grants, &key),
         "a write root inside a caller read exclusion must not grant read: {grants:?}"
@@ -1221,12 +1137,8 @@ fn a_write_file_inside_a_caller_read_exclusion_cannot_read_that_file() {
         write_files: vec![key.clone()],
         ..boundary
     };
-    let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
-        &fixture_request(&fixture),
-        &boundary,
-    )
-    .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&fixture_request(&fixture), &boundary)
+        .expect("compile boundary");
     assert!(
         !grants_read(&grants, &key),
         "a write file inside a caller read exclusion must not grant read: {grants:?}"
@@ -1272,12 +1184,8 @@ fn a_write_root_inside_a_read_deny_reads_only_where_a_read_root_reallows_it() {
         write_files: vec![],
         deny_tcp: false,
     };
-    let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
-        &fixture_request(&fixture),
-        &boundary,
-    )
-    .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&fixture_request(&fixture), &boundary)
+        .expect("compile boundary");
     assert!(
         grants_read(&grants, &own.join("data")),
         "the re-allowed state tree stays readable: {grants:?}"
@@ -1329,18 +1237,78 @@ fn fixture_request(fixture: &Fixture) -> ExecRequest {
     }
 }
 
+/// A `$HOME` holding `gh`'s sign-in and an `$ORBIT_ROOT` holding the plugin
+/// secret store, both named by the child's environment. The host grants
+/// follow that environment (`$GH_CONFIG_DIR` defaults under `$HOME`), so each
+/// tree is reachable through a tool state grant unless the deny carves it.
+struct HostToolState {
+    fixture: Fixture,
+    gh_token: PathBuf,
+    plugin_secret: PathBuf,
+    orbit_sibling: PathBuf,
+    boundary: LandlockBoundary,
+}
+
+impl HostToolState {
+    fn new() -> Self {
+        let fixture = Fixture::new();
+        let home = fixture.host_root().join("home");
+        let orbit_root = fixture.host_root().join("orbit");
+        let gh_token = home.join(".config/gh/hosts.yml");
+        let plugin_secret = orbit_root.join("state/plugin-secrets/x");
+        let orbit_sibling = orbit_root.join("bin/visible.txt");
+        for (path, contents) in [
+            (&gh_token, "GH_TOKEN_SENTINEL"),
+            (&plugin_secret, "PLUGIN_SECRET_SENTINEL"),
+            (&orbit_sibling, "ORBIT_SIBLING_SENTINEL"),
+        ] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+            fs::write(path, contents).expect("write host file");
+        }
+        let fixture = fixture
+            .with_env("HOME", &home)
+            .with_env("ORBIT_ROOT", &orbit_root);
+        let boundary = LandlockBoundary {
+            read: vec![fixture.root()],
+            read_denies: vec![
+                home.join(".config/gh"),
+                orbit_root.join("state/plugin-secrets"),
+            ],
+            read_exclusions: Vec::new(),
+            write: vec![],
+            write_files: vec![],
+            deny_tcp: false,
+        };
+        Self {
+            fixture,
+            gh_token,
+            plugin_secret,
+            orbit_sibling,
+            boundary,
+        }
+    }
+
+    fn request(&self, script: &str) -> ExecRequest {
+        ExecRequest {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), script.to_string()],
+            current_dir: Some(self.fixture.root().display().to_string()),
+            timeout_ms: Some(10_000),
+            stdin_mode: StdinMode::Null,
+            environment_mode: EnvironmentMode::ClearAndSet(self.fixture.environment.clone()),
+            debug: false,
+        }
+    }
+}
+
 /// Grants are a union: a host tool state grant on `$GH_CONFIG_DIR` or
 /// `$ORBIT_ROOT` would reopen a tree the boundary denies unless the deny is
 /// carved out of the host grants too. The rest of the tree stays readable.
 #[test]
 fn a_read_deny_is_carved_out_of_the_host_tool_state_grants() {
     let state = HostToolState::new();
-    let grants = linux_landlock_boundary_grants(
-        &orbit_common::Env::capture(),
-        &state.request("true"),
-        &state.boundary,
-    )
-    .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&state.request("true"), &state.boundary)
+        .expect("compile boundary");
 
     assert!(
         !grants_read(&grants, &state.gh_token),
@@ -1405,8 +1373,7 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
         read_exclusions: vec![private.display().to_string()],
         ..LandlockBoundary::default()
     };
-    let grants = linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &exact)
-        .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&request, &exact).expect("compile boundary");
     assert!(
         !grants_read(&grants, &private),
         "an exact exclusion carves the tool state grant: {grants:?}"
@@ -1419,8 +1386,7 @@ fn a_host_only_wildcard_exclusion_is_carved_out_of_the_tool_state_grants() {
         write: vec![data.clone()],
         ..vault
     };
-    let grants = linux_landlock_boundary_grants(&orbit_common::Env::capture(), &request, &boundary)
-        .expect("compile boundary");
+    let grants = linux_landlock_boundary_grants(&request, &boundary).expect("compile boundary");
     assert!(
         !grants_read(&grants, &private),
         "a wildcard exclusion under a host tool state grant must be carved: {grants:?}"

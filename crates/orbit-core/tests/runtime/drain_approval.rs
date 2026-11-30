@@ -4,6 +4,23 @@
 //! pilot finish records the approvals and admits the approved work. The
 //! deterministic steps run in an isolated child against real stores; the
 //! agent pilot's output is supplied as fixture data.
+use chrono::{DateTime, Utc};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::{OrbitError, OrbitRuntime, Task, TaskComplexity, TaskStatus};
+use orbit_engine::RuntimeHost;
+use orbit_store::contracts::JobRunStepParams;
+use orbit_tools::ToolContext;
+use orbit_types::resource::ExecutorResource;
+use orbit_types::task::{
+    CONTEXT_CREATION_AUTHORIZED_EVENT, TaskDecision, TaskRelation, TaskRelationType,
+};
+use orbit_types::workflow::{
+    ChildDispatch, DeliveryEvidenceGap, ExecutorDef, JobRunState, JobRunTrigger, JobTargetType,
+    LandingMethod, LandingObservationStatus, PipelineState,
+};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 mod advisory;
 #[cfg(unix)]
 mod explicit_pilot_reuse;
@@ -15,33 +32,8 @@ mod pilot_mutations;
 mod required_tools;
 mod step_graph;
 mod unresolved_footprint;
-
-use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::RunLifecycle;
-use orbit_store::contract::JobRunStepParams;
-use orbit_tools::ToolContext;
-use orbit_types::resource::ExecutorResource;
-use orbit_types::task::{
-    CONTEXT_CREATION_AUTHORIZED_EVENT, TaskDecision, TaskRelation, TaskRelationType,
-};
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
-use orbit_types::workflow::{
-    ChildDispatch, DeliveryEvidenceGap, ExecutorDef, JobRunState, JobRunTrigger, JobTargetType,
-    LandingMethod, LandingObservationStatus, PipelineState,
-};
-use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tempfile::TempDir;
-
 struct Workspace {
-    // Shared with the worker guard, which keeps it if a worker outlives teardown.
-    _root: Arc<TempDir>,
+    _root: TempDir,
     runtime: OrbitRuntime,
     repo: PathBuf,
 }
@@ -97,7 +89,7 @@ impl Workspace {
             .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
             .with_automation_machine_identity(Some("fixture-machine".into()));
         Self {
-            _root: Arc::new(root),
+            _root: root,
             runtime,
             repo,
         }
@@ -186,8 +178,8 @@ impl Workspace {
     fn drain(&self) -> String {
         self.running("workspace_auto_pipeline", json!({"approve_proposed": true}))
     }
-    fn jobs(&self) -> std::sync::Arc<JobRuns> {
-        orbit_core::runtime::JobRuns::shared(
+    fn jobs(&self) -> std::sync::Arc<dyn orbit_store::contracts::JobRunStoreBackend> {
+        orbit_store::compose::workspace_job_run_store(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         )
@@ -280,7 +272,8 @@ impl Workspace {
     /// A successful catalog-backed delivery whose merge checkpoint names `landed`.
     fn record_landed_delivery(&self, task: &Task, landed: &str) {
         self.install_delivery_job();
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let mut run = self
+            .runtime
             .insert_job_run(
                 "fixture_delivery",
                 1,
@@ -293,10 +286,7 @@ impl Workspace {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
-            })
+            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), &run, None)
             .unwrap();
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
         for (index, step_id, output) in [
@@ -330,7 +320,8 @@ impl Workspace {
     /// The same delivery job, pinned as a present file that does not parse.
     fn pin_malformed_delivery(&self, task: &Task) {
         self.install_delivery_job();
-        let run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let run = self
+            .runtime
             .insert_job_run(
                 "fixture_delivery",
                 1,
@@ -377,7 +368,8 @@ impl Workspace {
              target: activity:git_commit\n    - id: merge\n      target: activity:git_merge\n",
         )
         .unwrap();
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let mut run = self
+            .runtime
             .insert_job_run(
                 "fixture_local_delivery",
                 1,
@@ -390,10 +382,7 @@ impl Workspace {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
-            })
+            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), &run, None)
             .unwrap();
         let mut merge = json!({
             "merged": merged,
@@ -546,7 +535,7 @@ impl Workspace {
                 }
             }
         }
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .run_deterministic(action, &json!({}), &input, ToolContext::default())
             .map_err(|error| error.to_string())
     }
@@ -856,16 +845,10 @@ fn creation_hold_scenario(failed_pilot: bool) {
         assert_status(&ws, &creating, TaskStatus::Proposed);
     }
     assert_eq!(
-        ws.history(&creating)
-            .iter()
-            .filter(|entry| entry.event == CONTEXT_CREATION_AUTHORIZED_EVENT)
-            .count(),
-        1,
-        "unchanged creation scope carries its envelope seal without appending duplicate grant rows"
+        ws.last_event(&creating),
+        CONTEXT_CREATION_AUTHORIZED_EVENT,
+        "the pilot write re-seals the creation grant after its hold marker"
     );
-    if !failed_pilot {
-        assert_eq!(ws.last_event(&creating), "task_pilot_applied");
-    }
     let assert_held_both = |selection: &Value| {
         assert_held(selection, &creating, reason);
         assert_held(selection, &ordinary, reason);
@@ -878,21 +861,7 @@ fn creation_hold_scenario(failed_pilot: bool) {
     }
     ws.comment(&creating);
     ws.comment(&ordinary);
-    assert_eq!(
-        ws.history(&creating)
-            .iter()
-            .filter(|entry| entry.event == CONTEXT_CREATION_AUTHORIZED_EVENT)
-            .count(),
-        1
-    );
-    assert_eq!(
-        ws.last_event(&creating),
-        if failed_pilot {
-            "crew_assigned"
-        } else {
-            "task_pilot_applied"
-        }
-    );
+    assert_eq!(ws.last_event(&creating), CONTEXT_CREATION_AUTHORIZED_EVENT);
     let next = ws.select(&drain);
     assert_task_ids(&next, &[]);
     assert_held_both(&next);
@@ -1684,9 +1653,10 @@ fn an_orchestrator_filed_verified_no_diff_is_held_with_its_evidence_and_never_cl
             .as_deref()
             .is_some_and(|detail| detail.contains(&landed))
     );
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&ws.runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = ws
+        .runtime
+        .workspace_auto_readiness(&[], None, 50, &[])
+        .unwrap();
     assert_held(&readiness["approvals"], &filed, "pilot_verified_no_diff");
     assert_held_detail(&readiness["approvals"], &filed, &evidence);
     assert_status(&ws, &filed, TaskStatus::Proposed);
@@ -1745,10 +1715,8 @@ fn append_history(
         to_status: None,
         operation_id: None,
         decision: None,
-        surface: None,
-        caller: None,
     };
-    let params = orbit_store::contract::TaskHistoryUpdateParams {
+    let params = orbit_store::contracts::TaskHistoryUpdateParams {
         actor: actor.into(),
         append_history: vec![entry],
         ..Default::default()
@@ -1842,15 +1810,15 @@ fn explicit_assessment_is_promoted_once_while_the_drain_child_stands_down() {
 }
 
 fn record_execution_claim(ws: &Workspace, task: &Task) {
-    let claim = orbit_store::contract::ExecutionClaim {
+    let claim = orbit_store::contracts::ExecutionClaim {
         claim_id: "stale-repilot-claim".into(),
         task_id: task.id.clone(),
         request_id: "stale-repilot-request".into(),
-        executed_on: orbit_store::contract::ExecutionLocation {
+        executed_on: orbit_store::contracts::ExecutionLocation {
             machine_id: "fixture-machine".into(),
             machine_name: None,
         },
-        run_context: orbit_store::contract::AdmissionRunContext {
+        run_context: orbit_store::contracts::AdmissionRunContext {
             run_id: "fixture-claim-run".into(),
             job_name: "task_pr_pipeline".into(),
             machine_name: None,
@@ -1858,7 +1826,7 @@ fn record_execution_claim(ws: &Workspace, task: &Task) {
         footprint: Vec::new(),
         reservation_id: "stale-repilot-reservation".into(),
         reservation_expires_at: (Utc::now() + chrono::Duration::minutes(30)).to_rfc3339(),
-        phase: orbit_store::contract::ExecutionClaimPhase::Running,
+        phase: orbit_store::contracts::ExecutionClaimPhase::Running,
         repair: None,
     };
     let connection = rusqlite::Connection::open(ws.runtime.global_root().join("orbit.db")).unwrap();

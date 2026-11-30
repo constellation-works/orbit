@@ -18,11 +18,12 @@
 //! build dependency and applies only to the dashboard server, so short-lived
 //! CLI commands keep glibc's defaults. Elsewhere both functions are no-ops.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
-use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::Notify;
 
 /// Arenas shared by every server thread, in place of glibc's default of eight

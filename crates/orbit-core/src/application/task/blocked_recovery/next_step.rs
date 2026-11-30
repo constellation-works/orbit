@@ -27,6 +27,16 @@ pub struct BlockedNextStep {
     pub requeue_command: String,
 }
 
+fn is_resumable(run: &orbit_types::workflow::JobRun) -> bool {
+    matches!(
+        run.state,
+        JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
+    ) || orbit_types::workflow::is_operator_stopped(
+        run.state,
+        run.steps.last().and_then(|step| step.error_code.as_deref()),
+    )
+}
+
 impl OrbitRuntime {
     /// Guidance for a `blocked` task, or `None` for any other status or a
     /// block no run failure or final-recovery escalation caused. Reads the run without reconciling it: a
@@ -50,36 +60,16 @@ impl OrbitRuntime {
         let live_cancel = requeue_override
             .as_deref()
             .is_some_and(|cmd| cmd.starts_with("orbit run cancel "));
-        // A delivery held on a read-only forge observation resumes the run
-        // that held, which may be a resume of the blocking run.
-        let held_resume = if live_cancel {
-            None
-        } else {
-            self.held_forge_observation_resume(task).ok().flatten()
-        };
         let resumable = !live_cancel
             && self.task_run_is_local(task)
             && self
                 .observed_job_run(&run_id)
                 .is_ok_and(|run| is_resumable(&run));
-        let resume_command = held_resume
-            .map(|held| format!("orbit job resume {held}"))
-            .or_else(|| resumable.then(|| format!("orbit job resume {run_id}")));
         Some(BlockedNextStep {
-            run_id,
-            resume_command,
+            resume_command: resumable.then(|| format!("orbit job resume {run_id}")),
             requeue_command: requeue_override
                 .unwrap_or_else(|| format!("orbit task update {} --status backlog", task.id)),
+            run_id,
         })
     }
-}
-
-fn is_resumable(run: &orbit_types::workflow::JobRun) -> bool {
-    matches!(
-        run.state,
-        JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
-    ) || orbit_types::workflow::is_operator_stopped(
-        run.state,
-        run.steps.last().and_then(|step| step.error_code.as_deref()),
-    )
 }

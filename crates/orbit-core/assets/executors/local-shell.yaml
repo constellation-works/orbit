@@ -12,32 +12,12 @@ spec:
   # baseline, and `timeout_seconds` is the fallback wall-clock budget.
   #
   # No `sandbox` is declared, so shell steps run bare under the process
-  # supervisor. The cwd containment check validates only the child's initial
-  # working directory. Filesystem access after launch is limited only by an
-  # effective OS sandbox or by restrictions the Orbit process inherited. Add
-  # `sandbox: macos-sandbox-exec` on macOS or `sandbox: linux-bwrap` on Linux
-  # to wrap every activity that uses this executor in that OS backend. The
-  # backend is selected here. An activity's `fsProfile` is optional: it selects
-  # a named policy profile; without one, `unrestricted` applies. macOS Seatbelt
-  # permits reads broadly by default; positive profile `read` entries do not
-  # restrict reads. It enforces `denyRead` and negated (`!`) exclusions in the
-  # profile's `read` list, plus default credential denies and any configured
-  # agent-sandbox masks. Providers may re-allow credential paths they need.
-  # Linux Bubblewrap enforces modify rules but not profile read rules,
-  # including `denyRead`. It replaces host /tmp, /dev and /proc with sandbox
-  # views, selectively mounts host paths at their planned destinations, and
-  # applies fixed credential and runtime-directory masks and explicit caller
-  # masks. Host files under /tmp stay hidden unless a mount restores them;
-  # other host paths stay readable outside those views and masks. Do not rely
-  # on Linux `denyRead` to protect other secrets. A backend that
-  # does not match the host OS fails closed, even with `allow_fallback: true`.
-  # When the matching backend's native primitive is unavailable (bwrap absent
-  # or failing its probe, or sandbox-exec missing), the step fails unless
-  # `allow_fallback: true` permits bare execution without its policy or masks.
-  # Other setup or spawn errors do not trigger fallback. A succeeding step
-  # reports the backend it ran under in its output's `sandbox` field: `none`
-  # when no sandbox is declared, `bare-fallback` after a permitted fallback. A
-  # failed step keeps only a bounded diagnostic with no `sandbox` field.
+  # supervisor and are confined only by the cwd containment check and by
+  # whatever sandbox already contains the Orbit process. Add
+  # `sandbox: macos-sandbox-exec` on macOS or `sandbox: linux-bwrap` on Linux,
+  # plus an activity `fsProfile` to confine them at the kernel. Installed
+  # settings are not translated between platforms; an incompatible backend
+  # fails closed. Each step reports the backend it actually ran under.
   executor_type: local_shell
   args: []
   env: {}

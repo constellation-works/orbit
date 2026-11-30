@@ -6,12 +6,9 @@
 use std::time::{Duration, Instant};
 
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::BaselineHoldStatus;
-use orbit_engine::RunLifecycle;
-use orbit_engine::baseline_red_hold_update;
+use orbit_core::{OrbitRuntime, TaskStatus};
 use orbit_engine::review_gate::{ReplayBudget, verify_base_failure};
-use orbit_types::task::TaskStatus;
+use orbit_engine::{BaselineHoldStatus, RuntimeHost, baseline_red_hold_update};
 use orbit_types::task::{
     ExternalRef, Task, TaskDecision, TaskHistoryEntry, TaskPriority, TaskRelationType,
 };
@@ -64,12 +61,7 @@ fn held_task_with(
             ..Default::default()
         })
         .unwrap();
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
-        &task.id,
-        update,
-    )
-    .unwrap();
+    RuntimeHost::apply_task_automation_update(&fixture.runtime, &task.id, update).unwrap();
     assert_eq!(
         fixture.runtime.get_task(&task.id).unwrap().status,
         TaskStatus::Backlog,
@@ -300,7 +292,7 @@ fn diagnostic_fingerprints_file_one_repair_and_link_later_holds() {
     let base_sha = git(&fixture.repo, &["rev-parse", "main"]);
     let make_hold = |command: &str| {
         let check = verify_base_failure(
-            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            &fixture.runtime,
             &fixture.repo,
             &base_sha,
             command,
@@ -535,11 +527,7 @@ fn a_cached_green_base_lifts_a_hold_without_filing_its_repair() {
     git(&fixture.repo, &["checkout", "--quiet", "candidate"]);
     assert!(
         matches!(
-            orbit_engine::baseline_hold_status(
-                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
-                &fixture.repo,
-                &hold
-            ),
+            orbit_engine::baseline_hold_status(&fixture.runtime, &fixture.repo, &hold),
             BaselineHoldStatus::Lifted(_)
         ),
         "the passing tip lifts the hold"
@@ -602,8 +590,8 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
     let note_held = held_task_with(&fixture, "Note-only hold", note_only("jrun-note"));
     assert_eq!(hold_entry(&note_held).decision, None);
     let note_lifted = held_task_with(&fixture, "Note-only lifted hold", note_only("jrun-lifted"));
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::apply_task_automation_update(
+        &fixture.runtime,
         &note_lifted,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
@@ -615,8 +603,6 @@ fn holds_and_verdicts_written_as_notes_alone_still_hold_and_lift() {
                 to_status: None,
                 operation_id: None,
                 decision: None,
-                surface: None,
-                caller: None,
             }],
             ..Default::default()
         },

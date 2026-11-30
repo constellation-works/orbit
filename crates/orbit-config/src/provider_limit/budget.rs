@@ -9,9 +9,10 @@
 //! host reads its spend against the budget from its invocation ledger; this
 //! module only parses and admits the declarations.
 
+use std::collections::BTreeMap;
+
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
-use std::collections::BTreeMap;
 
 use super::target::{ProviderLimitTarget, validate_crew_target};
 

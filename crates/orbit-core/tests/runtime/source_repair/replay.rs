@@ -1,7 +1,7 @@
 //! Lost-reply reconciliation through the public operator request.
 use super::fixture::Fixture;
 use chrono::Utc;
-use orbit_engine::RunLifecycle;
+use orbit_engine::RuntimeHost;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
 
@@ -9,7 +9,8 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
     let f = Fixture::new();
     // Historical retries are real store rows, with no workers or source effects.
     for _ in 0..5 {
-        let mut run = orbit_core::test_support::EngineHost::new(&f.runtime)
+        let mut run = f
+            .runtime
             .insert_job_run(
                 "task_pr_pipeline",
                 2,
@@ -23,10 +24,7 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
         f.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&f.runtime.workspace_id().unwrap(), &run, None)
-            })
+            .upsert_job_run_for_workspace(&f.runtime.workspace_id().unwrap(), &run, None)
             .unwrap();
     }
     let request = f.submit(f.inspect());

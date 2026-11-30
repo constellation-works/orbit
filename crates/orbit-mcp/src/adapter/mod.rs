@@ -12,11 +12,12 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
 use rmcp::model::ListToolsResult;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, RwLock};
 
 use self::schema::SelectorAdvertisement;
 use crate::McpHost;

@@ -1,18 +1,17 @@
 ---
 title: Automation Triggers — Decisions
 owner: claude
-created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+last_updated: 2026-11-15
+last_validated: 2026-11-15
 status: Draft
 feature: automation-triggers
 doc_role: decisions
 type: design
-summary: Standing rules for automation triggers; an operator's `no-pilot` tag skips ordinary pilot holds and leaves a current host-operational hold in place, `readiness-waived` waives backlog readiness gaps, and a disabled task pilot is proposed to waive them for the whole workspace.
+summary: Standing rules for automation triggers; an operator's `no-pilot` tag skips ordinary pilot holds and leaves a current host-operational hold in place, and `readiness-waived` waives backlog readiness gaps.
 tags: [automation-triggers, pilot]
 paths: ["crates/orbit-core/src/application/task/pilot/**", "crates/orbit-core/src/application/task/readiness_waiver.rs"]
 related_features: [routines, user-interface]
-related_artifacts: [ORB-21238, ORB-21767, ORB-25084, ORB-30077]
+related_artifacts: [ORB-21238, ORB-21767, ORB-25084]
 ---
 
 # Automation Triggers — Decisions
@@ -25,7 +24,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 ### Context
 
-[Pilot before promote](../../principles/06-pilot-before-promote.md) states why a task is piloted before it enters the backlog; this entry records the operator's skip. Editing a task's description or acceptance criteria after its pilot makes admission fail closed as `pilot_assessment_stale` until a new assessment completes — an `--approve-proposed` drain or scheduled discovery repilots it automatically when no live execution claim holds the task, or an operator requests one explicitly — ([design §6](2_design.md#6-pilot-eligibility-and-freshness)). When an operator has just settled the footprint and criteria themselves, as for a docs-only design task, that second pilot only adds delay. The `no-pilot` tag already existed but meant only "skip the first automatic pilot", and admission ignored it once a receipt existed.
+Editing a task's description or acceptance criteria after its pilot makes admission fail closed as `pilot_assessment_stale` until a new assessment completes — an `--approve-proposed` drain or scheduled discovery repilots it automatically when no live execution claim holds the task, or an operator requests one explicitly — ([design §6](2_design.md#6-pilot-eligibility-and-freshness)). When an operator has just settled the footprint and criteria themselves, as for a docs-only design task, that second pilot only adds delay. The `no-pilot` tag already existed but meant only "skip the first automatic pilot", and admission ignored it once a receipt existed.
 
 ### Decision
 
@@ -81,31 +80,6 @@ An operator adds the `readiness-waived` tag, from Readiness (**Waive readiness**
 - A tag carries the waiver, as `no-pilot` carries the pilot skip, so no task field or store migration is needed. The unknown-footprint rule in the drain and in forecast reads one predicate, `footprint_rule_applies`; the complexity gate and the readiness readout read `readiness_gaps`, which applies the same waiver.
 - Cost: a waived task with no context files can edit files another running task edits; the drain no longer protects against that conflict.
 
-## A disabled task pilot waives backlog readiness for the workspace
-
-**Recorded:** 2026-11-28 · [ORB-30077] · proposal, not built
-
-**Code anchors:** `crates/orbit-core/src/unit/admission/unknown_footprint.rs::footprint_waits`, `crates/orbit-types/src/task/readiness.rs::readiness_gaps`
-
-### Context
-
-A backlog task with no `context_files` waits for the task pilot and then runs only alone, and one with unassessed complexity is withheld ([ORB-15191], [readiness waiver](#readiness-waived-is-an-operator-waiver-of-readiness-gaps)). Both holds wait for the pilot to prepare the task. When the operator has disabled the pilot routine, no pilot will, and the holds stay: a drain with several slots runs unprepared work one task at a time and never starts a task nobody sized. The operator's only release is the `readiness-waived` tag on each task.
-
-### Decision
-
-When a checkout declares no enabled `preparation_eligible` routine, automatic admission treats every backlog task as readiness-waived, with no tag written, and every readiness surface says so ([spec](specs/unprepared-admission.md)). The pilot counts as off only through the routine's versioned `enabled: false`, which an operator sets. A pause, an open breaker, a failing pilot, an elapsed wait, a pilot that left the task empty and a pilot whose eligibility excludes the task are not off, and the run-alone rule stays for them.
-
-The rule for a later gate of this kind: a hold that waits for a preparation service is lifted, with a warning, when the operator has turned that service off. It is not lifted when the service is on and late, and no task-level tag that an agent can set lifts it.
-
-Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepared admission. It was not taken because disabling the pilot is already the operator's statement that nothing prepares tasks, and a second setting lets the two disagree: pilot off with `exclusive` is today's serial drain, which no operator chose.
-
-### Consequences
-
-- The proposed stage is unchanged: an `--approve-proposed` drain pilots its own proposals with or without the routine.
-- Admission, forecast, the readiness readout and the task write warning read one waiver predicate with two sources, the operator's tag and the pilot being off.
-- Cost: with the pilot off, a drain with several slots admits tasks that hold no file lock beside each other, as on 2026-10-10 when three such tasks edited one stylesheet and two runs were cancelled. The warning explains a conflict afterwards and does not prevent it.
-- Cost: disabling the pilot to save provider runs also removes the run-alone guard. A workspace that wants the pilot off and no unlocked parallel work has to run a single-slot drain or file tasks with selectors.
-
 ## Task References
 
 - [ORB-21238] — made the `no-pilot` tag an operator skip of stale pilot holds, with a Readiness "Skip pilot" button.
@@ -113,7 +87,5 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 - [ORB-24879] — stopped the dashboard from offering Skip pilot for that hold, and from saying dispatch proceeds while it remains.
 - [ORB-25082] — explicit ship overriding drain readiness gates while keeping host-capability and human-crew refusals.
 - [ORB-25084] — added the operator's `readiness-waived` waiver of backlog readiness gaps.
-- [ORB-15191] — made a multi-slot drain wait for the task pilot and then run a task with no footprint only alone.
-- [ORB-30077] — proposed that a disabled task pilot waives backlog readiness for the workspace.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

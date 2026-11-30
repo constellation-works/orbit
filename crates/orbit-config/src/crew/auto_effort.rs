@@ -9,6 +9,8 @@
 //! so each side of a cutover keeps getting data. Bands are workspace policy;
 //! nothing in core names a cutover.
 
+use std::collections::BTreeMap;
+
 use orbit_common::OrbitError;
 use orbit_types::identity::{
     AutoEffortBasis, AutoEffortChoice, AutoEffortSignal, CREW_EFFORT_SEPARATOR, Crew,
@@ -16,7 +18,6 @@ use orbit_types::identity::{
 };
 use orbit_types::task::TaskComplexity;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// `workflow.auto_effort.bands`, keyed by crew.
 pub const AUTO_EFFORT_BANDS_KEY: &str = "workflow.auto_effort.bands";

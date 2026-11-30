@@ -31,10 +31,8 @@ writes nothing on the remote, so registering A on B does not register B on A.
 `host list` shows this machine first, then each registered host with its
 reachability, Orbit version, pull protocol and workspaces. **SKEW** marks a
 host whose version or protocol differs from this machine's. `host show` adds
-the replica checkouts on this machine that use the host, and the pull drains
-recorded as pending or running that target it. Those drain records are the
-stored state. `host show` does not check whether their process is still alive,
-so a stale pending or running drain can appear.
+the replica checkouts and running pull drains on this machine that use the
+host.
 
 ```bash
 orbit host list --no-probe    # stored fields only; contacts no host
@@ -42,32 +40,6 @@ orbit host list --json
 ```
 
 Host arguments take an exact name (case-insensitive) or a `machine_id`.
-
-## Acknowledge planned downtime
-
-Mark a registered host offline while you perform planned maintenance:
-
-```bash
-orbit host offline \
-  --reason "Planned maintenance" \
-  owner
-```
-
-`--reason` is required. Add `--until <TIMESTAMP>` to expire the acknowledgement
-at an RFC 3339 timestamp; omit it when there is no scheduled end. The
-acknowledgement stays on the registered entry in `~/.orbit/hosts.toml`; the
-host remains registered. When maintenance ends, clear the acknowledgement:
-
-```bash
-orbit host online owner
-```
-
-While the acknowledgement is active, `orbit host list` shows one of two states
-in its `REACHABLE` column: `acknowledged offline`, or `acknowledged offline
-(responded)` when the probe succeeds. The table adds an `OFFLINE REASON` column.
-`orbit host show` includes the reason and, when set, the expiry time.
-`orbit run readiness` and `orbit attention` also report it as
-`<HOST> acknowledged offline: <REASON>`.
 
 ## Route a task by its prefix
 
@@ -129,11 +101,9 @@ orbit host remove build-box
 ```
 
 Rename changes only the local name. Remove refuses with `host_in_use` while a
-replica checkout on this machine depends on the host, or while a pull drain
-recorded as pending or running targets it. Remove reads those drain records as
-stored, without checking whether their process is alive, so a stale record can
-block removal. `orbit host show` lists those dependents. `--force` removes the
-entry anyway and leaves them without a route.
+replica checkout or a running pull drain on this machine depends on the host.
+`orbit host show` lists those dependents. `--force` removes the entry anyway
+and leaves them without a route.
 
 This machine is always listed and cannot be removed. Rename it with
 `orbit config set --global machine.name <value>`. You can also manage hosts
@@ -143,16 +113,8 @@ in the dashboard's [Observe › Fleet](/how-to/dashboard/#fleet) page.
 
 Start with `orbit host list` and `orbit doctor` on the calling machine. `host
 list` is a report: an unreachable host does not make it fail. The `hosts` row
-in `orbit doctor` is the health check. It warns on unreachable transports
-(`unreachable_destination`) and on local probe failures (`probe_failed`). For
-example, `probe failed (probe_failed): write SSH defaults …` means the local
-SSH setup failed before Orbit contacted the destination; check the local path
-and error in the diagnostic. It does not establish whether the destination is
-reachable. By contrast, `… is unreachable (unreachable_destination)` reports a
-failed transport probe. An identity mismatch (`host_identity_mismatch`) means
-the remote answered but its machine ID or task prefix differs from the
-registered entry; this is an error, as is version or protocol skew with a
-replica's owner.
+in `orbit doctor` is the health check: it fails on an identity mismatch or on
+skew with a replica's owner, and warns on unreachable hosts.
 
 | Code | What to do |
 |---|---|
@@ -160,13 +122,12 @@ replica's owner.
 | `unknown_task_prefix` | Register the machine that minted the task, or pass `--workspace` to read a mirror. |
 | `task_prefix_remote` | A plain local or remote MCP server does not relay to other hosts. Use federated MCP, or connect to the host the error names. |
 | `unreachable_destination` / `owner_unreachable` | Check the SSH target, non-interactive login and `orbit` on the remote `PATH`. |
-| `probe_failed` | Read the named cause. For `write SSH defaults`, local SSH setup failed before remote probing; resolve the write error at the named local path and rerun `orbit doctor`. Reachability was not established. |
 | `host_too_old` | Upgrade Orbit on the remote. |
 | `host_exists` | That machine ID is already registered. Inspect or rename the existing entry. |
 | `host_name_conflict` | Choose another name. Names are unique across remote entries and this machine. |
 | `task_prefix_conflict` | Two machines claim one prefix. Verify which machine each entry reaches. A prefix is fixed at initialization, so renaming a host does not resolve this. |
 | `host_is_local` | The target is this machine, which is already listed. |
 | `host_identity_mismatch` | SSH now reaches a different installation. Check the target; if the host was replaced, remove and add it again. |
-| `host_in_use` | Run `orbit host show <host>`, then move the listed replica checkouts or stop their pull drains. A listed drain may be a stale record with no live process, because `host show` does not check liveness. |
+| `host_in_use` | Run `orbit host show <host>`, then move the listed replica checkouts or stop their pull drains. |
 | `stale_route` / `unknown_selector` | The host lists no such workspace, or the name matches more than one. Use the exact `ws_*` ID from its live list. |
 | `host_file_conflict` | Follow the [retired destinations file recovery](/reference/config/#legacy-migration). |

@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use orbit_engine::DispatchError;
-use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
+use orbit_store::contracts::{TaskLockConflict, TaskLockHolder};
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::AuditEventStatus;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,7 +22,7 @@ use crate::application::job::JobAdmissionPort;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
-use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
+use crate::runtime::task::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
 use super::reservation::{context_conflict_check, dependency_admission_for_input};
 
@@ -235,8 +235,7 @@ fn gate_starvation_defer(
     for task_id in task_ids {
         blocking_task_ids.remove(task_id);
     }
-    let (blocking_claims, claims_detail) =
-        crate::app::port::JobAdmission(runtime).execution_claims_holding(&blocking_task_ids);
+    let (blocking_claims, claims_detail) = runtime.execution_claims_holding(&blocking_task_ids);
 
     let mut detail = format!(
         "admission window never opened within {}; deferred to backlog",
@@ -373,7 +372,6 @@ fn record_starvation(
             role: "admin",
             status: AuditEventStatus::Success,
             arguments_json,
-            error_message: None,
             workspace_id: None,
             task_id,
             attribution: AuditRunAttribution::Run(parent_run_id),

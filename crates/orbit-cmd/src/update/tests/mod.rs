@@ -1,3 +1,8 @@
-//! Sibling unit tests for `orbit update`.
+//! Sibling unit tests for the `orbit update` pipeline.
 
-mod source;
+mod fixture;
+mod flow;
+mod stage;
+
+#[cfg(unix)]
+mod converge;

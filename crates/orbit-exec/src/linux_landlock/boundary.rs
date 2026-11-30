@@ -2,22 +2,18 @@
 //! read exclusions and requested rights, and the activity profile's read
 //! boundary.
 
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
 use orbit_common::OrbitError;
 use orbit_common::tracing;
 use orbit_types::policy::ResolvedFsProfile;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
 use super::grants::dedupe;
 use super::probe::{LandlockProbeOutcome, MINIMUM_LANDLOCK_ABI, RulesetScope};
 use super::spawn::child_environment;
 use super::{LandlockPathGrant, host, workspace};
 use crate::runner::ExecRequest;
-
-/// Device nodes a confined writer opens for output. `/dev/null` is what a
-/// shell's `>/dev/null` needs; `/dev/tty` is what an interactive program
-/// probes. Neither reaches the filesystem the boundary protects.
-const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/full"];
 
 /// An explicit confinement: the roots a child may read, the roots it may
 /// also modify, and whether it may reach TCP.
@@ -48,7 +44,7 @@ pub struct LandlockBoundary {
     /// [`Self::read`], [`Self::write`], [`Self::write_files`] or a host
     /// runtime grant the child must not read: the read exclusions of the
     /// agent run a brokered backend serves (design
-    /// `docs/design/plugins/specs/agent-call-broker.md` §5). Carved out the way
+    /// `docs/design/plugins/2_agent_call_broker.md` §5). Carved out the way
     /// the activity ruleset carves an agent's own exclusions: the directory
     /// holding an excluded path stays listable, the path itself keeps no
     /// readable ancestor, and a read root at or beneath one is not granted.
@@ -90,20 +86,10 @@ pub struct LandlockBoundary {
     pub deny_tcp: bool,
 }
 
-/// The compiled read boundary for one profile: what the child may read, and
-/// which of the profile's exclusions the kernel is not holding for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LandlockReadBoundary {
-    /// Every path grant the ruleset will carry.
-    pub grants: Vec<LandlockPathGrant>,
-    /// Read exclusions this backend cannot enforce for a path that does not
-    /// exist yet, as written in the profile.
-    ///
-    /// Reported rather than dropped so no layer describes the boundary as
-    /// whole-contract enforcement. These rules keep their full effect in the
-    /// request-time policy check, which decides a concrete path.
-    pub unenforced_exclusions: Vec<String>,
-}
+/// Device nodes a confined writer opens for output. `/dev/null` is what a
+/// shell's `>/dev/null` needs; `/dev/tty` is what an interactive program
+/// probes. Neither reaches the filesystem the boundary protects.
+const WRITABLE_DEVICES: &[&str] = &["/dev/null", "/dev/tty", "/dev/zero", "/dev/full"];
 
 /// Compile the grant list for
 /// [`spawn_under_linux_landlock_boundary`](super::spawn_under_linux_landlock_boundary): the
@@ -111,11 +97,10 @@ pub struct LandlockReadBoundary {
 /// then the boundary's roots. The read denies and read exclusions are carved
 /// out of the host grants as well as the roots.
 pub fn linux_landlock_boundary_grants(
-    env: &orbit_common::Env,
     req: &ExecRequest,
     boundary: &LandlockBoundary,
 ) -> Result<Vec<LandlockPathGrant>, OrbitError> {
-    let environment = child_environment(env, req);
+    let environment = child_environment(req);
     // A denied tree that does not exist yet is still carved out: its
     // ancestors get no grant, so a directory created there after spawn — a
     // second plugin's first `state/plugins/<ns>` while a long-lived backend
@@ -291,6 +276,21 @@ pub(super) fn plugin_scope(
 /// made.
 fn existing_canonical(path: &Path) -> Option<PathBuf> {
     path.canonicalize().ok()
+}
+
+/// The compiled read boundary for one profile: what the child may read, and
+/// which of the profile's exclusions the kernel is not holding for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandlockReadBoundary {
+    /// Every path grant the ruleset will carry.
+    pub grants: Vec<LandlockPathGrant>,
+    /// Read exclusions this backend cannot enforce for a path that does not
+    /// exist yet, as written in the profile.
+    ///
+    /// Reported rather than dropped so no layer describes the boundary as
+    /// whole-contract enforcement. These rules keep their full effect in the
+    /// request-time policy check, which decides a concrete path.
+    pub unenforced_exclusions: Vec<String>,
 }
 
 /// Compile every path grant a confined child needs: the host paths its own

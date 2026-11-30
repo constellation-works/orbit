@@ -2,15 +2,16 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use orbit_common::OrbitError;
-use orbit_exec::{
-    LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapSpawnRequest, compile_linux_bwrap_argv,
-    compile_linux_bwrap_argv_with_authority, probe_bwrap, spawn_under_linux_bwrap,
-};
-use orbit_types::policy::ResolvedFsProfile;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+use orbit_common::OrbitError;
+use orbit_exec::{
+    LinuxBwrapMask, LinuxBwrapSpawnRequest, compile_linux_bwrap_argv,
+    compile_linux_bwrap_argv_with_authority, probe_bwrap, spawn_under_linux_bwrap,
+};
+use orbit_types::policy::ResolvedFsProfile;
 
 #[test]
 fn runtime_sockets_are_hidden_from_workers_and_descendants() {
@@ -125,15 +126,8 @@ print('runtime sockets hidden; control connected; descendant and manager query r
         runtime.display().to_string(),
         control.display().to_string(),
     ];
-    let plan = compile_linux_bwrap_argv(
-        &orbit_common::Env::capture(),
-        &profile,
-        "/usr/bin/python3",
-        &args,
-        Some(&root),
-        false,
-    )
-    .expect("runtime mask plan");
+    let plan = compile_linux_bwrap_argv(&profile, "/usr/bin/python3", &args, Some(&root), false)
+        .expect("runtime mask plan");
     assert!(
         plan.args
             .windows(2)
@@ -158,14 +152,7 @@ print('runtime sockets hidden; control connected; descendant and manager query r
         };
         assert!(
             matches!(
-                compile_linux_bwrap_argv(
-                    &orbit_common::Env::capture(),
-                    &granted,
-                    "/bin/true",
-                    &[],
-                    None,
-                    false
-                ),
+                compile_linux_bwrap_argv(&granted, "/bin/true", &[], None, false),
                 Err(OrbitError::PolicyDenied(_))
             ),
             "a policy grant cannot reopen runtime sockets"
@@ -177,20 +164,17 @@ print('runtime sockets hidden; control connected; descendant and manager query r
     assert!(
         matches!(
             compile_linux_bwrap_argv_with_authority(
-                &orbit_common::Env::capture(),
                 &profile,
-                &LinuxBwrapCommand {
-                    program: "/bin/true",
-                    args: &[],
-                    cwd: Some(&root),
-                    managed_worktree: false
-                },
+                "/bin/true",
+                &[],
+                Some(&root),
+                false,
                 Vec::new(),
                 Some(&LinuxBwrapMask {
                     sentinel,
                     targets: vec![target],
                     files: Vec::new()
-                })
+                }),
             ),
             Err(OrbitError::PolicyDenied(_))
         ),

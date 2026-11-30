@@ -1,18 +1,18 @@
 //! Per-call tool context and the caller, binding, and grant types it carries.
 
-use orbit_policy::PolicyEngine;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::fs_audit::FsAuditLogger;
-use super::host::{OrbitToolHost, ReservationOwnerContext};
+use orbit_policy::PolicyEngine;
 
-/// Longest timeout, in minutes, one `proc.spawn` call may use inside an
-/// activity: long enough for a cold workspace build and test gate, still
-/// bounded below a typical activity.
-///
-/// The former `execution.proc_spawn_max_timeout_minutes` default, fixed when the key was removed [ORB-22808].
-pub const PROC_SPAWN_MAX_TIMEOUT_MINUTES: u64 = 45;
+use super::fs_audit::FsAuditLogger;
+use super::host::OrbitToolHost;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ReservationOwnerContext {
+    pub owner_run_id: String,
+    pub owner_metadata: Option<orbit_types::task::ReservationOwnerMetadata>,
+}
 
 /// The managed activity a tool call serves, attested by the host that
 /// dispatched it.
@@ -35,7 +35,7 @@ pub struct ActivityBinding {
 ///
 /// It decides one thing today: what bounds the programs a plugin backend
 /// declares it spawns (`requires.programs`, design
-/// `docs/design/plugins/2_design.md` §4.3). Tool input never sets it.
+/// `docs/design/plugins/1_scope.md` §4.3). Tool input never sets it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum ToolCaller {
     /// An agent, an interactive client, or any context no host attested
@@ -76,6 +76,13 @@ pub struct WitnessedProgramGrant {
     pub programs: Result<std::collections::BTreeMap<String, PathBuf>, String>,
 }
 
+/// Longest timeout, in minutes, one `proc.spawn` call may use inside an
+/// activity: long enough for a cold workspace build and test gate, still
+/// bounded below a typical activity.
+///
+/// The former `execution.proc_spawn_max_timeout_minutes` default, fixed when the key was removed [ORB-22808].
+pub const PROC_SPAWN_MAX_TIMEOUT_MINUTES: u64 = 45;
+
 /// The wall-clock budget a managed activity grants `proc.spawn`.
 ///
 /// Built only by the host that dispatched the activity: from the deadline the
@@ -92,8 +99,6 @@ pub struct ProcSpawnBudget {
 
 #[derive(Clone, Default)]
 pub struct ToolContext {
-    /// Environment captured by the host before dispatch.
-    pub env: orbit_common::Env,
     pub cwd: Option<String>,
     /// Ambient metadata asserted by the transport/session, not by tool input.
     pub session_context: orbit_types::tool::ToolSessionContext,
@@ -161,10 +166,6 @@ pub struct ToolContext {
     pub brokered_caller: Option<crate::plugin::BrokeredCaller>,
     /// Session ownership and cancellation for a host-brokered call.
     pub broker_call: Option<crate::plugin::BrokerCall>,
-    /// The human answer a plugin decision request's apply call runs under.
-    /// Set only by the host's apply step; tool input cannot set it. A plugin
-    /// backend spawned for the call records it in its callback session.
-    pub decision_apply: Option<orbit_types::task::DecisionApplyProvenance>,
     /// Narrow Orbit application host used by Orbit builtins instead of respawning
     /// the Orbit CLI or carrying task-specific state in the generic tool context.
     pub orbit_host: Option<Arc<dyn OrbitToolHost>>,
@@ -205,7 +206,6 @@ impl std::fmt::Debug for ToolContext {
             .field("reservation_owner", &self.reservation_owner)
             .field("activity_binding", &self.activity_binding)
             .field("brokered_caller", &self.brokered_caller)
-            .field("decision_apply", &self.decision_apply)
             .field("has_orbit_host", &self.orbit_host.is_some())
             .finish()
     }

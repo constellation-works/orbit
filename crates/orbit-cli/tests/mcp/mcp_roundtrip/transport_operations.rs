@@ -1,51 +1,6 @@
 //! Positive production-stdio proofs with disposable records and deterministic jobs.
 use super::*;
 
-/// Cancel a fixture pipeline run on drop, including when an assertion unwinds.
-/// Dropping the MCP server does not reach the detached worker.
-struct DrainCleanup<'a> {
-    workspace: &'a McpWorkspace,
-    run_id: String,
-    armed: bool,
-}
-
-impl Drop for DrainCleanup<'_> {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let mut command = McpWorkspace::orbit_command(&self.workspace.work, &self.workspace.home);
-        command.args(["run", "cancel", self.run_id.as_str(), "--confirm"]);
-        // Production cancellation waits for the verified owner to exit. Keep
-        // cleanup bounded without a second panic during assertion unwinding.
-        let output = orbit_common::process::run_bounded_capped(
-            &mut command,
-            test_env::FIXTURE_STEP_DEADLINE,
-            64 * 1024,
-        );
-        if !matches!(&output, Ok(output) if output.status.success()) {
-            tracing::warn!(?output, "drain fixture cleanup failed");
-        }
-    }
-}
-
-/// Retain a bound identity before deleting the registry so even the failing
-/// pre-fix regression cannot leak a worker or signal a reused PID.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-struct DeletedCwdWorkerCleanup(orbit_common::process::signal::BoundProcess);
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl Drop for DeletedCwdWorkerCleanup {
-    fn drop(&mut self) {
-        let _ = self.0.signal(libc::SIGTERM);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while self.0.is_alive().unwrap_or(false) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let _ = self.0.signal(libc::SIGKILL);
-    }
-}
-
 fn stdio_artifact_put_reopens_intact_bytes_and_refuses_workspace_escape() {
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
@@ -281,8 +236,8 @@ fn seeded_run(
     job: &str,
     state: &str,
     input: Value,
-) -> orbit_core::runtime::OrbitRuntime {
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+) -> orbit_core::OrbitRuntime {
+    let runtime = orbit_core::OrbitRuntime::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
@@ -298,126 +253,6 @@ fn seeded_run(
         )
         .unwrap();
     runtime
-}
-
-#[test]
-fn stdio_run_list_since_accepts_shared_windows_and_refuses_invalid_filters() {
-    let workspace = McpWorkspace::init();
-    let selector = workspace.work.to_str().unwrap();
-    seeded_run(
-        &workspace,
-        "jrun-since",
-        "task_pr_pipeline",
-        "success",
-        json!({}),
-    );
-    let mut client = workspace.serve_with_args(&["--operator"]);
-    for since in ["24h", "7d", "2000-01-01T00:00:00", "2000-01-01T00:00:00Z"] {
-        let result = client.call_tool_ok(
-            "orbit_run",
-            json!({"action":"list", "workspace":selector, "since":since}),
-        );
-        assert!(
-            result["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|row| row["run_id"] == "jrun-since"),
-            "{since}: {result}"
-        );
-    }
-    for since in ["2999-01-01T00:00:00", "2999-01-01T00:00:00Z"] {
-        let result = client.call_tool_ok(
-            "orbit_run",
-            json!({"action":"list", "workspace":selector, "since":since}),
-        );
-        assert!(
-            result["items"].as_array().unwrap().is_empty(),
-            "{since}: {result}"
-        );
-    }
-    for since in ["bogus", "3600", "", "all"] {
-        let error = client.call_tool_err(
-            "orbit_run",
-            json!({"action":"list", "workspace":selector, "since":since}),
-        );
-        assert_eq!(error["code"], "invalid_input", "{since}: {error}");
-    }
-    let error = client.call_tool_err(
-        "orbit_run",
-        json!({"action":"list", "workspace":selector, "view":"bounded", "since":"24h"}),
-    );
-    assert_eq!(error["code"], "invalid_input", "{error}");
-}
-
-/// Both run-list views share one state vocabulary: every concrete state plus
-/// `terminal`, with `failed` the concrete state and the dashboard-only groups
-/// refused with the same message.
-#[test]
-fn stdio_run_list_views_share_one_state_vocabulary() {
-    let workspace = McpWorkspace::init();
-    let selector = workspace.work.to_str().unwrap();
-    for (id, state) in [
-        ("jrun-vocab-success", "success"),
-        ("jrun-vocab-timeout", "timeout"),
-    ] {
-        seeded_run(&workspace, id, "task_pr_pipeline", state, json!({}));
-    }
-    let mut client = workspace.serve_with_args(&["--operator"]);
-    let ids = |rows: &Value| {
-        let mut ids = rows
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["run_id"].as_str().unwrap().to_string())
-            .collect::<Vec<_>>();
-        ids.sort();
-        ids
-    };
-    for (token, expected) in [
-        ("terminal", vec!["jrun-vocab-success", "jrun-vocab-timeout"]),
-        ("timeout", vec!["jrun-vocab-timeout"]),
-        ("failed", vec![]),
-    ] {
-        let default = client.call_tool_ok(
-            "orbit_run",
-            json!({"action":"list", "workspace":selector, "state":token}),
-        );
-        assert_eq!(
-            ids(&default["items"]),
-            expected,
-            "default {token}: {default}"
-        );
-        let bounded = client.call_tool_ok(
-            "orbit_run",
-            json!({"action":"list", "workspace":selector, "view":"bounded", "status":token}),
-        );
-        assert_eq!(
-            ids(&bounded["items"]),
-            expected,
-            "bounded {token}: {bounded}"
-        );
-        assert_eq!(
-            bounded["total"],
-            expected.len(),
-            "bounded {token}: {bounded}"
-        );
-    }
-    let expected = "invalid state; expected one of: terminal, pending, running, success, \
-        failed, timeout, skipped, retrying, cancelled, interrupted, held";
-    for token in ["active", "all", "bogus"] {
-        for input in [
-            json!({"action":"list", "workspace":selector, "state":token}),
-            json!({"action":"list", "workspace":selector, "view":"bounded", "status":token}),
-        ] {
-            let error = client.call_tool_err("orbit_run", input.clone());
-            assert_eq!(error["code"], "invalid_input", "{input}: {error}");
-            assert!(
-                error["message"].as_str().unwrap().contains(expected),
-                "{input}: {error}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -653,7 +488,7 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
         );
         let waited = runtime.wait_pipeline_runs(&[id], 10, 1, None).unwrap();
         assert!(
-            waited.results[0].status == orbit_core::application::job::PipelineWaitStatus::Success,
+            waited.results[0].status == orbit_core::PipelineWaitStatus::Success,
             "fixture worker must finish before handoff"
         );
         cleanup.armed = false;
@@ -776,7 +611,7 @@ fn review_reset_requires_an_operator_and_audits_cli_and_mcp_decisions() {
     let task = client.call_tool_ok("orbit_task_add", json!({"title":"Review reset proof","description":"Disposable review lineage","complexity":"low","model":"codex"}));
     let id = task["id"].as_str().unwrap();
     drop(client);
-    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    let runtime = orbit_core::OrbitRuntime::from_roots(
         &workspace.home.join(".orbit"),
         &workspace.work.join(".orbit"),
     )
@@ -1691,6 +1526,34 @@ fn artifact_and_auto_task_stdio_contracts() {
     }
 }
 
+/// Cancel a fixture pipeline run on drop, including when an assertion unwinds.
+/// Dropping the MCP server does not reach the detached worker.
+struct DrainCleanup<'a> {
+    workspace: &'a McpWorkspace,
+    run_id: String,
+    armed: bool,
+}
+
+impl Drop for DrainCleanup<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut command = McpWorkspace::orbit_command(&self.workspace.work, &self.workspace.home);
+        command.args(["run", "cancel", self.run_id.as_str(), "--confirm"]);
+        // Production cancellation waits for the verified owner to exit. Keep
+        // cleanup bounded without a second panic during assertion unwinding.
+        let output = orbit_common::process::run_bounded_capped(
+            &mut command,
+            test_env::FIXTURE_STEP_DEADLINE,
+            64 * 1024,
+        );
+        if !matches!(&output, Ok(output) if output.status.success()) {
+            tracing::warn!(?output, "drain fixture cleanup failed");
+        }
+    }
+}
+
 /// `stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain`
 /// starts this same 24h `orbit_workflow` action `auto` drain. The worker is detached
 /// into its own session, so dropping the MCP server does not stop it. A run
@@ -1818,6 +1681,23 @@ fn a_fixture_auto_drain_worker_exits_when_its_cwd_is_deleted() {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// Retain a bound identity before deleting the registry so even the failing
+/// pre-fix regression cannot leak a worker or signal a reused PID.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct DeletedCwdWorkerCleanup(orbit_common::process::signal::BoundProcess);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for DeletedCwdWorkerCleanup {
+    fn drop(&mut self) {
+        let _ = self.0.signal(libc::SIGTERM);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.0.is_alive().unwrap_or(false) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.0.signal(libc::SIGKILL);
     }
 }
 

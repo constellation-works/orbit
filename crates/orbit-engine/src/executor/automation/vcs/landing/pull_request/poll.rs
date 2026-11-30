@@ -5,11 +5,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use orbit_common::OrbitError;
-use orbit_types::task::SECURITY_STATE_REVIEW_TAG;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::super::base::refresh::RefreshStep;
 use super::super::super::checks::{CheckRecovery, failed_checks};
@@ -26,6 +25,68 @@ use super::super::observe::{adopt_base_update, pin_for};
 use super::super::record::{completion_hold_stop, describe, hold_pr, stop_pr};
 use super::super::run::{LandingBudget, LandingPass};
 
+pub(in crate::executor::automation::vcs::landing) fn land_pull_request<H: RuntimeHost + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    number: u64,
+    budget: &LandingBudget,
+    view: &LandingView,
+    run_id: &str,
+) -> Result<Value, OrbitError> {
+    let mut poll = LandingPoll::new(host, context, number, budget, view, run_id);
+    loop {
+        poll.ensure_within_deadline()?;
+        let status = poll.read_status()?;
+        let state = poll.observe_status(&status)?;
+        poll.decide_completion_hold(&state)?;
+        // [ORB-15956] A branch update this landing (or an earlier attempt)
+        // requested moved the head onto a verified merge with the base.
+        let updated_head = adopt_base_update(&mut poll.pin, context, &status);
+        let refresh = poll.refresh_base(&status, false)?;
+        if matches!(refresh, RefreshStep::Changed) {
+            continue;
+        }
+        let mut refresh_wait = matches!(
+            refresh,
+            RefreshStep::Wait | RefreshStep::Adopted { waiting: true }
+        );
+        if let PrMergeState::Merged = state {
+            return poll.settle_merged(&status, updated_head);
+        }
+        poll.ensure_pinned(&status)?;
+        poll.refuse_draft(&status)?;
+        let state = poll.read_required_checks(&status)?;
+        if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
+            continue;
+        }
+        poll.note_elapsed()?;
+        // [ORB-15677] [ORB-15812] The review owed these checks to the pull
+        // request's hosted CI instead of running them: nothing merges until
+        // each reports an explicit success on the pinned head. A skipped or
+        // neutral result keeps waiting. Branch protection is separate.
+        let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
+        let mut waiting_on_recovery = refresh_wait;
+        if let Step::Continue =
+            poll.recover_failed_checks(&status, &state, &owed, &mut waiting_on_recovery)?
+        {
+            continue;
+        }
+        if !waiting_on_recovery {
+            let mergeable = matches!(state, PrMergeState::Mergeable);
+            poll.stop_on_terminal_state(&status, state)?;
+            if mergeable && poll.intent.is_none() && owed == OwedHostedChecks::Passed {
+                match poll.request_merge(&status, updated_head.is_some())? {
+                    Step::Continue => continue,
+                    Step::Done(completed) => return Ok(completed),
+                    Step::Proceed => {}
+                }
+            }
+        }
+        // Requested already, or still waiting for required or owed checks.
+        poll.wait_or_time_out(&owed)?;
+    }
+}
+
 /// What a landing phase tells the poll loop to do next. Errors stay `Err`.
 pub(super) enum Step {
     /// Re-read the pull request from the top of the loop.
@@ -38,7 +99,7 @@ pub(super) enum Step {
 
 /// One landing's poll: the state carried across observations of the pull
 /// request, plus the borrowed pass it lands.
-pub(super) struct LandingPoll<'a, H: ?Sized> {
+pub(super) struct LandingPoll<'a, H: RuntimeHost + ?Sized> {
     pub(super) host: &'a H,
     pub(super) context: &'a LandingPass,
     pub(super) view: &'a LandingView,
@@ -66,9 +127,7 @@ pub(super) struct LandingPoll<'a, H: ?Sized> {
     pub(super) diagnostic: Value,
 }
 
-impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
-    LandingPoll<'a, H>
-{
+impl<'a, H: RuntimeHost + ?Sized> LandingPoll<'a, H> {
     fn new(
         host: &'a H,
         context: &'a LandingPass,
@@ -143,76 +202,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             && super::super::super::completion_deadline::now_ms()? >= self.deadline_ms)
     }
 
-    pub(super) fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
-        if self.max_wait_seconds == 0 {
-            read_pr_status(self.host, &self.workspace, &self.pr_number)
-        } else {
-            read_pr_status_before(
-                self.host,
-                &self.workspace,
-                &self.pr_number,
-                self.deadline_ms,
-            )
-        }
-    }
-
-    /// The stop for a landing wait whose deadline passed, naming the owed
-    /// hosted checks still waited on.
-    pub(super) fn timeout(&self, owed: &[String]) -> Result<OrbitError, OrbitError> {
-        let (number, max_wait_seconds) = (self.number, self.max_wait_seconds);
-        let mut waiting = if owed.is_empty() {
-            String::new()
-        } else {
-            format!(" (owed hosted checks not yet passed: {})", owed.join(", "))
-        };
-        waiting.push_str(&self.unreported.timeout_note());
-        if let Some(gap) = self.diagnostic["log_read_gap"]["reason"].as_str() {
-            return self.hold(
-                false,
-                DeliveryRefusal::ForgeObservationUnavailable,
-                &format!(
-                    "pull request #{number} is waiting for failed-job logs after \
-                     {max_wait_seconds}s: {gap}; the owner will re-read the logs and \
-                     resume when evidence is available; the candidate stays in review"
-                ),
-            );
-        }
-        if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
-            return self.hold(
-                false,
-                DeliveryRefusal::BaseChecksPending,
-                &format!(
-                    "pull request #{number} is waiting for the base's own check result after \
-                     {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
-                ),
-            );
-        }
-        let reason = format!(
-            "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
-        );
-        if self.waiting_for_checks {
-            super::super::record::stop_waiting_checks(
-                self.host,
-                self.context,
-                &self.diagnostic,
-                &reason,
-            )
-        } else {
-            self.stop(false, &reason)
-        }
-    }
-
-    fn ensure_within_deadline(&self) -> Result<(), OrbitError> {
-        if self.max_wait_seconds > 0
-            && (self.waited_seconds >= self.max_wait_seconds
-                || super::super::super::completion_deadline::now_ms()? >= self.deadline_ms)
-        {
-            return Err(self.timeout(&self.context.owed_hosted_checks)?);
-        }
-        Ok(())
-    }
-
-    pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
+    fn note_elapsed(&mut self) -> Result<(), OrbitError> {
         self.waited_seconds = self.waited_seconds.max(
             super::super::super::completion_deadline::now_ms()?.saturating_sub(self.started_ms)
                 / 1000,
@@ -227,6 +217,29 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
             .min(self.max_wait_seconds.saturating_sub(self.waited_seconds));
         sleep(Duration::from_secs(delay));
         self.waited_seconds = self.waited_seconds.saturating_add(delay);
+    }
+
+    fn ensure_within_deadline(&self) -> Result<(), OrbitError> {
+        if self.max_wait_seconds > 0
+            && (self.waited_seconds >= self.max_wait_seconds
+                || super::super::super::completion_deadline::now_ms()? >= self.deadline_ms)
+        {
+            return Err(self.timeout(&self.context.owed_hosted_checks)?);
+        }
+        Ok(())
+    }
+
+    fn read_status(&self) -> Result<PullRequestStatus, OrbitError> {
+        if self.max_wait_seconds == 0 {
+            read_pr_status(self.host, &self.workspace, &self.pr_number)
+        } else {
+            read_pr_status_before(
+                self.host,
+                &self.workspace,
+                &self.pr_number,
+                self.deadline_ms,
+            )
+        }
     }
 
     /// Records this observation in the diagnostic and classifies it.
@@ -286,26 +299,15 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         self.completion_hold_checked = true;
         let context = self.context;
         if !context.owner_distributed_completion_done
-            || self.host.run_settings().completion_hold_rules.is_empty()
+            || self.host.completion_hold_rules().is_empty()
         {
             return Ok(());
         }
         let candidate = &context.candidate;
-        if git_command_success(
-            &self.host.process_env(),
-            &self.workspace,
-            &["remote", "get-url", "origin"],
-        )
-        .unwrap_or(false)
-        {
-            let _ = fetch_remote_base(
-                &self.host.process_env(),
-                &self.workspace,
-                &candidate.source_branch,
-            );
+        if git_command_success(&self.workspace, &["remote", "get-url", "origin"]).unwrap_or(false) {
+            let _ = fetch_remote_base(&self.workspace, &candidate.source_branch);
         }
         let changed = pull_request_changed_paths(
-            &self.host.process_env(),
             &self.workspace,
             Some(&candidate.base_branch),
             false,
@@ -328,86 +330,50 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         self.wait_one_poll();
         Ok(())
     }
-}
 
-pub(in crate::executor::automation::vcs::landing) fn land_pull_request<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
-    host: &H,
-    context: &LandingPass,
-    number: u64,
-    budget: &LandingBudget,
-    view: &LandingView,
-    run_id: &str,
-) -> Result<Value, OrbitError> {
-    let mut poll = LandingPoll::new(host, context, number, budget, view, run_id);
-    loop {
-        poll.ensure_within_deadline()?;
-        let status = poll.read_status()?;
-        let state = poll.observe_status(&status)?;
-        if context.security_state_review_required
-            && status
-                .head_sha
-                .as_deref()
-                .is_some_and(|head| head != context.candidate.candidate.commit)
-        {
-            return Err(poll.hold(
-                true,
-                DeliveryRefusal::EvidenceStale,
+    /// The stop for a landing wait whose deadline passed, naming the owed
+    /// hosted checks still waited on.
+    pub(super) fn timeout(&self, owed: &[String]) -> Result<OrbitError, OrbitError> {
+        let (number, max_wait_seconds) = (self.number, self.max_wait_seconds);
+        let mut waiting = if owed.is_empty() {
+            String::new()
+        } else {
+            format!(" (owed hosted checks not yet passed: {})", owed.join(", "))
+        };
+        waiting.push_str(&self.unreported.timeout_note());
+        if let Some(gap) = self.diagnostic["log_read_gap"]["reason"].as_str() {
+            return self.hold(
+                false,
+                DeliveryRefusal::ForgeObservationUnavailable,
                 &format!(
-                    "`{SECURITY_STATE_REVIEW_TAG}` requires a fresh review of the moved candidate"
+                    "pull request #{number} is waiting for failed-job logs after \
+                     {max_wait_seconds}s: {gap}; the owner will re-read the logs and \
+                     resume when evidence is available; the candidate stays in review"
                 ),
-            )?);
+            );
         }
-        poll.decide_completion_hold(&state)?;
-        // [ORB-15956] A branch update this landing (or an earlier attempt)
-        // requested moved the head onto a verified merge with the base.
-        let updated_head = adopt_base_update(&host.process_env(), &mut poll.pin, context, &status);
-        let refresh = poll.refresh_base(&status, false)?;
-        if matches!(refresh, RefreshStep::Changed) {
-            continue;
+        if let Some(suspicion) = self.diagnostic["base_suspicion"].as_str() {
+            return self.hold(
+                false,
+                DeliveryRefusal::BaseChecksPending,
+                &format!(
+                    "pull request #{number} is waiting for the base's own check result after \
+                     {max_wait_seconds}s: the base never recovered before the landing deadline; {suspicion}; the candidate stays in review"
+                ),
+            );
         }
-        let mut refresh_wait = matches!(
-            refresh,
-            RefreshStep::Wait | RefreshStep::Adopted { waiting: true }
+        let reason = format!(
+            "pull request #{number} did not reach a merged state within {max_wait_seconds}s{waiting}; the candidate stays in review"
         );
-        if let PrMergeState::Merged = state {
-            return poll.settle_merged(&host.process_env(), &status, updated_head);
+        if self.waiting_for_checks {
+            super::super::record::stop_waiting_checks(
+                self.host,
+                self.context,
+                &self.diagnostic,
+                &reason,
+            )
+        } else {
+            self.stop(false, &reason)
         }
-        poll.ensure_pinned(&status)?;
-        poll.refuse_draft(&status)?;
-        let state = poll.read_required_checks(&status)?;
-        if let Step::Continue = poll.diagnose_blocked_base(&status, &state, &mut refresh_wait)? {
-            continue;
-        }
-        poll.note_elapsed()?;
-        // [ORB-15677] [ORB-15812] The review owed these checks to the pull
-        // request's hosted CI instead of running them: nothing merges until
-        // each reports an explicit success on the pinned head. A skipped or
-        // neutral result keeps waiting. Branch protection is separate.
-        let owed = owed_hosted_checks(&status, &context.owed_hosted_checks);
-        let mut waiting_on_recovery = refresh_wait;
-        if let Step::Continue = poll.recover_failed_checks(
-            &host.process_env(),
-            &status,
-            &state,
-            &owed,
-            &mut waiting_on_recovery,
-        )? {
-            continue;
-        }
-        if !waiting_on_recovery {
-            let mergeable = matches!(state, PrMergeState::Mergeable);
-            poll.stop_on_terminal_state(&status, state)?;
-            if mergeable && poll.intent.is_none() && owed == OwedHostedChecks::Passed {
-                match poll.request_merge(&host.process_env(), &status, updated_head.is_some())? {
-                    Step::Continue => continue,
-                    Step::Done(completed) => return Ok(completed),
-                    Step::Proceed => {}
-                }
-            }
-        }
-        // Requested already, or still waiting for required or owed checks.
-        poll.wait_or_time_out(&owed)?;
     }
 }

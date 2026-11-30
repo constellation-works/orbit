@@ -1,83 +1,7 @@
-#[cfg(all(any(test, feature = "test-support"), unix))]
-pub(crate) mod pipeline_worker_log_test_hook {
-    use std::cell::RefCell;
-    use std::path::Path;
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    pub(crate) enum Phase {
-        AuthorityValidated,
-        DirectoryReady,
-        BeforeLogOpen,
-    }
-
-    type Hook = Box<dyn FnOnce(&Path)>;
-
-    thread_local! {
-        static HOOK: RefCell<Option<(Phase, Hook)>> = RefCell::new(None);
-    }
-
-    pub(crate) fn install<F>(phase: Phase, hook: F)
-    where
-        F: FnOnce(&Path) + 'static,
-    {
-        HOOK.with(|slot| *slot.borrow_mut() = Some((phase, Box::new(hook))));
-    }
-
-    pub(crate) fn clear() {
-        HOOK.with(|slot| *slot.borrow_mut() = None);
-    }
-
-    /// Rendezvous immediately before a worker log is created or opened.
-    #[cfg(feature = "test-support")]
-    pub fn with_pipeline_worker_log_open_hook<T>(
-        hook: impl FnOnce(&Path) + 'static,
-        operation: impl FnOnce() -> T,
-    ) -> T {
-        struct Clear;
-        impl Drop for Clear {
-            fn drop(&mut self) {
-                clear();
-            }
-        }
-        install(Phase::BeforeLogOpen, hook);
-        let _guard = Clear;
-        operation()
-    }
-
-    pub(super) fn run(phase: Phase, path: &Path) {
-        let hook = HOOK.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            if slot
-                .as_ref()
-                .is_some_and(|(expected, _)| *expected == phase)
-            {
-                slot.take().map(|(_, hook)| hook)
-            } else {
-                None
-            }
-        });
-        if let Some(hook) = hook {
-            hook(path);
-        }
-    }
-}
-
 use super::*;
 use crate::application::job::run::definition::pipeline_worker_file_name;
-use orbit_common::env_vars;
 
 const PIPELINE_WORKER_LOG_TAIL_BYTES: u64 = 16 * 1024;
-
-#[cfg(unix)]
-struct PipelineWorkerLogDirectory {
-    path: PathBuf,
-    directory: File,
-}
-
-pub(crate) struct PipelineWorkerLog {
-    pub(super) path: PathBuf,
-    pub(super) reader: File,
-}
 
 pub(crate) fn pipeline_worker_log_path(
     logs_dir: &Path,
@@ -142,6 +66,12 @@ fn validated_pipeline_worker_log_directory(path: &Path) -> Result<PathBuf, Orbit
     }
 
     Ok(canonical_path)
+}
+
+#[cfg(unix)]
+struct PipelineWorkerLogDirectory {
+    path: PathBuf,
+    directory: File,
 }
 
 /// Open the validated authority and create the log directory beneath its fd.
@@ -381,6 +311,70 @@ fn worker_log_open_error(
     ))
 }
 
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub(crate) mod pipeline_worker_log_test_hook {
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Phase {
+        AuthorityValidated,
+        DirectoryReady,
+        BeforeLogOpen,
+    }
+
+    type Hook = Box<dyn FnOnce(&Path)>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<(Phase, Hook)>> = RefCell::new(None);
+    }
+
+    pub(crate) fn install<F>(phase: Phase, hook: F)
+    where
+        F: FnOnce(&Path) + 'static,
+    {
+        HOOK.with(|slot| *slot.borrow_mut() = Some((phase, Box::new(hook))));
+    }
+
+    pub(crate) fn clear() {
+        HOOK.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    /// Rendezvous immediately before a worker log is created or opened.
+    #[cfg(feature = "test-support")]
+    pub fn with_pipeline_worker_log_open_hook<T>(
+        hook: impl FnOnce(&Path) + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                clear();
+            }
+        }
+        install(Phase::BeforeLogOpen, hook);
+        let _guard = Clear;
+        operation()
+    }
+
+    pub(super) fn run(phase: Phase, path: &Path) {
+        let hook = HOOK.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot
+                .as_ref()
+                .is_some_and(|(expected, _)| *expected == phase)
+            {
+                slot.take().map(|(_, hook)| hook)
+            } else {
+                None
+            }
+        });
+        if let Some(hook) = hook {
+            hook(path);
+        }
+    }
+}
+
 /// Perform path-shape checks before the value reaches filesystem APIs.
 ///
 /// The returned value is the only path accepted by the filesystem-resolution
@@ -461,7 +455,6 @@ pub(crate) fn configure_pipeline_worker_stdio(
     command: &mut Command,
     logs_dir: &Path,
     run_id: &str,
-    env: &orbit_common::Env,
 ) -> Result<PipelineWorkerLog, OrbitError> {
     #[cfg(unix)]
     let PipelineWorkerLogDirectory {
@@ -525,9 +518,12 @@ pub(crate) fn configure_pipeline_worker_stdio(
     restrict_pipeline_worker_log_file(&log, &log_path)?;
     #[cfg(not(unix))]
     restrict_pipeline_worker_log_file(&log_path)?;
-    if let Some(profile) = pipeline_worker_profile_file(&logs_dir, run_id, env.llvm_profile_file())?
-    {
-        command.env(env_vars::LLVM_PROFILE_FILE, profile);
+    if let Some(profile) = pipeline_worker_profile_file(
+        &logs_dir,
+        run_id,
+        std::env::var_os("LLVM_PROFILE_FILE").as_deref(),
+    )? {
+        command.env("LLVM_PROFILE_FILE", profile);
     }
     write_pipeline_worker_spawn_banner(&mut log, command);
     let reader = log.try_clone().map_err(|error| {
@@ -547,6 +543,11 @@ pub(crate) fn configure_pipeline_worker_stdio(
         path: log_path,
         reader,
     })
+}
+
+pub(crate) struct PipelineWorkerLog {
+    pub(super) path: PathBuf,
+    pub(super) reader: File,
 }
 
 fn write_pipeline_worker_spawn_banner(file: &mut File, command: &Command) {

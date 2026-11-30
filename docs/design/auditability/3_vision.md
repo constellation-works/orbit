@@ -3,8 +3,7 @@ summary: "Auditability — Vision"
 type: design
 title: "Auditability — Vision"
 owner: codex
-created_date: 2026-04-25
-updated_date: 2026-11-03
+last_updated: 2026-11-03
 last_validated: 2026-11-07
 status: Draft
 feature: auditability
@@ -39,7 +38,7 @@ This document captures the questions that remain before Orbit's auditability sto
 
 Activity / Job's audit-envelope section and ADRs in [../activity-job/2_design.md](../activity-job/2_design.md) and [../activity-job/4_decisions.md](../activity-job/4_decisions.md) document the v2 envelope, backend differences, CLI allowlist delegation, file-backed audit placement, and invocation trace persistence.
 
-The product contract lives in [../../../README.md](../../../README.md) and [../../principles/01-positioning.md](../../principles/01-positioning.md): auditability should answer what, why, and who; audit rows should be structured and queryable; provider interactions should be reproducible after redaction; retention should become tamper-evident; and identity should attach to every write.
+The product contract lives in [../../../README.md](../../../README.md) and [../../POSITIONING.md](../../POSITIONING.md): auditability should answer what, why, and who; audit rows should be structured and queryable; provider interactions should be reproducible after redaction; retention should become tamper-evident; and identity should attach to every write.
 
 The redaction and blob-store implementation is the existing write-side safety boundary. Future query tools should preserve it even if they read blobs more directly.
 
@@ -81,7 +80,7 @@ Orbit-internal:
 - [specs/actor-identity.md](./specs/actor-identity.md) — canonical actor projection and its versioned alias map.
 - [../activity-job/specs/audit-envelope.md](../activity-job/specs/audit-envelope.md) — v2 activity/job audit envelope spec.
 - [../../../README.md](../../../README.md) — product-level auditability commitments and public status.
-- [../../principles/01-positioning.md](../../principles/01-positioning.md) — auditability as a non-negotiable.
+- [../../POSITIONING.md](../../POSITIONING.md) — auditability as a non-negotiable.
 
 External reference categories:
 

@@ -1,9 +1,8 @@
+use crate::condition::GuardVerdict;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskDefinition, SkipIfUnchanged};
 use std::path::PathBuf;
-
-use crate::condition::GuardVerdict;
 
 /// A plugin-inactive skip with stable provenance for warning deduplication.
 pub struct InactivePluginSkip {

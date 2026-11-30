@@ -1,26 +1,24 @@
-use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
-use orbit_common::fs::io::with_exclusive_file_lock;
-use orbit_common::storage::timestamp::parse_stored_timestamp;
-use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
-use orbit_types::workflow::automation::ConditionGuardMiss;
-use orbit_types::workflow::{
-    AutoTaskDefinition, AutoTaskSchedule, AutoTaskSkipRecord, DedupePolicy, InactivePluginWarning,
-};
-use std::path::Path;
-
 use super::dispatch::AutoTaskDispatch;
 #[cfg(test)]
 use super::faults::{wait_after_load, wait_for_admission_overlap};
 use super::locked::fire_locked;
 use super::preconditions::{Precondition, preconditions};
 use super::report::{
-    AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions, action, pending_claim_report,
-    skip_reason, skipped,
+    AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions, action, parse_rfc3339,
+    pending_claim_report, skip_reason, skipped,
 };
 use crate::auto_tasks::loader::{collect_auto_tasks, load_definition_file};
 use crate::auto_tasks::schedule::{AutoTaskDueDecision, decide_due};
 use crate::condition::GuardVerdict;
+use chrono::{DateTime, Utc};
+use orbit_common::OrbitError;
+use orbit_common::fs::io::with_exclusive_file_lock;
+use orbit_store::compose::auto_task::{cursor_state_path, load_cursor_state, with_cursor_lock};
+use orbit_types::workflow::automation::ConditionGuardMiss;
+use orbit_types::workflow::{
+    AutoTaskDefinition, AutoTaskSchedule, AutoTaskSkipRecord, DedupePolicy, InactivePluginWarning,
+};
+use std::path::Path;
 
 /// Run one scheduler pass over the definitions in `runtime`'s workspace at an
 /// explicit `now` (the test seam). Loads definitions from
@@ -48,8 +46,13 @@ pub fn run_auto_task_scheduler_at(
         let definition = &loaded.definition;
         let report = fire_definition(host, definition, &loaded.path, &state_path, now, options)
             .unwrap_or_else(|error| AutoTaskFireReport {
+                name: definition.name.clone(),
+                action: "error",
                 reason: Some(error.to_string()),
-                ..action(definition, "error")
+                slot: None,
+                task_id: None,
+                blocking_task_id: None,
+                automation: None,
             });
         reports.push(report);
     }
@@ -141,12 +144,11 @@ fn fire_definition(
             fire_delivery(host, definition, false, now)
         });
     }
-    cursor_store(state_path).write(|tx| {
-        let mut session = tx.auto_task()?;
+    with_cursor_lock(state_path, |session| {
         if let Some(report) = admission_skip(definition, definition_path)? {
             return Ok(report);
         }
-        fire_locked(host, definition, &mut session, now)
+        fire_locked(host, definition, session, now)
     })
 }
 
@@ -159,10 +161,7 @@ fn first_inactive_plugin_warning(
     warning: InactivePluginWarning,
     dry_run: bool,
 ) -> bool {
-    let recorded = cursor_store(state_path)
-        .read()
-        .auto_task()
-        .get()
+    let recorded = load_cursor_state(state_path)
         .is_ok_and(|state| state.inactive_plugin_warnings.contains(&warning));
     if recorded {
         return false;
@@ -171,16 +170,14 @@ fn first_inactive_plugin_warning(
         return true;
     }
     // Recheck under the lock so overlapping ticks warn once between them.
-    cursor_store(state_path)
-        .write(|tx| {
-            let mut session = tx.auto_task()?;
-            if !session.state.inactive_plugin_warnings.insert(warning) {
-                return Ok(false);
-            }
-            session.put()?;
-            Ok(true)
-        })
-        .unwrap_or(true)
+    with_cursor_lock(state_path, |session| {
+        if !session.state.inactive_plugin_warnings.insert(warning) {
+            return Ok(false);
+        }
+        session.save()?;
+        Ok(true)
+    })
+    .unwrap_or(true)
 }
 
 /// Admission acts only on the revision discovery loaded. Deletion and the
@@ -231,10 +228,13 @@ fn fire_delivery(
         .and_then(|attempt| attempt.action_id.clone());
 
     Ok(AutoTaskFireReport {
+        name: definition.name.clone(),
+        action: "delivery",
         reason: Some(diagnostic.reason.clone()),
+        slot: None,
         task_id,
+        blocking_task_id: None,
         automation: Some(diagnostic),
-        ..action(definition, "delivery")
     })
 }
 
@@ -255,9 +255,13 @@ fn fire_condition(
         reason = format!("would_fire: {}", diagnostic.would_fire.join(", "));
     }
     Ok(AutoTaskFireReport {
+        name: definition.name.clone(),
+        action: "condition",
         reason: Some(reason),
+        slot: None,
         task_id,
-        ..action(definition, "condition")
+        blocking_task_id: None,
+        automation: None,
     })
 }
 
@@ -302,7 +306,7 @@ fn dry_run_definition(
     state_path: &Path,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskFireReport, OrbitError> {
-    let state = cursor_store(state_path).read().auto_task().get()?;
+    let state = load_cursor_state(state_path)?;
     if let Some(pending) = state
         .definitions
         .get(&definition.name)
@@ -319,12 +323,8 @@ fn dry_run_definition(
         return Ok(action(definition, "would_baseline"));
     };
 
-    let baseline = parse_stored_timestamp(&cursor.baseline_at)?;
-    let last_slot = cursor
-        .last_slot
-        .as_deref()
-        .map(parse_stored_timestamp)
-        .transpose()?;
+    let baseline = parse_rfc3339(&cursor.baseline_at)?;
+    let last_slot = cursor.last_slot.as_deref().map(parse_rfc3339).transpose()?;
     match decide_due(&definition.schedule, baseline, last_slot, now)? {
         AutoTaskDueDecision::NotDue => Ok(skipped(definition, "not_due")),
         AutoTaskDueDecision::Fire { slot } => {

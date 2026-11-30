@@ -1,11 +1,5 @@
 //! One member evaluation pass: reconcile, absorb a page, then admit due members.
 
-use chrono::{DateTime, Duration, Utc};
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
-use std::collections::{BTreeMap, BTreeSet};
-
 use super::admission::admit;
 use super::observe::{
     CAPACITY, HostMemo, absorb, compact_failed, observed, retire_superseded, retire_unobserved,
@@ -15,6 +9,11 @@ use super::{MemberAdmission, MemberEvaluation, MemberHost};
 use crate::checkpoint::{commit, diagnostic};
 use crate::delivery::definition_epoch;
 use crate::{AutomationError, DeferredReason};
+use chrono::{DateTime, Duration, Utc};
+use orbit_store::contracts::AutomationStoreBackend;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::{members::*, *};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a pending member is due now, or `None` while it still debounces: it
 /// settled for the debounce window, or it waited out the maximum.
@@ -50,7 +49,7 @@ pub(super) fn active_batch(attempt: &MemberAttempt) -> Vec<BatchMember> {
 }
 
 pub(super) fn diagnostic_with_batch(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     consumer: &str,
     reason: &str,
     state: AutomationState,
@@ -62,7 +61,7 @@ pub(super) fn diagnostic_with_batch(
 }
 
 pub fn evaluate(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn MemberHost,
     request: MemberEvaluation<'_>,
 ) -> Result<AutomationDiagnostic, AutomationError> {
@@ -77,10 +76,7 @@ pub fn evaluate(
 
     trigger.validate().map_err(orbit_common::OrbitError::from)?;
 
-    let mut state = match store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(consumer))?
-    {
+    let mut state = match store.automation_state(consumer)? {
         Some(state) => state,
         None => {
             if !enabled {
@@ -111,7 +107,7 @@ pub fn evaluate(
                 stall: None,
             };
 
-            if !dry_run && !store.write(|tx| crate::checkpoint::initialize(tx, &state))? {
+            if !dry_run && !store.automation_initialize(&state)? {
                 return Err(AutomationError::Deferred(
                     DeferredReason::ConcurrentEvaluation,
                 ));
@@ -144,9 +140,7 @@ pub fn evaluate(
 
     if page.candidates.len() + page.withheld.len() > 50
         || page.candidates.iter().any(|member| {
-            member.key.is_empty()
-                || member.fingerprint.is_empty()
-                || (member.task_ids.is_empty() && trigger.kind != StateTriggerKind::NoticeStanding)
+            member.key.is_empty() || member.fingerprint.is_empty() || member.task_ids.is_empty()
         })
     {
         return Err(AutomationError::Deferred(DeferredReason::SourcePageInvalid));

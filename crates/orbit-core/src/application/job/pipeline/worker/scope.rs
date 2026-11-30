@@ -38,7 +38,6 @@
 //! the CLI's `--strict-worker-containment` refuses an unavailable scope before
 //! spawning the worker; the flag is refused while containment is `off`.
 
-use orbit_common::env_vars;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 #[cfg(target_os = "linux")]
@@ -53,9 +52,6 @@ use orbit_types::workflow::activity_job::ScriptGrantLimits;
 use crate::application::job::run::worker_scope::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
 };
-/// Inherited by a coordinator's child workers so one CLI invocation keeps its
-/// containment policy for every leaf it admits.
-pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT_WORKER_CONTAINMENT_ENV;
 
 /// Error code on the diagnostic step of a run that failed after its worker
 /// scope hit a memory or task limit.
@@ -73,15 +69,16 @@ const SYSTEMD_RUN: &str = "systemd-run";
 /// it, so a worker process is always killed before them.
 #[cfg(target_os = "linux")]
 pub(crate) const WORKER_OOM_SCORE_ADJ: i32 = 500;
+/// Inherited by a coordinator's child workers so one CLI invocation keeps its
+/// containment policy for every leaf it admits.
+pub(crate) const STRICT_WORKER_CONTAINMENT_ENV: &str = "ORBIT_WORKER_CONTAINMENT_STRICT";
 
 /// The user-bus locators `systemd-run --user` needs to reach the user
 /// manager. They belong only in the scope launcher's environment: the
 /// script's own environment is composed separately and never carries them
 /// unless a manifest grant puts them there.
-pub(crate) const USER_BUS_LOCATOR_ENV_VARS: [&str; 2] = [
-    env_vars::XDG_RUNTIME_DIR,
-    env_vars::DBUS_SESSION_BUS_ADDRESS,
-];
+pub(crate) const USER_BUS_LOCATOR_ENV_VARS: [&str; 2] =
+    ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 
 /// The limits applied to one worker scope, admitted from `machine.worker_*`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,140 +166,6 @@ impl WorkerLimits {
     }
 }
 
-/// One script step's scope, as [`script_scope_launcher`] found it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ScriptScopeLauncher {
-    /// Run the sandbox under `argv`, which execs it in place.
-    Scoped { unit: String, argv: Vec<String> },
-    /// No scope of its own; the script shares the worker's cgroup.
-    Uncontained { reason: String },
-}
-
-/// A worker scope's recorded limit hits. Only built when at least one counter
-/// is non-zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ScopeLimitBreach {
-    unit: String,
-    oom_kills: u64,
-    tasks_refused: u64,
-    memory_max: Option<String>,
-    tasks_max: Option<String>,
-}
-
-impl WorkerScopeCgroup {
-    /// The worker scope `pid` runs in, if it runs in one.
-    pub(crate) fn of_process(pid: u32) -> Option<Self> {
-        Self::read(&format!("/proc/{pid}/cgroup"))
-    }
-
-    /// The worker scope this process runs in, if it runs in one.
-    pub(crate) fn of_current_process() -> Option<Self> {
-        Self::read("/proc/self/cgroup")
-    }
-
-    #[cfg(target_os = "linux")]
-    fn read(proc_cgroup: &str) -> Option<Self> {
-        let content = std::fs::read_to_string(proc_cgroup).ok()?;
-        Self::from_proc_cgroup(&content, Path::new("/sys/fs/cgroup"))
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn read(_proc_cgroup: &str) -> Option<Self> {
-        None
-    }
-
-    /// Parse `/proc/<pid>/cgroup` (cgroup v2 `0::<path>` line) and keep it
-    /// only when its leaf is a worker scope.
-    #[cfg(target_os = "linux")]
-    pub(crate) fn from_proc_cgroup(content: &str, cgroup_root: &Path) -> Option<Self> {
-        let path = content.lines().find_map(|line| line.strip_prefix("0::"))?;
-        let unit = path.rsplit('/').next()?;
-        if !(unit.starts_with(SCOPE_UNIT_PREFIX) && unit.ends_with(SCOPE_UNIT_SUFFIX)) {
-            return None;
-        }
-        Some(Self::from_located(
-            unit.to_string(),
-            cgroup_root.join(path.trim_start_matches('/')),
-        ))
-    }
-
-    /// The scope's limit hits so far, or `None` when it hit none (or its
-    /// cgroup is already gone).
-    pub(crate) fn limit_breach(&self) -> Option<ScopeLimitBreach> {
-        let read = |name: &str| std::fs::read_to_string(self.directory().join(name)).ok();
-        let oom_kills = read("memory.events").map_or(0, |events| event_count(&events, "oom_kill"));
-        let tasks_refused = read("pids.events").map_or(0, |events| event_count(&events, "max"));
-        if oom_kills == 0 && tasks_refused == 0 {
-            return None;
-        }
-        let limit = |name: &str| read(name).map(|value| value.trim().to_string());
-        Some(ScopeLimitBreach {
-            unit: self.unit().to_string(),
-            oom_kills,
-            tasks_refused,
-            memory_max: limit("memory.max"),
-            tasks_max: limit("pids.max"),
-        })
-    }
-
-    /// The scope's cumulative CPU time and current non-reclaimable memory, or
-    /// `None` when its cgroup is gone or a counter is unreadable.
-    ///
-    /// Memory is `memory.current - file + shmem` from `memory.stat`:
-    /// `memory.current` also counts page cache charged to the scope, which
-    /// the kernel can drop (25-68% of live dk-server-1 scopes on 2026-10-12).
-    /// `file` includes tmpfs and shared memory, which cannot be dropped, so
-    /// `shmem` is added back.
-    pub(crate) fn usage(&self) -> Option<ScopeUsage> {
-        let read = |name: &str| std::fs::read_to_string(self.directory().join(name)).ok();
-        let cpu_usage_usec = stat_value(&read("cpu.stat")?, "usage_usec")?;
-        let current: u64 = read("memory.current")?.trim().parse().ok()?;
-        let memory_stat = read("memory.stat")?;
-        let file = stat_value(&memory_stat, "file")?;
-        let shmem = stat_value(&memory_stat, "shmem").unwrap_or(0);
-        Some(ScopeUsage {
-            cpu_usage_usec,
-            memory_bytes: current.saturating_sub(file).saturating_add(shmem),
-        })
-    }
-}
-
-/// One reading of a worker scope's resource counters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ScopeUsage {
-    /// `cpu.stat` `usage_usec`: CPU time the scope used since it was created.
-    pub(crate) cpu_usage_usec: u64,
-    /// `memory.current - file + shmem`, in bytes.
-    pub(crate) memory_bytes: u64,
-}
-
-impl ScopeLimitBreach {
-    /// The operator-facing cause, naming the limit and how often it was hit.
-    pub(crate) fn describe(&self) -> String {
-        let mut hits = Vec::new();
-        if self.oom_kills > 0 {
-            hits.push(format!(
-                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
-                self.oom_kills,
-                self.memory_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        if self.tasks_refused > 0 {
-            hits.push(format!(
-                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
-                self.tasks_refused,
-                self.tasks_max.as_deref().unwrap_or("unknown"),
-            ));
-        }
-        format!(
-            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
-             machine.worker_tasks_max only if the run's workload legitimately needs more",
-            self.unit,
-            hits.join("; "),
-        )
-    }
-}
-
 /// Launch `base` inside a fresh worker scope when available. In strict mode,
 /// refuse an unavailable scope before the worker is spawned.
 pub(crate) fn contain_worker_command(
@@ -310,12 +173,9 @@ pub(crate) fn contain_worker_command(
     run_id: &str,
     limits: Option<&WorkerLimits>,
     strict: bool,
-    env: &orbit_common::Env,
 ) -> Result<Command, orbit_common::OrbitError> {
     static WARNED: Once = Once::new();
-    let availability = limits
-        .map(|_| user_scope_availability(env))
-        .unwrap_or(Ok(()));
+    let availability = limits.map(|_| user_scope_availability());
     contain_worker_command_with_availability(
         base,
         run_id,
@@ -334,7 +194,7 @@ pub(crate) fn contain_worker_command_with_availability(
     run_id: &str,
     limits: Option<&WorkerLimits>,
     strict: bool,
-    availability: Result<(), String>,
+    availability: Option<Result<(), String>>,
     systemd_expected: bool,
     warned: &Once,
 ) -> Result<Command, orbit_common::OrbitError> {
@@ -349,7 +209,7 @@ pub(crate) fn contain_worker_command_with_availability(
         }
         return Ok(prefer_as_oom_victim(base));
     };
-    let command = match availability {
+    let command = match availability.unwrap_or_else(user_scope_availability) {
         Ok(()) => scoped_worker_command(&base, &scope_unit_name(run_id), limits),
         Err(reason) => {
             if strict {
@@ -451,11 +311,10 @@ pub(crate) fn scoped_worker_command(base: &Command, unit: &str, limits: &WorkerL
     // locators and operator-configured provider credentials); agent and
     // validation subprocesses still clear their environments at dispatch.
     // Deliberate worker edits take precedence over the ambient allowlist.
-    let mut environment: BTreeMap<OsString, OsString> =
-        allowlisted_child_env(&orbit_common::Env::capture(), &[], &[])
-            .into_iter()
-            .map(|(key, value)| (key.into(), value.into()))
-            .collect();
+    let mut environment: BTreeMap<OsString, OsString> = allowlisted_child_env(&[], &[])
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect();
     for (key, value) in base.get_envs() {
         match value {
             Some(value) => {
@@ -497,31 +356,20 @@ pub(crate) fn scoped_worker_command(base: &Command, unit: &str, limits: &WorkerL
 /// `machine.worker_containment = "strict"` a script without its scope never
 /// starts; `warn` and `off` run it in the worker's cgroup instead.
 pub(crate) fn script_scope_launcher(
-    env: &orbit_common::Env,
     run_id: &str,
     step_id: &str,
     settings: &WorkerContainmentSettings,
     grant: &ScriptGrantLimits,
     launcher_env: &[(String, String)],
 ) -> Result<ScriptScopeLauncher, String> {
-    script_scope_launcher_with_env_and_availability(
-        env,
-        run_id,
-        step_id,
-        settings,
-        grant,
-        launcher_env,
-        None,
-    )
+    script_scope_launcher_with_availability(run_id, step_id, settings, grant, launcher_env, None)
 }
 
 /// [`script_scope_launcher`] with the availability verdict supplied, so a
 /// test states the probe outcome instead of reaching the host's user
 /// manager. `None` probes in `launcher_env`, the environment the launch
 /// itself will use.
-#[cfg(test)]
 pub(crate) fn script_scope_launcher_with_availability(
-    env: &orbit_common::Env,
     run_id: &str,
     step_id: &str,
     settings: &WorkerContainmentSettings,
@@ -529,28 +377,9 @@ pub(crate) fn script_scope_launcher_with_availability(
     launcher_env: &[(String, String)],
     availability: Option<Result<(), String>>,
 ) -> Result<ScriptScopeLauncher, String> {
-    script_scope_launcher_with_env_and_availability(
-        env,
-        run_id,
-        step_id,
-        settings,
-        grant,
-        launcher_env,
-        availability,
-    )
-}
-
-fn script_scope_launcher_with_env_and_availability(
-    env: &orbit_common::Env,
-    run_id: &str,
-    step_id: &str,
-    settings: &WorkerContainmentSettings,
-    grant: &ScriptGrantLimits,
-    launcher_env: &[(String, String)],
-    availability: Option<Result<(), String>>,
-) -> Result<ScriptScopeLauncher, String> {
-    let inherited = env.orbit_worker_containment_strict();
-    let strict = super::start::effective_strict_containment(settings.strict, false, inherited);
+    let inherited = std::env::var_os(STRICT_WORKER_CONTAINMENT_ENV);
+    let strict =
+        super::start::effective_strict_containment(settings.strict, false, inherited.as_deref());
     let Some(machine_limits) = WorkerLimits::from_settings(settings) else {
         if strict {
             return Err("machine.worker_containment=off".into());
@@ -614,27 +443,30 @@ fn physical_memory_bytes() -> Option<u64> {
 /// Whether a script step runs under strict containment: configured, or
 /// inherited from a strict parent run, the same rule
 /// [`script_scope_launcher`] applies.
-pub(crate) fn script_containment_is_strict(
-    env: &orbit_common::Env,
-    settings: &WorkerContainmentSettings,
-) -> bool {
-    let inherited = env.orbit_worker_containment_strict();
-    super::start::effective_strict_containment(settings.strict, false, inherited)
+pub(crate) fn script_containment_is_strict(settings: &WorkerContainmentSettings) -> bool {
+    let inherited = std::env::var_os(STRICT_WORKER_CONTAINMENT_ENV);
+    super::start::effective_strict_containment(settings.strict, false, inherited.as_deref())
+}
+
+/// One script step's scope, as [`script_scope_launcher`] found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScriptScopeLauncher {
+    /// Run the sandbox under `argv`, which execs it in place.
+    Scoped { unit: String, argv: Vec<String> },
+    /// No scope of its own; the script shares the worker's cgroup.
+    Uncontained { reason: String },
 }
 
 /// Whether this process can create transient scopes in a user manager, probed
 /// with the same properties a worker scope uses.
 #[cfg(target_os = "linux")]
-fn user_scope_availability(env: &orbit_common::Env) -> Result<(), String> {
-    let parent: Vec<(OsString, OsString)> = env
-        .vars()
-        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
-        .collect();
+fn user_scope_availability() -> Result<(), String> {
+    let parent: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     user_scope_availability_in_os_env(&parent)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn user_scope_availability(_env: &orbit_common::Env) -> Result<(), String> {
+fn user_scope_availability() -> Result<(), String> {
     Err("worker scopes need Linux with a systemd user manager".to_string())
 }
 
@@ -768,4 +600,129 @@ fn probe_user_scope(env: &[(OsString, OsString)]) -> Result<(), String> {
     Err(format!(
         "{SYSTEMD_RUN} --user --scope exited with {status}: {detail}"
     ))
+}
+
+/// A worker scope's recorded limit hits. Only built when at least one counter
+/// is non-zero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ScopeLimitBreach {
+    unit: String,
+    oom_kills: u64,
+    tasks_refused: u64,
+    memory_max: Option<String>,
+    tasks_max: Option<String>,
+}
+
+impl WorkerScopeCgroup {
+    /// The worker scope `pid` runs in, if it runs in one.
+    pub(crate) fn of_process(pid: u32) -> Option<Self> {
+        Self::read(&format!("/proc/{pid}/cgroup"))
+    }
+
+    /// The worker scope this process runs in, if it runs in one.
+    pub(crate) fn of_current_process() -> Option<Self> {
+        Self::read("/proc/self/cgroup")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read(proc_cgroup: &str) -> Option<Self> {
+        let content = std::fs::read_to_string(proc_cgroup).ok()?;
+        Self::from_proc_cgroup(&content, Path::new("/sys/fs/cgroup"))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn read(_proc_cgroup: &str) -> Option<Self> {
+        None
+    }
+
+    /// Parse `/proc/<pid>/cgroup` (cgroup v2 `0::<path>` line) and keep it
+    /// only when its leaf is a worker scope.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn from_proc_cgroup(content: &str, cgroup_root: &Path) -> Option<Self> {
+        let path = content.lines().find_map(|line| line.strip_prefix("0::"))?;
+        let unit = path.rsplit('/').next()?;
+        if !(unit.starts_with(SCOPE_UNIT_PREFIX) && unit.ends_with(SCOPE_UNIT_SUFFIX)) {
+            return None;
+        }
+        Some(Self::from_located(
+            unit.to_string(),
+            cgroup_root.join(path.trim_start_matches('/')),
+        ))
+    }
+
+    /// The scope's limit hits so far, or `None` when it hit none (or its
+    /// cgroup is already gone).
+    pub(crate) fn limit_breach(&self) -> Option<ScopeLimitBreach> {
+        let read = |name: &str| std::fs::read_to_string(self.directory().join(name)).ok();
+        let oom_kills = read("memory.events").map_or(0, |events| event_count(&events, "oom_kill"));
+        let tasks_refused = read("pids.events").map_or(0, |events| event_count(&events, "max"));
+        if oom_kills == 0 && tasks_refused == 0 {
+            return None;
+        }
+        let limit = |name: &str| read(name).map(|value| value.trim().to_string());
+        Some(ScopeLimitBreach {
+            unit: self.unit().to_string(),
+            oom_kills,
+            tasks_refused,
+            memory_max: limit("memory.max"),
+            tasks_max: limit("pids.max"),
+        })
+    }
+
+    /// The scope's cumulative CPU time and current non-reclaimable memory, or
+    /// `None` when its cgroup is gone or a counter is unreadable.
+    ///
+    /// Memory is `memory.current - file + shmem` from `memory.stat`:
+    /// `memory.current` also counts page cache charged to the scope, which
+    /// the kernel can drop (25-68% of live dk-server-1 scopes on 2026-10-12).
+    /// `file` includes tmpfs and shared memory, which cannot be dropped, so
+    /// `shmem` is added back.
+    pub(crate) fn usage(&self) -> Option<ScopeUsage> {
+        let read = |name: &str| std::fs::read_to_string(self.directory().join(name)).ok();
+        let cpu_usage_usec = stat_value(&read("cpu.stat")?, "usage_usec")?;
+        let current: u64 = read("memory.current")?.trim().parse().ok()?;
+        let memory_stat = read("memory.stat")?;
+        let file = stat_value(&memory_stat, "file")?;
+        let shmem = stat_value(&memory_stat, "shmem").unwrap_or(0);
+        Some(ScopeUsage {
+            cpu_usage_usec,
+            memory_bytes: current.saturating_sub(file).saturating_add(shmem),
+        })
+    }
+}
+
+/// One reading of a worker scope's resource counters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScopeUsage {
+    /// `cpu.stat` `usage_usec`: CPU time the scope used since it was created.
+    pub(crate) cpu_usage_usec: u64,
+    /// `memory.current - file + shmem`, in bytes.
+    pub(crate) memory_bytes: u64,
+}
+
+impl ScopeLimitBreach {
+    /// The operator-facing cause, naming the limit and how often it was hit.
+    pub(crate) fn describe(&self) -> String {
+        let mut hits = Vec::new();
+        if self.oom_kills > 0 {
+            hits.push(format!(
+                "the kernel OOM-killed {} process(es) at its memory limit (memory.max={})",
+                self.oom_kills,
+                self.memory_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        if self.tasks_refused > 0 {
+            hits.push(format!(
+                "{} fork/clone attempt(s) were refused at its task limit (pids.max={})",
+                self.tasks_refused,
+                self.tasks_max.as_deref().unwrap_or("unknown"),
+            ));
+        }
+        format!(
+            "worker scope '{}' hit its resource limits: {}; raise machine.worker_memory_max / \
+             machine.worker_tasks_max only if the run's workload legitimately needs more",
+            self.unit,
+            hits.join("; "),
+        )
+    }
 }

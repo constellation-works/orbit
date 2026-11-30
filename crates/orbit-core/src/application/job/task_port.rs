@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use orbit_common::OrbitError;
-use orbit_store::contract::JobRunQuery;
 use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::{
     CrewSource, DecisionRequest, ExecutorOsLimit, Task, TaskComplexity, TaskHistoryEntry,
@@ -14,14 +13,14 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::crew_pools::{CapturedCrewPools, PoolHost, random_crew_ticket, seeded_crew_ticket};
+use super::crew_pools::{CapturedCrewPools, random_crew_ticket, seeded_crew_ticket};
 use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
 use super::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use super::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
 use crate::OrbitRuntime;
 use crate::application::contracts::{
-    AutoEffortSubject, ConflictSourceRepairRoute, CreationCrewAssignment, CrewCandidate,
-    CrewPoolDraw, InspectionPool, OwnerSourceIdentityRefusal, RetryKey,
+    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
+    OwnerSourceIdentityRefusal, RetryKey,
 };
 use crate::application::task::{
     DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskRow,
@@ -172,7 +171,7 @@ impl TaskJobPort for OrbitRuntime {
         complexity: Option<TaskComplexity>,
         pools: &CapturedCrewPools,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        self.complexity_pool_candidates(complexity, pools, PoolHost::Executing)
+        self.complexity_pool_candidates(complexity, pools)
     }
 
     fn crew_candidates_before_holds(
@@ -180,7 +179,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_task_crew_candidates(task, pools, PoolHost::Executing)
+        self.unheld_task_crew_candidates(task, pools)
     }
 
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
@@ -188,15 +187,7 @@ impl TaskJobPort for OrbitRuntime {
     }
 
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
-        self.unbound_publication_on_record_with(task, None)
-    }
-
-    fn observe_unbound_publication(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-    ) -> Result<bool, OrbitError> {
-        self.unbound_publication_on_record_with(task, Some(history))
+        self.unbound_publication_on_record(task)
     }
 
     fn check_failure_handoff_requeue(&self, task: &Task) -> Result<(), OrbitError> {
@@ -205,10 +196,6 @@ impl TaskJobPort for OrbitRuntime {
 
     fn check_escalated_publication_requeue(&self, task: &Task) -> Result<(), OrbitError> {
         self.escalated_publication_local_gate(task).map(|_| ())
-    }
-
-    fn held_forge_observation_resume(&self, task: &Task) -> Result<Option<String>, OrbitError> {
-        self.held_forge_observation_source(task)
     }
 
     fn candidate_validation_gates(&self) -> HostValidationGates {
@@ -277,37 +264,14 @@ impl TaskJobPort for OrbitRuntime {
         &self,
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.failure_handoff_requeue_record_with(task, None, false)
-    }
-
-    fn observe_failure_handoff_preservation(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-    ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.failure_handoff_requeue_record_with(task, Some(history), true)
+        self.failure_handoff_requeue_record(task)
     }
 
     fn escalated_publication_preservation(
         &self,
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.escalated_publication_requeue_record_with(task, None, false)
-    }
-
-    fn observe_escalated_publication_preservation(
-        &self,
-        task: &Task,
-        history: &[TaskHistoryEntry],
-    ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.escalated_publication_requeue_record_with(task, Some(history), true)
-    }
-
-    fn conflict_source_repair_route(
-        &self,
-        task: &Task,
-    ) -> Result<ConflictSourceRepairRoute, OrbitError> {
-        self.pipeline_conflict_source_repair_route(task)
+        self.escalated_publication_requeue_record(task)
     }
 
     fn preservation_append(
@@ -315,16 +279,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         entry: TaskHistoryEntry,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.preservation_to_append_with(task, entry, None)
-    }
-
-    fn observe_preservation_append(
-        &self,
-        task: &Task,
-        entry: TaskHistoryEntry,
-        history: &[TaskHistoryEntry],
-    ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.preservation_to_append_with(task, entry, Some(history))
+        self.preservation_to_append(task, entry)
     }
 
     fn inspection_default_crew(&self, tier: TaskComplexity) -> Result<Crew, OrbitError> {
@@ -412,54 +367,6 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
     ) -> Result<Option<NativePublicationIdentity>, OrbitError> {
         Ok(self.stopped_native_settlement_proof(task)?.map(Into::into))
-    }
-
-    fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError> {
-        Ok(self
-            .published_resume(task)?
-            .filter(|resume| task.job_run_id.as_deref() == Some(resume.source_run_id.as_str()))
-            .and_then(|resume| resume.pull_request)
-            .and_then(|number| number.parse().ok()))
-    }
-
-    fn current_publication_run_digest(
-        &self,
-        task: &Task,
-    ) -> Result<Option<blake3::Hash>, OrbitError> {
-        let Some(run_id) = task.job_run_id.as_deref() else {
-            return Ok(None);
-        };
-        let jobs = self.stores().jobs();
-        let Some(run) = jobs.get_job_run(run_id)? else {
-            return Ok(None);
-        };
-        // One indexed row per delivery job, including stopped successors
-        // whose submission never changed the task's run binding.
-        for job in workflow::DELIVERY_LEAF_JOBS {
-            let newest = jobs.list_job_runs_filtered(&JobRunQuery {
-                job_id: Some((*job).to_string()),
-                task_id: Some(task.id.clone()),
-                created_since: Some(run.created_at),
-                limit: Some(1),
-                include_steps: false,
-                ..Default::default()
-            })?;
-            if (*job == workflow::TASK_PR_PIPELINE_JOB && newest.is_empty())
-                || newest.first().is_some_and(|latest| latest.run_id != run_id)
-            {
-                return Ok(None);
-            }
-        }
-        let Some(state) = self.read_run_state_json(run_id)? else {
-            return Ok(None);
-        };
-        let mut digest = blake3::Hasher::new();
-        let run = serde_json::to_vec(&run).map_err(|error| {
-            OrbitError::Store(format!("could not encode publication run: {error}"))
-        })?;
-        digest.update(&run);
-        digest.update(state.as_bytes());
-        Ok(Some(digest.finalize()))
     }
 
     fn purpose_pool_members(

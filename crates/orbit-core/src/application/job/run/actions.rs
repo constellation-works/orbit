@@ -9,12 +9,10 @@ use chrono::DateTime;
 use chrono::Utc;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_store::contracts::TaskReservationReleaseReason;
+use orbit_store::contracts::V2AuditEventInsertParams;
 #[cfg(unix)]
-use orbit_store::Store;
-#[cfg(unix)]
-use orbit_store::contract::AuditEventFilter;
-use orbit_store::contract::TaskReservationReleaseReason;
-use orbit_store::contract::V2AuditEventInsertParams;
+use orbit_store::contracts::{AuditEventFilter, AuditEventStoreBackend};
 use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::activity_job::{
@@ -52,6 +50,13 @@ pub(crate) const CANCELLATION_WORKER_EXIT_AUDIT: &str = "pipeline.run.cancel.wor
 /// crashed leaves the run only briefly unreconciled.
 #[cfg(unix)]
 const CANCELLATION_SETTLE_GRACE_SECONDS: i64 = 120;
+
+pub(super) fn cancellation_note(actor: &str, reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
+        Some(reason) => format!("run cancelled by {actor}: {reason}"),
+        None => format!("run cancelled by {actor}"),
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct CancellationRequest<'a> {
@@ -158,12 +163,9 @@ impl OrbitRuntime {
             .flatten()
             .is_some_and(|run| run.job_id == crate::application::contracts::PULL_DRAIN_JOB);
         if is_pull_drain {
-            return crate::app::port::JobPullSettlement(self).settle_workspace_pulls();
+            return self.settle_workspace_pulls();
         }
-        crate::app::port::JobPullSettlement(self)
-            .deliver_leaf_settlement(run_id)
-            .into_iter()
-            .collect()
+        self.deliver_leaf_settlement(run_id).into_iter().collect()
     }
 
     pub(super) fn cancel_job_run_cascading<F>(
@@ -846,19 +848,6 @@ impl OrbitRuntime {
     }
 }
 
-#[cfg(unix)]
-struct ActiveCancellation {
-    request_id: String,
-    requested_at: Option<DateTime<Utc>>,
-}
-
-pub(super) fn cancellation_note(actor: &str, reason: Option<&str>) -> String {
-    match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
-        Some(reason) => format!("run cancelled by {actor}: {reason}"),
-        None => format!("run cancelled by {actor}"),
-    }
-}
-
 pub(super) fn cancellation_result(
     run: &JobRun,
     outcome: JobRunCancelOutcome,
@@ -895,10 +884,10 @@ pub(super) fn cancellation_result(
 /// from the audit store alone.
 #[cfg(unix)]
 pub(crate) fn active_cancellation_request(
-    store: &Store,
+    audit_events: &dyn AuditEventStoreBackend,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    Ok(newest_active_cancellation(store, run_id)?.map(|active| active.request_id))
+    Ok(newest_active_cancellation(audit_events, run_id)?.map(|active| active.request_id))
 }
 
 /// Whether a cancellation of `run_id` may still finish and record its outcome.
@@ -907,19 +896,28 @@ pub(crate) fn active_cancellation_request(
 /// [`CANCELLATION_SETTLE_GRACE_SECONDS`] so a canceller that died without
 /// reporting cannot hold the run; reconciliation then finalizes it as usual.
 #[cfg(unix)]
-pub(super) fn cancellation_is_settling(store: &Store, run_id: &str) -> Result<bool, OrbitError> {
+pub(super) fn cancellation_is_settling(
+    audit_events: &dyn AuditEventStoreBackend,
+    run_id: &str,
+) -> Result<bool, OrbitError> {
     let settle_grace = chrono::Duration::seconds(CANCELLATION_SETTLE_GRACE_SECONDS);
-    Ok(newest_active_cancellation(store, run_id)?
+    Ok(newest_active_cancellation(audit_events, run_id)?
         .and_then(|active| active.requested_at)
         .is_some_and(|requested_at| Utc::now().signed_duration_since(requested_at) < settle_grace))
 }
 
 #[cfg(unix)]
+struct ActiveCancellation {
+    request_id: String,
+    requested_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(unix)]
 fn newest_active_cancellation(
-    store: &Store,
+    audit_events: &dyn AuditEventStoreBackend,
     run_id: &str,
 ) -> Result<Option<ActiveCancellation>, OrbitError> {
-    let audits = store.read()?.audit_event().list(&AuditEventFilter {
+    let audits = audit_events.list_audit_events(&AuditEventFilter {
         job_run_id: Some(run_id.to_string()),
         limit: 200,
         ..AuditEventFilter::default()

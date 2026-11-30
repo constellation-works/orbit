@@ -7,11 +7,9 @@
 //! every delivery submission runs.
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
-use orbit_core::app::run::ShipMode;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_core::{OrbitRuntime, ShipMode, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
@@ -82,7 +80,7 @@ impl Fixture {
                 plan: "1. Deliver it.".into(),
                 complexity,
                 context_files: vec!["dir:.".into()],
-                task_type: Some(orbit_types::task::TaskType::Chore),
+                task_type: Some(orbit_core::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
@@ -136,14 +134,9 @@ impl Fixture {
 
     /// Every live reading in `orbit run readiness --json`.
     fn limits(&self) -> Vec<Value> {
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &self.runtime(),
-            &[],
-            None,
-            50,
-            &[],
-        )
-        .unwrap()["provider_limits"]
+        self.runtime()
+            .workspace_auto_readiness(&[], None, 50, &[])
+            .unwrap()["provider_limits"]
             .as_array()
             .cloned()
             .unwrap()
@@ -185,14 +178,10 @@ impl Fixture {
             .iter()
             .map(|crew| (*crew).to_string())
             .collect::<Vec<_>>();
-        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
-            &self.runtime(),
-            &[],
-            None,
-            50,
-            &allowed,
-        )
-        .unwrap();
+        let readiness = self
+            .runtime()
+            .workspace_auto_readiness(&[], None, 50, &allowed)
+            .unwrap();
         readiness["tasks"]
             .as_array()
             .unwrap()
@@ -207,12 +196,7 @@ impl Fixture {
     /// `context` is its only selector (`file:<path>`). The file is written
     /// into the repo so two tasks in one workspace do not share `dir:.` and
     /// block each other with a live claim.
-    fn filed_task(
-        &self,
-        crew: Option<&str>,
-        tags: &[&str],
-        context: &str,
-    ) -> orbit_types::task::Task {
+    fn filed_task(&self, crew: Option<&str>, tags: &[&str], context: &str) -> orbit_core::Task {
         let relative = context.strip_prefix("file:").unwrap_or_else(|| {
             panic!("purpose-limit fixture wants a file selector, got {context}")
         });
@@ -229,7 +213,7 @@ impl Fixture {
                 plan: "1. Deliver it.".into(),
                 complexity: TaskComplexity::Hard,
                 context_files: vec![context.to_string()],
-                task_type: Some(orbit_types::task::TaskType::Chore),
+                task_type: Some(orbit_core::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(str::to_string),
@@ -250,7 +234,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = self.runtime();
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -630,8 +614,7 @@ fn a_purpose_assignment_redraws_within_its_pool_when_its_provider_is_limited() {
 
 /// A single live runtime and drain observe workspace and global policy edits.
 fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
-    use orbit_engine::Dispatch;
-
+    use orbit_engine::RuntimeHost;
     use orbit_tools::ToolContext;
     use orbit_types::workflow::PipelineState;
 
@@ -639,7 +622,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
     let task = fx.task(Some("opus"));
     fx.read_claude(93.0, false, Utc::now() + Duration::hours(2));
     let runtime = fx.runtime();
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -661,7 +644,7 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     let pass = || {
-        orbit_core::test_support::EngineHost::new(&runtime)
+        runtime
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -1015,7 +998,7 @@ fn allowlist_redraws_a_purpose_assignment() {
             plan: "Review.".into(),
             complexity: TaskComplexity::Hard,
             context_files: vec!["dir:.".into()],
-            task_type: Some(orbit_types::task::TaskType::Chore),
+            task_type: Some(orbit_core::TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             crew: Some("opus".into()),
             crew_source: Some("workflow.purpose_crews.review".into()),

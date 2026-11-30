@@ -1,7 +1,7 @@
 import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal } from './common.js';
 import { drainCrewNote, drainPilotNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
-import { autoDrainForecast, captureBacklogForecastFocus, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
+import { autoDrainForecast, refreshBacklogForecast } from './operations-forecast.js';
 import { loadFleetSnapshot, paintRailDrainReading, repaintRailDrainFromFleet } from './operations-fleet.js';
 import { $, feedback, operationsState, pendingOperations, registerOperationsReset, runLink, selectedWorkspace, workspaceReadOnlyReason } from './operations-shared.js';
 import { taskList, taskState } from './task-shared.js';
@@ -679,8 +679,6 @@ function retargetDrainLinks(body, scope) {
   const workspaceId = scope?.workspace?.id;
   if (!hostName || !workspaceId) return;
   for (const anchor of body.querySelectorAll("a[href]")) {
-    // The backlog forecast line keeps its own (rail) scope; see placeBacklogForecast.
-    if (anchor.dataset.drainScope === "rail") continue;
     const url = new URL(anchor.href, window.location.href);
     if (url.origin !== window.location.origin) continue;
     url.searchParams.set("host", hostName);
@@ -703,11 +701,7 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   // A poll or a control click rebuilds both cards; keep keyboard focus on the
   // control that had it.
   const focusKey = document.activeElement?.dataset?.drainFocus;
-  const forecastFocus = captureBacklogForecastFocus(body);
   body.textContent = "";
-  // A card scoped to another host tells the rail-scoped backlog line so.
-  if (scope?.hostName && !isAggregateView()) body.dataset.drainFollower = scope.hostName;
-  else delete body.dataset.drainFollower;
   renderAutoDrainHead(payload);
   const reasons = autoDrainReasons(payload, scope?.refusal);
   const holds = [
@@ -724,7 +718,6 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
     body.append(...[autoDrainWindow(payload), autoDrainForecast(payload), ...holds, autoDrainQueued(payload)].filter(Boolean), el("div", { class: "operations-readonly-note", text: reasons.submit }));
     retargetDrainLinks(body, scope);
     renderAutoDrainStart(payload, reasons);
-    restoreBacklogForecastFocus(body, forecastFocus);
     return;
   }
   body.append(...[
@@ -739,7 +732,6 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
   if (!isAggregateView() || scope) renderAutoDrainStart(payload, reasons);
   else clearStartCard("auto-drain-quick-start");
   if (focusKey) document.querySelector?.(`[data-drain-focus="${focusKey}"]`)?.focus();
-  restoreBacklogForecastFocus(body, forecastFocus);
 }
 
 function clearStartCard(id) {

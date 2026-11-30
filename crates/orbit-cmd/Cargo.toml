@@ -11,11 +11,10 @@ stability = "internal"
 [features]
 # The CLI process-test harness enables this only through orbit-cli's
 # dev-dependency. Release builds omit dev-dependencies and debug-only seams.
-test-release-api-base = ["orbit-common/test-support"]
-# Per-thread seams for failure paths that need no host load, and the
-# registered opens downstream tests seed through (`test_support`); enabled
-# only from dev-dependencies.
-test-support = ["orbit-common/test-support"]
+test-release-api-base = []
+# Per-thread seams for failure paths that need no host load; enabled only from
+# dev-dependencies.
+test-support = []
 
 [lints]
 workspace = true
@@ -26,6 +25,7 @@ doctest = false
 [dependencies]
 chrono.workspace = true
 flate2.workspace = true
+fs2.workspace = true
 orbit-common = { path = "../orbit-common" }
 orbit-config = { path = "../orbit-config" }
 orbit-types = { path = "../orbit-types" }
@@ -33,8 +33,6 @@ orbit-core = { path = "../orbit-core" }
 orbit-mcp = { path = "../orbit-mcp" }
 orbit-tools = { path = "../orbit-tools" }
 orbit-registry = { path = "../orbit-registry" }
-# Implements the runtime kernel's workspace-catalog and owner-route traits.
-orbit-runtime = { path = "../orbit-runtime" }
 orbit-store = { path = "../orbit-store" }
 reqwest.workspace = true
 serde.workspace = true
@@ -49,4 +47,5 @@ libc.workspace = true
 
 [dev-dependencies]
 orbit-common = { path = "../orbit-common", features = ["test-support"] }
-orbit-core = { path = "../orbit-core", features = ["test-support"] }
+rsa.workspace = true
+sha2.workspace = true

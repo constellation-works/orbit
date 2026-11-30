@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 
 use super::super::lifecycle::task_status_transition_allowed;
-use super::task::{enter_isolated_child, test_runtime};
+use super::{enter_isolated_child, test_runtime};
 use crate::OrbitRuntime;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
@@ -42,8 +42,8 @@ fn seed_status(runtime: &OrbitRuntime, id: &str, status: TaskStatus) {
         .update_task(
             id,
             TaskUpdateParams {
-                execution_summary: Some("did the thing; verified".to_string()),
                 status: Some(status),
+                execution_summary: Some("did the thing; verified".to_string()),
                 ..Default::default()
             },
         )

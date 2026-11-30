@@ -1,7 +1,6 @@
 use orbit_common::fs::generation::ParticipantRole;
 
 use crate::command;
-use crate::output::common::timestamp::short_utc;
 
 /// Long-lived commands that must reap JSONL archives even when the active
 /// file is within budget. `--help` never reaches here: clap exits in
@@ -79,12 +78,8 @@ pub(super) fn is_clock_tick(command: &command::Commands) -> bool {
 /// live processes stops routines and worktree GC on this host until they
 /// exit. Say so on every refused tick, and keep the run of refusals for
 /// `orbit doctor` [ORB-15260].
-pub(super) fn report_refused_clock_tick(
-    root: &std::path::Path,
-    error: &orbit_common::OrbitError,
-    env: &orbit_common::Env,
-) {
-    let recorded = orbit_common::fs::generation::process_generation(env).and_then(|digest| {
+pub(super) fn report_refused_clock_tick(root: &std::path::Path, error: &orbit_core::OrbitError) {
+    let recorded = orbit_common::fs::generation::process_generation().and_then(|digest| {
         orbit_common::fs::generation::record_clock_upgrade_refusal(
             root,
             digest,
@@ -96,7 +91,7 @@ pub(super) fn report_refused_clock_tick(
         Ok(hold) => format!(
             "{} tick(s) in a row since {}",
             hold.refused_ticks,
-            short_utc(hold.started_at)
+            hold.started_at.to_rfc3339()
         ),
         Err(record_error) => format!("the refusal could not be recorded: {record_error}"),
     };

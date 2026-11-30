@@ -3,15 +3,13 @@
 //! mutation under the registry lock; teardown saves deregistration last so a
 //! failed deletion remains retryable with the same selector.
 
-use orbit_common::OrbitError;
-use orbit_registry::workspace_registry;
-use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
 
-use crate::task_store::{self, UnclaimedPartition};
+use orbit_core::OrbitError;
+use orbit_registry::workspace_registry;
+use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 
-/// Repo-local discovery directories a legacy workspace init linked skills into.
-const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
+use crate::task_store::{self, UnclaimedPartition};
 
 /// Catalog removal preserves local data and reports any populated partition.
 #[derive(Debug, Clone)]
@@ -35,12 +33,6 @@ pub struct WorkspaceTeardownResult {
     pub checkout: PathBuf,
     pub plan: String,
     pub removed: Vec<String>,
-}
-
-/// What legacy skill-link cleanup did in one discovery directory.
-struct SkillLinkCleanup {
-    removed_links: usize,
-    removed_dirs: Vec<PathBuf>,
 }
 
 /// Deregister a workspace while retaining checkout evidence for leftover data.
@@ -292,6 +284,15 @@ fn partition_bundle_count(path: &Path) -> usize {
                 .count()
         })
         .unwrap_or(0)
+}
+
+/// Repo-local discovery directories a legacy workspace init linked skills into.
+const LEGACY_SKILL_DISCOVERY_DIRS: [&str; 2] = [".agents", ".claude"];
+
+/// What legacy skill-link cleanup did in one discovery directory.
+struct SkillLinkCleanup {
+    removed_links: usize,
+    removed_dirs: Vec<PathBuf>,
 }
 
 /// Remove the legacy skill links a workspace init wrote into

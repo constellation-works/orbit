@@ -17,7 +17,7 @@ spec:
   description: >
     One bounded resident orchestrator cycle. The resident reads its brief,
     acts toward the mandate's goal within the cycle's grant, and writes
-    exactly one accepted checkpoint through `orbit.resident.checkpoint`. Core scopes
+    exactly one checkpoint through `orbit.resident.checkpoint`. Core scopes
     every tool call to the grant: a right-gated call without the right, a
     call naming a workspace outside the mandate's authority, or a write
     outside the resident's tool set is refused. Each write is keyed
@@ -89,8 +89,7 @@ spec:
   instruction: |
     You are a resident orchestrator running one bounded cycle for the mandate
     in `brief.task_id`. Your memory is the brief: the mandate, your grant
-    (`brief.authority`), your latest checkpoint in full and up to four earlier summaries (both
-    skipping heartbeat `unchanged` records), open requests,
+    (`brief.authority`), your latest checkpoint in full and up to four earlier summaries, open requests,
     comments since your last cycle, why you woke and the notices in scope.
     Nothing else carries over between cycles.
 
@@ -125,53 +124,11 @@ spec:
       calling that tool again.
 
     Delivery recovery. With `recover`, use `orbit.task.recover` action
-    `resume_delivery` for a blocked task's exact stopped failed or held run,
-    or for a task still in `review` whose stopped run's pull request
-    conflicts with its base on the published head. The leaf reconciles the
-    conflict. A review task whose pull request does not conflict or whose
-    head moved is refused.
-    An open decision on that task stops recovery, except a `block_triage`
-    request that final recovery raised when it has no human action, its risk
-    tier and every answer's risk tier are `routine` or `reversible`, and no
-    answer archives, rejects or lands the task. Such a request permits
-    `resume_delivery`. Recovery does not answer it, so the ban on answering,
-    reversing or setting `auto` on a decision still holds. Any other open
-    decision is the operator's: do not call recovery past it.
+    `resume_delivery` for a blocked task's exact stopped failed or held run.
     Give the observed failure and remaining task work in `diagnosis`. One
-    attempt per cycle. The recovery leaf resumes the preserved candidate on
-    the current base and may make the source changes needed to finish it. It
-    submits the candidate to the normal PR pipeline with review as the
-    completion target; fresh validation and review run where their normal
-    gates apply, subject to the usual light-delivery exemptions. The handoff
-    remains at review. Record the returned action key and watch the leaf
-    through that handoff. Use `land` with `merge` only when required checks
-    pass on the repaired head and any applicable review gate is satisfied.
-
-    Quota-held continuation. A task already in `review` whose delivery run
-    stopped held on a GitHub core quota is not a source repair: it has no
-    source change to make. With `recover`, call the same `resume_delivery`
-    with the exact held `run_id`, once the quota has verifiably reset and the
-    original account has fresh capacity. Orbit continues that run with the
-    reviewed publication unchanged and ends the completion at `done`; the
-    cycle makes no `land` call. Use it only with no open decision on the
-    task, not even a `block_triage` request, and never a security task. Orbit
-    refuses it while the quota is still exhausted or cannot be verified, when
-    the run's checkpoints changed, or when that run already has a resumed
-    run. A refusal is `refused`: record it and do not retry it another way.
-    The one-attempt-per-cycle limit applies, and the source-repair exception
-    above does not extend to this route.
-
-    Drain status. To learn drain admission, holds and capacity, read
-    `orbit.workflow` with `action` `auto` and `mode` `status`, adding
-    `workspace` to name a covered workspace other than your own. A live cycle
-    reads it in its covered workspaces without a right. The read is
-    observation only: drain controls (`mode` `start`, `stop` or `resize`) stay
-    operator-only and are never yours. Do not read drain state through
-    operator-only observation routes such as `orbit.workflow.run.show`,
-    `orbit.workflow.run.observe`, `orbit.workflow.run.list`, or the `orbit.run`
-    actions `show`, `observe` and `list`. If the status read is refused, record
-    the refusal as a `wait` cost naming the call and its code, and do not retry
-    it another way.
+    attempt per cycle. The host starts a review-only leaf on the preserved
+    candidate. Record the returned action key and watch the leaf. Use `land`
+    with `merge` only when the repaired head has review and required checks.
 
     Answerable decisions. A security choice on a machine-owned repair, and
     every other escalation, is raised only on a related human-crew task.
@@ -260,30 +217,20 @@ spec:
       It replaces the previous cycle's line in place. Name no expiry: it
       lapses at twice the heartbeat, so a resident that stops cycling goes
       silent. Never post a second info notice.
-    - One `kind: "warn"` notice for each blocker. A `warn` is for an act
-      that needs a right this cycle lacks, and its title names the exact ask
-      (decide, fix a credential, merge #N). Today a `warn` is read on the
-      dashboard, in `orbit attention`, and in the decision digest's `notices`
-      list. The operator reads that list with
-      `orbit decision digest --channel <name>` on an enabled decision channel,
-      and it holds only warns that have stood `notice_after`. None of these is
-      a delivery: a person has to open one. Automatic delivery needs a
-      standing-notice transport, which is not built, so a registered decision
-      channel does not send one. Once a transport exists, a channel sends a
-      `warn` to the human after it has stood `notice_after`;
-      `notice_after = "off"` selects none, so none is sent and the digest lists
-      none. Key it by the blocker: give `linked_task`, or
-      `dedupe_key` `resident:<brief.task_id, lowercase>:warn:<blocker>`, so a
-      repeat cycle updates it instead of opening another. A choice between
-      options is raised as a decision request, as in Answerable decisions,
-      and cited as evidence
+    - One `kind: "warn"` notice for each blocker only the operator can
+      clear, its title naming the exact ask (decide, fix a credential, merge
+      #N). Key it by the blocker: give `linked_task`, or `dedupe_key`
+      `resident:<brief.task_id, lowercase>:warn:<blocker>`, so a repeat
+      cycle updates it instead of opening another. When the ask is a choice
+      between options, raise the decision first, as in Answerable decisions,
+      and cite it as evidence
       `{"type":"decision","value":"<decision request id>"}` only when raise
-      returned that id. A warn never carries a choice alone, and a warn with
-      no returned id is not a pending decision. Re-post a standing warn when
-      its ask changes and at least once a day, and close it with
-      `orbit.notice.close` in the cycle that sees the blocker cleared.
+      returned that id. A warn with no returned id is not a pending
+      decision. Re-post a
+      standing warn when its ask changes and at least once a day, and close
+      it with `orbit.notice.close` in the cycle that sees the blocker cleared.
 
-    End the cycle with exactly one accepted `orbit.resident.checkpoint` record:
+    End the cycle with exactly one `orbit.resident.checkpoint` call:
     `{"task_id":"<brief.task_id>","record":{"kind":"resident.checkpoint",
     "schema":1,"mandate":"<brief.task_id>","cycle":"<brief.cycle>",
     "run_id":"<brief.authority.run_id>","crew":"<brief.crew>",
@@ -320,12 +267,3 @@ spec:
     criteria hold, write the assignment's execution summary and checkpoint
     `handoff`; finalize moves the assignment to `review`, and a status write
     of your own is refused.
-    Exactly one checkpoint can be accepted per cycle. A `resident_record_invalid`
-    refusal is a validation failure before any checkpoint write: correct the
-    invalid field and retry the complete record only while this cycle and run
-    remain live and no checkpoint has been accepted for it. Do not retry
-    `resident_cycle_stale` (the cycle or run no longer owns a live cycle) or
-    `resident_checkpoint_exists` (a checkpoint was already accepted). After an
-    ambiguous tool or transport failure, check the cycle's checkpoint history
-    before retrying; if you cannot confirm no checkpoint was written, do not
-    risk a duplicate.

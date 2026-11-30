@@ -1,9 +1,11 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::config::{Command, Outcome, exec};
+use orbit_config::{admit_config_key, load_effective_config};
+use orbit_core::OrbitRuntime;
+use serde_json::json;
 
-use super::support::ConfigScopeArg;
-use crate::command::{CommandOut, ExecuteCore};
+use crate::command::{CommandOut, Execute, Payload};
+
+use super::support::{ConfigScopeArg, open_store_for_scope, runtime_config_roots};
 
 #[derive(Args)]
 pub struct ConfigGetArgs {
@@ -15,18 +17,55 @@ pub struct ConfigGetArgs {
     pub scope: ConfigScopeArg,
 }
 
-impl ExecuteCore for ConfigGetArgs {
-    fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Got(result) = exec(
-            core,
-            Command::Get {
-                key: self.key.clone(),
-                scope: self.scope.into(),
-            },
-        )?
-        else {
-            unreachable!("config get returned an unrelated outcome");
+impl Execute for ConfigGetArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+        if self.scope == ConfigScopeArg::Effective {
+            admit_config_key(&self.key)?;
+            let effective = load_effective_config(&runtime_config_roots(runtime))?;
+            let value = effective
+                .value_for(&self.key)
+                .unwrap_or(serde_json::Value::Null);
+            let text = format_value_for_display(&value);
+            return Ok(Payload::detail(
+                json!({
+                    "key": self.key,
+                    "scope": "effective",
+                    "value": value,
+                }),
+                text,
+            )
+            .into());
+        }
+
+        let store = open_store_for_scope(runtime, self.scope)?;
+        admit_config_key(&self.key)?;
+        let file_exists = store.exists_on_disk();
+        let value = store.effective_value(&self.key)?;
+        let exists = store.is_key_set(&self.key);
+        let path = if file_exists {
+            serde_json::Value::String(store.path().to_string_lossy().into_owned())
+        } else {
+            serde_json::Value::Null
         };
-        Ok(crate::output::config::get_payload(&self.key, result).into())
+        let text = format_value_for_display(&value);
+        Ok(Payload::detail(
+            json!({
+                "key": self.key,
+                "scope": store.scope().label(),
+                "path": path,
+                "value": value,
+                "exists": exists,
+            }),
+            text,
+        )
+        .into())
+    }
+}
+
+fn format_value_for_display(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => "null".to_string(),
+        other => other.to_string(),
     }
 }

@@ -1,12 +1,14 @@
-use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Component, Path};
 
-use super::pattern::redact_all;
+use serde_json::Value;
+
 use crate::error::FrictionNotLocal;
 use crate::{
     ArtifactOrigin, DependencyNotDelivered, OrbitError, RecoverableVcsConflict, WorkspaceClaimHeld,
 };
+
+use super::pattern::redact_all;
 
 /// Scrub sensitive environment values and known secret patterns from JSON strings.
 ///
@@ -20,7 +22,7 @@ pub fn redact_all_json(value: Value) -> Value {
 /// user-identifiable paths from leaking into logs. Addresses CodeQL
 /// `rust/cleartext-logging`.
 pub fn redact_home_dir(text: &str) -> String {
-    if let Some(home) = super::env::redaction_home() {
+    if let Some(home) = home_dir_string() {
         redact_path_prefix(text, &home)
     } else {
         text.to_string()
@@ -88,9 +90,6 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             guidance: guidance.map(|guidance| redact(&guidance)),
         },
         OrbitError::CapabilityDenied(m) => OrbitError::CapabilityDenied(redact(&m)),
-        // A decision's fields are capability labels and a governed operation,
-        // never caller text, and the dashboard renders its 403 body from them.
-        denial @ OrbitError::AuthorizationDenied(_) => denial,
         OrbitError::UnknownSelector(m) => OrbitError::UnknownSelector(redact(&m)),
         OrbitError::AmbiguousDestination(m) => OrbitError::AmbiguousDestination(redact(&m)),
         OrbitError::UnreachableDestination(m) => OrbitError::UnreachableDestination(redact(&m)),
@@ -659,10 +658,10 @@ fn credential_safe_location_with(raw: &str, redact: fn(&str) -> String) -> Strin
     }
 }
 
-pub(super) fn home_dir_string(env: &crate::Env) -> Option<&str> {
-    env.home()
-        .and_then(std::ffi::OsStr::to_str)
-        .or_else(|| env.userprofile().and_then(std::ffi::OsStr::to_str))
+fn home_dir_string() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
         .filter(|home| {
             let path = Path::new(home);
             path.is_absolute()

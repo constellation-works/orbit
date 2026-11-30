@@ -1,4 +1,5 @@
 use std::fs;
+
 use tempfile::tempdir;
 
 use super::super::install::{install_clock_with, validated_sweep_log_path};

@@ -1,14 +1,13 @@
 //! Operator waivers for settled failed or exhausted batches.
 
+use crate::{AutomationError, DeferredReason};
 use chrono::{DateTime, Utc};
-use orbit_store::Store;
+use orbit_store::contracts::AutomationStoreBackend;
 use orbit_types::workflow::automation::*;
-
-use crate::{AutomationError, DeferredReason, checkpoint};
 
 /// Waive only settled failed/exhausted work; retain its code as a coverage gap.
 pub fn waive(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     consumer: &str,
     request: &WaiveBatchRequest,
     by: &str,
@@ -23,16 +22,14 @@ pub fn waive(
     // Waiving is idempotent: a batch already recorded as waived needs no second
     // write. Look it up by its durable identity, not among a recent page.
     if store
-        .read()
-        .and_then(|snapshot| snapshot.automation().waiver(consumer, &request.batch_id))?
+        .automation_waiver(consumer, &request.batch_id)?
         .is_some()
     {
         return Ok(());
     }
 
     let previous = store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(consumer))?
+        .automation_state(consumer)?
         .ok_or_else(|| AutomationError::Evidence("consumer not found".into()))?;
 
     let active = previous
@@ -49,7 +46,10 @@ pub fn waive(
     }
 
     let mut next = previous.clone();
-    next.generation = checkpoint::next_generation(&previous)?;
+    next.generation = previous
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| AutomationError::Deferred(DeferredReason::GenerationExhausted))?;
     next.active = None;
     next.pending.retain(|delivery| {
         !active
@@ -67,7 +67,7 @@ pub fn waive(
         at: now,
     };
 
-    if !store.write(|tx| crate::checkpoint::waive(tx, &previous, &next, &waiver))? {
+    if !store.automation_waive(&previous, &next, &waiver)? {
         return Err(AutomationError::Deferred(
             DeferredReason::ConcurrentEvaluation,
         ));

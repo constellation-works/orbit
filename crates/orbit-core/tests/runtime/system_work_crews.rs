@@ -6,18 +6,15 @@
 //! Pool and crew names are fixture policy.
 
 use chrono::{Duration, Utc};
-use orbit_core::app::auto_task::AutoTaskAddParams;
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Recovery;
-use orbit_types::task::TaskComplexity;
-use orbit_types::task::TaskPriority;
-use orbit_types::task::TaskStatus;
-use orbit_types::task::TaskType;
+use orbit_core::{
+    AutoTaskAddParams, OrbitRuntime, TaskComplexity, TaskPriority, TaskStatus, TaskType,
+};
+use orbit_engine::RuntimeHost;
+use orbit_store::contracts::JobRunStoreBackend;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{
-    ActivityCrewDraw, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
-    FINAL_RECOVERY_CREWS_CONFIG_KEY, FINAL_RECOVERY_CREWS_KEY, PipelineState,
+    ActivityCrewDraw, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, FINAL_RECOVERY_CREWS_KEY,
+    PipelineState,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -56,30 +53,10 @@ provider = "claude"
 model = "fixture-hard"
 "#;
 
-/// A two-member final-recovery pool, one member on each provider.
-const FINAL_RECOVERY_CONFIG: &str = r#"[workflow]
-default_crew = "fallback"
-
-[workflow.purpose_crews]
-final_recovery = ["recover_claude:1", "recover_codex:1"]
-
-[crews.fallback]
-provider = "codex"
-model = "fixture-fallback"
-
-[crews.recover_claude]
-provider = "claude"
-model = "fixture-recover-claude"
-
-[crews.recover_codex]
-provider = "codex"
-model = "fixture-recover-codex"
-"#;
-
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<JobRuns>,
+    jobs: Arc<dyn JobRunStoreBackend>,
 }
 
 fn fixture() -> Fixture {
@@ -94,7 +71,7 @@ fn fixture_with(config: &str) -> Fixture {
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -122,7 +99,7 @@ impl Fixture {
 
     /// The crew an activity input resolves to, by model.
     fn model_for(&self, input: Value) -> String {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .agent_crew_config_for_input(&input)
             .unwrap()
             .expect("a crew config")
@@ -138,15 +115,9 @@ impl Fixture {
             .activity_crew_draws
     }
 
-    fn mint(
-        &self,
-        name: &str,
-        complexity: TaskComplexity,
-        crew: Option<&str>,
-    ) -> orbit_types::task::Task {
-        orbit_core::app::auto_task::auto_task_add(
-            &self.runtime,
-            AutoTaskAddParams {
+    fn mint(&self, name: &str, complexity: TaskComplexity, crew: Option<&str>) -> orbit_core::Task {
+        self.runtime
+            .auto_task_add(AutoTaskAddParams {
                 name: name.into(),
                 description: "System work fixture".into(),
                 schedule: AutoTaskSchedule::every_minutes(60),
@@ -164,10 +135,9 @@ impl Fixture {
                     status: TaskStatus::Backlog,
                 },
                 dedupe: DedupePolicy::SkipIfOpen,
-            },
-        )
-        .unwrap();
-        orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
+            })
+            .unwrap();
+        self.runtime.auto_task_mint(name).unwrap()
     }
 }
 
@@ -440,7 +410,8 @@ fn an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
         r#"default_crew = "medium_grok""#,
     ));
     let run = fx.run("task_pilot_pipeline");
-    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let error = fx
+        .runtime
         .agent_crew_config_for_input(&pilot_input(&run, MEDIUM))
         .expect_err("no crew can inspect");
     assert!(
@@ -501,86 +472,6 @@ fn activity_draws_record_pressure_without_changing_filters_or_frozen_choices() {
     assert_eq!(legacy, draw);
 }
 
-/// Puts `provider` at its five-hour limit on this host.
-fn exhaust(fx: &Fixture, provider: &str) {
-    fx.runtime
-        .record_provider_limit(&ProviderLimitObservation {
-            provider: provider.into(),
-            account: None,
-            model: None,
-            window: Some("five_hour".into()),
-            exhausted: true,
-            source: ProviderLimitSource::Event,
-            resets_at: Some(Utc::now() + Duration::hours(2)),
-            used_percent: Some(100.0),
-            window_minutes: Some(300),
-            gating: true,
-            partial: false,
-            observed_at: Utc::now(),
-            run_id: None,
-            crew: None,
-            detail: String::new(),
-        })
-        .unwrap();
-}
-
-fn a_final_recovery_draw_skips_a_crew_at_a_provider_limit_and_keeps_its_frozen_draw() {
-    let fx = fixture_with(FINAL_RECOVERY_CONFIG);
-    exhaust(&fx, "claude");
-    let run = fx.run("blocked_task_recovery_pipeline");
-    let input = json!({"job_run_id": run, "crew_config_key": FINAL_RECOVERY_CREWS_KEY});
-    assert_eq!(fx.model_for(input.clone()), "fixture-recover-codex");
-    let draw = fx.draws(&run)[FINAL_RECOVERY_CREWS_KEY].clone();
-    assert_eq!(draw.crew, "recover_codex");
-    assert!(
-        draw.source
-            .as_str()
-            .starts_with(FINAL_RECOVERY_CREWS_CONFIG_KEY)
-            && draw.source.as_str().contains("provider limit"),
-        "{}",
-        draw.source
-    );
-
-    // The frozen draw survives a later limit on the crew it drew, both for
-    // a repeat dispatch and for a resume seeded from the run.
-    exhaust(&fx, "codex");
-    assert_eq!(fx.model_for(input), "fixture-recover-codex");
-    assert_eq!(
-        fx.model_for(json!({"run_id": run, "crew_config_key": FINAL_RECOVERY_CREWS_KEY})),
-        "fixture-recover-codex"
-    );
-    assert_eq!(fx.draws(&run)[FINAL_RECOVERY_CREWS_KEY], draw);
-}
-
-fn a_final_recovery_draw_with_every_member_limited_keeps_the_whole_pool() {
-    let fx = fixture_with(FINAL_RECOVERY_CONFIG);
-    exhaust(&fx, "claude");
-    exhaust(&fx, "codex");
-    let run = fx.run("blocked_task_recovery_pipeline");
-    let model =
-        fx.model_for(json!({"job_run_id": run, "crew_config_key": FINAL_RECOVERY_CREWS_KEY}));
-    assert!(
-        ["fixture-recover-claude", "fixture-recover-codex"].contains(&model.as_str()),
-        "{model}"
-    );
-    let draw = fx.draws(&run)[FINAL_RECOVERY_CREWS_KEY].clone();
-    assert_eq!(
-        draw.eligible_pool
-            .iter()
-            .map(|member| member.name.as_str())
-            .collect::<Vec<_>>(),
-        ["recover_claude", "recover_codex"],
-        "no member is dropped while every member is limited"
-    );
-    assert!(
-        draw.source
-            .as_str()
-            .contains("provider limit, none skipped"),
-        "{}",
-        draw.source
-    );
-}
-
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     auto_task_templates_without_a_crew_draw_the_pool_for_their_complexity_scenarios,
@@ -590,7 +481,5 @@ crate::scenario_table!(
     an_empty_pool_falls_back_to_the_default_crew_and_the_run_says_so,
     the_retired_system_route_draws_from_the_medium_pool,
     an_inspecting_activity_draws_only_inspection_capable_crews,
-    an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails,
-    a_final_recovery_draw_skips_a_crew_at_a_provider_limit_and_keeps_its_frozen_draw,
-    a_final_recovery_draw_with_every_member_limited_keeps_the_whole_pool
+    an_inspecting_draw_falls_through_to_the_next_tier_then_the_default_then_fails
 );

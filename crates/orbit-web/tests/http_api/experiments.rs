@@ -3,9 +3,9 @@
 //! core's lifecycle function, so core's refusals come back with core's text
 //! and every write records one event with actor `dashboard` and the reason.
 
-use orbit_core::app::experiment;
-use serde_json::{Value, json};
 use std::fs;
+
+use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated, json_ok};
 
@@ -148,7 +148,7 @@ fn experiment_authoring_routes_are_operator_only_and_record_core_events() {
                             "UPDATE experiments SET max_days = ?1 WHERE id = ?2 AND workspace_id = ?3",
                             (days, &id, "ws_http_fixture"),
                         )
-                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+                        .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 }).unwrap();
             };
@@ -219,7 +219,7 @@ fn experiment_authoring_routes_are_operator_only_and_record_core_events() {
             seed_horizon(14);
             // The detail response exposes the ordinary horizon using the
             // same calendar and origin as the public runtime readout.
-            let ordinary = experiment::experiment_readout(&fixture.runtime, &id, None).unwrap();
+            let ordinary = fixture.runtime.experiment_readout(&id, None).unwrap();
             assert_eq!(
                 ordinary.experiment.horizon_at.as_deref(),
                 started["horizon_at"].as_str()
@@ -236,15 +236,15 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
     isolated(
         "experiments::experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary",
         || {
-            use orbit_core::app::experiment::{
+            use orbit_core::application::experiment::{
                 ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
             };
             use orbit_core::application::task::TaskAddParams;
-            use orbit_core::test_support::fixture_store::contract::{
-                DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats,
-                ReviewableLines,
+            use orbit_core::{TaskComplexity, TaskStatus, TaskType};
+            use orbit_store::contracts::{
+                DiffClassCounts, ExperimentAssignment, ExperimentStoreBackend, LandedDiffSource,
+                LandedDiffStats, LandedDiffStoreBackend, ReviewableLines,
             };
-            use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
             use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 
             let fixture = Fixture::new();
@@ -257,23 +257,24 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 actor: "per-line-cumulative-test".into(),
                 reason: None,
             };
-            let experiment = experiment::create_experiment(
-                runtime,
-                "per-line-cumulative",
-                ExperimentDefinitionInput {
-                    arms: Some(json!([
-                        { "name": "control", "control": true, "weight": 1 },
-                        { "name": "treatment", "weight": 1 }
-                    ])),
-                    primary_metric: Some("cost_per_line".into()),
-                    guardrails: Some(json!({"lines_changed": "+0"})),
-                    min_sample: Some(2),
-                    ..ExperimentDefinitionInput::default()
-                },
-                actor.clone(),
-            )
-            .unwrap();
-            experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor)
+            let experiment = runtime
+                .create_experiment(
+                    "per-line-cumulative",
+                    ExperimentDefinitionInput {
+                        arms: Some(json!([
+                            { "name": "control", "control": true, "weight": 1 },
+                            { "name": "treatment", "weight": 1 }
+                        ])),
+                        primary_metric: Some("cost_per_line".into()),
+                        guardrails: Some(json!({"lines_changed": "+0"})),
+                        min_sample: Some(2),
+                        ..ExperimentDefinitionInput::default()
+                    },
+                    actor.clone(),
+                )
+                .unwrap();
+            runtime
+                .change_experiment(&experiment.id, ExperimentChange::Start, actor)
                 .unwrap();
 
             let mut seq = 0u64;
@@ -292,32 +293,22 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 runtime
                     .sqlite_store()
                     .unwrap()
-                    .write(|tx| {
-                        orbit_core::app::experiment::assign_experiments(
-                            tx,
-                            &workspace_id,
-                            &task.id,
-                            true,
-                            true,
-                            &|records, _, _| {
-                                let record = records
-                                    .iter()
-                                    .find(|record| record.experiment.id == experiment.id)
-                                    .unwrap();
-                                let arm_row =
-                                    record.arms.iter().find(|row| row.name == arm).unwrap();
-                                Ok(vec![ExperimentAssignment {
-                                    experiment: experiment.id.clone(),
-                                    task_id: task.id.to_string(),
-                                    arm: Some(arm.into()),
-                                    segment: Some(1),
-                                    digest: Some(arm_row.overlay_digest.clone()),
-                                    assigned_at: chrono::Utc::now(),
-                                    forced: false,
-                                    exclusion_reason: None,
-                                }])
-                            },
-                        )
+                    .assign_experiments(&workspace_id, &task.id, true, true, &|records, _, _| {
+                        let record = records
+                            .iter()
+                            .find(|record| record.experiment.id == experiment.id)
+                            .unwrap();
+                        let arm_row = record.arms.iter().find(|row| row.name == arm).unwrap();
+                        Ok(vec![ExperimentAssignment {
+                            experiment: experiment.id.clone(),
+                            task_id: task.id.to_string(),
+                            arm: Some(arm.into()),
+                            segment: Some(1),
+                            digest: Some(arm_row.overlay_digest.clone()),
+                            assigned_at: chrono::Utc::now(),
+                            forced: false,
+                            exclusion_reason: None,
+                        }])
                     })
                     .unwrap();
                 runtime
@@ -333,7 +324,7 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                     .unwrap();
                 runtime
                     .insert_invocation_trace_record(
-                        &orbit_core::test_support::fixture_store::contract::InvocationInsertParams {
+                        &orbit_store::contracts::InvocationInsertParams {
                             agent_execution_id: None,
                             job_run_id: format!("fixture-{}", task.id),
                             account: None,
@@ -353,32 +344,30 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
                 runtime
                     .sqlite_store()
                     .unwrap()
-                    .write(|tx| {
-                        tx.landed_diff().put(&LandedDiffStats {
-                            workspace_id,
-                            task_id: task.id.to_string(),
-                            base_commit: format!("{:040x}", seq * 2),
-                            landed_commit: format!("{:040x}", seq * 2 + 1),
-                            landed_at: chrono::Utc::now(),
-                            recorded_at: chrono::Utc::now(),
-                            job_run_id: None,
-                            source: LandedDiffSource::Landing,
-                            crew: None,
-                            model: None,
-                            complexity: None,
-                            task_type: None,
-                            code: DiffClassCounts {
-                                added: lines,
-                                deleted: 0,
-                                files: 1,
-                            },
-                            tests: DiffClassCounts::default(),
-                            other: DiffClassCounts::default(),
-                            reviewable: Some(ReviewableLines {
-                                added: lines,
-                                deleted: 0,
-                            }),
-                        })
+                    .record_landed_diff_stats(&LandedDiffStats {
+                        workspace_id,
+                        task_id: task.id.to_string(),
+                        base_commit: format!("{:040x}", seq * 2),
+                        landed_commit: format!("{:040x}", seq * 2 + 1),
+                        landed_at: chrono::Utc::now(),
+                        recorded_at: chrono::Utc::now(),
+                        job_run_id: None,
+                        source: LandedDiffSource::Landing,
+                        crew: None,
+                        model: None,
+                        complexity: None,
+                        task_type: None,
+                        code: DiffClassCounts {
+                            added: lines,
+                            deleted: 0,
+                            files: 1,
+                        },
+                        tests: DiffClassCounts::default(),
+                        other: DiffClassCounts::default(),
+                        reviewable: Some(ReviewableLines {
+                            added: lines,
+                            deleted: 0,
+                        }),
                     })
                     .unwrap();
                 task.id.to_string()

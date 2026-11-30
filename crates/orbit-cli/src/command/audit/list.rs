@@ -1,11 +1,10 @@
 use clap::Args;
-use orbit_core::Core;
-use orbit_core::app::audit::{AuditListingColumns, AuditListingProfile, Command, Outcome, exec};
-use orbit_types::telemetry::AuditEventStatus;
+use orbit_core::application::audit_event::{AuditListingColumns, AuditListingProfile};
+use orbit_core::{AuditEventStatus, OrbitRuntime};
 use orbit_types::tool::{McpCapability, McpTransport};
 use serde_json::Value;
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::command::{CommandOut, Execute, Payload};
 use crate::parse::parse_since;
 
 use super::support::{AuditListFilters, audit_event_table, audit_event_to_json};
@@ -59,8 +58,8 @@ pub struct AuditListArgs {
     pub limit: usize,
 }
 
-impl ExecuteCore for AuditListArgs {
-    fn execute(self, core: &Core) -> CommandOut {
+impl Execute for AuditListArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         let since = self.since.map(|s| parse_since(&s)).transpose()?;
         // Captured before the filter consumes them: a column the caller
         // filtered on stays on screen even though it now reads uniform.
@@ -69,10 +68,9 @@ impl ExecuteCore for AuditListArgs {
             role: self.role.is_some(),
             tool: self.tool.is_some(),
         };
-        let Outcome::Listed(page) = exec(
-            core,
-            Command::List {
-                columns: Box::new(AuditListingColumns {
+        let events = runtime
+            .audit_listing_page(
+                AuditListingColumns {
                     since,
                     tool_name: super::support::audit_tool_filter(self.tool),
                     status: self.status,
@@ -93,17 +91,13 @@ impl ExecuteCore for AuditListArgs {
                     mcp_call_id: self.mcp_call,
                     job_run_id: self.run,
                     lease_id: self.lease,
-                }),
-                profile: AuditListingProfile::Cli {
+                },
+                AuditListingProfile::Cli {
                     target_type: self.kind,
                     limit: self.limit,
                 },
-            },
-        )?
-        else {
-            unreachable!("audit list returned an unrelated outcome");
-        };
-        let events = page.events;
+            )?
+            .events;
 
         let values: Vec<Value> = events.iter().map(audit_event_to_json).collect();
         Ok(Payload::list(values, audit_event_table(&events, filtered)).into())

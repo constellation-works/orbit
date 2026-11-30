@@ -1,8 +1,7 @@
-//! Audit event, actor attribution, invocation trace, pricing, and provider-limit telemetry contracts; imports `identity`, `plugin`, `record`, and `tool` within `orbit-types` only (I/O-free).
+//! Domain contracts for this Orbit types module.
 
 mod audit_actor;
 mod audit_event;
-pub mod incident;
 mod invocation;
 mod pricing;
 mod provider_limit;

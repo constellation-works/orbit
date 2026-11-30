@@ -26,7 +26,7 @@ use orbit_types::workflow::BaselineRedFailures;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
 use super::super::baseline::{
     BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
@@ -176,52 +176,6 @@ impl BaseFailureCheck {
     }
 }
 
-/// [ORB-15427] A claimed leaf's report that `command` failed on its
-/// candidate, with `exit_code`, only with `failures`, every one of which
-/// also fails on `base_sha`, and the owner's own base it must stand on.
-#[derive(Debug, Clone, Copy)]
-pub struct ClaimedKnownRed<'a> {
-    /// The base branch this owner captured for the claim's admission.
-    pub base_branch: &'a str,
-    /// `remote` to read that branch as `origin/<base_branch>` after a fetch,
-    /// `local` for this checkout's own branch.
-    pub base_sync: BaseSyncMode,
-    /// The base the leaf compared with: the handed-off candidate's base.
-    pub base_sha: &'a str,
-    /// The owner-required command the log reports.
-    pub command: &'a str,
-    /// What the candidate run reported testing.
-    pub selection: Option<&'a Value>,
-    /// The candidate run's exit status.
-    pub exit_code: i32,
-    /// Every failure the candidate run named.
-    pub failures: &'a BTreeSet<String>,
-}
-
-/// [ORB-15566] Why the owner did not confirm a claimed leaf's known-red
-/// report.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KnownRedUnconfirmed {
-    /// The owner's own comparable, completed base run contradicts the report:
-    /// it passes the reported tests, fails without one of them, or fails a
-    /// whole run with another exit status. Asking again reads the same base
-    /// result, so the report can never be confirmed.
-    Contradicted(String),
-    /// The owner could not establish it either way: no base run in time, a
-    /// run it could not compare, or a report it does not judge.
-    Inconclusive(String),
-}
-
-impl KnownRedUnconfirmed {
-    /// Why, in prose.
-    #[must_use]
-    pub fn reason(&self) -> &str {
-        match self {
-            Self::Contradicted(reason) | Self::Inconclusive(reason) => reason,
-        }
-    }
-}
-
 /// Check a reviewer's claim that `command` fails on `base_sha` exactly as on
 /// the candidate checked out in `workspace_path` [ORB-14434].
 ///
@@ -258,7 +212,7 @@ impl KnownRedUnconfirmed {
 ///
 /// Only call this with a command the host itself trusts: it runs on the host,
 /// outside any agent sandbox.
-pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_base_failure<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -509,6 +463,52 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
     }))
 }
 
+/// [ORB-15427] A claimed leaf's report that `command` failed on its
+/// candidate, with `exit_code`, only with `failures`, every one of which
+/// also fails on `base_sha`, and the owner's own base it must stand on.
+#[derive(Debug, Clone, Copy)]
+pub struct ClaimedKnownRed<'a> {
+    /// The base branch this owner captured for the claim's admission.
+    pub base_branch: &'a str,
+    /// `remote` to read that branch as `origin/<base_branch>` after a fetch,
+    /// `local` for this checkout's own branch.
+    pub base_sync: BaseSyncMode,
+    /// The base the leaf compared with: the handed-off candidate's base.
+    pub base_sha: &'a str,
+    /// The owner-required command the log reports.
+    pub command: &'a str,
+    /// What the candidate run reported testing.
+    pub selection: Option<&'a Value>,
+    /// The candidate run's exit status.
+    pub exit_code: i32,
+    /// Every failure the candidate run named.
+    pub failures: &'a BTreeSet<String>,
+}
+
+/// [ORB-15566] Why the owner did not confirm a claimed leaf's known-red
+/// report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownRedUnconfirmed {
+    /// The owner's own comparable, completed base run contradicts the report:
+    /// it passes the reported tests, fails without one of them, or fails a
+    /// whole run with another exit status. Asking again reads the same base
+    /// result, so the report can never be confirmed.
+    Contradicted(String),
+    /// The owner could not establish it either way: no base run in time, a
+    /// run it could not compare, or a report it does not judge.
+    Inconclusive(String),
+}
+
+impl KnownRedUnconfirmed {
+    /// Why, in prose.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Contradicted(reason) | Self::Inconclusive(reason) => reason,
+        }
+    }
+}
+
 /// [ORB-15427] The owner's check of a claimed leaf's known-red `report`.
 /// Returns the reported failures when this host's own run of the base fails
 /// them all, or why it could not establish that, typed by whether its own
@@ -533,7 +533,7 @@ pub fn verify_base_failure<H: HostEnvironment + RuntimeHostProcessEnvironment + 
 ///
 /// Only call this with a command the owner itself requires: it runs on the
 /// owner's host, outside any agent sandbox.
-pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn verify_claimed_known_red<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     report: &ClaimedKnownRed<'_>,
@@ -559,13 +559,7 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
             "the owner settlement base comparison deadline expired".into(),
         ));
     }
-    verify_claimed_known_red_base(
-        &host.process_env(),
-        workspace_path,
-        base_branch,
-        base_sync,
-        base_sha,
-    )?;
+    verify_claimed_known_red_base(workspace_path, base_branch, base_sync, base_sha)?;
     let cached = cached_base_check(host, workspace_path, base_sha, command, selection)
         .filter(super::super::baseline::BaselineCheck::conclusive);
     let (check, whole) = match (cached, failing_tests_selection(selection, failures, &[])) {
@@ -636,15 +630,14 @@ pub fn verify_claimed_known_red<H: HostEnvironment + RuntimeHostProcessEnvironme
 /// This check runs no validation command and applies even when the follower's
 /// OS prevents comparison with an owner-side base run.
 pub fn verify_claimed_known_red_base(
-    process_env: &orbit_common::Env,
     workspace_path: &Path,
     base_branch: &str,
     base_sync: BaseSyncMode,
     base_sha: &str,
 ) -> Result<(), KnownRedUnconfirmed> {
     use KnownRedUnconfirmed::Inconclusive;
-    let tip = resolve_worktree_start_point(process_env, workspace_path, base_branch, base_sync)
-        .map_err(|error| {
+    let tip =
+        resolve_worktree_start_point(workspace_path, base_branch, base_sync).map_err(|error| {
             Inconclusive(format!(
                 "this owner could not read its base '{base_branch}': {error}"
             ))
@@ -655,12 +648,7 @@ pub fn verify_claimed_known_red_base(
         .strip_prefix("refs/heads/")
         .or_else(|| tip.strip_prefix("refs/remotes/"))
         .unwrap_or(&tip);
-    match crate::executor::automation::vcs::git::is_ancestor(
-        process_env,
-        workspace_path,
-        base_sha,
-        &tip,
-    ) {
+    match crate::executor::automation::vcs::git::is_ancestor(workspace_path, base_sha, &tip) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Inconclusive(format!(
             "base {base_sha} is not in the history of this owner's {shown}, so its failures are \

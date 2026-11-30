@@ -1,12 +1,11 @@
 //! Forecast maturity through the public read-only runtime API at a fixed time.
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
-use orbit_core::app::gc::test_support as gc;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
-use orbit_store::contract::{
+use orbit_store::contracts::{
     AdmissionForecastPoint, AdmissionForecastRecord, ForecastDelivery, HostResourceMinute,
-    RunResourceMinute,
+    ResourceUsageStoreBackend, RunResourceMinute,
 };
 
 #[test]
@@ -35,28 +34,26 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
             ("future", minute + Duration::minutes(5)),
         ] {
             store
-                .write(|tx| {
-                    tx.resource_usage().put_forecast(&AdmissionForecastRecord {
-                        workspace_id: "ws_fixture".into(),
-                        run_id: format!("jrun-{offset}-{state}"),
-                        forecast_at: target - Duration::minutes(i64::from(offset))
-                            + Duration::seconds(20),
-                        mode: "shadow".into(),
-                        cpu_count: Some(16),
-                        memory_total_bytes: Some(32_000),
-                        baseline_cpu_cores: None,
-                        baseline_memory_bytes: None,
-                        covered_deliveries: None,
-                        points: vec![AdmissionForecastPoint {
-                            offset_minutes: offset,
-                            cpu_cores: 4.0,
-                            memory_bytes: 8_000,
-                        }],
-                        admitted: vec![],
-                        fit_admitted: vec![],
-                        fit_skipped: vec![],
-                        pull: None,
-                    })
+                .record_admission_forecast(&AdmissionForecastRecord {
+                    workspace_id: "ws_fixture".into(),
+                    run_id: format!("jrun-{offset}-{state}"),
+                    forecast_at: target - Duration::minutes(i64::from(offset))
+                        + Duration::seconds(20),
+                    mode: "shadow".into(),
+                    cpu_count: Some(16),
+                    memory_total_bytes: Some(32_000),
+                    baseline_cpu_cores: None,
+                    baseline_memory_bytes: None,
+                    covered_deliveries: None,
+                    points: vec![AdmissionForecastPoint {
+                        offset_minutes: offset,
+                        cpu_cores: 4.0,
+                        memory_bytes: 8_000,
+                    }],
+                    admitted: vec![],
+                    fit_admitted: vec![],
+                    fit_skipped: vec![],
+                    pull: None,
                 })
                 .unwrap();
         }
@@ -67,37 +64,22 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
         (minute, 90.0, 30_000),
     ] {
         store
-            .write(|tx| {
-                tx.resource_usage().put_host_minute(&HostResourceMinute {
-                    minute_at: at,
-                    cpu_cores: cpu,
-                    cpu_count: 16,
-                    memory_bytes: memory,
-                    memory_total_bytes: 32_000,
-                    samples: 1,
-                    recorded_by_run_id: None,
-                })
+            .offer_host_resource_minute(&HostResourceMinute {
+                minute_at: at,
+                cpu_cores: cpu,
+                cpu_count: 16,
+                memory_bytes: memory,
+                memory_total_bytes: 32_000,
+                samples: 1,
+                recorded_by_run_id: None,
             })
             .unwrap();
     }
-    let before_forecasts = store
-        .read()
-        .unwrap()
-        .resource_usage()
-        .forecasts(selection.since)
+    let before_forecasts = store.admission_forecasts(selection.since).unwrap();
+    let before_minutes = store.host_resource_minutes(selection.since).unwrap();
+    let report = runtime
+        .forecast_accuracy_selected(selection.clone(), report_at)
         .unwrap();
-    let before_minutes = store
-        .read()
-        .unwrap()
-        .resource_usage()
-        .host_minutes(selection.since)
-        .unwrap();
-    let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        selection.clone(),
-        report_at,
-    )
-    .unwrap();
     assert_eq!(report.report_at, report_at);
     assert_eq!(report.forecasts, 16);
     assert_eq!(report.pairs.len(), 4);
@@ -133,12 +115,9 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     );
 
     // Exactly at the end boundary the partial minute becomes an error pair.
-    let matured = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        selection.clone(),
-        minute + Duration::minutes(1),
-    )
-    .unwrap();
+    let matured = runtime
+        .forecast_accuracy_selected(selection.clone(), minute + Duration::minutes(1))
+        .unwrap();
     for offset in &matured.offsets {
         assert_eq!((offset.paired, offset.pending, offset.missing), (2, 1, 1));
         assert_eq!((offset.unsampled, offset.partial, offset.gap), (1, 0, 0));
@@ -147,12 +126,9 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
         assert_eq!(offset.cpu.mean_error, Some(-44.0));
     }
     // Once the future minute ends without a row, it moves from pending to missing.
-    let missing = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        selection.clone(),
-        minute + Duration::minutes(6),
-    )
-    .unwrap();
+    let missing = runtime
+        .forecast_accuracy_selected(selection.clone(), minute + Duration::minutes(6))
+        .unwrap();
     for offset in &missing.offsets {
         assert_eq!((offset.paired, offset.pending, offset.missing), (2, 0, 2));
         assert_eq!((offset.unsampled, offset.partial, offset.gap), (2, 0, 0));
@@ -161,9 +137,9 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
     }
     let mut empty = selection.clone();
     empty.drain = Some("jrun-absent".into());
-    let empty =
-        orbit_core::unit::workspace_auto::forecast_accuracy_selected(&runtime, empty, report_at)
-            .unwrap();
+    let empty = runtime
+        .forecast_accuracy_selected(empty, report_at)
+        .unwrap();
     assert_eq!(empty.forecasts, 0);
     assert!(empty.pairs.is_empty() && empty.drains.is_empty());
     for offset in empty.offsets {
@@ -182,21 +158,11 @@ fn unfinished_minutes_stay_pending_and_only_mature_measurements_form_pairs() {
         assert!(offset.cpu.mean_error.is_none() && offset.memory.worst_miss.is_none());
     }
     assert_eq!(
-        store
-            .read()
-            .unwrap()
-            .resource_usage()
-            .forecasts(selection.since)
-            .unwrap(),
+        store.admission_forecasts(selection.since).unwrap(),
         before_forecasts
     );
     assert_eq!(
-        store
-            .read()
-            .unwrap()
-            .resource_usage()
-            .host_minutes(selection.since)
-            .unwrap(),
+        store.host_resource_minutes(selection.since).unwrap(),
         before_minutes
     );
 }
@@ -224,50 +190,43 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
     for (index, run_id) in ["jrun-older", "jrun-newest"].into_iter().enumerate() {
         let minute = last_drain - Duration::hours(1) + Duration::hours(index as i64);
         store
-            .write(|tx| {
-                tx.resource_usage().put_forecast(&AdmissionForecastRecord {
-                    workspace_id: "ws_fixture".into(),
-                    run_id: run_id.into(),
-                    forecast_at: minute + Duration::seconds(10),
-                    mode: "shadow".into(),
-                    cpu_count: Some(16),
-                    memory_total_bytes: Some(32_000),
-                    baseline_cpu_cores: None,
-                    baseline_memory_bytes: None,
-                    covered_deliveries: None,
-                    points: vec![AdmissionForecastPoint {
-                        offset_minutes: 5,
-                        cpu_cores: 4.0,
-                        memory_bytes: 8_000,
-                    }],
-                    admitted: vec![],
-                    fit_admitted: vec![],
-                    fit_skipped: vec![],
-                    pull: None,
-                })
+            .record_admission_forecast(&AdmissionForecastRecord {
+                workspace_id: "ws_fixture".into(),
+                run_id: run_id.into(),
+                forecast_at: minute + Duration::seconds(10),
+                mode: "shadow".into(),
+                cpu_count: Some(16),
+                memory_total_bytes: Some(32_000),
+                baseline_cpu_cores: None,
+                baseline_memory_bytes: None,
+                covered_deliveries: None,
+                points: vec![AdmissionForecastPoint {
+                    offset_minutes: 5,
+                    cpu_cores: 4.0,
+                    memory_bytes: 8_000,
+                }],
+                admitted: vec![],
+                fit_admitted: vec![],
+                fit_skipped: vec![],
+                pull: None,
             })
             .unwrap();
         store
-            .write(|tx| {
-                tx.resource_usage().put_host_minute(&HostResourceMinute {
-                    minute_at: minute + Duration::minutes(5),
-                    cpu_cores: 5.0,
-                    cpu_count: 16,
-                    memory_bytes: 8_000,
-                    memory_total_bytes: 32_000,
-                    samples: 1,
-                    recorded_by_run_id: None,
-                })
+            .offer_host_resource_minute(&HostResourceMinute {
+                minute_at: minute + Duration::minutes(5),
+                cpu_cores: 5.0,
+                cpu_count: 16,
+                memory_bytes: 8_000,
+                memory_total_bytes: 32_000,
+                samples: 1,
+                recorded_by_run_id: None,
             })
             .unwrap();
     }
 
-    let latest = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        AccuracySelection::latest(),
-        report_at,
-    )
-    .unwrap();
+    let latest = runtime
+        .forecast_accuracy_selected(AccuracySelection::latest(), report_at)
+        .unwrap();
     assert_eq!(latest.forecasts, 2, "the break must not empty the report");
     assert_eq!(latest.pairs.len(), 2);
     assert_eq!(
@@ -276,21 +235,18 @@ fn default_selection_reads_the_newest_forecasts_after_a_break() {
         "the effective selection reaches back to the oldest forecast it read"
     );
 
-    let last_one = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        AccuracySelection::last(1),
-        report_at,
-    )
-    .unwrap();
+    let last_one = runtime
+        .forecast_accuracy_selected(AccuracySelection::last(1), report_at)
+        .unwrap();
     assert_eq!(last_one.forecasts, 1);
     assert_eq!(last_one.pairs[0].run_id, "jrun-newest");
 
-    let calendar = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-        &runtime,
-        AccuracySelection::since(report_at - Duration::days(30)),
-        report_at,
-    )
-    .unwrap();
+    let calendar = runtime
+        .forecast_accuracy_selected(
+            AccuracySelection::since(report_at - Duration::days(30)),
+            report_at,
+        )
+        .unwrap();
     assert_eq!(calendar.forecasts, 0, "a time window still selects by time");
 }
 
@@ -315,87 +271,75 @@ fn gc_retained_forecast_excludes_missing_worker_attribution() {
     for index in 0..201 {
         let admitted = forecast_at + Duration::minutes(index);
         store
-            .write(|tx| {
-                tx.resource_usage().put_run_minute(&RunResourceMinute {
-                    workspace_id: "ws_fixture".into(),
-                    run_id: format!("jrun-worker-{index}"),
-                    minute_index: 0,
-                    minute_started_at: if index == 0 { minute } else { admitted },
-                    task_id: format!("task-{index}"),
-                    work_class: "change".into(),
-                    complexity: Some("hard".into()),
-                    resumed: false,
-                    delivery_admitted_at: Some(admitted),
-                    cpu_cores: 4.0,
-                    cpu_accounting: None,
-                    memory_bytes: 4_000,
-                    samples: 12,
-                    crew_model: None,
-                    orbit_version: None,
-                })
+            .record_run_resource_minute(&RunResourceMinute {
+                workspace_id: "ws_fixture".into(),
+                run_id: format!("jrun-worker-{index}"),
+                minute_index: 0,
+                minute_started_at: if index == 0 { minute } else { admitted },
+                task_id: format!("task-{index}"),
+                work_class: "change".into(),
+                complexity: Some("hard".into()),
+                resumed: false,
+                delivery_admitted_at: Some(admitted),
+                cpu_cores: 4.0,
+                cpu_accounting: None,
+                memory_bytes: 4_000,
+                samples: 12,
+                crew_model: None,
+                orbit_version: None,
             })
             .unwrap();
     }
     store
-        .write(|tx| {
-            tx.resource_usage().put_forecast(&AdmissionForecastRecord {
+        .record_admission_forecast(&AdmissionForecastRecord {
+            workspace_id: "ws_fixture".into(),
+            run_id: "jrun-forecast".into(),
+            forecast_at,
+            mode: "shadow".into(),
+            cpu_count: Some(16),
+            memory_total_bytes: Some(32_000),
+            baseline_cpu_cores: Some(1.0),
+            baseline_memory_bytes: Some(1_000),
+            covered_deliveries: Some(vec![ForecastDelivery {
                 workspace_id: "ws_fixture".into(),
-                run_id: "jrun-forecast".into(),
-                forecast_at,
-                mode: "shadow".into(),
-                cpu_count: Some(16),
-                memory_total_bytes: Some(32_000),
-                baseline_cpu_cores: Some(1.0),
-                baseline_memory_bytes: Some(1_000),
-                covered_deliveries: Some(vec![ForecastDelivery {
-                    workspace_id: "ws_fixture".into(),
-                    task_id: "task-0".into(),
-                    admitted_at: forecast_at,
-                    run_ids: vec!["jrun-worker-0".into()],
-                }]),
-                points: vec![AdmissionForecastPoint {
-                    offset_minutes: 5,
-                    cpu_cores: 5.0,
-                    memory_bytes: 5_000,
-                }],
-                admitted: vec![],
-                fit_admitted: vec![],
-                fit_skipped: vec![],
-                pull: None,
-            })
+                task_id: "task-0".into(),
+                admitted_at: forecast_at,
+                run_ids: vec!["jrun-worker-0".into()],
+            }]),
+            points: vec![AdmissionForecastPoint {
+                offset_minutes: 5,
+                cpu_cores: 5.0,
+                memory_bytes: 5_000,
+            }],
+            admitted: vec![],
+            fit_admitted: vec![],
+            fit_skipped: vec![],
+            pull: None,
         })
         .unwrap();
     store
-        .write(|tx| {
-            tx.resource_usage().put_host_minute(&HostResourceMinute {
-                minute_at: minute,
-                cpu_cores: 6.0,
-                cpu_count: 16,
-                memory_bytes: 6_000,
-                memory_total_bytes: 32_000,
-                samples: 12,
-                recorded_by_run_id: None,
-            })
+        .offer_host_resource_minute(&HostResourceMinute {
+            minute_at: minute,
+            cpu_cores: 6.0,
+            cpu_count: 16,
+            memory_bytes: 6_000,
+            memory_total_bytes: 32_000,
+            samples: 12,
+            recorded_by_run_id: None,
         })
         .unwrap();
     let report = || {
-        orbit_core::unit::workspace_auto::forecast_accuracy_selected(
-            &runtime,
-            AccuracySelection::latest(),
-            Utc::now(),
-        )
-        .unwrap()
+        runtime
+            .forecast_accuracy_selected(AccuracySelection::latest(), Utc::now())
+            .unwrap()
     };
     let before = report();
     assert_eq!(before.pairs[0].attributed_cpu_cores, Some(5.0));
     assert_eq!(before.pairs[0].attributed_memory_bytes, Some(5_000.0));
-    gc::gc_runs(&runtime, true, Some(30)).unwrap();
+    runtime.gc_runs(true, Some(30)).unwrap();
     assert!(
         !store
-            .read()
-            .unwrap()
-            .resource_usage()
-            .delivery_runs(forecast_at)
+            .delivery_run_resources(forecast_at)
             .unwrap()
             .iter()
             .any(|run| run.run_id == "jrun-worker-0")

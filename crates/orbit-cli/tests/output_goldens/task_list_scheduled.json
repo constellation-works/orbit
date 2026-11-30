@@ -41,8 +41,8 @@
         {
           "code": "missing_context_files",
           "severity": "blocking",
-          "message": "No context files, so a drain won't auto-approve it.",
-          "fix": "add context files, run the task pilot, or tag no-diff-expected"
+          "message": "No context files are declared, so a drain will not auto-approve it.",
+          "fix": "add context files, run the task pilot, or tag no-diff-expected if no diff is expected"
         }
       ]
     },
@@ -90,8 +90,8 @@
         {
           "code": "missing_context_files",
           "severity": "blocking",
-          "message": "No context files, so a drain won't auto-approve it.",
-          "fix": "add context files, run the task pilot, or tag no-diff-expected"
+          "message": "No context files are declared, so a drain will not auto-approve it.",
+          "fix": "add context files, run the task pilot, or tag no-diff-expected if no diff is expected"
         }
       ]
     },

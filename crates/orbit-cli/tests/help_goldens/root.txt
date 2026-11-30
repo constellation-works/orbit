@@ -14,7 +14,7 @@ Setup:
 Work:
   task         Create, update, and manage tasks
   friction     Report, list, and triage friction records
-  search       Search tasks, frictions and decision requests
+  search       Search tasks and frictions
 
 Operate:
   run          Run workflows, drain the backlog, and inspect runs

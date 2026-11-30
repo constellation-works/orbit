@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::V2ActivityCatalog;
-use orbit_store::contract::JobRunQuery;
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::workflow::{
     ActivityV2Spec, CommitObservation, DeliveryEvidenceGap, JobRun, JobV2, JobV2Step,
     JobV2StepBody, PipelineState, RUN_DELIVERY_SCHEMA_VERSION, RunDeliveryObservation, TargetStep,
@@ -78,6 +78,20 @@ impl DeliveryJobShape {
     }
 }
 
+pub(super) fn host_activity(step: &JobV2Step) -> Option<&'static str> {
+    let JobV2StepBody::Target(TargetStep {
+        spec: ActivityV2Spec::Deterministic(spec),
+        activity_name: Some(name),
+        ..
+    }) = &step.body
+    else {
+        return None;
+    };
+    [COMMIT_ACTIVITY, PR_LANDING_ACTIVITY, LOCAL_LANDING_ACTIVITY]
+        .into_iter()
+        .find(|activity| name == activity && spec.action == *activity)
+}
+
 /// The catalogs one observation resolves definitions from, each parsed at
 /// most once however many runs it reads.
 #[derive(Default)]
@@ -109,23 +123,13 @@ impl OrbitRuntime {
         run_id: &str,
         task_id: &str,
     ) -> Result<RunDeliveryObservation, OrbitError> {
-        let task_id = bounded_id(task_id, "task_id")?;
-        let task = self.get_task(task_id)?;
-        self.observe_run_delivery_for_task(run_id, &task)
-    }
-
-    /// [`Self::observe_run_delivery`] when the caller already holds `task`.
-    pub(crate) fn observe_run_delivery_for_task(
-        &self,
-        run_id: &str,
-        task: &orbit_types::task::Task,
-    ) -> Result<RunDeliveryObservation, OrbitError> {
         let run_id = bounded_id(run_id, "run_id")?;
+        let task_id = bounded_id(task_id, "task_id")?;
         let run = self.show_job_run_observed(run_id)?;
+        let task = self.get_task(task_id)?;
         if !run_task_ids(&run).contains(&task.id.as_str()) {
             return Err(OrbitError::InvalidInput(format!(
-                "run '{run_id}' did not deliver task '{}' in this workspace",
-                task.id
+                "run '{run_id}' did not deliver task '{task_id}' in this workspace"
             )));
         }
         self.project_stored_delivery(
@@ -495,7 +499,7 @@ impl OrbitRuntime {
     }
 
     pub(super) fn delivery_repository(&self) -> Option<String> {
-        crate::app::port::JobAutomation(self).source_repository()
+        self.source_repository()
     }
 
     /// The first of `runs`, the task's runs newest first as `(run_id,
@@ -521,20 +525,6 @@ impl OrbitRuntime {
         }
         Ok(None)
     }
-}
-
-pub(super) fn host_activity(step: &JobV2Step) -> Option<&'static str> {
-    let JobV2StepBody::Target(TargetStep {
-        spec: ActivityV2Spec::Deterministic(spec),
-        activity_name: Some(name),
-        ..
-    }) = &step.body
-    else {
-        return None;
-    };
-    [COMMIT_ACTIVITY, PR_LANDING_ACTIVITY, LOCAL_LANDING_ACTIVITY]
-        .into_iter()
-        .find(|activity| name == activity && spec.action == *activity)
 }
 
 fn no_task_delivery_run(task_id: &str) -> OrbitError {

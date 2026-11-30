@@ -82,18 +82,9 @@ function closeEditor(key, editor) {
 
 const CRON_FIELD = /^[0-9A-Za-z*,/\-?#LW]+$/;
 
-// The day-of-week field may lead with `+`, the AND modifier that makes a day
-// match need both day-of-month and day-of-week. The runtime parser accepts that
-// one leading plus and refuses any other, so a misplaced plus reaches the server
-// and its refusal names it.
-function cronFieldOk(part, index) {
-  const body = index === 4 && part.startsWith("+") ? part.slice(1) : part;
-  return CRON_FIELD.test(body.replaceAll("+", ""));
-}
-
 function cronProblem(cron) {
   const fields = String(cron || "").trim().split(/\s+/).filter(Boolean);
-  if (fields.length !== 5 || !fields.every(cronFieldOk)) {
+  if (fields.length !== 5 || !fields.every((part) => CRON_FIELD.test(part))) {
     return "Cron needs five fields: minute hour day-of-month month day-of-week.";
   }
   return "";
@@ -259,7 +250,7 @@ export function autoTaskScheduleValue(draft) {
 // ---------------------------------------------------------------------------
 // Form furniture.
 
-export function labelled(label, control, hint = "") {
+function labelled(label, control, hint = "") {
   const wrap = el("label", { class: "schedule-field" }, [
     el("span", { class: "schedule-field-label", text: label }),
     control,
@@ -465,26 +456,6 @@ export function routineTriggerEditor({ key, routine, cronPreview, save, onClose 
   });
 }
 
-function autoTaskScheduleDetails(draft, changed) {
-  if (draft.kind === "cron") {
-    return [labelled("Cron", textInput(draft, "cron", { placeholder: "m h dom mon dow", onInput: changed }), "host-local time")];
-  }
-  if (draft.kind === "every_minutes") {
-    return [labelled("Every (minutes)", numberInput(draft, "every_minutes", { min: 1 }, changed), "anchored at the definition's first-observed slot")];
-  }
-  return deliveryFields(draft.delivery, changed);
-}
-
-/** Schedule fields for a new auto-task. Changing triggers keeps each draft. */
-export function autoTaskScheduleFields(draft) {
-  const details = el("div", { class: "auto-task-schedule-fields" }, autoTaskScheduleDetails(draft));
-  const trigger = selectInput(Object.entries(AUTO_TASK_KIND_LABELS), draft.kind, (kind) => {
-    draft.kind = kind;
-    details.replaceChildren(...autoTaskScheduleDetails(draft));
-  });
-  return [labelled("Trigger", trigger), details];
-}
-
 /** The open schedule editor for one auto-task. */
 export function autoTaskScheduleEditor({ key, definition, cronPreview, save, onClose }) {
   const kinds = Object.entries(AUTO_TASK_KIND_LABELS);
@@ -493,7 +464,15 @@ export function autoTaskScheduleEditor({ key, definition, cronPreview, save, onC
     title: `Schedule · ${definition.name}`,
     note: "",
     kinds,
-    fields: autoTaskScheduleDetails,
+    fields: (draft, changed) => {
+      if (draft.kind === "cron") {
+        return [labelled("Cron", textInput(draft, "cron", { placeholder: "m h dom mon dow", onInput: changed }), "host-local time")];
+      }
+      if (draft.kind === "every_minutes") {
+        return [labelled("Every (minutes)", numberInput(draft, "every_minutes", { min: 1 }, changed), "anchored at the definition's first-observed slot")];
+      }
+      return deliveryFields(draft.delivery, changed);
+    },
     value: autoTaskScheduleValue,
     preview: (schedule) => (schedule.cron ? `Mints ${cronPreview(schedule.cron)}` : schedule.every_minutes ? `Mints every ${schedule.every_minutes} minute${schedule.every_minutes === 1 ? "" : "s"}` : ""),
     save,

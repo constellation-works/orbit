@@ -66,10 +66,9 @@ session cannot write, or hand the filing to a session with that surface.
    (`prefer` or `off`). See "Cadence: floor and heartbeat" below.
 3. Submit the authority grant with the human's words verbatim (next section).
 4. The mandate becomes active when it has a valid mandate artifact and its
-   assignment is open (tagged `resident`, control active). Attachment updates
-   the assignment's crew and moves an active mandate's proposed or backlog
-   assignment to `in-progress`. Without granted rights it runs observe-only
-   cycles.
+   assignment is open (tagged `resident`, control active): a grant is not an
+   activation prerequisite. Without granted rights it still runs observe-only
+   cycles; granted rights authorize action, not activation.
 
 After attaching a mandate, inspect `cycle_routine_disabled`,
 `cycle_routine_name` and the returned warnings. A disabled cycle routine leaves
@@ -79,11 +78,6 @@ including calls routed with `--host`. `--full` returns the complete tool
 response; an explicit `--fields` filter keeps only the requested fields and
 any `audit_warning`.
 
-From the terminal, `orbit task artifact put` and
-`orbit task update --artifact 'resident/mandate.json=<JSON>'` apply the same
-crew and activation rules. Their task write `warnings` also name a disabled
-cycle routine.
-
 Editing the mandate is an ordinary task write (`orbit.task.update`) and needs
 the `tasks-write` toolset, but it is not otherwise gated: an edit cannot
 widen authority — the effective scope is the workspaces both the
@@ -92,7 +86,7 @@ records beside the effective authority.
 
 ## Cadence: floor and heartbeat
 
-The **heartbeat** is the longest a resident goes without a check. An unchanged heartbeat-only check writes an `unchanged` checkpoint without a model cycle; changed wake items, open requests, deadlines, a mandate reopened after a handoff and other wake reasons still run a cycle. The
+The **heartbeat** is the longest a resident goes without a cycle. The
 **floor** is the shortest gap between two cycles, however much changes; it
 bounds cost when the resident has something to react to. Between them, each
 checkpoint's `next_wake.not_before` picks the next cycle time when nothing
@@ -117,12 +111,7 @@ busy queue makes the floor the interval.
 
 ## Relay grants verbatim
 
-Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover`, `promote_held` and `answer_triage`. Grant `promote_held`
-to let a mandate approve eligible `no-auto-approve` proposals with a current
-clean pilot. Grant `answer_triage` to let it answer a final-recovery triage
-request with its recommended answer when every answer is low risk and
-reversible and none needs a human action.
+Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh` and `recover`.
 Anything else — releases, tags, publishing, host changes, config edits,
 secrets — is not grantable to a resident.
 
@@ -137,14 +126,10 @@ Use `orbit.resident.grant` with `task_id`, and one side only per call:
     `grant` through the decision channel. An open request for the same addition
     is returned, not duplicated. Report the outcome (`granted`, `requested` or
     `narrowed`) to the human; never report a request as a grant.
-- Narrow: `remove`, `drop_workspaces`, or a shorter `deadline`. Any caller
-  that can write the assignment may narrow, and the change is recorded with
-  that caller. Removing a right, dropping a workspace, pausing or stopping
-  reaches a live cycle at its next cycle boundary. A shorter deadline does
-  not wait: the cycle's next right-gated write checks the current deadline,
-  so a passed one refuses it while the checkpoint stays available for
-  handoff. A call may not widen and narrow at once; narrow first, then ask
-  to widen.
+- Narrow: `remove`, `drop_workspaces`, or a shorter `deadline`. Narrowing
+  applies at once for any caller that can write the assignment, is recorded
+  with that caller, and takes effect at the next cycle boundary. A call may
+  not widen and narrow at once; narrow first, then ask to widen.
 
 Never paraphrase, summarise or embellish a grant quote. If the human's words
 are ambiguous, ask them rather than guessing: a misread relay costs one
@@ -158,13 +143,8 @@ who said it, through which channel, and when). Add `request_id` when the
 words answer a resident request, and `reverses` when they undo a resident
 decision recorded in a checkpoint.
 
-- A relay writes one `resident.answer` comment carrying `quote` verbatim with
-  `source` provenance, records your session as `relayed_by`, and wakes the
-  resident. It is steering within authority, weighed like task text; the latest
-  relay wins. Refused for an empty or over-long quote (>4000 characters) or an
-  ended mandate. Output is `{task_id, comment, answer}`, where `comment` is
-  `{index, at, by}` (comments carry no ids) and `answer` is the record as
-  written.
+- A relay writes one `resident.answer` comment and wakes the resident. It is
+  steering within authority, weighed like task text; the latest relay wins.
 - A relay never changes authority. Input naming rights, workspaces or status
   is refused; route an authorisation through `orbit.resident.grant` instead.
 - A relayed answer to an escalation is a direction, not the decision answer:

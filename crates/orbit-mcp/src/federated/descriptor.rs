@@ -13,8 +13,9 @@ use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::config::{Destination, MachineQualifiedSelector};
 use crate::remote::workspace_for_discovery;
+
+use super::config::{Destination, MachineQualifiedSelector};
 
 /// Whether the configured destination answered this call's live probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -87,15 +88,14 @@ impl WorkspaceDescriptor {
             &destination.machine_id,
             workspace.owner_machine_id.as_deref(),
         );
-        let selector = selector_for(&destination.machine_id, &workspace.id);
         Self {
-            workspace: Some(workspace_for_discovery(workspace)),
-            selector,
+            selector: selector_for(&destination.machine_id, &workspace.id),
             machine_name: destination.machine_name_display().to_string(),
             machine_id: destination.machine_id.clone(),
             reachability: Reachability::Reachable,
             checkout_health,
             capabilities,
+            workspace: Some(workspace_for_discovery(workspace)),
             crews: Map::new(),
         }
     }

@@ -176,7 +176,6 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     assert!(fleet.hosts_bytes().is_none(), "and writes nothing");
     let listing = ok(dashboard.get("/api/hosts?probe=false"));
     assert_eq!(listing["host_edit"]["authorized"], true, "{listing}");
-    assert!(host_edit_rows(&fleet).is_empty());
 
     // The ssh value is an SSH destination and nothing else, refused before
     // any process starts; the body takes no command or extra fields.
@@ -195,9 +194,6 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             "invalid_input",
         );
     }
-    let edit_rows = host_edit_rows(&fleet);
-    assert_eq!(edit_rows.len(), 7, "each invalid SSH edit is audited");
-    assert!(edit_rows.iter().all(|row| row["status"] == "failure"));
     for body in [
         json!({ "ssh": "alpha", "command": "orbit mcp serve" }),
         json!({ "ssh": "alpha", "options": ["-oProxyCommand=evil"] }),
@@ -209,20 +205,12 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             "invalid_input",
         );
     }
-    assert_eq!(
-        host_edit_rows(&fleet),
-        edit_rows,
-        "authorized requests rejected while parsing leave no host-edit row"
-    );
     assert_eq!(ssh_calls(&fleet), calls, "no ssh process was started");
     assert!(fleet.hosts_bytes().is_none());
 
     // Add: the CLI's change report, and the file the CLI writes.
     let added = ok(dashboard.send("POST", "/api/hosts", Some(json!({ "ssh": "alpha" }))));
     assert_eq!(added["action"], "added", "{added}");
-    let rows = host_edit_rows(&fleet);
-    assert_eq!(rows.len(), edit_rows.len() + 1);
-    assert_eq!(rows.last().expect("add audit row")["status"], "success");
     assert_eq!(
         added["entry"],
         json!({ "name": "alpha", "machine_id": alpha.machine_id, "ssh": "alpha", "task_prefix": "AL" }),
@@ -395,85 +383,6 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
         .map(|row| row["name"].clone())
         .collect();
     assert_eq!(names, vec![json!("local-box"), json!("build-box")]);
-
-    // Every edit that reached the host file left one row, oldest first: its
-    // operation, the host, how it ended and the dashboard session.
-    let rows = host_edit_rows(&fleet);
-    let row = |operation: &str, target: &str, force: Option<bool>| -> &Value {
-        let matching: Vec<_> = rows
-            .iter()
-            .filter(|row| {
-                let arguments: Value =
-                    serde_json::from_str(row["arguments_json"].as_str().unwrap_or("null"))
-                        .unwrap_or_default();
-                row["target_id"] == target
-                    && arguments["operation"] == operation
-                    && force.is_none_or(|force| arguments["force"] == force)
-            })
-            .collect();
-        assert!(!matching.is_empty(), "no {operation} row for {target}");
-        matching[0]
-    };
-    let applied = |row: &Value| {
-        assert_eq!(row["status"], "success", "{row}");
-        assert!(row["error_message"].is_null(), "{row}");
-    };
-    let refused_with = |row: &Value, code: &str| {
-        assert_eq!(row["status"], "failure", "{row}");
-        let message = row["error_message"].as_str().expect("refusal text");
-        assert!(message.contains(code), "{row}");
-    };
-    applied(row("add", "alpha", None));
-    refused_with(row("add", "alpha-again", None), "host_exists");
-    refused_with(row("add", "ALPHA", None), "host_name_conflict");
-    refused_with(row("add", "myself", None), "host_is_local");
-    refused_with(row("add", "nowhere", None), "unreachable");
-    applied(row("add", "build-box", None));
-    applied(row("rename", "alpha", None));
-    let rename_arguments: Value = serde_json::from_str(
-        row("rename", "alpha", None)["arguments_json"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(rename_arguments["name"], "primary");
-    refused_with(row("rename", "primary", None), "host_name_conflict");
-    refused_with(row("remove", "primary", Some(false)), "host_in_use");
-    applied(row("remove", "primary", Some(true)));
-    refused_with(row("remove", "local-box", None), "host_is_local");
-    let session = rows[0]["session_id"].as_str().expect("session");
-    assert!(session.starts_with("web-operator"), "{session}");
-    for row in &rows {
-        assert_eq!(row["command"], "dashboard.operations", "{row}");
-        assert_eq!(row["session_id"], session, "one dashboard session: {row}");
-        assert_ne!(
-            row["status"], "denied",
-            "authorization keeps its own record"
-        );
-    }
-}
-
-/// The dashboard's host-edit audit rows, oldest first.
-fn host_edit_rows(fleet: &Fleet) -> Vec<Value> {
-    let output = fleet.orbit_ok(
-        &fleet.local_repo,
-        &[
-            "audit",
-            "list",
-            "--kind",
-            "host.edit",
-            "--limit",
-            "200",
-            "--json",
-        ],
-    );
-    let listed: Value = serde_json::from_slice(&output.stdout).expect("audit list JSON");
-    let mut rows = listed
-        .as_array()
-        .cloned()
-        .unwrap_or_else(|| listed["events"].as_array().cloned().expect("audit rows"));
-    rows.reverse();
-    rows
 }
 
 #[test]

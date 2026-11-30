@@ -1,22 +1,11 @@
 //! Repository paths used to bind controls and repairs to the candidate.
 
-use orbit_common::fs::selector::overlaps;
-use orbit_types::workflow::{FindingDisposition, ReviewFinding, ReviewValidation};
 use std::collections::BTreeSet;
 
-use super::defects::ValidationDefect;
+use orbit_common::fs::selector::overlaps;
+use orbit_types::workflow::{FindingDisposition, ReviewFinding, ReviewValidation};
 
-/// One file a control says it temporarily mutated ([`mutation_targets`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MutationTarget<'a> {
-    /// The command of the record that names it.
-    pub command: &'a str,
-    /// The target as a normalized repository-relative path.
-    pub path: String,
-    /// [ORB-16447] The blob id the record declares for the target's
-    /// repaired state, if any.
-    pub repaired_blob: Option<&'a str>,
-}
+use super::defects::ValidationDefect;
 
 /// [ORB-14616] Every file a record says it temporarily mutated, as the
 /// repository-relative path settlement compares between the reviewed and the
@@ -58,6 +47,18 @@ pub fn mutation_targets(
         }
     }
     Ok(targets)
+}
+
+/// One file a control says it temporarily mutated ([`mutation_targets`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MutationTarget<'a> {
+    /// The command of the record that names it.
+    pub command: &'a str,
+    /// The target as a normalized repository-relative path.
+    pub path: String,
+    /// [ORB-16447] The blob id the record declares for the target's
+    /// repaired state, if any.
+    pub repaired_blob: Option<&'a str>,
 }
 
 /// [ORB-16447] Every path a `repaired` finding lists, as a normalized

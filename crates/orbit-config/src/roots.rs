@@ -1,5 +1,3 @@
-//! Explicit global and workspace configuration directory roots (`ConfigRoots`); imports `std` only.
-
 use std::path::{Path, PathBuf};
 
 /// The two directories a layered configuration is read from.
@@ -32,8 +30,10 @@ impl ConfigRoots {
     /// (global-only inspection such as `orbit migrate --dry-run`).
     pub fn global_only(global: impl Into<PathBuf>) -> Self {
         let global = global.into();
-        let workspace = global.clone();
-        Self { global, workspace }
+        Self {
+            workspace: global.clone(),
+            global,
+        }
     }
 
     /// The machine-wide root.

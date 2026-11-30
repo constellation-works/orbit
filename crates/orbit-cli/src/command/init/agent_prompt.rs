@@ -16,17 +16,6 @@ use orbit_types::identity::Crew;
 use super::agent_detect::DetectedAgents;
 use super::prompt_stdin;
 
-const AGENT_FAMILY_LABELS: [&str; 8] = [
-    "Claude CLI",
-    "Codex CLI",
-    "Antigravity CLI",
-    "Gemini CLI",
-    "Grok CLI",
-    "Copilot CLI",
-    "Muse Code CLI",
-    "Ollama CLI",
-];
-
 pub trait Prompter {
     fn message(&mut self, text: &str) -> io::Result<()>;
     fn prompt(&mut self, prompt: &str) -> io::Result<String>;
@@ -36,14 +25,14 @@ pub struct StdinPrompter;
 
 impl Prompter for StdinPrompter {
     fn message(&mut self, text: &str) -> io::Result<()> {
-        let stderr = crate::output::common::sink::stderr();
+        let stderr = io::stderr();
         let mut out = stderr.lock();
         writeln!(out, "{text}")?;
         Ok(())
     }
 
     fn prompt(&mut self, prompt: &str) -> io::Result<String> {
-        let stderr = crate::output::common::sink::stderr();
+        let stderr = io::stderr();
         let mut out = stderr.lock();
         prompt_stdin::read_trimmed_line(prompt, &mut out)
             .map_err(|error| prompt_stdin::with_remedy(error, prompt_stdin::PROMPT_REMEDY))
@@ -140,6 +129,17 @@ fn yes_by_default(input: &str) -> bool {
     let trimmed = input.trim();
     trimmed.is_empty() || trimmed.eq_ignore_ascii_case("y") || trimmed.eq_ignore_ascii_case("yes")
 }
+
+const AGENT_FAMILY_LABELS: [&str; 8] = [
+    "Claude CLI",
+    "Codex CLI",
+    "Antigravity CLI",
+    "Gemini CLI",
+    "Grok CLI",
+    "Copilot CLI",
+    "Muse Code CLI",
+    "Ollama CLI",
+];
 
 fn agent_families(detected: &DetectedAgents) -> impl Iterator<Item = (&'static str, bool)> {
     AGENT_FAMILY_LABELS.into_iter().zip([

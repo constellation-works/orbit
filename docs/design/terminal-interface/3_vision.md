@@ -1,9 +1,8 @@
 ---
 title: Terminal Interface — Vision
 owner: claude
-created_date: 2026-08-01
-updated_date: 2026-11-02
-last_validated: 2026-11-27
+last_updated: 2026-11-02
+last_validated: 2026-11-02
 status: Accepted
 feature: terminal-interface
 doc_role: vision

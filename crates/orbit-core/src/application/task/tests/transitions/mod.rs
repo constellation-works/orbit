@@ -1,11 +1,8 @@
 //! Human task transitions and deletion guard against stale status reads.
 
-mod approve;
-mod reject;
-
 use orbit_types::task::TaskStatus;
 
-use super::task::{enter_isolated_child, test_runtime};
+use super::{enter_isolated_child, test_runtime};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 pub(super) fn add_task(runtime: &crate::OrbitRuntime, title: &str) -> orbit_types::task::Task {
@@ -39,3 +36,6 @@ pub(super) fn with_changed_status(runtime: &crate::OrbitRuntime, id: &str, test:
     test();
     runtime.set_transition_read_hook_status(None, None);
 }
+
+mod approve;
+mod reject;

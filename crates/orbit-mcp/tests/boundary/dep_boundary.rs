@@ -1,6 +1,7 @@
 #![allow(missing_docs, clippy::expect_used)]
 
 use std::collections::BTreeSet;
+
 use toml::Value;
 
 const MANIFEST: &str = include_str!("../../Cargo.toml");

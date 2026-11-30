@@ -2,8 +2,6 @@
 //! receives, including claimed-mode tool denial and live experiment arms'
 //! tool deltas.
 
-use crate::context::{Recovery, ResolvedActivityTools};
-use orbit_common::env_vars;
 use orbit_common::security::child_env::{
     ACTIVITY_DEADLINE_ENV, ACTIVITY_MCP_TOOLSETS_ENV, ACTIVITY_NAME_ENV, ACTIVITY_TOOL_POLICY_ENV,
     ACTIVITY_TOOLS_DENY_ENV,
@@ -18,14 +16,11 @@ use orbit_types::workflow::{
     ExperimentOverlayRecord, PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY,
     TASK_PILOT_ACTIVITY, tool_allowed, tools_allowed_by_disallow_list,
 };
+use serde_json::Value;
+
+use crate::context::{ResolvedActivityTools, RuntimeHost};
 
 use super::super::super::dispatcher::DispatchError;
-
-/// Process-policy envelope stamped for the current activity and removed from
-/// anything the outer process forwarded. [ORB-13427]
-use orbit_common::env_vars::ORBIT_PROC_ALLOWED_PROGRAMS as PROC_ALLOWED_PROGRAMS_ENV;
-use orbit_common::env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS as PROC_DISALLOWED_PROGRAMS_ENV;
-use orbit_common::env_vars::ORBIT_PROC_PROGRAM_POLICY as PROC_PROGRAM_POLICY_ENV;
 
 /// Legacy-allowlist entry a deny-mode run stamps when its disallow list covers
 /// every registered tool. It names no tool, so an MCP server that predates
@@ -33,12 +28,11 @@ use orbit_common::env_vars::ORBIT_PROC_PROGRAM_POLICY as PROC_PROGRAM_POLICY_ENV
 /// `ORBIT_ACTIVITY_TOOLS` as unrestricted.
 const NO_CALLABLE_TOOLS_ENTRY: &str = "orbit.activity-policy.none";
 
-/// The tools one invocation may call, with claimed mode applied.
-pub(super) struct ActivityToolGrant {
-    pub(super) tool_policy: ActivityToolPolicyMode,
-    pub(super) tool_disallow_list: Option<Vec<String>>,
-    pub(super) activity_tools: ResolvedActivityTools,
-}
+/// Process-policy envelope stamped for the current activity and removed from
+/// anything the outer process forwarded. [ORB-13427]
+const PROC_ALLOWED_PROGRAMS_ENV: &str = "ORBIT_PROC_ALLOWED_PROGRAMS";
+const PROC_PROGRAM_POLICY_ENV: &str = "ORBIT_PROC_PROGRAM_POLICY";
+const PROC_DISALLOWED_PROGRAMS_ENV: &str = "ORBIT_PROC_DISALLOWED_PROGRAMS";
 
 /// Last pre-migration shipped program lists. An older MCP server understands
 /// only `ORBIT_PROC_ALLOWED_PROGRAMS`, so these preserve the old bound while
@@ -105,7 +99,7 @@ pub fn activity_tool_policy_env(
 ) -> Vec<(String, String)> {
     let Some(disallow_list) = disallow_list else {
         return vec![(
-            env_vars::ORBIT_ACTIVITY_TOOLS.to_string(),
+            "ORBIT_ACTIVITY_TOOLS".to_string(),
             effective_tools.join(","),
         )];
     };
@@ -115,7 +109,7 @@ pub fn activity_tool_policy_env(
         effective_tools.join(",")
     };
     vec![
-        (env_vars::ORBIT_ACTIVITY_TOOLS.to_string(), allowlist),
+        ("ORBIT_ACTIVITY_TOOLS".to_string(), allowlist),
         (
             ACTIVITY_TOOL_POLICY_ENV.to_string(),
             ActivityToolPolicyMode::Deny.as_str().to_string(),
@@ -123,6 +117,21 @@ pub fn activity_tool_policy_env(
         (ACTIVITY_TOOLS_DENY_ENV.to_string(), disallow_list.join(",")),
         (ACTIVITY_NAME_ENV.to_string(), activity_name.to_string()),
     ]
+}
+
+/// Whether this invocation runs inside a claimed leaf.
+///
+/// The trusted fact is the host's worker binding: only the process a claim is
+/// bound to carries one, and it is the same for every agent step that leaf
+/// runs, including the recovery hooks the executor dispatches for a failed
+/// step, whose own input schema has no `claimed` field and which no pipeline
+/// input reaches. `claimed: true` in the step input (the claimed pipelines
+/// pass it to `agent_implement`, whose prompt also reads it) is honored too.
+/// Either signal only ever removes tools, so an input that sets it outside a
+/// claim narrows that run, and no input can lift the binding's guard.
+pub(super) fn claimed_mode(host: &dyn RuntimeHost, input: &Value) -> bool {
+    host.worker_invocation().is_some()
+        || input.get("claimed").and_then(Value::as_bool) == Some(true)
 }
 
 /// The activity's deny list, extended with [`CLAIMED_MODE_DENIED_TOOLS`] in
@@ -143,29 +152,30 @@ pub(super) fn claimed_tool_disallow_list(
     Some(list)
 }
 
+/// The tools one invocation may call, with claimed mode applied.
+pub(super) struct ActivityToolGrant {
+    pub(super) tool_policy: ActivityToolPolicyMode,
+    pub(super) tool_disallow_list: Option<Vec<String>>,
+    pub(super) activity_tools: ResolvedActivityTools,
+}
+
 /// Resolve the activity's tool grant for these tasks, removing
 /// [`CLAIMED_MODE_DENIED_TOOLS`] in claimed mode. The deny list the child
 /// enforces drops the operator-granted names the host lifted.
 pub(super) fn resolve_activity_tool_grant(
-    host: &(impl Recovery + ?Sized),
+    host: &dyn RuntimeHost,
     spec: &AgentLoopSpec,
-    run_id: &str,
     activity_name: &str,
-    claimed: bool,
+    input: &Value,
     task_ids: &[String],
 ) -> Result<ActivityToolGrant, DispatchError> {
     let tool_policy = spec.tool_policy_mode();
+    let claimed = claimed_mode(host, input);
     let mut tool_disallow_list =
         claimed_tool_disallow_list(spec.tool_disallow_list.as_deref(), claimed);
     let mut activity_tools = match tool_disallow_list.as_deref() {
         Some(disallow_list) => {
-            let discovery_run = (!claimed && spec.response_correction.is_none()).then_some(run_id);
-            host.resolve_activity_tool_denials(
-                discovery_run,
-                task_ids,
-                activity_name,
-                disallow_list,
-            )?
+            host.resolve_activity_tool_denials(task_ids, activity_name, disallow_list)?
         }
         None => host.resolve_activity_tools(task_ids, &spec.tools)?,
     };
@@ -217,7 +227,7 @@ pub(super) fn resolve_activity_tool_grant(
 /// the mutating names to the child. Activities without `response_correction`
 /// are untouched.
 fn drop_mutating_tools_for_response_correction(
-    host: &(impl Recovery + ?Sized),
+    host: &dyn RuntimeHost,
     spec: &AgentLoopSpec,
     activity_name: &str,
     task_ids: &[String],
@@ -300,13 +310,14 @@ fn lift_granted_denials(
 /// claimed-mode denial.
 /// Returns what each arm's dispatch actually received.
 pub(super) fn apply_experiment_tool_overlays(
-    host: &(impl Recovery + ?Sized),
+    host: &dyn RuntimeHost,
     grant: &mut ActivityToolGrant,
     overlays: &[ExperimentActivityOverlay],
     activity_name: &str,
-    claimed: bool,
+    input: &Value,
     task_ids: &[String],
 ) -> Result<Vec<ExperimentOverlayRecord>, DispatchError> {
+    let claimed = claimed_mode(host, input);
     let mut records = Vec::with_capacity(overlays.len());
     for overlay in overlays {
         let callable_before = grant.activity_tools.effective_tools.clone();
@@ -406,7 +417,7 @@ fn narrow_callable_tools(effective_tools: &mut Vec<String>, disallow_list: &[Str
 /// is stamped [`NO_CALLABLE_TOOLS_ENTRY`], because an empty
 /// `ORBIT_ACTIVITY_TOOLS` is read as unrestricted.
 fn restrict_allowlist(
-    host: &(impl Recovery + ?Sized),
+    host: &dyn RuntimeHost,
     activity_tools: &mut ResolvedActivityTools,
     activity_name: &str,
     task_ids: &[String],
@@ -436,7 +447,7 @@ fn restrict_allowlist(
             } else {
                 if registered.is_none() {
                     registered = Some(
-                        host.resolve_activity_tool_denials(None, task_ids, activity_name, &[])?
+                        host.resolve_activity_tool_denials(task_ids, activity_name, &[])?
                             .effective_tools,
                     );
                 }
@@ -492,7 +503,7 @@ pub(super) fn activity_policy_env(
         env.push((PROC_DISALLOWED_PROGRAMS_ENV.to_string(), programs.join(",")));
     }
     env.push((
-        env_vars::ORBIT_ACTIVITY_FS_PROFILE.to_string(),
+        "ORBIT_ACTIVITY_FS_PROFILE".to_string(),
         resolved_activity_fs_profile_name(fs_profile).to_string(),
     ));
     env

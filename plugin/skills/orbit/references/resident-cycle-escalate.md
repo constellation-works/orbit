@@ -87,10 +87,10 @@ To escalate, in this order:
    `model`.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
-   assignment (an `orbit.task.update` comment carrying that JSON record, shaped
-   as in [Request comment shape](#request-comment-shape)) with
-   `decision_request` set to that id and `task` set to the human-crew task, so
-   the assignment's thread shows the question without opening the human task.
+   assignment (an `orbit.task.update` comment carrying that JSON record) with
+   `decision_request` set to that id and `task` set to the human-crew task,
+   so the assignment's thread shows the question without opening the human
+   task.
    - List it in checkpoint `requests[]` too: `decision_request` is the
      id, `task` is the human-crew task, and `blocking` says whether it blocks.
      `decision_request` must be non-empty, so an entry without a returned id is
@@ -120,112 +120,6 @@ To escalate, in this order:
 
 A refused raise, a warn that cites no returned id, or prose that a decision
 is pending is not an answerable decision.
-
-### Request comment shape
-
-Step 6 writes this record as an `orbit.task.update` comment on the assignment.
-Copy it and replace each value with one from your brief or from the raise. All
-twelve keys are required, and an unknown key is refused.
-
-```json
-{
-  "kind": "resident.request",
-  "schema": 1,
-  "mandate": "TASK-1",
-  "cycle": "rcy-example",
-  "id": "export-column",
-  "decision_request": "DR-example",
-  "task": "TASK-2",
-  "class": "product_scope",
-  "question": "Drop the export column from this release, or keep it and move the date?",
-  "recommended": "drop",
-  "blocking": false,
-  "blocks": []
-}
-```
-
-- `kind` is `resident.request` and `schema` is `1`.
-- `mandate` is this assignment's own task id, the task the comment is written
-  on. Any other id is refused.
-- `cycle` is the live cycle id from the brief. A stale cycle is refused.
-- `id` is the stable resident request ID for the question: unique within the
-  assignment, not the cycle, and chosen when the question is first raised (for
-  example `export-column`). Repeat the same value in each later cycle while the
-  question stays open, and on the checkpoint entry below. Never reuse a bare
-  cycle label such as `q1` for another question: answers are matched to
-  requests by this `id` across the assignment's history, so a reused `id`
-  attaches a prior human quote to the new question.
-- Build the comment from the decision object returned by `orbit.decision`
-  raise, including when `deduplicated` is true. Set `decision_request` to its
-  `id`, and copy its `summary` into `question`. Set `recommended` to the
-  `label` in its `answers[]` entry whose `id` matches the returned
-  `recommended` answer id. Do not use the retry's submitted question or option
-  label for these fields: a deduplicated raise returns the original decision
-  unchanged. Never invent an id. A relay that answers this question can pass
-  `decision_request` as its `request_id`, which names exactly one request.
-  Prefer it to the short `id`, which another request may share.
-- `task` is the human-crew task that holds the decision, not the repair.
-- `class` is one of the eight values below.
-- `blocking` is `true` only when the question must stop work the checkpoint
-  lists. Escalations are non-blocking by default.
-- `blocks` lists the task ids that wait on the answer, or `[]` when none do.
-
-For example, the first raise returns these decision fields:
-
-```json
-{
-  "id": "DR-example",
-  "summary": "Drop the export column?",
-  "answers": [
-    {"id": "drop", "label": "Drop"},
-    {"id": "keep", "label": "Keep"}
-  ],
-  "recommended": "drop"
-}
-```
-
-A retry with the same normalized question and topic submits `Keep` as
-recommended, but returns the original decision with `deduplicated: true`. The
-comment still uses `decision_request: "DR-example"`,
-`question: "Drop the export column?"`, and `recommended: "Drop"`, taken from
-that returned decision.
-
-Accepted `class` values, one per escalation class in section 4:
-
-- `product_scope`: a deliverable is added, dropped or reshaped, or
-  human-written acceptance criteria change.
-- `architecture`: a new dependency, persisted record, public contract or
-  ADR-level choice.
-- `security`: auth, sandboxing, secrets, security policy, or the disposition
-  of a security finding.
-- `material_cost`: concurrency or crew tier goes beyond the mandate, or a
-  spend is material.
-- `irreversible`: force pushes, deleting branches or records, releases, tags,
-  publishing.
-- `authority`: anything outside the grant, including what a relay seems to
-  authorise.
-- `cross_mandate_conflict`: mandates conflict over the same files.
-- `human_reserved`: a merge or approval the workspace reserves for the human.
-
-Write the spelling exactly as shown. `product-scope` and any other spelling
-are refused. `routine` and `reversible` are valid only for a checkpoint's
-`decisions[].class`, not for a request.
-
-Add the same question to the checkpoint's `requests[]` with the same `id`,
-`decision_request` and `task`:
-
-```json
-{"id": "export-column", "decision_request": "DR-example", "task": "TASK-2", "blocking": false}
-```
-
-Across cycles, the same open question keeps `export-column` in each cycle's
-`requests[]`. A different question raised in a later cycle, such as which export
-format to ship, takes a new `id` that no earlier request on this assignment used
-(`export-format`), not `export-column` or a bare cycle label such as `q1`.
-
-The decision request stays the answer surface. The operator answers it there,
-not in this comment. The comment and the checkpoint entry only index that id,
-so do not raise a second decision for the same question.
 
 ## 5. Record costs
 
@@ -297,16 +191,14 @@ means something is broken) and never a line in the status notice:
   `done` closes itself.
 
 The brief lists the notices in scope, your own included: check it for warns
-you opened before posting or closing. The cap is 10 open non-status notices
-per mandate; its mandatory status line is exempt from that count but still
-counts toward the workspace-wide limit of 20 open notices. The rate remains
-30 posts an hour per mandate. A refusal is a cost to record, not a reason to
+you opened before posting or closing. The limits are 10 open notices and 30
+posts an hour per mandate; a refusal is a cost to record, not a reason to
 drop the checkpoint.
 
 ## 7. Checkpoint
 
-End every cycle with exactly one accepted `orbit.resident.checkpoint`
-record. Submit the complete checkpoint record:
+End every cycle with exactly one `orbit.resident.checkpoint` call carrying
+the complete checkpoint record:
 
 - your cycle and run ids,
 - the wake reasons and
@@ -346,20 +238,8 @@ Put operator asks in
 `requests[]` and a warn notice, never a "FOR DANIEL" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
 The brief has no older-notes tail; read task state when you need older detail.
 
-A checkpoint requires the mandate's live, unexpired cycle and matching `run_id`,
-and returns `{task_id, checkpoint}`. Observed authority in the record grants no
-rights. A malformed record, stale cycle, or a second checkpoint for the same
-cycle is refused without writes. If you cannot checkpoint, the finalize step
+A checkpoint for a stale cycle, or a second checkpoint for the same cycle,
+is refused without writes. If you cannot checkpoint, the finalize step
 synthesizes an `incomplete` checkpoint from the ledger, so the next cycle
 recovers rather than repeats — but a synthesized checkpoint carries no
 decisions, costs or notes, so write your own whenever you can.
-
-Exactly one checkpoint can be accepted per cycle. A `resident_record_invalid`
-refusal is a validation failure before any checkpoint write: correct the
-invalid field and retry the complete record only while the same cycle and run
-are still live and no checkpoint has been accepted for that cycle. Do not
-retry `resident_cycle_stale` (the cycle or run no longer owns a live cycle) or
-`resident_checkpoint_exists` (a checkpoint was already accepted). For an
-ambiguous tool or transport failure, check the cycle's checkpoint history
-before retrying; if you cannot confirm that no checkpoint was written, do not
-risk a duplicate.

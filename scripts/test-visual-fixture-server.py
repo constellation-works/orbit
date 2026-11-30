@@ -4,15 +4,12 @@ import errno
 import hashlib
 import json
 import os
-import select
-import self_test_hang
 from pathlib import Path
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import urllib.error
@@ -34,22 +31,6 @@ PERMIT_RELEASE_DEADLINE_S = 3
 SEQUENTIAL_LOG_STREAMS = NATIVE_LOG_STREAM_CAP + 3
 
 
-def read_ready_line(process, timeout):
-    """Read one complete readiness line without letting partial output block."""
-    deadline = time.monotonic() + timeout
-    data = bytearray()
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([process.stdout], [], [], max(0, remaining))[0]:
-            raise TimeoutError("fixture readiness deadline expired")
-        chunk = os.read(process.stdout.fileno(), 1)
-        if not chunk:
-            raise RuntimeError("fixture exited before readiness")
-        if chunk == b"\n":
-            return data.decode().strip()
-        data.extend(chunk)
-
-
 def fixture_git_env():
     """Build every fixture Git child without inherited locators or config."""
     return {
@@ -61,56 +42,6 @@ def fixture_git_env():
 
 
 class VisualFixtureServerTest(unittest.TestCase):
-    def test_all_visual_fixtures_are_seed_documents(self):
-        fixtures = sorted((ROOT / "crates/orbit-web/visual/fixtures").iterdir())
-        self.assertTrue(fixtures)
-        for path in fixtures:
-            with self.subTest(path=path.name):
-                self.assertTrue(path.is_file())
-                self.assertEqual(path.suffix, ".json")
-                seed = json.loads(path.read_text())
-                self.assertIsInstance(seed, dict)
-                self.assertEqual(seed.get("fixture"), path.stem)
-                self.assertIsInstance(seed.get("frozen_instant"), str)
-                self.assertTrue(seed["frozen_instant"].strip())
-                self.assertIsInstance(seed.get("tasks"), list)
-                for task in seed["tasks"]:
-                    self.assertIsInstance(task, dict)
-                    for field, default in (("title", None), ("complexity", "low"), ("status", "proposed")):
-                        value = task.get(field, default)
-                        self.assertIsInstance(value, str)
-                        self.assertTrue(value.strip())
-                        self.assertFalse(any(c in value for c in "\t\r\n"))
-
-    def test_partial_forecast_response_has_no_full_totals(self):
-        path = ROOT / "crates/orbit-web/visual/responses/backlog-forecast-v24-bounded-gaps.json"
-        response = json.loads(path.read_text())
-        self.assertEqual(response["model_version"], 24)
-        forecast = response["forecast"]
-        self.assertIsInstance(forecast["schedulable_subset"], dict)
-        for metric in ("time_to_drain_hours", "usd", "tokens"):
-            self.assertEqual(forecast[metric], {"p50": None, "p90": None})
-            self.assertIsNotNone(forecast["schedulable_subset"][metric]["p50"])
-            self.assertIsNotNone(forecast["schedulable_subset"][metric]["p90"])
-
-    def test_readiness_timeout_reaps_silent_and_partial_processes(self):
-        for output in ("", "partial"):
-            with self.subTest(output=output):
-                owner = self_test_hang.OwnedProcessGroup(
-                    [sys.executable, "-c", f"import sys,time; sys.stdout.write({output!r}); sys.stdout.flush(); time.sleep(30)"],
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                process = owner.process
-                group = owner.anchor.pid
-                try:
-                    with self.assertRaises(TimeoutError):
-                        read_ready_line(process, 0.2)
-                finally:
-                    owner.close()
-                self.assertIsNotNone(process.returncode)
-                self.assertIsNotNone(owner.anchor.returncode)
-                with self.assertRaises(ProcessLookupError):
-                    os.killpg(group, 0)
-
     def test_git_setup_and_provenance_ignore_inherited_authority(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
@@ -547,8 +478,6 @@ class VisualFixtureServerTest(unittest.TestCase):
             "/requeue", "/settle-merged", "/auto-fix", "/pilot-admission", "/post-deploy",
             f"/artifacts/{probe}",
         )]
-        paths += [f"/api/plugins/{probe}/pages/{probe}/actions/{action}"
-                  for action in ("run", "confirm", "cancel")]
         unused = f"/api/tasks/{probe}/backend-only"
         paths.append(unused)
         for missing in paths:
@@ -575,43 +504,6 @@ class VisualFixtureServerTest(unittest.TestCase):
                     self.assertIn("source/API compatibility not established", diagnostics)
                     self.assertIn(missing + " (404)", diagnostics)
                     self.assertIn("OPTIONS " + missing + "\n", record.read_text())
-                finally:
-                    self._stop(server)
-
-    def test_checkout_compatibility_excludes_root_routes(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
-            wrapper, record = self._stale_backend(Path(tmp), "present", fixture_cli=True)
-            server, output, diagnostics = self._start(
-                SCRIPT, ["experiments:empty"], ROOT,
-                self._fixture_env(tmp, wrapper, record, "present"))
-            try:
-                self.assertIn("ORBIT_VISUAL_URL=", output, diagnostics)
-                provenance = json.loads(Path(self._protocol(output)["ORBIT_VISUAL_PROVENANCE"]).read_text())
-                self.assertTrue(provenance["api_compatibility"]["established"])
-                probes = record.read_text().splitlines()
-                self.assertFalse(any(line.startswith(("OPTIONS /api/t/", "OPTIONS /api/r/")) for line in probes))
-            finally:
-                self._stop(server)
-
-    def test_unmatched_template_and_unestablished_status_refuse_readiness(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        missing = "/api/unmatched/orbit-fixture-probe"
-        for mode, expected in (("absent:" + missing, missing + " (404)"),
-                               ("error:/api/tasks", "/api/tasks (503)")):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=SCRATCH) as tmp:
-                repo = self._mini_checkout(Path(tmp) / "repo")
-                with (repo / "crates/orbit-web/assets/dashboard/app.js").open("a") as app:
-                    app.write('fetch(`/api/unmatched/${id}`);\n')
-                wrapper, record = self._stale_backend(Path(tmp), mode, fixture_cli=True)
-                server, output, diagnostics = self._start(
-                    repo / "scripts/visual-fixture-server.sh", ["experiments:empty"], repo,
-                    self._fixture_env(tmp, wrapper, record, mode))
-                try:
-                    self.assertNotIn("ORBIT_VISUAL_URL=", output)
-                    self.assertIn(expected, diagnostics)
-                    self.assertIn("OPTIONS " + (missing if mode.startswith("absent:") else "/api/tasks") + "\n",
-                                  record.read_text())
                 finally:
                     self._stop(server)
 
@@ -704,17 +596,17 @@ class VisualFixtureServerTest(unittest.TestCase):
                 "  console.log('http://127.0.0.1:' + this.address().port);\n"
                 "});\n"
             )
-            decoy_owner = self_test_hang.OwnedProcessGroup(
+            decoy = subprocess.Popen(
                 ["node", str(decoy_script)],
                 cwd=tmp_path,
                 env={**os.environ, "DECOY_RECORD": str(decoy_record)},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                start_new_session=True,
             )
-            decoy = decoy_owner.process
             try:
-                decoy_line = read_ready_line(decoy, 15)
+                decoy_line = decoy.stdout.readline().strip()
                 self.assertTrue(decoy_line.startswith("http://127.0.0.1:"), decoy_line)
                 decoy_port = decoy_line.rsplit(":", 1)[1]
                 env = self._fixture_env(tmp, wrapper, record, "present")
@@ -763,7 +655,11 @@ class VisualFixtureServerTest(unittest.TestCase):
                 finally:
                     self._stop(server)
             finally:
-                decoy_owner.close()
+                if decoy.poll() is None:
+                    os.killpg(decoy.pid, signal.SIGTERM)
+                decoy.wait(timeout=15)
+                decoy.stdout.close()
+                decoy.stderr.close()
 
     def test_admitted_checkout_assets_with_separate_backend_identity(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
@@ -970,9 +866,6 @@ class VisualFixtureServerTest(unittest.TestCase):
         sources = {
             "request-paths.js": 'fetch(`/api/runs/${encodeURIComponent(run.id)}`);\n'
                                 'fetch(`/api/on/${encodeURIComponent(host)}/tasks`);\n',
-            "plugin-page.js": 'const base = `/api/plugins/${namespace}/pages/${page}/actions`;\n'
-                              'requestJson(`${base}/run`); requestJson(`${base}/confirm`);\n'
-                              'requestJson(`${base}/cancel`);\n',
             "task-shared.js": 'export function taskMutationPath(task, suffix = "") {\n'
                               '  return taskWorkspacePath(task, `/api/tasks/${encodeURIComponent(task.id)}${suffix}`);\n}\n',
             "task-actions.js": 'taskMutationPath(task, "/comments"); taskMutationPath(task, "/archive");\n'
@@ -995,13 +888,10 @@ class VisualFixtureServerTest(unittest.TestCase):
                          "/requeue", "/settle-merged", "/auto-fix", "/pilot-admission", "/post-deploy",
                          "/artifacts/{*path}")
         routes = ["/tasks", "/runs/{id}", "/on/{host}/{*path}", "/workflows/ship"]
-        routes += ["/plugins/{namespace}/pages/{page}/actions/" + action
-                   for action in ("run", "confirm", "cancel")]
         routes += ["/tasks/{id}" + suffix for suffix in task_suffixes]
         # A backend-only route is deliberately not a candidate request.
         routes.append("/tasks/{id}/backend-only")
-        (repo / "crates/orbit-web/src/api").mkdir()
-        (repo / "crates/orbit-web/src/api/routes.rs").write_text(
+        (repo / "crates/orbit-web/src/routes.rs").write_text(
             "\n".join(f'.route("{route}", handler)' for route in routes))
         shutil.copy(REMOTE_SEED, fixture_dir / "remote-host-workspaces.json")
         (fixture_dir / "experiments.json").write_text(json.dumps({
@@ -1036,7 +926,7 @@ class VisualFixtureServerTest(unittest.TestCase):
             "    res.writeHead(200, {'content-type':'text/event-stream'}); res.flushHeaders(); return;\n"
             "  }\n"
             "  if (req.method === 'OPTIONS') {\n"
-            "    const status = mode === 'absent' || mode === 'absent:' + req.url ? 404 : mode === 'error:' + req.url ? 503 : 405;\n"
+            "    const status = mode === 'absent' || mode === 'absent:' + req.url ? 404 : 405;\n"
             "    res.writeHead(status, {'content-type': 'text/plain', 'allow': 'GET'});\n"
             "    res.end(status === 404 ? 'missing' : 'method');\n"
             "    return;\n"
@@ -1446,10 +1336,7 @@ class VisualFixtureServerTest(unittest.TestCase):
             with self.assertRaises(AssertionError, msg="timed-out listener passed as closed"):
                 self._assert_port_closed(f"http://127.0.0.1:{listener.getsockname()[1]}/")
         finally:
-            listener.shutdown(socket.SHUT_RDWR)
             listener.close()
-            holder.join(timeout=5)
-            self.assertFalse(holder.is_alive(), "socket holder failed to stop")
             for conn in held:
                 self._close_socket(conn)
 

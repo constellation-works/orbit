@@ -2,36 +2,24 @@
 //! the HTTP API, over fixture tasks with task-pilot receipts, landed commits,
 //! reservations, lock denials and priced implementation runs.
 
+use std::time::Duration as StdDuration;
+
 use chrono::{DateTime, Duration, Utc};
-use orbit_common::OrbitError;
-use orbit_core::app::agent::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
+use orbit_core::application::agents::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::test_support::fixture_store::InvocationInsertParams;
+use orbit_core::{InvocationInsertParams, OrbitError, TaskStatus};
 use orbit_types::task::TaskComplexity;
-use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::InvocationTrace;
 use serde_json::{Value, json};
-use std::time::Duration as StdDuration;
 
 use super::agents::implementation_run;
 use super::codebase::{
-    TaskEventFixture, add, add_with_status, append_event, append_row, init_repo, land,
-    pilot_receipt, pilot_receipt_with, pilot_run, reserve, reserve_request, seed_pilot_run,
+    add, add_with_status, append_event, append_row, init_repo, land, pilot_receipt,
+    pilot_receipt_with, pilot_run, reserve, reserve_request, seed_pilot_run,
 };
 use super::support::{Fixture, isolated, json_ok};
 
 const WS: &str = "workspace=ws_http_fixture";
-
-/// A done, assessed task: `complexity`, a pilot receipt from `run` naming
-/// `after`, an implementation run priced at `cost`, and `files` landed.
-struct CalibrationFixture<'a> {
-    title: &'a str,
-    complexity: TaskComplexity,
-    run: &'a str,
-    files: &'a [&'a str],
-    cost: Option<f64>,
-    now: DateTime<Utc>,
-}
 
 fn row<'a>(card: &'a Value, crew: &str, model: &str) -> &'a Value {
     card["rows"]
@@ -68,7 +56,7 @@ fn term<'a>(detail: &'a Value, key: &str) -> &'a Value {
 }
 
 fn scorecard(fixture: &Fixture, window: &str) -> Value {
-    let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+    let facts = fixture.runtime.agent_scan().unwrap();
     let query = AgentQuery::parse(Some(window), Some(1)).unwrap();
     agent_scorecard(&facts, AgentRole::Pilots, &query, StdDuration::ZERO)
 }
@@ -260,19 +248,17 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                                     .runtime
                                     .sqlite_store()
                                     .unwrap()
-                                    .write(|tx| {
-                                        tx.invocation().insert_agent_execution(
-                                            fixture.runtime.stores().jobs().workspace_id(),
-                                            &run,
-                                            activity,
-                                            "fixture",
-                                            Some(model),
-                                            &orbit_types::telemetry::AgentExecutionIdentity {
-                                                crew: Some(crew.into()),
-                                                reasoning_effort: Some(effort),
-                                            },
-                                        )
-                                    })
+                                    .begin_agent_execution(
+                                        fixture.runtime.stores().jobs().workspace_id(),
+                                        &run,
+                                        activity,
+                                        "fixture",
+                                        Some(model),
+                                        &orbit_types::telemetry::AgentExecutionIdentity {
+                                            crew: Some(crew.into()),
+                                            reasoning_effort: Some(effort),
+                                        },
+                                    )
                                     .unwrap(),
                             ),
                             job_run_id: run.clone(),
@@ -646,7 +632,7 @@ fn pilots_grade_each_crew_against_landed_diffs() {
                 "the larger lift ranks higher"
             );
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,
@@ -688,15 +674,19 @@ fn pilots_grade_each_crew_against_landed_diffs() {
     );
 }
 
-fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixture<'_>) -> String {
-    let CalibrationFixture {
-        title,
-        complexity,
-        run,
-        files,
-        cost,
-        now,
-    } = sample;
+/// A done, assessed task: `complexity`, a pilot receipt from `run` naming
+/// `after`, an implementation run priced at `cost`, and `files` landed.
+#[allow(clippy::too_many_arguments)]
+fn calibrated(
+    fixture: &Fixture,
+    repo: &std::path::Path,
+    title: &str,
+    complexity: TaskComplexity,
+    run: &str,
+    files: &[&str],
+    cost: Option<f64>,
+    now: DateTime<Utc>,
+) -> String {
     let id = fixture
         .runtime
         .add_task(TaskAddParams {
@@ -858,50 +848,42 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
             calibrated(
                 &fixture,
                 &repo,
-                CalibrationFixture {
-                    title: "t1",
-                    complexity: low,
-                    run: "jrun-pilot-a",
-                    files: &["src/t1.rs"],
-                    cost: Some(1.0),
-                    now,
-                },
+                "t1",
+                low,
+                "jrun-pilot-a",
+                &["src/t1.rs"],
+                Some(1.0),
+                now,
             );
             calibrated(
                 &fixture,
                 &repo,
-                CalibrationFixture {
-                    title: "t2",
-                    complexity: low,
-                    run: "jrun-pilot-b",
-                    files: &["src/t2.rs"],
-                    cost: Some(5.0),
-                    now,
-                },
+                "t2",
+                low,
+                "jrun-pilot-b",
+                &["src/t2.rs"],
+                Some(5.0),
+                now,
             );
             calibrated(
                 &fixture,
                 &repo,
-                CalibrationFixture {
-                    title: "t3",
-                    complexity: hard,
-                    run: "jrun-pilot-b",
-                    files: &["src/t3.rs"],
-                    cost: Some(3.0),
-                    now,
-                },
+                "t3",
+                hard,
+                "jrun-pilot-b",
+                &["src/t3.rs"],
+                Some(3.0),
+                now,
             );
             calibrated(
                 &fixture,
                 &repo,
-                CalibrationFixture {
-                    title: "t4",
-                    complexity: hard,
-                    run: "jrun-pilot-a",
-                    files: &["src/t4.rs"],
-                    cost: Some(10.0),
-                    now,
-                },
+                "t4",
+                hard,
+                "jrun-pilot-a",
+                &["src/t4.rs"],
+                Some(10.0),
+                now,
             );
 
             let card = scorecard(&fixture, "30d");
@@ -920,7 +902,7 @@ fn pilots_charge_wasted_reservations_costly_misses_and_calibrate_tiers() {
             assert_eq!(b["counts"]["lock_wait_hours"], 0);
             assert_eq!(b["counts"]["costly_misses"], 0);
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,
@@ -1029,14 +1011,12 @@ fn pilots_calibrate_only_placed_tasks() {
             calibrated(
                 &fixture,
                 &repo,
-                CalibrationFixture {
-                    title,
-                    complexity: tier,
-                    run: &format!("jrun-pilot-{crew}"),
-                    files: &[&format!("src/{title}.rs")],
-                    cost,
-                    now,
-                },
+                title,
+                tier,
+                &format!("jrun-pilot-{crew}"),
+                &[&format!("src/{title}.rs")],
+                cost,
+                now,
             );
         }
         let server = fixture.server(false);
@@ -1179,15 +1159,13 @@ fn pilots_settle_held_warnings_from_history() {
                           to: Option<TaskStatus>| {
                 append_row(
                     &fixture,
-                    TaskEventFixture {
-                        task_id: task,
-                        at: at(seconds),
-                        by,
-                        event,
-                        note: note.map(str::to_string),
-                        to_status: to,
-                        decision: None,
-                    },
+                    task,
+                    at(seconds),
+                    by,
+                    event,
+                    note.map(str::to_string),
+                    to,
+                    None,
                 );
             };
             let approve = |task: &str, seconds: i64| {
@@ -1368,7 +1346,7 @@ fn pilots_settle_held_warnings_from_history() {
                 "provisional terms stay out of the score: {warden}"
             );
 
-            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let facts = fixture.runtime.agent_scan().unwrap();
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             let detail = agent_detail(
                 &facts,

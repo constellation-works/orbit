@@ -7,7 +7,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DedupePolicy, auto_task_tag};
 use tempfile::tempdir_in;
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 
 use super::interval_params;
 
@@ -34,12 +34,12 @@ template:
 }
 
 fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
-    let shown = orbit_core::app::auto_task::auto_task_show(runtime, name);
+    let shown = runtime.auto_task_show(name);
     assert!(
         matches!(shown, Err(OrbitError::InvalidInput(_))),
         "show {name:?} must refuse the lookup before accepting it, got {shown:?}"
     );
-    let minted = orbit_core::app::auto_task::auto_task_mint(runtime, name);
+    let minted = runtime.auto_task_mint(name);
     assert!(
         matches!(minted, Err(OrbitError::InvalidInput(_))),
         "mint {name:?} must refuse the lookup before creating a task, got {minted:?}"
@@ -51,40 +51,6 @@ fn task_count(runtime: &OrbitRuntime) -> usize {
 }
 
 #[test]
-fn doc_duties_mint_drops_missing_contributing_anchor() {
-    if !crate::admission_audit::isolate(
-        module_path!(),
-        "doc_duties_mint_drops_missing_contributing_anchor",
-    ) {
-        return;
-    }
-
-    let runtime = runtime();
-    let definitions = runtime.paths().local_dir.join("auto_tasks");
-    fs::create_dir_all(&definitions).expect("definition directory");
-    let repo = &runtime.paths().repo_root;
-    fs::create_dir_all(repo.join("docs")).expect("docs fixture");
-    fs::write(repo.join("README.md"), "fixture\n").expect("README fixture");
-    assert!(
-        !repo.join("CONTRIBUTING.md").exists(),
-        "the fixture must reproduce a checkout without CONTRIBUTING.md"
-    );
-    fs::write(
-        definitions.join("doc-duties.yaml"),
-        include_str!("../../../assets/auto_tasks/doc-duties.yaml"),
-    )
-    .expect("materialize shipped doc-duties definition");
-
-    let task = orbit_core::app::auto_task::auto_task_mint(&runtime, "doc-duties")
-        .expect("mint shipped doc-duties task");
-    assert_eq!(
-        task.context_files,
-        vec!["dir:docs".to_string(), "file:README.md".to_string()],
-        "manual mint omits a provably missing anchor so the pilot does not drop it with a holding warning"
-    );
-}
-
-#[test]
 fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
     if !crate::admission_audit::isolate(
         module_path!(),
@@ -93,7 +59,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
         return;
     }
 
-    use orbit_core::app::auto_task::{AutoTaskTemplatePatch, AutoTaskUpdateParams};
+    use orbit_core::application::auto_tasks::{AutoTaskTemplatePatch, AutoTaskUpdateParams};
     use orbit_types::task::TaskStatus;
     use orbit_types::workflow::AutoTaskDefinition;
 
@@ -109,7 +75,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
 
     for source in [
         include_str!("../../../assets/auto_tasks/doc-duties.yaml"),
-        include_str!("../../../assets/auto_tasks/comment-hygiene.yaml"),
+        include_str!("../../../assets/auto_tasks/pilot-block-patterns.yaml"),
         include_str!("../../../assets/auto_tasks/host-health.yaml"),
     ] {
         let definition: AutoTaskDefinition = serde_yaml::from_str(source).expect("bundled body");
@@ -128,7 +94,8 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
         } else {
             TaskStatus::Proposed
         };
-        let task = orbit_core::app::auto_task::auto_task_mint(&runtime, &definition.name)
+        let task = runtime
+            .auto_task_mint(&definition.name)
             .expect("mint shipped definition");
         assert_eq!(
             task.status, expected,
@@ -150,27 +117,29 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
 
         // A persisted workspace fork from an older binary keeps backlog in
         // its body. Minting must still send implementation work to the pilot.
-        orbit_core::app::auto_task::auto_task_update(
-            &runtime,
-            &definition.name,
-            AutoTaskUpdateParams {
-                template: Some(AutoTaskTemplatePatch {
-                    status: Some(TaskStatus::Backlog),
+        runtime
+            .auto_task_update(
+                &definition.name,
+                AutoTaskUpdateParams {
+                    template: Some(AutoTaskTemplatePatch {
+                        status: Some(TaskStatus::Backlog),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
-        .expect("fork with legacy backlog status");
+                },
+            )
+            .expect("fork with legacy backlog status");
         assert_eq!(
-            orbit_core::app::auto_task::auto_task_show(&runtime, &definition.name)
+            runtime
+                .auto_task_show(&definition.name)
                 .expect("show fork")
                 .expect("fork exists")
                 .template
                 .status,
             TaskStatus::Backlog
         );
-        let forked = orbit_core::app::auto_task::auto_task_mint(&runtime, &definition.name)
+        let forked = runtime
+            .auto_task_mint(&definition.name)
             .expect("mint workspace fork");
         assert_eq!(
             forked.status,
@@ -185,7 +154,8 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             forked.status
         );
         assert!(
-            orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
+            runtime
+                .open_auto_task_instance(&definition)
                 .expect("open mint lookup")
                 .is_some()
         );
@@ -209,8 +179,8 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
         let mut params = interval_params(name, 60);
         params.template.tags = tags;
         params.template.status = status;
-        orbit_core::app::auto_task::auto_task_add(&runtime, params).expect("custom definition");
-        let task = orbit_core::app::auto_task::auto_task_mint(&runtime, name).expect("custom mint");
+        runtime.auto_task_add(params).expect("custom definition");
+        let task = runtime.auto_task_mint(name).expect("custom mint");
         assert_eq!(task.status, status, "status override for {name}");
         if name == "normalized-no-diff" {
             assert!(task.tags.iter().any(|tag| tag == "no-diff-expected"));
@@ -252,18 +222,24 @@ fn show_and_mint_reject_absolute_and_traversal_lookups() {
 
     let params = interval_params("chore", 60);
     assert_eq!(params.dedupe, DedupePolicy::SkipIfOpen);
-    orbit_core::app::auto_task::auto_task_add(&runtime, params).expect("add in-scope definition");
-    orbit_core::app::auto_task::auto_task_toggle(&runtime, "chore", false)
+    runtime
+        .auto_task_add(params)
+        .expect("add in-scope definition");
+    runtime
+        .auto_task_toggle("chore", false)
         .expect("disable definition");
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "chore")
+    let shown = runtime
+        .auto_task_show("chore")
         .expect("show regular definition")
         .expect("regular definition is present");
     assert_eq!(shown.name, "chore");
     assert!(!shown.enabled);
 
-    let first = orbit_core::app::auto_task::auto_task_mint(&runtime, "chore")
+    let first = runtime
+        .auto_task_mint("chore")
         .expect("mint disabled definition");
-    let second = orbit_core::app::auto_task::auto_task_mint(&runtime, "chore")
+    let second = runtime
+        .auto_task_mint("chore")
         .expect("mint again while an instance is open");
     assert_ne!(first.id, second.id);
     assert!(first.tags.contains(&auto_task_tag("chore")));
@@ -279,7 +255,8 @@ fn show_and_mint_refuse_symlinked_definition_file() {
     use std::os::unix::fs::symlink;
 
     let runtime = runtime();
-    orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("local", 60))
+    runtime
+        .auto_task_add(interval_params("local", 60))
         .expect("add regular definition");
     let outside =
         tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("symlink target root");
@@ -290,12 +267,15 @@ fn show_and_mint_refuse_symlinked_definition_file() {
     )
     .expect("definition symlink");
 
-    let shown = orbit_core::app::auto_task::auto_task_show(&runtime, "local")
+    let shown = runtime
+        .auto_task_show("local")
         .expect("show regular sibling")
         .expect("regular sibling is present");
     assert_eq!(shown.name, "local");
     assert_lookup_refused(&runtime, "linked");
-    orbit_core::app::auto_task::auto_task_mint(&runtime, "local").expect("mint regular sibling");
+    runtime
+        .auto_task_mint("local")
+        .expect("mint regular sibling");
     assert_eq!(task_count(&runtime), 1);
     assert_lookup_refused(&runtime, "linked");
     assert_eq!(task_count(&runtime), 1);
@@ -322,7 +302,7 @@ fn show_and_mint_refuse_symlinked_auto_tasks_directory() {
     symlink(&outside_definitions, &definitions).expect("directory symlink");
 
     assert_lookup_refused(&runtime, "escaped");
-    let missing = orbit_core::app::auto_task::auto_task_show(&runtime, "missing");
+    let missing = runtime.auto_task_show("missing");
     assert!(
         matches!(missing, Err(OrbitError::InvalidInput(_))),
         "a symlinked auto_tasks directory is refused before the lookup reads it, got {missing:?}"

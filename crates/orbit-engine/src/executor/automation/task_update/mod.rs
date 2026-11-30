@@ -4,15 +4,16 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
+use crate::context::{RuntimeHost, TaskActivityUpdate};
 
 use super::StateExecutionContext;
 use super::input::{input_string_field, required_input_string};
 
-pub use complete::task_complete;
-pub(in crate::executor::automation) use complete::{authorization_note, complete_tasks};
+pub(in crate::executor::automation) use complete::{
+    authorization_note, complete_tasks, task_complete,
+};
 
-pub(super) fn update_task<H: RunLifecycle + HostEnvironment + ?Sized>(
+pub(super) fn update_task<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     state_context: Option<&StateExecutionContext>,
@@ -59,7 +60,7 @@ pub(super) fn update_task<H: RunLifecycle + HostEnvironment + ?Sized>(
     Ok(json!({}))
 }
 
-fn activity_identity<H: HostEnvironment + ?Sized>(
+fn activity_identity<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
     state_context: Option<&StateExecutionContext>,

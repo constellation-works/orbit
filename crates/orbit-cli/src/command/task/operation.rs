@@ -3,23 +3,55 @@
 //! Task reads, writes, artifacts, locks and the review verbs are declared
 //! once in `orbit_common::governance::task`; the clap tree is the
 //! noun-agnostic adapter in [`super::super::operation_args`], and every verb
-//! runs through the task app's one `exec`. The task subcommands with no
-//! registry verb stay hand-wired in [`super::command`].
+//! runs through the tool. The task subcommands with no tool stay hand-wired
+//! in [`super::command`].
 //!
 //! What stays here is CLI-specific: [`prepare`] consumes the CLI-only flags,
-//! and [`render`] builds the text output from the app's answer. Both are
+//! and [`render`] builds the text output from the tool's answer. Both are
 //! exhaustive matches on [`TaskVerb`].
 
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::Env;
-use orbit_common::OrbitError;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
-use orbit_core::app::task::{self, Command, Input, Outcome};
+use orbit_core::{OrbitError, OrbitRuntime};
 use serde_json::{Map, Value, json};
 
 use super::super::operation_args::Invocation;
-use crate::command::operation::DispatchContext;
 use crate::command::{CommandOut, Payload};
+
+/// Explicit owner selection is resolved before opening the CLI runtime.
+pub(crate) fn retry_owner_workspace(command: &super::command::TaskSubcommand) -> Option<&str> {
+    let super::command::TaskSubcommand::Operation(super::command::TaskInvocation::Registry(
+        invocation,
+    )) = command
+    else {
+        return None;
+    };
+    if invocation.spec.verb != TaskVerb::RetryHandoff {
+        return None;
+    }
+    invocation
+        .input
+        .get("owner_workspace")
+        .and_then(Value::as_str)
+}
+
+/// CLI-only response options: list presentation and the artifact destination.
+#[derive(Clone, Default)]
+pub(super) struct ListView {
+    /// Signal-tier records (`--ops`).
+    pub(super) ops: bool,
+    /// Every table column (`--full`).
+    pub(super) full: bool,
+    /// Destination consumed from `artifact get --out`.
+    pub(super) artifact_out: Option<String>,
+}
+
+pub(super) fn execute(invocation: Invocation<TaskVerb>, runtime: &OrbitRuntime) -> CommandOut {
+    let Invocation { spec, mut input } = invocation;
+    let view = prepare(spec.verb, runtime, &mut input)?;
+    let value = runtime.run_tool(spec.tool_name, Value::Object(input.clone()))?;
+    render(spec.verb, runtime, &input, value, view)
+}
 
 /// `orbit task add`'s CLI-only flags, carried to the handler as its CLI
 /// options under the names it reads.
@@ -42,58 +74,15 @@ const UPDATE_MODIFIERS: [&str; 4] = [
     "allow_drop_system_tags",
 ];
 
-/// CLI-only response options: list presentation and the artifact destination.
-#[derive(Clone, Default)]
-pub(super) struct ListView {
-    /// Signal-tier records (`--ops`).
-    pub(super) ops: bool,
-    /// Every table column (`--full`).
-    pub(super) full: bool,
-    /// Destination consumed from `artifact get --out`.
-    pub(super) artifact_out: Option<String>,
-}
-
-/// Explicit owner selection is resolved before opening the CLI runtime.
-pub(crate) fn retry_owner_workspace(command: &super::command::TaskSubcommand) -> Option<&str> {
-    let super::command::TaskSubcommand::Operation(super::command::TaskInvocation::Registry(
-        invocation,
-    )) = command
-    else {
-        return None;
-    };
-    if invocation.spec.verb != TaskVerb::RetryHandoff {
-        return None;
-    }
-    invocation
-        .input
-        .get("owner_workspace")
-        .and_then(Value::as_str)
-}
-
-pub(super) fn execute(
-    invocation: Invocation<TaskVerb>,
-    context: &DispatchContext<'_>,
-) -> CommandOut {
-    let Invocation { spec, mut input } = invocation;
-    let view = prepare(spec.verb, context, &mut input)?;
-    let outcome = task::exec(
-        context.core()?,
-        Command::Operation(spec.verb, Input::new(input.clone())),
-    )?;
-    render(spec.verb, &input, outcome, view)
-}
-
 /// Shape a task request for the CLI before it reaches the tool. Each
 /// CLI-only parameter is consumed here, so none reaches the tool as a field
 /// of its own: the write verbs carry theirs as the handler's CLI options,
-/// which also mark the request as the operator command's. The app names
-/// this checkout as the workspace of the verbs that act on it.
+/// which also mark the request as the operator command's.
 fn prepare(
     verb: TaskVerb,
-    context: &DispatchContext<'_>,
+    runtime: &OrbitRuntime,
     input: &mut Map<String, Value>,
 ) -> Result<ListView, OrbitError> {
-    let env = context.env();
     match verb {
         TaskVerb::Add => {
             let mut options = Map::new();
@@ -103,9 +92,9 @@ fn prepare(
                 }
             }
             super::support::shape_not_before_flags(input)?;
-            shape_hold_flags(input)?;
             input.insert(TASK_CLI_OPTIONS_PARAM.to_string(), Value::Object(options));
-            insert_env_model(input, env);
+            input.insert("workspace".to_string(), json!(runtime.paths().repo_root));
+            insert_env_model(input);
             Ok(ListView::default())
         }
         TaskVerb::Update => {
@@ -121,7 +110,6 @@ fn prepare(
                 options.insert("artifacts".to_string(), artifact_entries(&artifacts)?);
             }
             super::support::shape_not_before_flags(input)?;
-            shape_hold_flags(input)?;
             if options.is_empty()
                 && input
                     .keys()
@@ -133,7 +121,7 @@ fn prepare(
                 ));
             }
             input.insert(TASK_CLI_OPTIONS_PARAM.to_string(), Value::Object(options));
-            insert_env_model(input, env);
+            insert_env_model(input);
             Ok(ListView::default())
         }
         TaskVerb::List => {
@@ -152,7 +140,7 @@ fn prepare(
         }
         TaskVerb::ArtifactPut => {
             input.shift_remove("host");
-            insert_env_model(input, env);
+            insert_env_model(input);
             Ok(ListView::default())
         }
         TaskVerb::ArtifactGet => {
@@ -184,18 +172,8 @@ fn prepare(
         // routed them, which the preflight did before dispatch.
         TaskVerb::RetryHandoff => {
             if let Some(Value::String(selector)) = input.shift_remove("owner_workspace") {
-                let binding = orbit_core::app::tool::exec(
-                    context.core()?,
-                    orbit_core::app::tool::Command::CliWorkspaceBinding,
-                )?
-                .into_cli_workspace_binding()?;
-                let owner = binding.workspace_id?;
-                let workspace = RegisteredRuntimeFactory::resolve_cli_owner_workspace_at(
-                    &binding.global_root,
-                    &binding.repo_root,
-                    &owner,
-                    &selector,
-                )?;
+                let workspace =
+                    RegisteredRuntimeFactory::resolve_cli_owner_workspace(runtime, &selector)?;
                 input.insert("workspace".into(), json!(workspace));
             }
             Ok(ListView::default())
@@ -207,6 +185,7 @@ fn prepare(
         | TaskVerb::RecoverClaim
         | TaskVerb::RevokeHandoff => {
             input.shift_remove("host");
+            input.insert("workspace".to_string(), json!(runtime.paths().repo_root));
             Ok(ListView::default())
         }
         // Block triage, reject and delete have no command line.
@@ -224,36 +203,13 @@ fn take_switch(input: &mut Map<String, Value>, name: &str) -> bool {
     input.shift_remove(name) == Some(Value::Bool(true))
 }
 
-fn shape_hold_flags(input: &mut Map<String, Value>) -> Result<(), OrbitError> {
-    let reason = input.shift_remove("hold_reason");
-    let until = input.shift_remove("hold_until");
-    let release = take_switch(input, "release_hold");
-    let hold = match (reason, until, release) {
-        (None, None, false) => return Ok(()),
-        (None, None, true) => json!({}),
-        (Some(reason), Some(until), false) => json!({"reason": reason, "until": until}),
-        (_, _, true) => {
-            return Err(OrbitError::InvalidInput(
-                "release-hold cannot be combined with hold-reason or hold-until".into(),
-            ));
-        }
-        _ => {
-            return Err(OrbitError::InvalidInput(
-                "hold-reason and hold-until must be supplied together".into(),
-            ));
-        }
-    };
-    input.insert("hold".into(), hold);
-    Ok(())
-}
-
 /// Attribute a write without `--model` to the agent the environment names,
 /// as every other CLI write does.
-fn insert_env_model(input: &mut Map<String, Value>, env: &Env) {
+fn insert_env_model(input: &mut Map<String, Value>) {
     if input.contains_key("model") {
         return;
     }
-    let (agent, model) = super::mutation_identity(None, env);
+    let (agent, model) = super::mutation_identity(None);
     if let Some(model) = model.or(agent) {
         input.insert("model".to_string(), Value::String(model));
     }
@@ -294,12 +250,16 @@ fn artifact_entries(raw_values: &Value) -> Result<Value, OrbitError> {
 pub(crate) fn remote_update_input(
     input: &Map<String, Value>,
     host_ssh: &str,
-    env: &Env,
 ) -> Result<Value, OrbitError> {
     let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let refusals = unroutable_update_refusals(input, id, host_ssh);
     if !refusals.is_empty() {
         return Err(OrbitError::InvalidInput(refusals.join("; ")));
+    }
+    if input.contains_key("note") {
+        return Err(OrbitError::InvalidInput(
+            "`note` is recorded on an approval; pass it with `approve`".to_string(),
+        ));
     }
     let mut remote = input
         .iter()
@@ -307,7 +267,6 @@ pub(crate) fn remote_update_input(
         .map(|(field, value)| (field.clone(), value.clone()))
         .collect::<Map<_, _>>();
     super::support::shape_not_before_flags(&mut remote)?;
-    shape_hold_flags(&mut remote)?;
     if remote.len() == 1 {
         return Err(OrbitError::InvalidInput(
             "nothing to update: pass at least one field flag, e.g. `--status` or `--title` (see `orbit task update --help`)"
@@ -318,7 +277,7 @@ pub(crate) fn remote_update_input(
         .get("model")
         .and_then(Value::as_str)
         .map(ToOwned::to_owned);
-    if let (_, Some(model)) = super::mutation_identity(explicit, env) {
+    if let (_, Some(model)) = super::mutation_identity(explicit) {
         remote.insert("model".to_string(), Value::String(model));
     }
     Ok(Value::Object(remote))
@@ -384,14 +343,14 @@ fn unroutable_update_refusals(input: &Map<String, Value>, id: &str, host_ssh: &s
 /// Build a task response's text payload.
 fn render(
     verb: TaskVerb,
+    runtime: &OrbitRuntime,
     input: &Map<String, Value>,
-    outcome: Outcome,
+    value: Value,
     view: ListView,
 ) -> CommandOut {
-    let answer = |outcome: Outcome| outcome.into_answer();
     match verb {
         TaskVerb::Add => {
-            let (document, task) = super::output::task_write_json(*outcome.into_written()?);
+            let (document, task) = super::output::task_write_json(runtime, &value)?;
             // Stdout stays the bare id scripts capture; the schedule echo
             // goes beside the write's other notices.
             if let Some(line) = super::support::not_before_line(&task) {
@@ -400,7 +359,7 @@ fn render(
             Ok(Payload::detail(document, task.id).into())
         }
         TaskVerb::Update => {
-            let (document, task) = super::output::task_write_json(*outcome.into_written()?);
+            let (document, task) = super::output::task_write_json(runtime, &value)?;
             let approved = input
                 .get(TASK_CLI_OPTIONS_PARAM)
                 .and_then(|options| options.get("approve"))
@@ -416,7 +375,7 @@ fn render(
             Ok(Payload::detail(document, text).into())
         }
         TaskVerb::ArtifactPut => {
-            let (document, task) = super::output::task_write_json(*outcome.into_written()?);
+            let (document, task) = super::output::task_write_json(runtime, &value)?;
             let path = input
                 .get("path")
                 .and_then(Value::as_str)
@@ -434,27 +393,22 @@ fn render(
             )
             .into())
         }
-        TaskVerb::ArtifactGet => {
-            super::artifact::render_get(answer(outcome)?, view.artifact_out.as_deref())
+        TaskVerb::ArtifactGet => super::artifact::render_get(value, view.artifact_out.as_deref()),
+        TaskVerb::LocksList | TaskVerb::LocksReserve | TaskVerb::LocksRelease => {
+            crate::command::locks::render(verb, value)
         }
-        TaskVerb::LocksReserve => crate::command::locks::render(verb, outcome.into_reservation()?),
-        TaskVerb::LocksList | TaskVerb::LocksRelease => {
-            crate::command::locks::render(verb, answer(outcome)?)
-        }
-        TaskVerb::List => super::list::render(input, answer(outcome)?, view),
-        TaskVerb::Eligible => super::eligible::render(input, answer(outcome)?),
-        TaskVerb::Show => super::show::render(input, outcome),
-        TaskVerb::Lint => super::lint::render(input, answer(outcome)?),
+        TaskVerb::List => super::list::render(input, value, view),
+        TaskVerb::Eligible => super::eligible::render(input, value),
+        TaskVerb::Show => super::show::render(runtime, input, value),
+        TaskVerb::Lint => super::lint::render(input, value),
         TaskVerb::ReviewReset => {
-            Ok(Payload::detail(answer(outcome)?, super::review_reset::REVIEW_RESET_TEXT).into())
+            Ok(Payload::detail(value, super::review_reset::REVIEW_RESET_TEXT).into())
         }
         TaskVerb::Requeue => {
-            let value = answer(outcome)?;
             let text = requeue_text(&value);
             Ok(Payload::detail(value, text).into())
         }
         TaskVerb::ReconcileReview => {
-            let value = answer(outcome)?;
             let text = super::reconcile_review::reconciliation_text(&value);
             Ok(Payload::detail(value, text).into())
         }
@@ -465,7 +419,7 @@ fn render(
         | TaskVerb::BlockTriage
         | TaskVerb::ResumeDelivery
         | TaskVerb::Reject
-        | TaskVerb::Delete => Ok(Payload::document(answer(outcome)?).into()),
+        | TaskVerb::Delete => Ok(Payload::document(value).into()),
     }
 }
 

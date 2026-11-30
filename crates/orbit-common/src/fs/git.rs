@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::io::{try_with_exclusive_file_lock, with_exclusive_file_lock};
 use crate::OrbitError;
-use crate::env_vars;
 use crate::process::run_bounded_capped;
+
+use super::io::{try_with_exclusive_file_lock, with_exclusive_file_lock};
 
 /// Lock file inside the git common directory that serializes Orbit-owned
 /// updates of remote-tracking refs.
@@ -74,6 +74,200 @@ const _: () = assert!(
 /// commit headers and worktree lists, all far smaller.
 pub const GIT_OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurrentBranchStatus {
+    Named(String),
+    DetachedHead,
+    NoCurrentBranch,
+}
+
+pub fn current_branch(workspace_path: &Path) -> Result<CurrentBranchStatus, OrbitError> {
+    let symbolic = run_git(
+        workspace_path,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+    )?;
+    if symbolic.success {
+        let branch = symbolic.stdout.trim();
+        if branch.is_empty() {
+            return Ok(CurrentBranchStatus::NoCurrentBranch);
+        }
+        return Ok(CurrentBranchStatus::Named(branch.to_string()));
+    }
+
+    let verify_head = run_git(workspace_path, &["rev-parse", "--verify", "-q", "HEAD"])?;
+    if verify_head.success {
+        return Ok(CurrentBranchStatus::DetachedHead);
+    }
+
+    Ok(CurrentBranchStatus::NoCurrentBranch)
+}
+
+pub fn default_branch(workspace_path: &Path) -> Result<Option<String>, OrbitError> {
+    for remote in preferred_remotes(workspace_path)? {
+        if let Some(branch) = remote_default_branch(workspace_path, &remote)? {
+            return Ok(Some(branch));
+        }
+    }
+
+    let local_branches = local_branches(workspace_path)?;
+    for branch in ["main", "master", "trunk", "develop", "development", "dev"] {
+        if local_branches.iter().any(|candidate| candidate == branch) {
+            return Ok(Some(branch.to_string()));
+        }
+    }
+
+    if local_branches.len() == 1 {
+        return Ok(local_branches.into_iter().next());
+    }
+
+    Ok(None)
+}
+
+fn preferred_remotes(workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
+    let remotes = run_git(workspace_path, &["remote"])?;
+    if !remotes.success {
+        return Ok(Vec::new());
+    }
+
+    let mut names: Vec<String> = remotes
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    names.sort();
+    if let Some(origin_index) = names.iter().position(|name| name == "origin") {
+        let origin = names.remove(origin_index);
+        names.insert(0, origin);
+    }
+    Ok(names)
+}
+
+fn remote_default_branch(
+    workspace_path: &Path,
+    remote: &str,
+) -> Result<Option<String>, OrbitError> {
+    let remote_head = run_git(
+        workspace_path,
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            &format!("refs/remotes/{remote}/HEAD"),
+        ],
+    )?;
+    if !remote_head.success {
+        return Ok(None);
+    }
+
+    let head = remote_head.stdout.trim();
+    if let Some(branch) = head.strip_prefix(&format!("{remote}/")) {
+        return Ok(Some(branch.to_string()));
+    }
+    if !head.is_empty() {
+        return Ok(Some(head.to_string()));
+    }
+    Ok(None)
+}
+
+fn local_branches(workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
+    let branches = run_git(
+        workspace_path,
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+    )?;
+    if !branches.success {
+        return Ok(Vec::new());
+    }
+
+    Ok(branches
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToOwned::to_owned)
+        .collect())
+}
+
+pub fn git_common_dir(workspace_path: &Path) -> Result<PathBuf, OrbitError> {
+    let output = run_git(
+        workspace_path,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    if !output.success {
+        return Err(OrbitError::Execution(format!(
+            "unable to locate shared Git directory in '{}': {}",
+            workspace_path.display(),
+            output.stderr.trim()
+        )));
+    }
+    let raw = output.stdout.trim();
+    if raw.is_empty() {
+        return Err(OrbitError::Execution(format!(
+            "unable to locate shared Git directory in '{}'",
+            workspace_path.display()
+        )));
+    }
+    Ok(PathBuf::from(raw))
+}
+
+pub fn git_fetch_lock_target(git_common_dir: &Path) -> PathBuf {
+    git_common_dir.join(GIT_FETCH_LOCK_NAME)
+}
+
+/// Run `op` while holding the exclusive lock that serializes Orbit-owned
+/// remote-tracking-ref updates across linked checkouts.
+pub fn with_git_fetch_lock<T, E, F>(workspace: &Path, op: F) -> Result<T, E>
+where
+    F: FnOnce() -> Result<T, E>,
+    E: From<io::Error>,
+{
+    let common = git_common_dir(workspace).map_err(|error| io::Error::other(error.to_string()))?;
+    with_exclusive_file_lock(&git_fetch_lock_target(&common), "git fetch", op)
+}
+
+/// [`with_git_fetch_lock`] only when the lock is free now: `Ok(None)` when
+/// another Orbit fetch holds it. For an optional remote-tracking-ref update
+/// that a concurrent writer makes redundant, so it never waits on that writer.
+pub fn try_with_git_fetch_lock<T, E, F>(workspace: &Path, op: F) -> Result<Option<T>, E>
+where
+    F: FnOnce() -> Result<T, E>,
+    E: From<io::Error>,
+{
+    let common = git_common_dir(workspace).map_err(|error| io::Error::other(error.to_string()))?;
+    try_with_exclusive_file_lock(&git_fetch_lock_target(&common), "git fetch", op)
+}
+
+/// True when git refused a ref update because another process raced the same
+/// remote-tracking ref. Auth and network failures stay false so callers do
+/// not retry them.
+pub fn is_git_ref_update_contention(stderr: &str) -> bool {
+    let text = stderr.to_ascii_lowercase();
+    if looks_like_remote_auth_or_network_failure(&text) {
+        return false;
+    }
+    text.contains("cannot lock ref") || text.contains("unable to update local ref")
+}
+
+pub fn should_retry_git_ref_cas(attempt: u32, stderr: &str) -> bool {
+    attempt + 1 < GIT_FETCH_CAS_ATTEMPTS && is_git_ref_update_contention(stderr)
+}
+
+pub fn git_fetch_cas_retry_delay() -> Duration {
+    GIT_FETCH_CAS_RETRY_DELAY
+}
+
+fn looks_like_remote_auth_or_network_failure(stderr_lower: &str) -> bool {
+    stderr_lower.contains("authentication failed")
+        || stderr_lower.contains("could not resolve host")
+        || stderr_lower.contains("unable to access")
+        || stderr_lower.contains("terminal prompts disabled")
+        || stderr_lower.contains("could not read username")
+        || stderr_lower.contains("permission denied (publickey)")
+        || stderr_lower.contains("the requested url returned error: 401")
+        || stderr_lower.contains("the requested url returned error: 403")
+}
+
 /// `-c` overrides `run_git` accepts, as `(key, required value)`. Keys compare
 /// case-insensitively, as Git's do. None of them names a program for Git to
 /// run, and `core.hooksPath` is admitted only when it disables hooks.
@@ -121,260 +315,6 @@ const PROGRAM_OPTIONS: &[&str] = &[
     "ext-diff",
     "textconv",
 ];
-
-/// What the checkout's HEAD resolves to, distinguishing detached and unresolved states.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CurrentBranchStatus {
-    /// HEAD names a branch, including an unborn branch with no commits.
-    Named(String),
-    /// HEAD resolves to a commit without a symbolic branch.
-    DetachedHead,
-    /// Git reported neither a branch name nor a resolvable HEAD.
-    NoCurrentBranch,
-}
-
-/// What `git merge-base --is-ancestor` answered, as [`git_ancestry`] reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GitAncestry {
-    /// Exit 0: the first commit is an ancestor of (or equal to) the second.
-    Ancestor,
-    /// Exit 1: it is not.
-    NotAncestor,
-    /// Any other exit (such as 128, an unresolvable revision): Git could not
-    /// answer. `code` is `None` when a signal ended the process.
-    Unanswered {
-        /// Child exit code, or `None` if the process was terminated by a signal.
-        code: Option<i32>,
-        /// Git's diagnostic for why it could not answer the ancestry question.
-        stderr: String,
-    },
-}
-
-/// A completed Git subprocess. Nonzero exit is available to callers as data.
-pub struct GitCommandOutput {
-    /// Whether Git exited normally with status zero.
-    pub success: bool,
-    /// Git's exit status; `None` when a signal ended the process.
-    pub code: Option<i32>,
-    /// Captured standard output decoded with lossy UTF-8.
-    pub stdout: String,
-    /// Captured diagnostic output decoded with lossy UTF-8.
-    pub stderr: String,
-}
-
-/// Read symbolic HEAD first, then probe the commit to distinguish a detached checkout.
-pub fn current_branch(
-    env: &crate::Env,
-    workspace_path: &Path,
-) -> Result<CurrentBranchStatus, OrbitError> {
-    let symbolic = run_git(
-        env,
-        workspace_path,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )?;
-    if symbolic.success {
-        let branch = symbolic.stdout.trim();
-        if branch.is_empty() {
-            return Ok(CurrentBranchStatus::NoCurrentBranch);
-        }
-        return Ok(CurrentBranchStatus::Named(branch.to_string()));
-    }
-
-    let verify_head = run_git(
-        env,
-        workspace_path,
-        &["rev-parse", "--verify", "-q", "HEAD"],
-    )?;
-    if verify_head.success {
-        return Ok(CurrentBranchStatus::DetachedHead);
-    }
-
-    Ok(CurrentBranchStatus::NoCurrentBranch)
-}
-
-/// Prefer a recorded remote default, then a conventional local branch or the sole local branch.
-pub fn default_branch(
-    env: &crate::Env,
-    workspace_path: &Path,
-) -> Result<Option<String>, OrbitError> {
-    for remote in preferred_remotes(env, workspace_path)? {
-        if let Some(branch) = remote_default_branch(env, workspace_path, &remote)? {
-            return Ok(Some(branch));
-        }
-    }
-
-    let local_branches = local_branches(env, workspace_path)?;
-    for branch in ["main", "master", "trunk", "develop", "development", "dev"] {
-        if local_branches.iter().any(|candidate| candidate == branch) {
-            return Ok(Some(branch.to_string()));
-        }
-    }
-
-    if local_branches.len() == 1 {
-        return Ok(local_branches.into_iter().next());
-    }
-
-    Ok(None)
-}
-
-fn preferred_remotes(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
-    let remotes = run_git(env, workspace_path, &["remote"])?;
-    if !remotes.success {
-        return Ok(Vec::new());
-    }
-
-    let mut names: Vec<String> = remotes
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
-    names.sort();
-    if let Some(origin_index) = names.iter().position(|name| name == "origin") {
-        let origin = names.remove(origin_index);
-        names.insert(0, origin);
-    }
-    Ok(names)
-}
-
-fn remote_default_branch(
-    env: &crate::Env,
-    workspace_path: &Path,
-    remote: &str,
-) -> Result<Option<String>, OrbitError> {
-    let remote_head = run_git(
-        env,
-        workspace_path,
-        &[
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            &format!("refs/remotes/{remote}/HEAD"),
-        ],
-    )?;
-    if !remote_head.success {
-        return Ok(None);
-    }
-
-    let head = remote_head.stdout.trim();
-    if let Some(branch) = head.strip_prefix(&format!("{remote}/")) {
-        return Ok(Some(branch.to_string()));
-    }
-    if !head.is_empty() {
-        return Ok(Some(head.to_string()));
-    }
-    Ok(None)
-}
-
-fn local_branches(env: &crate::Env, workspace_path: &Path) -> Result<Vec<String>, OrbitError> {
-    let branches = run_git(
-        env,
-        workspace_path,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )?;
-    if !branches.success {
-        return Ok(Vec::new());
-    }
-
-    Ok(branches
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
-        .collect())
-}
-
-/// Resolve Git's absolute common directory, shared by every linked worktree.
-pub fn git_common_dir(env: &crate::Env, workspace_path: &Path) -> Result<PathBuf, OrbitError> {
-    let output = run_git(
-        env,
-        workspace_path,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    if !output.success {
-        return Err(OrbitError::Execution(format!(
-            "unable to locate shared Git directory in '{}': {}",
-            workspace_path.display(),
-            output.stderr.trim()
-        )));
-    }
-    let raw = output.stdout.trim();
-    if raw.is_empty() {
-        return Err(OrbitError::Execution(format!(
-            "unable to locate shared Git directory in '{}'",
-            workspace_path.display()
-        )));
-    }
-    Ok(PathBuf::from(raw))
-}
-
-/// Derive the shared lock target for Orbit's remote-tracking ref updates.
-pub fn git_fetch_lock_target(git_common_dir: &Path) -> PathBuf {
-    git_common_dir.join(GIT_FETCH_LOCK_NAME)
-}
-
-/// Run `op` while holding the exclusive lock that serializes Orbit-owned
-/// remote-tracking-ref updates across linked checkouts.
-pub fn with_git_fetch_lock<T, E, F>(env: &crate::Env, workspace: &Path, op: F) -> Result<T, E>
-where
-    F: FnOnce() -> Result<T, E>,
-    E: From<io::Error>,
-{
-    let common =
-        git_common_dir(env, workspace).map_err(|error| io::Error::other(error.to_string()))?;
-    with_exclusive_file_lock(&git_fetch_lock_target(&common), "git fetch", op)
-}
-
-/// [`with_git_fetch_lock`] only when the lock is free now: `Ok(None)` when
-/// another Orbit fetch holds it. For an optional remote-tracking-ref update
-/// that a concurrent writer makes redundant, so it never waits on that writer.
-pub fn try_with_git_fetch_lock<T, E, F>(
-    env: &crate::Env,
-    workspace: &Path,
-    op: F,
-) -> Result<Option<T>, E>
-where
-    F: FnOnce() -> Result<T, E>,
-    E: From<io::Error>,
-{
-    let common =
-        git_common_dir(env, workspace).map_err(|error| io::Error::other(error.to_string()))?;
-    try_with_exclusive_file_lock(&git_fetch_lock_target(&common), "git fetch", op)
-}
-
-/// True when git refused a ref update because another process raced the same
-/// remote-tracking ref. Auth and network failures stay false so callers do
-/// not retry them.
-pub fn is_git_ref_update_contention(stderr: &str) -> bool {
-    let text = stderr.to_ascii_lowercase();
-    if looks_like_remote_auth_or_network_failure(&text) {
-        return false;
-    }
-    text.contains("cannot lock ref") || text.contains("unable to update local ref")
-}
-
-/// Retry only a local ref update race while the zero-based attempt still leaves budget.
-pub fn should_retry_git_ref_cas(attempt: u32, stderr: &str) -> bool {
-    attempt + 1 < GIT_FETCH_CAS_ATTEMPTS && is_git_ref_update_contention(stderr)
-}
-
-/// The pause between attempts to fetch after a ref update race.
-pub fn git_fetch_cas_retry_delay() -> Duration {
-    GIT_FETCH_CAS_RETRY_DELAY
-}
-
-fn looks_like_remote_auth_or_network_failure(stderr_lower: &str) -> bool {
-    stderr_lower.contains("authentication failed")
-        || stderr_lower.contains("could not resolve host")
-        || stderr_lower.contains("unable to access")
-        || stderr_lower.contains("terminal prompts disabled")
-        || stderr_lower.contains("could not read username")
-        || stderr_lower.contains("permission denied (publickey)")
-        || stderr_lower.contains("the requested url returned error: 401")
-        || stderr_lower.contains("the requested url returned error: 403")
-}
 
 /// Admit an argv for `git` before it reaches the process boundary.
 ///
@@ -468,12 +408,8 @@ fn is_admitted_config_override(setting: &str) -> bool {
 /// An argv the admission above refuses fails with [`OrbitError::InvalidInput`]
 /// before any process starts. A network or whole-checkout command passes its
 /// own deadline through [`run_git_within`].
-pub fn run_git(
-    env: &crate::Env,
-    workspace_path: &Path,
-    args: &[&str],
-) -> Result<GitCommandOutput, OrbitError> {
-    run_git_within(env, workspace_path, args, GIT_LOCAL_TIMEOUT)
+pub fn run_git(workspace_path: &Path, args: &[&str]) -> Result<GitCommandOutput, OrbitError> {
+    run_git_within(workspace_path, args, GIT_LOCAL_TIMEOUT)
 }
 
 /// Build a sanitized `git` [`Command`] rooted at `workspace_path` after
@@ -481,23 +417,17 @@ pub fn run_git(
 /// The child runs under the C locale without `LANGUAGE`, so stderr
 /// classification is stable, never prompts (`GIT_TERMINAL_PROMPT=0`), and has
 /// inherited `GIT_DIR` and `GIT_CONFIG*` overrides removed.
-pub fn git_command(
-    env: &crate::Env,
-    workspace_path: &Path,
-    args: &[&str],
-) -> Result<Command, OrbitError> {
+pub fn git_command(workspace_path: &Path, args: &[&str]) -> Result<Command, OrbitError> {
     let admitted = admitted_git_args(args)?;
     let mut command = Command::new("git");
     command
         .args(&admitted)
         .current_dir(workspace_path)
-        .env_clear()
-        .envs(env.vars())
-        .env(env_vars::LC_ALL, "C")
+        .env("LC_ALL", "C")
         .env_remove("LANGUAGE")
         .env("GIT_TERMINAL_PROMPT", "0");
-    for (name, _) in env.vars() {
-        if name == env_vars::GIT_DIR
+    for (name, _) in std::env::vars_os() {
+        if name == "GIT_DIR"
             || name == "GIT_CONFIG"
             || name.to_string_lossy().starts_with("GIT_CONFIG_")
         {
@@ -518,12 +448,26 @@ pub fn git_command(
 /// stable, and discard inherited `GIT_DIR` and `GIT_CONFIG*` overrides. Callers
 /// select repositories and admitted configuration explicitly through argv.
 pub fn run_git_within(
-    env: &crate::Env,
     workspace_path: &Path,
     args: &[&str],
     deadline: Duration,
 ) -> Result<GitCommandOutput, OrbitError> {
-    let output = run_git_bytes_within(env, workspace_path, args, deadline)?;
+    let mut command = git_command(workspace_path, args)?;
+    let output =
+        run_bounded_capped(&mut command, deadline, GIT_OUTPUT_LIMIT).map_err(
+            |error| match error {
+                OrbitError::ProcessTimeout { timeout_ms, .. } => OrbitError::ProcessTimeout {
+                    timeout_ms,
+                    detail: format!("`git {}` in '{}'", args.join(" "), workspace_path.display()),
+                },
+                other => OrbitError::Execution(format!(
+                    "failed to run `git {}` in '{}': {other}",
+                    args.join(" "),
+                    workspace_path.display()
+                )),
+            },
+        )?;
+
     Ok(GitCommandOutput {
         success: output.status.success(),
         code: output.status.code(),
@@ -532,31 +476,16 @@ pub fn run_git_within(
     })
 }
 
-/// [`run_git_within`] that keeps the child's streams as raw bytes.
-///
-/// A caller decoding NUL-delimited (`-z`) output needs the exact bytes: the
-/// lossy text in [`GitCommandOutput`] replaces a byte sequence that is not
-/// UTF-8, so a path read from it would no longer name the original entry.
-/// The spawn, environment, deadline and output-limit rules are those of
-/// [`run_git_within`].
-pub fn run_git_bytes_within(
-    env: &crate::Env,
-    workspace_path: &Path,
-    args: &[&str],
-    deadline: Duration,
-) -> Result<crate::process::CapturedOutput, OrbitError> {
-    let mut command = git_command(env, workspace_path, args)?;
-    run_bounded_capped(&mut command, deadline, GIT_OUTPUT_LIMIT).map_err(|error| match error {
-        OrbitError::ProcessTimeout { timeout_ms, .. } => OrbitError::ProcessTimeout {
-            timeout_ms,
-            detail: format!("`git {}` in '{}'", args.join(" "), workspace_path.display()),
-        },
-        other => OrbitError::Execution(format!(
-            "failed to run `git {}` in '{}': {other}",
-            args.join(" "),
-            workspace_path.display()
-        )),
-    })
+/// What `git merge-base --is-ancestor` answered, as [`git_ancestry`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GitAncestry {
+    /// Exit 0: the first commit is an ancestor of (or equal to) the second.
+    Ancestor,
+    /// Exit 1: it is not.
+    NotAncestor,
+    /// Any other exit (such as 128, an unresolvable revision): Git could not
+    /// answer. `code` is `None` when a signal ended the process.
+    Unanswered { code: Option<i32>, stderr: String },
 }
 
 /// Ask Git whether `ancestor` is an ancestor of `descendant` in `repo`.
@@ -565,13 +494,11 @@ pub fn run_git_bytes_within(
 /// caller decides whether [`GitAncestry::Unanswered`] reads as "not an
 /// ancestor" or as an error.
 pub fn git_ancestry(
-    env: &crate::Env,
     repo: &Path,
     ancestor: &str,
     descendant: &str,
 ) -> Result<GitAncestry, OrbitError> {
     let answer = run_git(
-        env,
         repo,
         &[
             "merge-base",
@@ -589,4 +516,12 @@ pub fn git_ancestry(
             stderr: answer.stderr,
         },
     })
+}
+
+pub struct GitCommandOutput {
+    pub success: bool,
+    /// Git's exit status; `None` when a signal ended the process.
+    pub code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
 }

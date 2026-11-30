@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: the resident.checkpoint, resident.request and resident.answer comment shapes, the stale-cycle rule, the synthesized incomplete checkpoint, and brief reconstruction on resume"
-last_validated: 2026-11-27
+last_validated: 2026-11-15
 title: Spec — Checkpoint and resume contract
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec]
 related_features: [resident-orchestrator, activity-job, mid-run-steering]
 related_artifacts: [ORB-21229, ORB-21243, ORB-21246]
-last_updated: 2026-11-27
+last_updated: 2026-11-22
 ---
 
 # Spec: Checkpoint and resume contract
@@ -17,8 +17,7 @@ last_updated: 2026-11-27
 Every resident cycle ends with exactly one `resident.checkpoint` record on its mandate's
 assignment task, written by the agent through `orbit.resident.checkpoint` or, failing that,
 synthesized by the cycle's finalize step. The next cycle builds its brief from the latest full checkpoint, bounded earlier summaries
-and Orbit state, both skipping heartbeat `unchanged` records ([Resume](#resume)); it never reads
-the previous agent's final message. Questions the
+and Orbit state; it never reads the previous agent's final message. Questions the
 resident escalates and words the manager relays use two more shapes, `resident.request` and
 `resident.answer`. All three are task comments whose message is one JSON object, validated by core
 on write.
@@ -33,11 +32,9 @@ mechanical and the evolution and metrics passes possible. The keys here are the 
 numbers each admitted write under the assignment's write lock and returns the key as
 `resident_action_key`. No tool takes a caller-supplied resident key.
 
-Successful object replies carry `resident_action_key` at the top level. A ledgered write that
-projects one field with the `field` alias answers that field's bare value, which has no object to
-carry the key, so the cycle's guard refuses it as `resident_projection_refused` before the ledger
-opens; a `fields` list answers an object and keeps the key. An admitted write that fails as `OrbitError::RemoteTool` carries the same stored key in
-`payload.detail.resident_action_key` [ORB-25279]; the broker forwards that detail as
+Successful object replies carry `resident_action_key` at the top level. An admitted write
+that fails as `OrbitError::RemoteTool` carries the same stored key in
+`payload.detail.resident_action_key`; the broker forwards that detail as
 `error.detail.resident_action_key`. The error's code, message and retryability stay unchanged.
 Existing object detail fields are retained, with `resident_action_key` reserved for the local
 ledger key. Absent or null detail becomes an object containing the key; other detail values
@@ -46,15 +43,12 @@ are retained as `remote_detail` inside that object.
 Every other post-admission failure or refusal of a ledgered write carries the same stored
 key in the broker error envelope's optional top-level `action_key` field (mirrored inside
 `error`), set for `PolicyDenied` refusals (`plugin_broker_refused`), `Execution` and other
-non-`RemoteTool` failures (`plugin_broker_call_failed`) alike ([ORB-25284]). Daniel chose this
+non-`RemoteTool` failures (`plugin_broker_call_failed`) alike (ORB-25284). Daniel chose this
 field, option (a), on 2026-11-16 ("Yes, field (a)"): a top-level envelope field is additive —
 omitted when there is no key, so clients that ignore unknown fields keep working — and needs
 no new `OrbitError` variant, detail reshaping or ledger change, while leaving error code,
 status and retryability unchanged. `RemoteTool` replies may carry the key in both places.
-The broker client keeps the key on the reconstructed error's payload as `action_key`. A local
-`orbit tool run` JSON error likewise carries the recorded key as `action_key`, including when
-writing the terminal action ledger row itself fails after admission and leaves only the
-`started` row.
+The broker client keeps the key on the reconstructed error's payload as `action_key`.
 Pre-admission denials have no ledger key and carry no `action_key`; no key is minted for
 them. A production `gh` merge failure with HTTP 502 is `Execution` when the resident action
 closes, so the envelope now carries its key as `plugin_broker_call_failed` with `action_key`.
@@ -115,8 +109,8 @@ refused as `resident_action_in_doubt`, and the agent checks the subject's state 
 | `costs[]` | Cost events ([evolution-ledger](./evolution-ledger.md)); an empty list when none |
 | `notes` | ≤ 600 characters on new writes: only what changed this cycle and what is next. Standing state stays in structured fields such as `requests[]` and `decisions[]`; operator asks go in `requests[]`/notices, not notes |
 | `continuity` | `resumed`, `rebuilt` (conversation expired or absent) or `off` |
-| `conversation_ref` | Optional provider conversation reference for the next cycle. The cycle copies `brief.conversation_ref` verbatim (`null`/omitted when the brief carries none) [ORB-27730]; core forces `continuity` to `rebuilt` when a claimed `resumed` has no live prior reference |
-| `outcome` | `progress`, `idle` (woke, nothing to do), `unchanged` (heartbeat-only check with unchanged wake items; core writes it, no model cycle, and the brief skips it, see [Resume](#resume); checkpoint admission refuses it from an agent), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
+| `conversation_ref` | Optional provider conversation reference for the next cycle. The cycle copies `brief.conversation_ref` verbatim (`null`/omitted when the brief carries none); core forces `continuity` to `rebuilt` when a claimed `resumed` has no live prior reference |
+| `outcome` | `progress`, `idle` (woke, nothing to do), `waiting` (only open requests), `incomplete` (synthesized), `handoff`, `ended` |
 
 Limits: 64 KiB per record, 50 actions, 20 decisions, 20 costs. A cycle that reaches a limit does
 not write a second checkpoint; it stops and leaves the rest to the next cycle. Bounded cycles are
@@ -135,22 +129,13 @@ The operation is a governed write available in the opt-in `resident` toolset. It
 be identified as an agent, operator or runner; identification alone cannot bypass validation.
 
 Core applies the same admission to `orbit.task.update` comments whose JSON `kind` is one of
-these three shapes, including guarded (`request_id`) desktop writes, which admit the record under
-the task lock before the comment or its receipt persists. Write `resident.request` and
-`resident.answer` using that comment surface; the manager can also write an answer through `orbit.resident.relay` (slice 4). A relay answer must include `source` and
+these three shapes. Write `resident.request` and `resident.answer` using that comment surface;
+the manager can also write an answer through `orbit.resident.relay` (slice 4). A relay answer must include `source` and
 `relayed_by`; only a human operator write without agent attribution may omit relay attribution. The quote's whitespace is
-preserved. A fresh record containing sensitive text that requires redaction is refused before any
-comment or receipt is written, so redaction cannot silently change a verbatim quote. This includes
-secrets, sensitive environment values and the caller's home directory, checked in decoded JSON
-strings on both write surfaces and in direct core writes. Unknown fields, including nested fields,
-are refused. A guarded retry of a comment that a pre-upgrade build committed after redacting it is
-reconciled, not refused: when the digest of the sanitized request matches the stored receipt, the
-call is a replay. A matching receipt acknowledges the original mutation without repeating it: the
-retry writes no second comment and returns the task's current snapshot with `replayed: true` [ORB-27798]. That
-snapshot is read when the retry runs, so after an intervening edit it carries the task's current
-revision, not the one the original write produced. A guarded retry whose sanitized digest differs
-from its receipt, and a fresh guarded write of sensitive text, are refused with
-`mutation_applied: false`.
+preserved. A record containing sensitive text that requires redaction is refused, so redaction
+cannot silently change a verbatim quote. This includes secrets, sensitive environment values
+and the caller's home directory, checked in decoded JSON strings on both write surfaces and
+in direct core writes. Unknown fields, including nested fields, are refused.
 Records cannot be initial task-creation comments: they need an existing, usable mandate.
 Dedicated start/approval/rejection transitions require a separate comment-only update for resident
 records, so their specialized lifecycle writers cannot bypass resident admission.
@@ -162,13 +147,13 @@ of that checkpoint, or null when the mandate has no checkpoint. The parsed objec
 write time. The dashboard's GET reads move the time into `latest_checkpoint.at` and drop the
 top-level field ([2_design.md §6.1](../2_design.md#61-the-dashboard-path)). Ordinary comments and
 request/answer records do not obscure the latest checkpoint. The text output includes its cycle,
-outcome and notes. This `latest_checkpoint` is the latest persisted record, so it can be an `unchanged` heartbeat record; the brief's full checkpoint skips those ([Resume](#resume)), so the two can differ.
+outcome and notes.
 Recovery checkpoints may also list action keys from `recovery_of`, since retrying a dead cycle's
 action must reuse its original key. Other cycles' action keys are refused.
 
-The deterministic observer/finalizer integration is `app::resident::set_resident_live_cycle`.
+The deterministic observer/finalizer integration is `OrbitRuntime::set_resident_live_cycle`.
 After acquiring its cycle lease, observe publishes `{cycle, run_id, expires_at}` in a
-`resident_cycle_changed` history entry (`ResidentCycleChange::Started` / `Cleared`, typed in [ORB-28711]). It supplies the previous cycle id as a compare-and-set
+`resident_cycle_changed` history entry. It supplies the previous cycle id as a compare-and-set
 precondition (null when none). Finalize clears the state with its own id as that precondition;
 a stale finalizer cannot erase a newer cycle. Cycle ids cannot be reused. There is no tool or
 CLI for publishing cycle state. The cycle job ([ORB-21244]) is its only caller: observe publishes, and finalize, or the next observe after a dead cycle, clears.
@@ -185,7 +170,7 @@ can arrive between cycles. The reported checkpoint authority never changes actua
 When the agent wrote no valid checkpoint, `resident_finalize` writes one with `outcome:
 incomplete`, `actions[]` rebuilt from the cycle's action ledger rows (the last phase of each key gives its
 `result`), empty `decisions`, `costs` and `notes`, and an
-`error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). If finalize
+`error` field naming why (agent failed, budget exhausted, invalid record refused). If finalize
 itself never ran (process killed), the next observe treats the cycle as dead, writes the same
 synthesized checkpoint for it, and starts a recovery cycle whose grant and checkpoint carry
 `recovery_of`.
@@ -225,7 +210,7 @@ tool refuses any field naming rights or workspaces. A `resident.answer` is a wak
 The brief `resident_observe` builds, in order:
 
 1. the mandate artifact and the effective authority, including `observe_only` and why;
-2. `checkpoints`: the latest checkpoint whose `outcome` is not `unchanged`, in full; `earlier_checkpoint_summaries`: up to four earlier records that are not `unchanged`, newest first, each with only `cycle`, `outcome` and the first 600 characters of `notes`. There is no older-notes tail. Heartbeat `unchanged` records hold scheduling state, not an observation, so the brief leaves them out of both: after a skipped heartbeat, the full checkpoint is the last real observation, not the skip record [ORB-27731];
+2. `checkpoints`: the latest checkpoint in full; `earlier_checkpoint_summaries`: up to four earlier records, newest first, each with only `cycle`, `outcome` and the first 600 characters of `notes`. There is no older-notes tail;
 3. open `resident.request` entries with their decision state and answers;
 4. `resident.answer` and other non-resident comments since the last checkpoint;
 5. the wake reasons with the facts behind them (task status, run outcome, PR/CI state);
@@ -252,12 +237,7 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21243] and [
 - [ORB-21243] — implements the checkpoint tool and the request/answer shapes
 - [ORB-21244] — core-assigned action keys and the action ledger (slice 3)
 - [ORB-21246] — implements brief reconstruction and the continuity adapter
-- [ORB-25279] — retains action keys in post-admission `RemoteTool` failure detail
-- [ORB-25284] — carries action keys on failed and refused broker replies in the envelope `action_key`
-- [ORB-27730] — preserved `conversation_ref` continuity on resumed cycles after a skipped heartbeat
-- [ORB-27731] — documented which resident checkpoints enter a cycle brief after a heartbeat skip
-- [ORB-27798] — clarified that guarded resident-comment retries return the task's current snapshot
-- [ORB-28027] — preserved the cause of a rejected resident checkpoint in the synthesized `error` field
-- [ORB-28711] — typed `ResidentCycleChange::Started` and `Cleared` in `resident_cycle_changed` history
+- ORB-25279 — retains action keys in post-admission `RemoteTool` failure detail
+- ORB-25284 — carries action keys on failed and refused broker replies in the envelope `action_key`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

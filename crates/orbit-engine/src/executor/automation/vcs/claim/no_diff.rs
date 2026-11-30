@@ -17,9 +17,7 @@ use orbit_types::workflow::handoff::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{ClaimExecutionContext, RuntimeHost};
 
 use super::super::deferred_sandbox::{claimed_deferred_replays, with_replays};
 use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
@@ -57,7 +55,7 @@ pub(in crate::executor::automation::vcs) fn carries_no_diff_artifacts(input: &Va
         .is_some_and(|artifacts| !artifacts.is_empty())
 }
 
-fn checkpoint<H: RunLifecycle + ?Sized>(
+fn checkpoint<H: RuntimeHost + ?Sized>(
     host: &H,
     task_id: &str,
     reference: &HandoffArtifactRef,
@@ -75,9 +73,7 @@ fn checkpoint<H: RunLifecycle + ?Sized>(
 
 /// Recheck the pinned checkpoint on the leaf, and return whether it is a
 /// `no-diff-expected` skip, whose handoff carries no validation.
-pub(super) fn verify_leaf<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn verify_leaf<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,
@@ -115,11 +111,7 @@ fn require_checkpoint_identity(report: &Value, task: &str, run: &str) -> Result<
 /// Refuse a NoDiff leaf whose worktree no longer is its pinned base, naming
 /// the commits beyond that base and the uncommitted paths. Only the leaf's own
 /// checkout is read: `origin/<base>` advancing since does not matter here.
-fn require_unchanged_base(
-    process_env: &orbit_common::Env,
-    workspace: &Path,
-    base_sha: &str,
-) -> Result<(), OrbitError> {
+fn require_unchanged_base(workspace: &Path, base_sha: &str) -> Result<(), OrbitError> {
     const SHOWN: usize = 10;
     let listed = |lines: &str| {
         let lines = lines.lines().collect::<Vec<_>>();
@@ -133,11 +125,10 @@ fn require_unchanged_base(
     if base_sha.is_empty() {
         return Err(refused("the NoDiff checkpoint names no synchronized base"));
     }
-    let head = git_output(process_env, workspace, &["rev-parse", "HEAD"])?;
+    let head = git_output(workspace, &["rev-parse", "HEAD"])?;
     let mut changes = Vec::new();
     if head != base_sha {
         let commits = git_output(
-            process_env,
             workspace,
             &[
                 "log",
@@ -153,7 +144,6 @@ fn require_unchanged_base(
         });
     }
     let pending = git_output(
-        process_env,
         workspace,
         &["status", "--porcelain=v1", "--untracked-files=all"],
     )?;
@@ -169,9 +159,7 @@ fn require_unchanged_base(
     )))
 }
 
-pub(super) fn validate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn validate<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,
@@ -180,39 +168,20 @@ pub(super) fn validate<
     // Refused before anything runs: a declaration naming nothing, or a
     // selector outside the grammar, never reaches the host.
     let resolved = already_resolved::declared(input)?;
-    let mut report = claimed_clean_base_checkpoint(input)
-        .ok_or_else(|| refused("a skip flag or tag alone cannot authorize a NoDiff handoff"))?
-        .clone();
-    require_checkpoint_identity(&report, &context.task_id, &context.run_id)?;
-    require_unchanged_base(
-        &host.process_env(),
-        workspace,
-        report["base_sha"].as_str().unwrap_or_default(),
-    )?;
+    let report = claimed_clean_base_checkpoint(input)
+        .ok_or_else(|| refused("a skip flag or tag alone cannot authorize a NoDiff handoff"))?;
+    require_checkpoint_identity(report, &context.task_id, &context.run_id)?;
+    require_unchanged_base(workspace, report["base_sha"].as_str().unwrap_or_default())?;
     let task = host.get_task(&context.task_id)?;
-    verify_clean_tree_handoff(host, &[task], workspace, &context.run_id, &report)?;
-    // Preserve admitted already-resolved selectors on report-backed checkpoints
-    // so owner evidence validation recognizes overlapping required/replay runs.
-    if skips_validation(&report) {
-        if let Some(object) = report.as_object_mut() {
-            object.remove("already_resolved_evidence");
-        }
-    } else if report["decision"] != "verified_already_resolved" {
-        if let Some(declared) = &resolved {
-            report["already_resolved_evidence"] = json!({ "selectors": declared.selectors });
-        } else if let Some(object) = report.as_object_mut() {
-            object.remove("already_resolved_evidence");
-        }
-    }
+    verify_clean_tree_handoff(host, &[task], workspace, &context.run_id, report)?;
     let content =
-        serde_json::to_vec(&report).map_err(|error| OrbitError::Execution(error.to_string()))?;
+        serde_json::to_vec(report).map_err(|error| OrbitError::Execution(error.to_string()))?;
     let evidence = HandoffArtifactRef {
         path: format!("no-diff-handoff/{}.json", context.claim_id),
         sha256: sha256_hex(&content),
     };
     host.attach_claim_validation_log(&evidence.path, content)?;
     let candidate = observe_with(
-        &host.process_env(),
         workspace,
         context,
         input,
@@ -220,8 +189,8 @@ pub(super) fn validate<
             evidence: evidence.clone(),
         },
     )?;
-    require_clean_candidate(&host.process_env(), workspace, &candidate)?;
-    if skips_validation(&report) {
+    require_clean_candidate(workspace, &candidate)?;
+    if skips_validation(report) {
         // An implementer's deferral or already-resolved selectors name tests
         // for a gate this route does not run, so neither replays either.
         let mut output = passed_output(context, &candidate, &[], Vec::new(), Value::Null)?;
@@ -237,13 +206,11 @@ pub(super) fn validate<
     let (mut results, validation_env) = run_claimed_commands(
         host, context, workspace, input, &candidate, &commands, &replays,
     )?;
-    let resolved = resolved
-        .map(|declared| declared.commands)
-        .unwrap_or_default();
+    let resolved = resolved.unwrap_or_default();
     results.extend(already_resolved::replay(
         host, context, workspace, &candidate, &resolved,
     )?);
-    require_clean_candidate(&host.process_env(), workspace, &candidate)?;
+    require_clean_candidate(workspace, &candidate)?;
     // Commands may have changed task artifacts too; recheck the checkpoint.
     verify_leaf(host, context, workspace, &evidence)?;
     let references = attach_handoff_logs(host, context, &candidate, &results)?;
@@ -264,9 +231,7 @@ pub(super) fn validate<
 /// have advanced since [ORB-15074]. No executor branch or pull request needs
 /// to exist on the owner, and no checkout is modified: the shared verifier
 /// reads immutable Git objects and task artifacts.
-pub fn observe_no_diff_candidate<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn observe_no_diff_candidate<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace: &Path,
     handoff: &TaskHandoff,
@@ -278,15 +243,9 @@ pub fn observe_no_diff_candidate<
     let report = checkpoint(host, &handoff.task_id, evidence)?;
     require_checkpoint_identity(&report, &handoff.task_id, &handoff.run_id)?;
     let submitted = &handoff.candidate;
-    let base_ref = resolve_worktree_start_point(
-        &host.process_env(),
-        workspace,
-        &submitted.base_branch,
-        base_sync,
-    )?;
-    let tip = revision(&host.process_env(), workspace, &base_ref)?;
+    let base_ref = resolve_worktree_start_point(workspace, &submitted.base_branch, base_sync)?;
+    let tip = revision(workspace, &base_ref)?;
     let contained = crate::executor::automation::vcs::git::is_ancestor(
-        &host.process_env(),
         workspace,
         &submitted.base.commit,
         &tip.commit,
@@ -298,11 +257,11 @@ pub fn observe_no_diff_candidate<
             submitted.base.commit, tip.commit
         )));
     }
-    let base = revision(&host.process_env(), workspace, &submitted.base.commit)?;
+    let base = revision(workspace, &submitted.base.commit)?;
     if submitted.candidate != base
         || submitted.base != base
         || report["base_sha"] != base.commit
-        || submitted.repository != repository(&host.process_env(), workspace, &handoff.workspace_id)
+        || submitted.repository != repository(workspace, &handoff.workspace_id)
         || !handoff.footprint_widening.is_empty()
     {
         return Err(refused(

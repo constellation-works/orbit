@@ -2,13 +2,12 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use orbit_common::Env;
-use orbit_common::OrbitError;
-use orbit_common::fs::generation;
-use orbit_core::app::update::{
-    CandidateManifestRequest, LocalCandidateRequest, UpdateOutcome, UpdateReport, UpdateRequest,
-    run_local_candidate_update, run_update, write_candidate_manifest,
+use orbit_cmd::update::{
+    CandidateManifestRequest, LocalCandidateRequest, UpdateEnvironment, UpdateOutcome,
+    UpdateReport, UpdateRequest, run_local_candidate_update, run_update, write_candidate_manifest,
 };
+use orbit_common::fs::generation;
+use orbit_core::OrbitError;
 
 use crate::command::{CommandOut, Payload};
 
@@ -105,9 +104,9 @@ pub struct UpdateCommand {
 
 impl UpdateCommand {
     /// Run the update and render its report.
-    pub fn execute_without_runtime(self, root_override: Option<&Path>, env: &Env) -> CommandOut {
+    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
         if self.contract {
-            let identity = orbit_core::app::host::compiled_compatibility();
+            let identity = orbit_core::composition::compiled_compatibility();
             return Ok(Payload::detail(
                 serde_json::json!({
                     "schema_version": 1,
@@ -141,19 +140,19 @@ impl UpdateCommand {
             // directory). `orbit update` itself keeps strict initialization
             // through `workspace_for_process`. This observation does not
             // reserve admission.
-            let workspace = orbit_cmd::update::workspace_for_preflight(root_override, env)?;
-            let roots = orbit_core::app::update::admission_authorities(
+            let workspace = UpdateEnvironment::workspace_for_preflight(root_override)?;
+            let roots = orbit_cmd::update::admission_authorities(
                 root_override,
                 workspace.as_ref().map(|workspace| workspace.root.as_path()),
             )?;
             let handover = match &self.candidate {
-                Some(path) => orbit_core::app::update::candidate_preflight(&roots, path)?,
+                Some(path) => orbit_cmd::update::candidate_preflight(&roots, path)?,
                 None => {
-                    let _admissions = orbit_core::app::update::acquire_admissions(&roots)?;
+                    let _admissions = orbit_cmd::update::acquire_admissions(&roots)?;
                     Vec::new()
                 }
             };
-            let quiesce = generation::quiesce_bound(env).as_secs();
+            let quiesce = generation::quiesce_bound().as_secs();
             return Ok(Payload::detail(
                 serde_json::json!({
                     "schema_version": 1,
@@ -163,7 +162,7 @@ impl UpdateCommand {
                     "admission_roots": roots,
                     "contract": generation::LEGACY_GENERATION_CONTRACT,
                     "admission_contract": generation::GENERATION_CONTRACT,
-                    "compatibility": orbit_core::app::host::compiled_compatibility(),
+                    "compatibility": orbit_core::composition::compiled_compatibility(),
                     "quiesce_timeout_secs": quiesce,
                     "candidate": self.candidate,
                     "handover": handover.iter().map(|holder| serde_json::json!({
@@ -189,10 +188,9 @@ impl UpdateCommand {
                 self.write_candidate_manifest,
                 self.candidate_manifest.zip(self.install_target),
                 self.allow_downgrade,
-                env,
             );
         }
-        let environment = orbit_cmd::update::from_process(root_override, env)?;
+        let environment = UpdateEnvironment::from_process(root_override)?;
         let report = run_update(
             &environment,
             &UpdateRequest {
@@ -218,7 +216,6 @@ fn local_candidate(
     write_manifest: Option<PathBuf>,
     install: Option<(PathBuf, PathBuf)>,
     allow_downgrade: bool,
-    env: &Env,
 ) -> CommandOut {
     if let Some(output) = write_manifest {
         let manifest = write_candidate_manifest(&CandidateManifestRequest {
@@ -249,7 +246,7 @@ fn local_candidate(
                 .to_string(),
         ));
     };
-    let environment = orbit_cmd::update::for_install_target(root_override, &install_target, env)?;
+    let environment = UpdateEnvironment::for_install_target(root_override, &install_target)?;
     let report = run_local_candidate_update(
         &environment,
         &LocalCandidateRequest {
@@ -358,9 +355,9 @@ fn format_report(report: &UpdateReport, check: bool) -> String {
             text,
             "  {} orbit {}{}",
             match step.status {
-                orbit_core::app::update::converge::StepStatus::Succeeded => "ok",
-                orbit_core::app::update::converge::StepStatus::Skipped => "--",
-                orbit_core::app::update::converge::StepStatus::Failed => "!!",
+                orbit_cmd::update::converge::StepStatus::Succeeded => "ok",
+                orbit_cmd::update::converge::StepStatus::Skipped => "--",
+                orbit_cmd::update::converge::StepStatus::Failed => "!!",
             },
             step.command,
             step.detail

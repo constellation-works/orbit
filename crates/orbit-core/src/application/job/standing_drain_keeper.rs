@@ -35,7 +35,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
 use orbit_config::StandingDrainSettings;
-use orbit_store::contract::{
+use orbit_store::contracts::{
     AuditEventFilter, DrainIntentRecord, DrainIntentState, JobRunOrder, JobRunQuery,
 };
 use orbit_types::task::TaskStatus;
@@ -145,6 +145,16 @@ impl StandingDrainKeeperView {
     }
 }
 
+fn keeper_flags_json(settings: &StandingDrainSettings) -> Value {
+    json!({
+        "window_seconds": settings.window_seconds,
+        "concurrency": settings.concurrency,
+        "complete": settings.complete,
+        "approve_proposed": settings.approve_proposed,
+        "auto_fix": settings.auto_fix,
+    })
+}
+
 impl OrbitRuntime {
     /// One clock tick of the keeper for this workspace. `None` when the keeper
     /// is off: nothing was read, decided or recorded.
@@ -158,7 +168,10 @@ impl OrbitRuntime {
         }
         // A follower's store is not the workspace's; it neither submits nor
         // records a keeper decision.
-        if self.is_write_free() || self.role().is_replica() {
+        if self.is_write_free()
+            || self.coordination_write_owner().is_some()
+            || self.replica_owner_machine().is_some()
+        {
             return Ok(Some(KeeperDecision::Skipped {
                 reason: "not_owner",
             }));
@@ -375,11 +388,10 @@ impl OrbitRuntime {
         &self,
     ) -> Result<Option<KeeperLastDecision>, OrbitError> {
         let workspace_id = self.workspace_id()?;
-        let snapshot = self.stores().host_store().read()?;
-        let audit = snapshot.audit_event();
         let latest = |tool: &str| {
-            audit
-                .list(&AuditEventFilter {
+            self.stores()
+                .audit_events()
+                .list_audit_events(&AuditEventFilter {
                     tool_name: Some(tool.to_string()),
                     workspace_id: Some(workspace_id.clone()),
                     limit: 1,
@@ -453,14 +465,4 @@ impl OrbitRuntime {
             }),
         );
     }
-}
-
-fn keeper_flags_json(settings: &StandingDrainSettings) -> Value {
-    json!({
-        "window_seconds": settings.window_seconds,
-        "concurrency": settings.concurrency,
-        "complete": settings.complete,
-        "approve_proposed": settings.approve_proposed,
-        "auto_fix": settings.auto_fix,
-    })
 }

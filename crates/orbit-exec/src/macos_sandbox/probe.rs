@@ -6,10 +6,6 @@ use std::io::Write;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set only by [`force_seatbelt_refusal_for_test`], which production code
-/// cannot call: it exists only under the `test-support` feature.
-static FORCED_SEATBELT_REFUSAL: AtomicBool = AtomicBool::new(false);
-
 /// Result of checking Seatbelt state and, when needed, applying a permissive
 /// profile to a harmless child.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,12 +30,8 @@ impl SandboxExecApplyProbe {
     ///
     /// Panics for missing binaries, unexpected failures, or a refusal when
     /// `ORBIT_REQUIRE_SANDBOX_EXEC=1`. A skipped run is never host evidence.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "deferral evidence must bypass test output capture"
-    )]
-    pub fn test_guard(&self, env: &orbit_common::Env, test: &str) -> bool {
-        let required = env.orbit_require_sandbox_exec() == Some(std::ffi::OsStr::new("1"));
+    pub fn test_guard(&self, test: &str) -> bool {
+        let required = std::env::var("ORBIT_REQUIRE_SANDBOX_EXEC").as_deref() == Ok("1");
         match self.guard_with_writer(test, required, &mut std::io::stderr()) {
             Ok(run) => run,
             Err(reason) => panic!("sandbox-exec test prerequisite failed: {test}: {reason}"),
@@ -67,13 +59,6 @@ impl SandboxExecApplyProbe {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
-pub(super) struct ApplyResult {
-    pub(super) success: bool,
-    pub(super) exit_code: Option<i32>,
-    pub(super) stderr: String,
-}
-
 /// The line a test prints when it returns without exercising its
 /// Seatbelt-confined path because `sandbox-exec` cannot apply a profile here,
 /// as inside an agent lane whose own Seatbelt sandbox refuses a nested one.
@@ -85,6 +70,10 @@ pub fn seatbelt_deferral_notice(test: &str, detail: &str) -> String {
         orbit_types::workflow::SEATBELT_DEFERRAL_PREFIX
     )
 }
+
+/// Set only by [`force_seatbelt_refusal_for_test`], which production code
+/// cannot call: it exists only under the `test-support` feature.
+static FORCED_SEATBELT_REFUSAL: AtomicBool = AtomicBool::new(false);
 
 /// Probe once per process. If the kernel does not report an existing sandbox,
 /// use a trusted absolute wrapper, a permissive profile and `/usr/bin/true`.
@@ -127,8 +116,15 @@ pub fn force_seatbelt_refusal_for_test() {
 
 /// Shared guard for tests that actually launch a Seatbelt-confined backend.
 /// On other platforms this returns true without spawning a child.
-pub fn macos_sandbox_test_guard(env: &orbit_common::Env, test: &str) -> bool {
-    probe_sandbox_exec_apply().test_guard(env, test)
+pub fn macos_sandbox_test_guard(test: &str) -> bool {
+    probe_sandbox_exec_apply().test_guard(test)
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(super) struct ApplyResult {
+    pub(super) success: bool,
+    pub(super) exit_code: Option<i32>,
+    pub(super) stderr: String,
 }
 
 #[cfg(any(target_os = "macos", test))]

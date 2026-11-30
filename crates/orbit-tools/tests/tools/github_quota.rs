@@ -5,6 +5,13 @@
 //! a rate-limit answer, the shared refresh, untorn records and the unknown
 //! answer.
 
+use std::collections::BTreeMap;
+use std::fmt::Debug;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
 use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, ExecutionResult, StdinMode};
@@ -17,12 +24,6 @@ use orbit_tools::github_quota::{
 };
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
-use std::collections::BTreeMap;
-use std::fmt::Debug;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
 const ACCOUNT: &str = "github.com-test";
@@ -30,6 +31,44 @@ const AMBIGUOUS_RELEASE_PAYLOADS: [&[u8]; 2] = [
     b"{\"generation\":",
     br#"{"generation":7,"previous_claim":null}"#,
 ];
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn known(core_remaining: u64, reset: u64) -> RateLimitAnswer {
+    let mut observed = BTreeMap::new();
+    for (resource, remaining) in [(RESOURCE_CORE, core_remaining), (RESOURCE_GRAPHQL, 4000)] {
+        observed.insert(
+            resource.to_string(),
+            ObservedQuota {
+                limit: 5000,
+                remaining,
+                reset_epoch_seconds: reset,
+            },
+        );
+    }
+    RateLimitAnswer::Known(observed)
+}
+
+fn unknown_not_due() -> RateLimitAnswer {
+    RateLimitAnswer::Unknown("not due".into())
+}
+
+fn recv_ready(rx: &mpsc::Receiver<()>, what: &str) {
+    rx.recv_timeout(Duration::from_secs(10)).expect(what);
+}
+
+fn store(dir: &Path) -> GithubQuotaStore {
+    GithubQuotaStore::new(dir.to_path_buf())
+}
+
+fn hold_lock(path: &Path, label: &str) -> orbit_common::fs::io::HeldFileLock {
+    hold_exclusive_file_lock_options(path, label, FileLockOptions::default()).unwrap()
+}
 
 /// A fake `gh` that logs every call and answers the rate-limit endpoint from
 /// `rate_limit` and every other call from `answer` (`ok`, `empty` or `throttle`).
@@ -63,8 +102,6 @@ impl FakeGh {
                slow-throttle) sleep 1; printf 'throttled\\n' >> \"$dir/throttled\"; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
                empty-then-slow-throttle) case \"$*\" in *--log*) exit 0 ;; esac; sleep 1; printf 'throttled\\n' >> \"$dir/throttled\"; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
                empty-then-throttle) case \"$*\" in *--log*) exit 0 ;; esac; echo 'gh: API rate limit exceeded for user ID 42. (HTTP 403)' >&2; exit 1 ;;\n\
-               empty-then-ignore-term) case \"$*\" in *--log*) exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
-               log-then-ignore-term) case \"$*\" in *--log*) echo 'log line'; exit 0 ;; esac; trap '' TERM; sleep 30; exit 0 ;;\n\
              esac\n\
              echo '{{}}'\n",
             dir.path().display()
@@ -109,7 +146,7 @@ impl FakeGh {
         if let Some(ms) = timeout_ms {
             req.timeout_ms = Some(ms);
         }
-        let account = github_quota::request_account_key(&orbit_common::Env::capture(), &req);
+        let account = github_quota::request_account_key(&req);
         (req, account)
     }
 
@@ -159,7 +196,6 @@ impl QuotaFixture {
             resource: Some(RESOURCE_CORE.to_string()),
             principal: None,
             request_id: None,
-            local_core_hold: None,
         };
         self.store()
             .record_throttle(&self.policy, acct, RESOURCE_CORE, &throttle, at);
@@ -188,19 +224,17 @@ impl QuotaFixture {
         github_quota::with_scoped_guard(self.store(), self.policy, body)
     }
     fn run_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<ExecutionResult, OrbitError> {
-        self.scoped(|| github_quota::run_gh_request(&orbit_common::Env::capture(), c, req))
+        self.scoped(|| github_quota::run_gh_request(c, req))
     }
     fn admit_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<(), OrbitError> {
-        self.scoped(|| github_quota::admit_gh_request(&orbit_common::Env::capture(), c, req))
+        self.scoped(|| github_quota::admit_gh_request(c, req))
     }
     fn admit_gh_budget(
         &self,
         c: GithubCaller,
         req: &ExecRequest,
     ) -> Result<ExecRequest, OrbitError> {
-        self.scoped(|| {
-            github_quota::admit_gh_request_within_budget(&orbit_common::Env::capture(), c, req)
-        })
+        self.scoped(|| github_quota::admit_gh_request_within_budget(c, req))
     }
     fn spawn_refresh(
         &self,
@@ -221,6 +255,11 @@ impl QuotaFixture {
         started.wait();
         (finish, worker)
     }
+}
+
+fn finish_refresh((finish, worker): (Arc<Barrier>, std::thread::JoinHandle<()>)) {
+    finish.wait();
+    worker.join().unwrap();
 }
 
 /// Exclusive account-lock holder on a background thread, released explicitly or on drop.
@@ -288,49 +327,6 @@ impl Drop for ContendedRecordLock {
     }
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-fn known(core_remaining: u64, reset: u64) -> RateLimitAnswer {
-    let mut observed = BTreeMap::new();
-    for (resource, remaining) in [(RESOURCE_CORE, core_remaining), (RESOURCE_GRAPHQL, 4000)] {
-        observed.insert(
-            resource.to_string(),
-            ObservedQuota {
-                limit: 5000,
-                remaining,
-                reset_epoch_seconds: reset,
-            },
-        );
-    }
-    RateLimitAnswer::Known(observed)
-}
-
-fn unknown_not_due() -> RateLimitAnswer {
-    RateLimitAnswer::Unknown("not due".into())
-}
-
-fn recv_ready(rx: &mpsc::Receiver<()>, what: &str) {
-    rx.recv_timeout(Duration::from_secs(10)).expect(what);
-}
-
-fn store(dir: &Path) -> GithubQuotaStore {
-    GithubQuotaStore::new(dir.to_path_buf())
-}
-
-fn hold_lock(path: &Path, label: &str) -> orbit_common::fs::io::HeldFileLock {
-    hold_exclusive_file_lock_options(path, label, FileLockOptions::default()).unwrap()
-}
-
-fn finish_refresh((finish, worker): (Arc<Barrier>, std::thread::JoinHandle<()>)) {
-    finish.wait();
-    worker.join().unwrap();
-}
-
 fn held_gh(timeout_ms: u64, now: u64, reset: u64) -> (QuotaFixture, FakeGh, ExecRequest, String) {
     let (f, gh) = (QuotaFixture::new(), FakeGh::new("{}", "ok"));
     let (req, acct) = gh.view_req(Some(timeout_ms));
@@ -390,7 +386,7 @@ fn run_with_simulated_clipped_probe<T>(expected_ms: u64, body: impl FnOnce() -> 
 fn agent_run_reads_are_refused_at_the_agent_reserve_while_delivery_runs() {
     let f = QuotaFixture::new();
     let (now, reset) = (now(), now() + 1800);
-    let acct = github_quota::inherited_account_key(&orbit_common::Env::capture());
+    let acct = github_quota::inherited_account_key();
     // 1,000 of 5,000 left is exactly the 20% agent reserve.
     f.seed(&acct, now, 1000, reset);
 
@@ -404,14 +400,7 @@ fn agent_run_reads_are_refused_at_the_agent_reserve_while_delivery_runs() {
         ]
         .map(|(tool, input)| {
             let err = registry
-                .execute(
-                    tool,
-                    &ToolContext {
-                        env: orbit_common::Env::capture(),
-                        ..ToolContext::default()
-                    },
-                    input,
-                )
+                .execute(tool, &ToolContext::default(), input)
                 .expect_err(tool);
             (tool, refused_throttle(&err), err.to_string())
         })
@@ -835,11 +824,7 @@ fn admission_returns_only_the_budget_left_and_never_a_request_past_it() {
     zero.timeout_ms = Some(0);
     let _ = std::fs::remove_file(gh.dir.path().join("calls"));
     assert_timeout(
-        github_quota::admit_gh_request_within_budget(
-            &orbit_common::Env::capture(),
-            Delivery,
-            &zero,
-        ),
+        github_quota::admit_gh_request_within_budget(Delivery, &zero),
         None,
         "zero budget",
     );
@@ -889,12 +874,8 @@ fn expired_admission_over_a_readable_hold_returns_the_timeout() {
     (expired.timeout_ms, expired_spawn.timeout_ms) = (Some(40), Some(40));
     let (run, admitted) = f.scoped(|| {
         (
-            github_quota::run_gh_request(&orbit_common::Env::capture(), Delivery, &expired),
-            github_quota::admit_gh_request_within_budget(
-                &orbit_common::Env::capture(),
-                Delivery,
-                &expired_spawn,
-            ),
+            github_quota::run_gh_request(Delivery, &expired),
+            github_quota::admit_gh_request_within_budget(Delivery, &expired_spawn),
         )
     });
     lock.release();
@@ -919,7 +900,7 @@ fn expired_refusal_over_a_writable_hold_leaves_the_refusal_count() {
     let (exp_f, exp_gh) = (QuotaFixture::new(), FakeGh::new("hang", "ok"));
     let mut expired = exp_gh.request(&["run", "view", "456"]);
     expired.timeout_ms = Some(60);
-    let exp_acct = github_quota::request_account_key(&orbit_common::Env::capture(), &expired);
+    let exp_acct = github_quota::request_account_key(&expired);
     exp_f.seed(&exp_acct, now - 600, 4000, reset);
     exp_f.record_hold(&exp_acct, now, reset);
     let (probes, run) = run_with_simulated_clipped_probe(60, || exp_f.run_gh(Delivery, &expired));
@@ -1022,14 +1003,7 @@ fn post_child_throttle_accounting_waits_only_for_the_remaining_budget() {
 
     let lock = ContendedRecordLock::hold(f.record_path(&acct));
     let started = Instant::now();
-    f.scoped(|| {
-        github_quota::observe_gh_result_by_deadline(
-            &orbit_common::Env::capture(),
-            &req,
-            &throttled,
-            deadline,
-        )
-    });
+    f.scoped(|| github_quota::observe_gh_result_by_deadline(&req, &throttled, deadline));
     let elapsed = started.elapsed();
     lock.release();
     assert!(
@@ -1039,14 +1013,7 @@ fn post_child_throttle_accounting_waits_only_for_the_remaining_budget() {
 
     // An available record takes the hold even with the budget nearly spent.
     let near = Instant::now() + Duration::from_millis(500);
-    f.scoped(|| {
-        github_quota::observe_gh_result_by_deadline(
-            &orbit_common::Env::capture(),
-            &req,
-            &throttled,
-            Some(near),
-        )
-    });
+    f.scoped(|| github_quota::observe_gh_result_by_deadline(&req, &throttled, Some(near)));
     let held = f
         .admit(&acct, Delivery, now + 1, &unknown_not_due)
         .expect_err("must hold core");
@@ -1127,13 +1094,7 @@ fn clipped_probe_does_not_leak_its_deadline_into_a_later_short_read() {
             assert_eq!(probes, 1);
 
             // The long probe's scope returned, so the enclosing real-clock deadline must run `short`'s probe.
-            let reset = f.scoped(|| {
-                github_quota::shared_exhausted_reset(
-                    &orbit_common::Env::capture(),
-                    &short,
-                    &[RESOURCE_CORE],
-                )
-            });
+            let reset = f.scoped(|| github_quota::shared_exhausted_reset(&short, &[RESOURCE_CORE]));
             assert_eq!(reset, github_quota::SharedReset::Guarded(None), "{reset:?}");
             assert_eq!(
                 enclosing.get(),
@@ -1173,16 +1134,10 @@ fn refused_log_fallback_is_a_typed_throttle_for_unscoped_and_scoped_reads() {
         }
         let _ = std::fs::remove_file(gh.dir.path().join("calls"));
         let res = f.scoped(|| {
-            read_run_log_guarded(
-                &orbit_common::Env::capture(),
-                &requests,
-                LogReadBounds::new(4096),
-                None,
-                &|req| {
-                    github_quota::admit_gh_request(&orbit_common::Env::capture(), Agent, req)?;
-                    Ok(req.clone())
-                },
-            )
+            read_run_log_guarded(&requests, LogReadBounds::new(4096), None, &|req| {
+                github_quota::admit_gh_request(Agent, req)?;
+                Ok(req.clone())
+            })
         });
         (res, gh.calls())
     };
@@ -1604,31 +1559,21 @@ fn run_log_readers_bound_post_child_throttle_recording_by_remaining_deadline() {
                 .then(|| ContendedRecordLock::spawn(f.record_path(&acct), Some(admitted_rx), None));
 
             let res = f.scoped(|| {
-                read_run_log_guarded(
-                    &orbit_common::Env::capture(),
-                    &requests,
-                    LogReadBounds::new(4096),
-                    None,
-                    &|req| {
-                        let index = call_index.fetch_add(1, Ordering::SeqCst);
-                        if contended && reader == Reader::Metadata && index > target_call {
-                            return Err(OrbitError::Execution("stop after metadata read".into()));
-                        }
-                        let admitted = github_quota::admit_gh_request_within_budget(
-                            &orbit_common::Env::capture(),
-                            Delivery,
-                            req,
-                        )?;
-                        if let Some((_, ref lock_held_rx)) = lock_state
-                            && index == target_call
-                        {
-                            admitted_tx.send(()).unwrap();
-                            recv_ready(lock_held_rx, "holder never acquired lock");
-                            *target_started.lock().unwrap() = Some(Instant::now());
-                        }
-                        Ok(admitted)
-                    },
-                )
+                read_run_log_guarded(&requests, LogReadBounds::new(4096), None, &|req| {
+                    let index = call_index.fetch_add(1, Ordering::SeqCst);
+                    if contended && reader == Reader::Metadata && index > target_call {
+                        return Err(OrbitError::Execution("stop after metadata read".into()));
+                    }
+                    let admitted = github_quota::admit_gh_request_within_budget(Delivery, req)?;
+                    if let Some((_, ref lock_held_rx)) = lock_state
+                        && index == target_call
+                    {
+                        admitted_tx.send(()).unwrap();
+                        recv_ready(lock_held_rx, "holder never acquired lock");
+                        *target_started.lock().unwrap() = Some(Instant::now());
+                    }
+                    Ok(admitted)
+                })
             });
 
             let elapsed = target_started.lock().unwrap().map(|t| t.elapsed());
@@ -1682,77 +1627,4 @@ fn run_log_readers_bound_post_child_throttle_recording_by_remaining_deadline() {
             }
         }
     }
-}
-
-/// A `RunLogRequests` whose every `gh` call runs the fake `gh`, each budgeted at
-/// `budget_ms`.
-fn budgeted_run_requests(gh: &FakeGh, input: serde_json::Value, budget_ms: u64) -> RunLogRequests {
-    let probe = gh.request(&["run", "view", "123"]);
-    let mut requests = RunLogRequests::from_input(&input).unwrap();
-    for req in [&mut requests.run_log, &mut requests.run_view] {
-        (req.program, req.environment_mode) =
-            (probe.program.clone(), probe.environment_mode.clone());
-        req.timeout_ms = Some(budget_ms);
-    }
-    requests
-}
-
-/// Regression [ORB-29630]: a budgeted GitHub read whose `gh` ignores SIGTERM ends
-/// at its budget, not after the termination grace period. The run-view fallback
-/// (`fallback_jobs`) is the read under test.
-#[test]
-fn budgeted_run_view_fallback_ends_at_its_budget_when_gh_ignores_sigterm() {
-    let gh = FakeGh::new("{}", "empty-then-ignore-term");
-    let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 1_000);
-    let started = Instant::now();
-    let read = read_run_log_guarded(
-        &orbit_common::Env::capture(),
-        &requests,
-        LogReadBounds::new(4096),
-        None,
-        &|req| Ok(req.clone()),
-    )
-    .expect("an unrecovered fallback is reported in the read");
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_millis(1_500),
-        "1000 ms budget; the read took {elapsed:?}"
-    );
-    let reason = read.fallback_error.expect("the run view read timed out");
-    assert!(
-        reason.contains("gh run view") && reason.contains("timed out"),
-        "{reason}"
-    );
-}
-
-/// Regression [ORB-29630]: the same bound holds for the metadata read that decides
-/// whether a run-scoped log may be cached (`read_api_json`).
-#[test]
-fn budgeted_run_metadata_read_ends_at_its_budget_when_gh_ignores_sigterm() {
-    let gh = FakeGh::new("{}", "log-then-ignore-term");
-    let cache = TempDir::new().unwrap();
-    let requests = budgeted_run_requests(&gh, json!({"run": "123", "repo": "acme/orbit"}), 1_000)
-        .with_test_log_cache(cache.path());
-    let started = Instant::now();
-    let read = read_run_log_guarded(
-        &orbit_common::Env::capture(),
-        &requests,
-        LogReadBounds::new(4096),
-        None,
-        &|req| Ok(req.clone()),
-    )
-    .expect("the run-scoped log is read once its metadata read is abandoned");
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_millis(1_500),
-        "1000 ms budget; the read took {elapsed:?}"
-    );
-    assert!(
-        gh.calls()
-            .iter()
-            .any(|call| call.starts_with("api --method GET repos/acme/orbit/actions/runs/123")),
-        "{:?}",
-        gh.calls()
-    );
-    assert!(read.log.text.contains("log line"), "{:?}", read.log.text);
 }

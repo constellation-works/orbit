@@ -1,8 +1,7 @@
 //! Causal incident semantics. Missing recovery facts withhold diagnosis.
 
-use serde::{Deserialize, Serialize};
-
 use crate::{AutomationError, DeferredReason, delivery::definition_epoch};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IncidentFacts {

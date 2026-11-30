@@ -21,7 +21,7 @@ use orbit_types::workflow::{
     completion_hold_complexity_rank, current_completion_hold, normalize_instruction_tag,
 };
 
-use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use crate::context::{RuntimeHost, TaskAutomationUpdate};
 
 use super::git::{git_command_success, git_output_paths};
 
@@ -53,14 +53,12 @@ impl CompletionHoldCheck {
     /// when a `paths` rule is configured, mirroring the pre-drive check.
     pub(crate) fn evaluate(
         &self,
-        process_env: &orbit_common::Env,
         workspace: &Path,
         base: Option<&str>,
         base_sync_local: bool,
         candidate: Option<&str>,
     ) -> Result<Option<CompletionHold>, OrbitError> {
-        let changed =
-            pull_request_changed_paths(process_env, workspace, base, base_sync_local, candidate);
+        let changed = pull_request_changed_paths(workspace, base, base_sync_local, candidate);
         evaluate_completion_hold(&self.rules, &self.tasks, &changed, &self.run_id)
     }
 }
@@ -176,7 +174,6 @@ fn first_path_match(
 /// from their merge base, as the forge shows it. `base` is read as the
 /// remote-tracking branch, else the local one (`base_sync = local`).
 pub(crate) fn pull_request_changed_paths(
-    process_env: &orbit_common::Env,
     workspace: &Path,
     base: Option<&str>,
     base_sync_local: bool,
@@ -196,7 +193,6 @@ pub(crate) fn pull_request_changed_paths(
     refs.push(format!("refs/heads/{branch}"));
     let resolved = refs.into_iter().find(|reference| {
         git_command_success(
-            process_env,
             workspace,
             &[
                 "rev-parse",
@@ -211,7 +207,6 @@ pub(crate) fn pull_request_changed_paths(
         return ChangedPaths::Unreadable(format!("base '{branch}' does not resolve"));
     };
     match git_output_paths(
-        process_env,
         workspace,
         &[
             "diff",
@@ -232,7 +227,6 @@ pub(crate) fn pull_request_changed_paths(
 /// the local-delivery analogue of [`pull_request_changed_paths`], for a
 /// candidate a handoff pins by commit rather than by branch.
 pub(crate) fn candidate_commit_changed_paths(
-    process_env: &orbit_common::Env,
     workspace: &Path,
     base_commit: &str,
     candidate_commit: &str,
@@ -246,7 +240,6 @@ pub(crate) fn candidate_commit_changed_paths(
         return ChangedPaths::Unreadable("no base commit is pinned".to_string());
     }
     match git_output_paths(
-        process_env,
         workspace,
         &[
             "diff",
@@ -266,7 +259,7 @@ pub(crate) fn candidate_commit_changed_paths(
 /// `completion_held` history entry carrying the hold. A task whose current
 /// hold already records the same match for the same run is left as is, so a
 /// re-run of the completion step does not repeat it.
-pub(crate) fn record_completion_hold<H: RunLifecycle + ?Sized>(
+pub(crate) fn record_completion_hold<H: RuntimeHost + ?Sized>(
     host: &H,
     task_ids: &[String],
     hold: &CompletionHold,
@@ -290,7 +283,7 @@ pub(crate) fn record_completion_hold<H: RunLifecycle + ?Sized>(
 /// [ORB-24233] [`record_completion_hold`] for the task of a live owner
 /// landing. The landing holds the claim in its handed-off phase, which refuses
 /// an unscoped task write, so the hold is recorded through that claim.
-pub(crate) fn record_landing_completion_hold<H: RunLifecycle + ReviewGate + ?Sized>(
+pub(crate) fn record_landing_completion_hold<H: RuntimeHost + ?Sized>(
     host: &H,
     handoff_id: &str,
     task_id: &str,
@@ -305,7 +298,7 @@ pub(crate) fn record_landing_completion_hold<H: RunLifecycle + ReviewGate + ?Siz
 /// The comment and `completion_held` history entry that record `hold` on
 /// `task_id`, or `None` when the task's current hold already records the same
 /// match for the same run.
-fn completion_hold_record<H: RunLifecycle + ?Sized>(
+fn completion_hold_record<H: RuntimeHost + ?Sized>(
     host: &H,
     task_id: &str,
     hold: &CompletionHold,
@@ -341,7 +334,6 @@ fn completion_hold_record<H: RunLifecycle + ?Sized>(
 
 /// Evaluate completion holds for an exact candidate, retaining unreadable-path holds.
 pub fn candidate_completion_hold(
-    process_env: &orbit_common::Env,
     rules: &[orbit_types::workflow::CompletionHoldRule],
     task: &orbit_types::task::Task,
     workspace: &std::path::Path,
@@ -349,15 +341,13 @@ pub fn candidate_completion_hold(
     candidate: &str,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::CompletionHold>, orbit_common::OrbitError> {
-    let changed =
-        pull_request_changed_paths(process_env, workspace, Some(base), false, Some(candidate));
+    let changed = pull_request_changed_paths(workspace, Some(base), false, Some(candidate));
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
 
 /// Evaluate completion holds against the base commit a published candidate
 /// was built on. The current base may already include the merged candidate.
 pub fn candidate_commit_completion_hold(
-    process_env: &orbit_common::Env,
     rules: &[CompletionHoldRule],
     task: &Task,
     workspace: &Path,
@@ -365,7 +355,6 @@ pub fn candidate_commit_completion_hold(
     candidate_commit: &str,
     run_id: &str,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    let changed =
-        candidate_commit_changed_paths(process_env, workspace, base_commit, candidate_commit);
+    let changed = candidate_commit_changed_paths(workspace, base_commit, candidate_commit);
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }

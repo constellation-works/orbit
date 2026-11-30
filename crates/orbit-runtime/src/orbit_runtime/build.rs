@@ -1,269 +1,24 @@
 //! Runtime construction and deterministic reconciliation hooks.
 
-use orbit_common::OrbitError;
-use orbit_types::workflow::ShipMode;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::ShipMode;
+
 use super::{HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
-use crate::base::Base;
-use crate::base::binding::WorkspaceRuntimeBinding;
-use crate::builder;
-use crate::host::Host;
-use crate::host::context::OrbitContext;
-use crate::host::forge::{NoTaskPrForge, TaskPrForge, default_task_pr_forge};
-use crate::host::resource::{HostResourceMonitor, default_host_resource_probe};
-use crate::host::signal::{FixedHostSignals, HostSignalProbe, default_host_signal_probe};
-use crate::run::Run;
-use crate::run::worker_coordination;
-use crate::stored::Stored;
-
-/// Composition options for opening a [`RuntimeKernel`] from a resolved config.
-pub struct RuntimeOpenOptions<'a> {
-    pub binding: Option<WorkspaceRuntimeBinding>,
-    pub layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-    pub host_lifetime: HostLifetime,
-    pub read_only: bool,
-    pub config_loader: RuntimeConfigLoader,
-    pub task_prefix: Option<&'a str>,
-}
-
-/// The parts assembled for one runtime open before they are sorted into layers.
-struct RuntimeLayerParts {
-    context: OrbitContext,
-    config_loader: RuntimeConfigLoader,
-    binding: Option<Arc<WorkspaceRuntimeBinding>>,
-    temp_dir: Option<Arc<builder::TempDir>>,
-    layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-    host_resources: Arc<HostResourceMonitor>,
-    host_signals: Arc<dyn HostSignalProbe>,
-    task_pr_forge: Arc<dyn TaskPrForge>,
-    browser_kit_home: Option<std::path::PathBuf>,
-    worker_invocation: Option<Arc<orbit_types::tool::WorkerInvocation>>,
-}
+use crate::application_port::ApplicationPort;
+use crate::host_resource::{HostResourceMonitor, default_host_resource_probe};
+use crate::host_signal::{FixedHostSignals, default_host_signal_probe};
+use crate::task_pr_forge::{NoTaskPrForge, default_task_pr_forge};
+use crate::workspace::binding::WorkspaceRuntimeBinding;
+use crate::{builder, event_bus, worker_coordination};
 
 impl RuntimeKernel {
-    pub fn build_from_resolved_config(
-        roots: &OrbitRuntimeRoots,
-        runtime_config: &orbit_config::ResolvedConfig,
-        store: orbit_store::Store,
-        options: RuntimeOpenOptions<'_>,
-    ) -> Result<Self, OrbitError> {
-        let RuntimeOpenOptions {
-            binding,
-            layout_report,
-            host_lifetime,
-            read_only,
-            config_loader,
-            task_prefix,
-        } = options;
-        let access = if read_only {
-            builder::StateAccess::ReadOnly
-        } else {
-            builder::StateAccess::Write
-        };
-        Self::finish_from_context(
-            builder::build_context_from_roots(
-                roots,
-                binding.as_ref(),
-                runtime_config,
-                host_lifetime,
-                access,
-                task_prefix,
-                store,
-            )?,
-            binding,
-            &roots.global_root,
-            layout_report,
-            config_loader,
-        )
-    }
-
-    pub fn build_from_resolved_config_write_free(
-        roots: &OrbitRuntimeRoots,
-        binding: Option<WorkspaceRuntimeBinding>,
-        runtime_config: &orbit_config::ResolvedConfig,
-        layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-        host_lifetime: HostLifetime,
-        config_loader: RuntimeConfigLoader,
-        store: orbit_store::Store,
-    ) -> Result<Self, OrbitError> {
-        let mut runtime = Self::finish_from_context(
-            builder::build_context_from_roots(
-                roots,
-                binding.as_ref(),
-                runtime_config,
-                host_lifetime,
-                builder::StateAccess::WriteFree,
-                None,
-                store,
-            )?,
-            binding,
-            &roots.global_root,
-            layout_report,
-            config_loader,
-        )?;
-        runtime.stored_mut().write_free = true;
-        Ok(runtime)
-    }
-
-    pub fn build_in_memory_from_resolved_config(
-        data_root: &Path,
-        workspace_root: &Path,
-        runtime_config: &orbit_config::ResolvedConfig,
-        temp_dir: builder::TempDir,
-        config_loader: RuntimeConfigLoader,
-        store: orbit_store::Store,
-    ) -> Result<Self, OrbitError> {
-        // Use a distinct checkout root so the normal workspace builder creates
-        // its identity and task partition. A shared explicit data root assumes
-        // those were already initialized by workspace init.
-        let binding = WorkspaceRuntimeBinding {
-            logical_workspace_id: "ws_memory".to_string(),
-            task_partition_id: "ws_memory".to_string(),
-            owner_machine_id: None,
-            checkout_role: None,
-            repo_root: data_root.to_path_buf(),
-            ship_mode: ShipMode::Local,
-            base_branch: None,
-        };
-        let roots = OrbitRuntimeRoots {
-            global_root: data_root.to_path_buf(),
-            shared_root: workspace_root.to_path_buf(),
-            local_root: workspace_root.to_path_buf(),
-        };
-        let context = builder::build_context_from_roots(
-            &roots,
-            Some(&binding),
-            runtime_config,
-            HostLifetime::ShortLived,
-            builder::StateAccess::Write,
-            None,
-            store,
-        )?;
-        let host_resources = Arc::new(
-            HostResourceMonitor::new(
-                default_host_resource_probe(),
-                context.settings.resource_throttle().clone(),
-            )
-            .with_shared_history(data_root)
-            .sampled_in_background(),
-        );
-        Ok(Self::from_layers(RuntimeLayerParts {
-            context,
-            config_loader,
-            binding: Some(Arc::new(binding)),
-            temp_dir: Some(Arc::new(temp_dir)),
-            layout_report: orbit_store::migrate::layout::LayoutUpgradeReport::default(),
-            host_resources,
-            // An in-memory runtime is not bound to a host lifecycle.
-            host_signals: Arc::new(FixedHostSignals::none()),
-            // Nor is it bound to a repository whose PRs it could close.
-            task_pr_forge: Arc::new(NoTaskPrForge),
-            // An in-memory runtime reads no user's browser kit: its data root
-            // holds none.
-            browser_kit_home: Some(data_root.to_path_buf()),
-            worker_invocation: None,
-        }))
-    }
-
-    fn finish_from_context(
-        context: OrbitContext,
-        binding: Option<WorkspaceRuntimeBinding>,
-        global_root: &Path,
-        layout_report: orbit_store::migrate::layout::LayoutUpgradeReport,
-        config_loader: RuntimeConfigLoader,
-    ) -> Result<Self, OrbitError> {
-        let host_resources = Arc::new(
-            HostResourceMonitor::new(
-                default_host_resource_probe(),
-                context.settings.resource_throttle().clone(),
-            )
-            .with_shared_history(global_root)
-            .sampled_in_background(),
-        );
-        let env = context.policy.execution_env_policy.process_env();
-        let worker_invocation = worker_coordination::restore_process_binding(env, global_root)?;
-        let task_pr_forge = default_task_pr_forge(env);
-        Ok(Self::from_layers(RuntimeLayerParts {
-            context,
-            config_loader,
-            binding: binding.map(Arc::new),
-            temp_dir: None,
-            layout_report,
-            host_resources,
-            host_signals: default_host_signal_probe(),
-            task_pr_forge,
-            browser_kit_home: None,
-            worker_invocation,
-        }))
-    }
-
-    /// Sort one open's parts into the four layers, bottom up.
-    fn from_layers(parts: RuntimeLayerParts) -> Self {
-        let RuntimeLayerParts {
-            context,
-            config_loader,
-            binding,
-            temp_dir,
-            layout_report,
-            host_resources,
-            host_signals,
-            task_pr_forge,
-            browser_kit_home,
-            worker_invocation,
-        } = parts;
-        let base = Base::new(
-            context.paths,
-            context.policy,
-            context.settings,
-            config_loader,
-            binding,
-            worker_invocation,
-            temp_dir,
-        );
-        let stored = Stored::new(base, context.stores, layout_report);
-        let host = Host::new(
-            stored,
-            context.execution,
-            host_resources,
-            host_signals,
-            task_pr_forge,
-            browser_kit_home,
-        );
-        Self {
-            run: Run::new(host),
-            orphan_reconcile_hook: Arc::new(Mutex::new(None)),
-            #[cfg(any(test, feature = "test-support"))]
-            transition_read_hook: Arc::new(Mutex::new(None)),
-            #[cfg(any(test, feature = "test-support"))]
-            transition_run_hook: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    /// Inject a caller's environment snapshot into a test fixture.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_test_env(mut self, env: orbit_common::Env) -> Self {
-        let base = self.base_mut();
-        base.policy.execution_env_policy = base
-            .policy
-            .execution_env_policy
-            .clone()
-            .with_parent_env(&env);
-        self
-    }
-
     /// Set the observation clock for deterministic CI-failure filing.
     /// Without an override, filing uses the current UTC time.
     pub fn with_ci_failure_time(mut self, now: chrono::DateTime<chrono::Utc>) -> Self {
-        self.base_mut().ci_failure_time = Some(now);
-        self
-    }
-
-    /// Shorten the owner settlement budget in deterministic boundary fixtures.
-    #[cfg(feature = "test-support")]
-    pub fn with_claim_known_red_budget(mut self, budget: std::time::Duration) -> Self {
-        self.host_mut().claim_known_red_budget = budget;
+        self.ci_failure_time = Some(now);
         self
     }
 
@@ -293,13 +48,216 @@ impl RuntimeKernel {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_from_resolved_config(
+        roots: &OrbitRuntimeRoots,
+        binding: Option<WorkspaceRuntimeBinding>,
+        runtime_config: &orbit_config::ResolvedConfig,
+        layout_report: orbit_store::workflow::layout::LayoutUpgradeReport,
+        host_lifetime: HostLifetime,
+        read_only: bool,
+        config_loader: RuntimeConfigLoader,
+        application: &'static dyn ApplicationPort,
+        task_prefix: Option<&str>,
+    ) -> Result<Self, OrbitError> {
+        let access = if read_only {
+            builder::StateAccess::ReadOnly
+        } else {
+            builder::StateAccess::Write
+        };
+        Self::finish_from_context(
+            builder::build_context_from_roots(
+                roots,
+                binding.as_ref(),
+                runtime_config,
+                host_lifetime,
+                access,
+                task_prefix,
+            )?,
+            binding,
+            &roots.global_root,
+            layout_report,
+            config_loader,
+            application,
+        )
+    }
+
+    pub fn build_from_resolved_config_write_free(
+        roots: &OrbitRuntimeRoots,
+        binding: Option<WorkspaceRuntimeBinding>,
+        runtime_config: &orbit_config::ResolvedConfig,
+        layout_report: orbit_store::workflow::layout::LayoutUpgradeReport,
+        host_lifetime: HostLifetime,
+        config_loader: RuntimeConfigLoader,
+        application: &'static dyn ApplicationPort,
+    ) -> Result<Self, OrbitError> {
+        let mut runtime = Self::finish_from_context(
+            builder::build_context_from_roots(
+                roots,
+                binding.as_ref(),
+                runtime_config,
+                host_lifetime,
+                builder::StateAccess::WriteFree,
+                None,
+            )?,
+            binding,
+            &roots.global_root,
+            layout_report,
+            config_loader,
+            application,
+        )?;
+        runtime.write_free = true;
+        Ok(runtime)
+    }
+
     /// Whether this runtime opened Orbit's state without write access, for
     /// observational routine status or a live generation it cannot record into.
     /// Reads work; operations that would repair or finalize stored state must
     /// be skipped rather than attempted. Tool audit appends use a separate
     /// connection without granting writes to these runtime state handles.
     pub fn is_write_free(&self) -> bool {
-        self.stored().write_free
+        self.write_free
+    }
+
+    fn finish_from_context(
+        context: crate::context::OrbitContext,
+        binding: Option<WorkspaceRuntimeBinding>,
+        global_root: &Path,
+        layout_report: orbit_store::workflow::layout::LayoutUpgradeReport,
+        config_loader: RuntimeConfigLoader,
+        application: &'static dyn ApplicationPort,
+    ) -> Result<Self, OrbitError> {
+        let host_resources = Arc::new(
+            HostResourceMonitor::new(
+                default_host_resource_probe(),
+                context.settings().resource_throttle().clone(),
+            )
+            .with_shared_history(global_root)
+            .sampled_in_background(),
+        );
+        Ok(Self {
+            application,
+            host_resources,
+            resource_profiles: Default::default(),
+            admission_policy: Default::default(),
+            admission_policy_snapshot: None,
+            config_loader,
+            host_load: Default::default(),
+            context,
+            write_free: false,
+            workspace_binding: binding.map(Arc::new),
+            workspace_explicitly_selected: false,
+            worker_invocation: worker_coordination::restore_process_binding(global_root)?,
+            owner_coordinator: None,
+            drain_owner_transport: None,
+            coordination_write_owner: None,
+            automation_execution_location: None,
+            host_os: orbit_types::task::HostOs::current(),
+            registered_host_oses: Default::default(),
+            browser_kit_home: None,
+            claim_known_red_budget: std::time::Duration::from_secs(600),
+            ci_failure_time: None,
+            workspace_catalog: None,
+            composition_snapshot: None,
+            opened_registered_workspace: None,
+            host_signals: default_host_signal_probe(),
+            task_pr_forge: default_task_pr_forge(),
+            event_log: event_bus::EventLog::default(),
+            layout_report: Arc::new(layout_report),
+            _temp_dir: None,
+            orphan_reconcile_hook: Arc::new(Mutex::new(None)),
+            validated_trees: Arc::default(),
+            pr_repair_checks: Arc::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_read_hook: Arc::new(Mutex::new(None)),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_run_hook: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    pub fn build_in_memory_from_resolved_config(
+        data_root: &Path,
+        workspace_root: &Path,
+        runtime_config: &orbit_config::ResolvedConfig,
+        temp_dir: builder::TempDir,
+        config_loader: RuntimeConfigLoader,
+        application: &'static dyn ApplicationPort,
+    ) -> Result<Self, OrbitError> {
+        // Use a distinct checkout root so the normal workspace builder creates
+        // its identity and task partition. A shared explicit data root assumes
+        // those were already initialized by workspace init.
+        let binding = WorkspaceRuntimeBinding {
+            logical_workspace_id: "ws_memory".to_string(),
+            task_partition_id: "ws_memory".to_string(),
+            owner_machine_id: None,
+            checkout_role: None,
+            repo_root: data_root.to_path_buf(),
+            ship_mode: ShipMode::Local,
+            base_branch: None,
+        };
+        let roots = OrbitRuntimeRoots {
+            global_root: data_root.to_path_buf(),
+            shared_root: workspace_root.to_path_buf(),
+            local_root: workspace_root.to_path_buf(),
+        };
+        let context = builder::build_context_from_roots(
+            &roots,
+            Some(&binding),
+            runtime_config,
+            HostLifetime::ShortLived,
+            builder::StateAccess::Write,
+            None,
+        )?;
+        let host_resources = Arc::new(
+            HostResourceMonitor::new(
+                default_host_resource_probe(),
+                context.settings().resource_throttle().clone(),
+            )
+            .with_shared_history(data_root)
+            .sampled_in_background(),
+        );
+        Ok(Self {
+            application,
+            host_resources,
+            resource_profiles: Default::default(),
+            admission_policy: Default::default(),
+            admission_policy_snapshot: None,
+            config_loader,
+            host_load: Default::default(),
+            context,
+            write_free: false,
+            workspace_binding: Some(Arc::new(binding)),
+            workspace_explicitly_selected: false,
+            worker_invocation: None,
+            owner_coordinator: None,
+            drain_owner_transport: None,
+            coordination_write_owner: None,
+            automation_execution_location: None,
+            host_os: orbit_types::task::HostOs::current(),
+            registered_host_oses: Default::default(),
+            // An in-memory runtime reads no user's browser kit: its data root
+            // holds none.
+            browser_kit_home: Some(data_root.to_path_buf()),
+            claim_known_red_budget: std::time::Duration::from_secs(600),
+            ci_failure_time: None,
+            workspace_catalog: None,
+            composition_snapshot: None,
+            opened_registered_workspace: None,
+            // An in-memory runtime is not bound to a host lifecycle.
+            host_signals: Arc::new(FixedHostSignals::none()),
+            // Nor is it bound to a repository whose PRs it could close.
+            task_pr_forge: Arc::new(NoTaskPrForge),
+            event_log: event_bus::EventLog::default(),
+            layout_report: Arc::new(orbit_store::workflow::layout::LayoutUpgradeReport::default()),
+            _temp_dir: Some(Arc::new(temp_dir)),
+            orphan_reconcile_hook: Arc::new(Mutex::new(None)),
+            validated_trees: Arc::default(),
+            pr_repair_checks: Arc::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_read_hook: Arc::new(Mutex::new(None)),
+            #[cfg(any(test, feature = "test-support"))]
+            transition_run_hook: Arc::new(Mutex::new(None)),
+        })
     }
 
     /// Install a one-shot hook run at the start of the next orphaned-leaf
@@ -325,10 +283,17 @@ impl RuntimeKernel {
         }
     }
 
+    /// Shorten the owner settlement budget in deterministic boundary fixtures.
+    #[cfg(feature = "test-support")]
+    pub fn with_claim_known_red_budget(mut self, budget: std::time::Duration) -> Self {
+        self.claim_known_red_budget = budget;
+        self
+    }
+
     /// Outcome of the workspace-layout pre-flight that ran when this runtime
     /// opened: which layout migrations (if any) were auto-applied.
-    pub fn layout_upgrade_report(&self) -> &orbit_store::migrate::layout::LayoutUpgradeReport {
-        &self.stored().layout_report
+    pub fn layout_upgrade_report(&self) -> &orbit_store::workflow::layout::LayoutUpgradeReport {
+        &self.layout_report
     }
 
     #[cfg(any(test, feature = "test-support"))]

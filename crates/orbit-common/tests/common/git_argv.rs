@@ -2,19 +2,20 @@
 //  Git run a caller-named program is refused before any process starts, and
 //  the plumbing Orbit drives still runs.
 
+const IDENTITY: [&str; 4] = [
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@orbit.invalid",
+];
+
 fn git_ok(repo: &Path, args: &[&str]) -> String {
-    let output = run_git(&orbit_common::Env::capture(), repo, args).expect("admitted argv");
+    let output = run_git(repo, args).expect("admitted argv");
     assert!(output.success, "git {args:?}: {}", output.stderr);
     output.stdout.trim().to_string()
 }
 
 fn repository() -> TempDir {
-    const IDENTITY: [&str; 4] = [
-        "-c",
-        "user.name=fixture",
-        "-c",
-        "user.email=fixture@orbit.invalid",
-    ];
     let repo = TempDir::new().expect("tempdir");
     git_ok(repo.path(), &["init", "-q", "--template=", "-b", "main"]);
     let commit = [
@@ -91,7 +92,7 @@ fn program_running_argv_is_refused_before_git_runs() {
         vec!["--git-dir", ""],
     ];
     for args in refused {
-        match run_git(&orbit_common::Env::capture(), repo.path(), &args) {
+        match run_git(repo.path(), &args) {
             Err(OrbitError::InvalidInput(message)) => {
                 assert!(message.starts_with("refusing to run git"), "{message}");
             }

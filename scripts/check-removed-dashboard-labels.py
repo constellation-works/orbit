@@ -1,16 +1,11 @@
 #!/usr/bin/env python3
 """Fail when a dashboard label removed in the diff is still named in docs.
 
-From the delivery diff against the guardrails base (the merge-base of HEAD and
-`CI_TEST_BASE`, so a base that moved on after the branch point adds nothing to
-the diff, with the agent-main merge-base fallback `scripts/ci-guardrails.sh`
-uses), take quoted multi-word
+From the delivery diff against the guardrails base (`CI_TEST_BASE`, with the
+merge-base fallback `scripts/ci-guardrails.sh` uses), take quoted multi-word
 labels on lines removed from `crates/orbit-web/assets/dashboard/**`, drop any
-label the same diff re-adds or the dashboard still renders elsewhere, and
-fail when the label is still present in current-state docs, the website or
-shipped skills. Removed, added and remaining labels are read by one rule
-(`labels_in`), so a label that survives only in a comment, a class list or a
-property name is still a removal. A label used as the prefix
+label the same diff re-adds, and fail when the label is still present in
+current-state docs, the website or shipped skills. A label used as the prefix
 of a longer command inside inline or fenced code is not a label mention; an
 exact code value and visible prose still count. Legitimate keeps are recorded
 in `scripts/removed-dashboard-labels-allowlist.json`. An entry is
@@ -18,10 +13,6 @@ judged only when this diff removes that same label: it is stale when the
 named document no longer contains it. An earlier delivery's entry is left
 alone, and a diff that removes no dashboard label does not judge the
 allowlist.
-
-A checkout that holds no merge-base with `CI_TEST_BASE` (a shallow clone without
-the common ancestor) fails with an insufficient-history report before any removal
-is scanned, rather than comparing from the base tip.
 """
 
 import json
@@ -86,24 +77,9 @@ def comparison_base():
     explicit = os.environ.get("CI_TEST_BASE")
     if explicit:
         result = git("rev-parse", "--verify", f"{explicit}^{{commit}}")
-        if result.returncode != 0:
-            raise ValueError(f"cannot resolve CI_TEST_BASE {explicit!r} to a commit")
-        # A pull request passes its base branch tip, which may have moved past
-        # the head's branch point. Diffing from that tip would read every
-        # label the base added since as one this diff removes, so compare
-        # from the merge-base. A push passes the previous tip, an ancestor of
-        # HEAD, which is its own merge-base, so push runs compare as before.
-        tip = result.stdout.strip()
-        fork = git("merge-base", tip, "HEAD")
-        if fork.returncode == 0 and fork.stdout.strip():
-            return fork.stdout.strip()
-        # A shallow checkout can hold both tips without their common ancestor.
-        # The tip would then count every base addition since the branch point as
-        # a removal, so stop before scanning instead of comparing from it.
-        raise ValueError(
-            f"insufficient history: no common ancestor of CI_TEST_BASE {explicit!r} and HEAD "
-            "in this checkout; fetch enough history to reach it (git fetch --unshallow "
-            "in a shallow clone)")
+        if result.returncode == 0:
+            return result.stdout.strip()
+        raise ValueError(f"cannot resolve CI_TEST_BASE {explicit!r} to a commit")
     for branch in ("refs/remotes/origin/agent-main", "refs/heads/agent-main"):
         if git("rev-parse", "--verify", "--quiet", branch).returncode == 0:
             result = git("merge-base", "HEAD", branch)
@@ -192,47 +168,25 @@ def removed_and_added_labels(base):
     return {label: files for label, files in removed.items() if label not in added}
 
 
-def file_labels(text, path):
-    """Labels a whole dashboard file renders: `labels_in` on each line outside
-    the interior of a block comment that opens its line."""
-    comment = COMMENT_ONLY_BLOCKS.get(os.path.splitext(path)[1])
-    labels = set()
-    inside = False
-    for line in text.splitlines():
-        if inside:
-            closing = line.find(comment[1])
-            if closing < 0:
-                continue
-            inside = False
-            line = line[closing + len(comment[1]):]
-        elif comment is not None:
-            stripped = line.lstrip()
-            if stripped.startswith(comment[0]) and comment[1] not in stripped[len(comment[0]):]:
-                inside = True
-                continue
-        labels.update(labels_in(line, path))
-    return labels
-
-
 def filter_still_present(removed):
-    # A label removed from one dashboard file but still rendered elsewhere in
+    # A label removed from one dashboard file but still present elsewhere in
     # the worktree dashboard is not a removal: docs may name the remaining
-    # instance.
+    # instance. Check raw substrings, mirroring doc_hits.
     if not removed:
         return removed
     root = ROOT / DASHBOARD
     if not root.is_dir():
         return removed
-    remaining = set()
+    texts = []
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
         try:
-            text = path.read_text(errors="replace")
+            texts.append(path.read_text(errors="replace"))
         except OSError:
             continue
-        remaining |= file_labels(text, path.relative_to(ROOT).as_posix())
-    return {label: files for label, files in removed.items() if label not in remaining}
+    return {label: files for label, files in removed.items()
+            if not any(label in text for text in texts)}
 
 
 def doc_paths():

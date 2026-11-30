@@ -2,9 +2,8 @@
 //! flags and valid pool references across detected-family combinations [ORB-14671].
 //! No system lane is seeded: system work draws from the pools [ORB-15663].
 
-use toml::Table;
-
 use crate::ConfigSeed;
+use toml::Table;
 
 const POOL_KEYS: [&str; 4] = [
     "low_complexity_crews",

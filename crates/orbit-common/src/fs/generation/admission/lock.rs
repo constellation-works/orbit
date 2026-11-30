@@ -1,16 +1,17 @@
 //! Shared/exclusive admission, pending switches, and upgrade probes.
 
-use chrono::Utc;
-use fs2::FileExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use fs2::FileExt;
 
 use super::super::identity::CompatibilityIdentity;
 use super::super::paths::{ADMISSION_LOCK, GENERATION_LOCK};
 use super::super::records::{Record, open};
 use super::super::refusal::{self, SWITCH_PENDING, switch_pending, upgrade_holds_admission};
 use super::super::registry::pending_switch;
-use super::super::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT};
+use super::super::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT, QUIESCE_TIMEOUT_ENV};
 use super::guard::Participant;
 use super::waiters::{self as admission_waiters, ExclusiveWaiter};
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
@@ -28,6 +29,17 @@ pub(in super::super) const PROBE_SETTLE: Duration = Duration::from_millis(20);
 /// behind exactly such a pin and must not mistake it for an update.
 const EXCLUSIVE_SETTLE: Duration = Duration::from_millis(250);
 
+/// The configured wait for a breaking upgrade, and for an updater waiting
+/// on short-lived participants (see [`QUIESCE_TIMEOUT_ENV`]), at most
+/// [`MAX_QUIESCE_TIMEOUT`].
+pub fn quiesce_bound() -> Duration {
+    std::env::var(QUIESCE_TIMEOUT_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(DEFAULT_QUIESCE_TIMEOUT, Duration::from_secs)
+        .min(MAX_QUIESCE_TIMEOUT)
+}
+
 /// How a process holds `.generation-admission.lock`.
 ///
 /// Ordinary joins that write nothing shared hold it shared, so they never
@@ -38,17 +50,6 @@ const EXCLUSIVE_SETTLE: Duration = Duration::from_millis(250);
 pub(in super::super) enum Admission {
     Shared,
     Exclusive,
-}
-
-/// The configured wait for a breaking upgrade, and for an updater waiting
-/// on short-lived participants (see [`super::super::QUIESCE_TIMEOUT_ENV`]), at most
-/// [`MAX_QUIESCE_TIMEOUT`].
-pub fn quiesce_bound(env: &crate::Env) -> Duration {
-    env.orbit_upgrade_quiesce_secs()
-        .and_then(std::ffi::OsStr::to_str)
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map_or(DEFAULT_QUIESCE_TIMEOUT, Duration::from_secs)
-        .min(MAX_QUIESCE_TIMEOUT)
 }
 
 /// Take admission in `mode`, waiting up to `wait` while other startups hold

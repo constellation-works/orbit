@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use orbit_config::CrewPoolEntry;
-use orbit_types::task::{HostOs, TaskComplexity, TaskOsRequirement};
+use orbit_types::task::TaskComplexity;
 use serde::{Deserialize, Serialize};
 
 pub(super) const POOLS_KEY: &str = "auto_crew_pools";
@@ -26,27 +26,6 @@ pub(super) const COMPLEXITIES: [TaskComplexity; 4] = [
     TaskComplexity::Hard,
     TaskComplexity::XHard,
 ];
-
-/// Whose hosts a crew pool draw filters its members by.
-#[derive(Clone, Copy)]
-pub(crate) enum PoolHost<'a> {
-    /// The host the draw runs on: admission, provider holds and activity
-    /// fallbacks.
-    Executing,
-    /// Any host serving with this one whose OS the task's tags admit: the
-    /// creation-time draw, which lets a task wait for a follower-only crew.
-    Serving(&'a TaskOsRequirement),
-    /// The OS of the executor a claim request comes from, `None` when it is
-    /// outside the `os:` namespace. The owner redraws a pulled task's crew
-    /// for that executor, so this host's own OS does not count.
-    Executor(Option<HostOs>),
-}
-
-impl<'a> From<Option<&'a TaskOsRequirement>> for PoolHost<'a> {
-    fn from(task_os: Option<&'a TaskOsRequirement>) -> Self {
-        task_os.map_or(Self::Executing, Self::Serving)
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CapturedCrewPool {

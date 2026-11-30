@@ -15,10 +15,7 @@ docs/design-patterns/test_strategy.md), so the numbers stay comparable.
 
 import argparse
 import json
-import os
-import tempfile
 import re
-import stat
 import sys
 from collections import Counter
 from pathlib import Path
@@ -206,39 +203,8 @@ def main(argv=None):
         return 2
 
     if args.write_baseline:
-        temporary = None
-        try:
-            destination = args.write_baseline
-            if destination.is_symlink():
-                destination = destination.resolve(strict=True)
-            # Resolution proves existence, not type: a FIFO or device would be replaced by os.replace (STD-03 §R29).
-            if destination.exists() and not destination.is_file():
-                raise OSError(f"{destination} is not a regular file")
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=destination.parent,
-                                             prefix=f".{destination.name}.", delete=False) as stream:
-                temporary = Path(stream.name)
-                if destination.is_file():
-                    os.fchmod(stream.fileno(), stat.S_IMODE(destination.stat().st_mode))
-                stream.write(json.dumps(baseline_of(current), indent=2, sort_keys=True) + "\n")
-                # Make the complete temporary file durable before it can replace the baseline (STD-03 §R5).
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, destination)
-            # Sync the parent directory so the rename itself survives a crash (STD-03 §R5).
-            directory_fd = os.open(destination.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-        except OSError as error:
-            print(f"unit-test ratchet: cannot write baseline {args.write_baseline}: {error}", file=sys.stderr)
-            return 2
-        finally:
-            if temporary is not None and temporary.exists():
-                try:
-                    temporary.unlink()
-                except OSError as error:
-                    print(f"unit-test ratchet: cannot remove temporary baseline {temporary}: {error}", file=sys.stderr)
+        args.write_baseline.write_text(json.dumps(baseline_of(current), indent=2, sort_keys=True) + "\n",
+                                       encoding="utf-8")
         return 0
 
     if args.check:

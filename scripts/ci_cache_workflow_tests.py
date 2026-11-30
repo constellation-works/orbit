@@ -178,7 +178,7 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         # dependencies; the whole-root digest moved the restore prefix, so
         # rust-cache restored nothing and Test build compiled for 524/518 s.
         # The exact key still changes through Cargo.lock; Cargo rebuilds only
-        # the units whose inputs changed (docs/runbooks/RB-05-compiler-cache.md).
+        # the units whose inputs changed (docs/runbooks/compiler-cache.md).
         base = ('[workspace]\nmembers=["crates/member"]\nresolver="2"\n'
                 '[profile.dev.package."*"]\nopt-level=1\n'
                 '[workspace.package]\nversion="0.51.0"\nedition="2024"\n'
@@ -325,8 +325,6 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(exist_ok=True)
         shutil.copy(ROOT / "scripts/with-test-build-lint.sh", scripts)
-        shutil.copy(ROOT / "scripts/check-rust-source-order.py", scripts)
-        (scripts / "rust-source-order-baseline.tsv").touch()
         env = dict(os.environ, **self.seed["env"], **job.get("env", {}), **step.get("env", {}))
         env.update(PATH=f"{cargo.parent}:{os.environ['PATH']}", FIXTURE_COMMANDS=str(commands),
                    FIXTURE_EXIT=str(failure))
@@ -349,8 +347,8 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
                     self.assertTrue(commands)
                     if role == "seed-check":
                         self.assertEqual([c["argv"] for c in commands], [
-                            ["check", "--locked", "--workspace", "--lib", "--bins", "--message-format=json"],
-                            ["doc", "--locked", "--no-deps", "--workspace", "--message-format=json"],
+                            ["check", "--locked", "--workspace", "--lib", "--bins"],
+                            ["doc", "--locked", "--no-deps", "--workspace"],
                             ["check", "--locked", "--workspace", "--lib", "--bins", "--tests",
                              "--target", "aarch64-apple-darwin"]])
                         self.assertEqual([c["wrapper"] for c in commands],
@@ -362,8 +360,7 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
                     else:
                         self.assertTrue(all(c["wrapper"] == "clippy-driver" for c in commands))
                         self.assertEqual([c["argv"] for c in commands], [
-                            ["test", "--no-run", "--locked", "--workspace", "--lib", "--bins",
-                             "--tests", "--examples", "--message-format=json"]])
+                            ["test", "--no-run", "--locked", "--workspace", "--lib", "--bins", "--tests", "--examples"]])
                         self.assertIn("-A__CLIPPY_HACKERY__clippy::disallowed_methods", commands[0]["lint"])
             # A producer failure is visible and does not run later commands;
             # a subsequent ordinary push can try again, with no hidden retry.

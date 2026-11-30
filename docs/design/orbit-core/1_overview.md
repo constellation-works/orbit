@@ -1,8 +1,7 @@
 ---
 title: Orbit Core — Overview
 owner: codex
-created_date: 2026-07-04
-updated_date: 2026-11-27
+last_updated: 2026-11-20
 last_validated: 2026-11-14
 status: Implemented
 stage: shipped
@@ -37,10 +36,9 @@ Bootstrap depends on application because it seeds through application-owned
 definitions, and it opens the runtime too. Neither application nor the adapter names bootstrap or
 composition; they reach them through application-owned ports [ORB-22005].
 `orbit-runtime` never depends on `orbit-core`,
-so kernel code cannot import application or adapter code, and it does not
-call back into them either. A kernel mechanism that needs a use case's answer
-takes it as an argument, and a flow that needs both lives in `orbit-core`
-[ORB-28395].
+so kernel code cannot import application or adapter code. Where a kernel
+mechanism finishes through a use case, it calls the `ApplicationPort` trait
+that composition supplies when it builds the kernel.
 
 `orbit_core::OrbitRuntime` stays the public runtime type. It owns a
 `RuntimeKernel` and dereferences to it, so callers reach kernel methods
@@ -82,6 +80,11 @@ source scan, enforces the runtime direction.
   handles, event bus, audit, claims, reservations, process/tool execution
   mechanisms, and construction from an already-resolved config value. The
   actor context, root paths and cost types live there too.
+- **Application port** — `orbit_runtime::ApplicationPort`, the operations
+  the kernel calls back into (task reads, automation updates, audit records,
+  run reconciliation, crew redraws). `orbit-core`'s `composition` module
+  implements it on `CoreApplicationPort`, which hands each call the
+  `OrbitRuntime` that owns the kernel.
 - **Application operations** — use-case DTOs and coordinated task, job,
   workflow, search, and health behavior. Store-coordinated
   lifecycle transitions live here; pure invariants live in `orbit-types`.
@@ -125,33 +128,34 @@ source scan, enforces the runtime direction.
 |---|---|---|
 | Runtime mechanisms | `crates/orbit-runtime/src/` | [ORB-10886], [ORB-17906] |
 | Kernel re-export and `OrbitRuntime` wrapper | `crates/orbit-core/src/runtime/` | [ORB-17906] |
+| Kernel application port implementation | `crates/orbit-core/src/composition/application_port.rs` | — |
 | Application operations and DTOs | `crates/orbit-core/src/application/` | [ORB-10886] |
 | Shared application constants and DTOs | `crates/orbit-core/src/application/contracts/` | [ORB-17924] |
 | Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs` (re-exported from `contracts`), `crates/orbit-core/src/application/contracts/schedule_display.rs` | [ORB-22623], [ORB-22688] |
-| Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`, settings by `application::contracts` | [ORB-22688] |
-| Task-to-automation port | `crates/orbit-core/src/application/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
+| Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`, re-exported as `routines::clock` | [ORB-22688] |
+| Task-to-automation port | `crates/orbit-core/src/application/task/automation_port.rs`, implemented in `automation/task_port.rs` | [ORB-17924], [ORB-17943] |
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/application/task/*_port.rs`, implemented in each module's `task_port.rs` | [ORB-17936] |
-| Task-owned notice closure on done | `crates/orbit-core/src/application/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
-| Task-owned checkpoint cost projection | `crates/orbit-core/src/application/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
+| Task-owned notice closure on done | `crates/orbit-core/src/application/task/notice_port.rs` (`TaskNoticePort`), implemented in `notice/close.rs` | [ORB-23017] |
+| Task-owned checkpoint cost projection | `crates/orbit-core/src/application/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `evolution/operations.rs` | [ORB-23018] |
 | Task-owned corpus appends and digest | `crates/orbit-core/src/application/task/corpus_port.rs` (`TaskCorpusPort`), implemented in `agent_corpus.rs` | [ORB-23421] |
-| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/application/task/{base_revision,executor_host_os}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
-| Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
+| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/application/task/{base_revision,executor_host_os}.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289] |
+| Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/application/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/application/job/review_hook.rs` | [ORB-17924] |
-| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
+| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and `pull_drain/job_port.rs` | [ORB-17937] |
 | Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/application/job/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
 | Run-owned audit writer, worker-exit evidence and definition reads, below `job/pipeline` | `crates/orbit-core/src/application/job/run/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
-| Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
-| Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
+| Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/application/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
+| Distributed-owned experiment capture port | `crates/orbit-core/src/application/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
 | Tag-instruction-owned experiment overlay port | `crates/orbit-core/src/application/tag_instructions.rs` (`TagInstructionExperimentPort`), implemented in `experiment/tag_instruction_port.rs` | [ORB-23019] |
-| Application-owned ports the adapter implements | `crates/orbit-core/src/application/contracts/tool_invocation.rs` (`ToolInvocationPort`) and `crates/orbit-core/src/unit/pull_drain/drain/mod.rs` (`PullTransportPort`), implemented in `adapter/tool_execution.rs` and `adapter/engine_host/actions/pull/adapters.rs` | [ORB-22004] |
+| Application-owned ports the adapter implements | `crates/orbit-core/src/application/contracts/tool_invocation.rs` (`ToolInvocationPort`) and `crates/orbit-core/src/application/pull_drain/drain/mod.rs` (`PullTransportPort`), implemented in `adapter/tool_execution.rs` and `adapter/engine_host/actions/pull/adapters.rs` | [ORB-22004] |
 | Task bundle export/import/reindex and publication | `crates/orbit-core/src/application/task_bundle/{migration,publication}.rs` | [ORB-24534] |
-| Product identity marker | `crates/orbit-core/src/app/workspace/product_profile.rs` | [ORB-22005] |
+| Product identity marker | `crates/orbit-core/src/application/workspace/product_profile.rs` | [ORB-22005] |
 | Tool/engine/command adapters | `crates/orbit-core/src/adapter/` | [ORB-10886] |
 | Initialization and managed defaults | `crates/orbit-core/src/bootstrap/` | [ORB-10886] |
 | Config loading and runtime assembly | `crates/orbit-core/src/composition/runtime.rs` | [ORB-10886] |
-| Context assembly | `crates/orbit-runtime/src/host/context.rs` | — |
+| Context assembly | `crates/orbit-runtime/src/context/state.rs` | — |
 | Resolved-config consumption | `crates/orbit-runtime/src/builder.rs` | [ORB-10885], [ORB-10886] |
-| Config layering and admission (owning crate); pure TOML path access and the typed dotted-path read are in its private `document::paths` leaf below aliases, seeding, operation policy and the key registry; the key registry sits above the domain admission modules (`aliases`, `attention`, `crew`, `operation`, `provider_limit`, `seeding`), which may not name it, and its snapshot projections live beside `ConfigSnapshot`; no-follow file reads and path admission are in its private `document::io` leaf below loading, diagnostics and the mutable `ConfigStore`, and that leaf stays free of TOML; the shared parse of an admitted file into one document is in its private `document::parse` leaf, which calls `document::io` and admits no policy; the built-in crew registry is in its private `crew_defaults` leaf below snapshot admission, resolved config and seeding, and the registry may not name resolved config (guarded by `scripts/check-dependency-direction.sh`) | `crates/orbit-config/src/` | [ORB-10885] |
+| Config layering and admission (owning crate); pure TOML path access and the typed dotted-path read are in its private `config_document` leaf below aliases, seeding, operation policy and the key registry; the key registry sits above the domain admission modules (`aliases`, `attention`, `crew`, `operation`, `provider_limit`, `seeding`), which may not name it, and its snapshot projections live beside `ConfigSnapshot`; no-follow file reads and path admission are in its private `config_io` leaf below loading, diagnostics and the mutable `ConfigStore`, and that leaf stays free of TOML; the shared parse of an admitted file into one document is in its private `config_toml` leaf, which calls `config_io` and admits no policy; the built-in crew registry is in its private `crew_defaults` leaf below snapshot admission, resolved config and seeding, and the registry may not name resolved config (guarded by `scripts/check-dependency-direction.sh`) | `crates/orbit-config/src/` | [ORB-10885] |
 | Registered runtime + routine composition | `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-cmd/src/registry/routines.rs` | — |
 | Host identity + local workspace catalog | `crates/orbit-registry/src/` | — |
 | Tool dispatch and command-audit boundary | `crates/orbit-core/src/adapter/command/dispatch/` | [ORB-10886] |
@@ -160,16 +164,11 @@ source scan, enforces the runtime direction.
 
 ## 4. Store Access Boundary
 
-`OrbitStores`, defined in `orbit-runtime`'s `stored` module, holds the concrete
-access handles used by Core: a `TaskV2Store`, `TaskCoordination`, the task
-document, history, artifact and reservation repositories, the lexical index,
-job runs, executor and policy `FileStore`s, and the host SQLite `Store`. Core
-uses these stores and repositories directly; for example, executor definition
-reads and writes go through a `FileStore` and its `executor_def` repository.
-These handles are internal, not an external SDK surface. Outer crates use
-explicit `OrbitRuntime` methods and application APIs. Runtime exposes
-mechanisms; coordination across stores or side effects belongs to the owning
-application operation.
+`OrbitStores`, defined in `orbit-runtime`'s `context` module, is the typed holder
+for `orbit-store` backends; it is not an external SDK surface. Code inside Core
+delegates ordinary persistence to the owning backend traits [ORB-10355], while
+outer crates use explicit `OrbitRuntime` methods and application APIs. Runtime exposes mechanisms; coordination across
+stores or side effects belongs to the owning application operation.
 
 ## 5. Application-Internal Layering
 
@@ -318,10 +317,8 @@ moved the backlog forecast out of `task` to its own place in the order:
   handoff-to-claim read `landing_claim` lives in `task/handoff_claim.rs`, so
   task and job no longer resolve claims through landing. Review dispatches
   at the same acceptance and approval points through its own
-  `review::ReviewLandingDispatchPort`. `app/port.rs` implements the port for
-  `ReviewLandingDispatch`, its alias of `unit::landing::ReviewPort`, and
-  delegates to `landing::dispatch_recorded_authority`; failures are still
-  logged and leave the durable request pending [ORB-22708].
+  `review::ReviewLandingDispatchPort`, implemented in `landing/review_port.rs`;
+  failures are still logged and leave the durable request pending [ORB-22708].
 - **Selector matching.** `search` sits outside the order, above `task`: it
   reads task candidates and uses the pure matcher owned by
   `task/selector_match.rs`, exported as `task::task_selectors_contain_path`.
@@ -387,7 +384,7 @@ moved the backlog forecast out of `task` to its own place in the order:
   an inherent `OrbitRuntime` method that an `impl OrbitRuntime` block under
   `adapter/` defines with a visibility that reaches it. Application reaches tool
   execution through `contracts::ToolInvocationPort` and the pull transport
-  through `unit::pull_drain::PullTransportPort`, both implemented on `OrbitRuntime` by
+  through `pull_drain::drain::PullTransportPort`, both implemented on `OrbitRuntime` by
   the adapter; the adapter's inherent tool methods stay for its own callers. A
   bare `name(` is a free function, not an up-call, so only `receiver.name(`,
   `OrbitRuntime::name(`, `Self::name(` and the qualified-self forms
@@ -423,29 +420,29 @@ lowest of the ten modules above `contracts`.
 it or call its inherent methods [ORB-24548]. Two
 edges leave or enter it from outside the order:
 
-- **Forecast → `app::codebase` (authorized).** `assembly.rs` calls
-  `crate::app::codebase::task_riskiness_model(runtime)`, and the returned model
-  answers `forecast_regression_prior`. The guard allows exactly that line, and
-  refuses any other path into `app::codebase` and any reference from
-  `app::codebase` back to the forecast.
+- **Forecast → `codebase` (authorized).** `assembly.rs` calls
+  `runtime.task_riskiness_model()`, and the returned model answers
+  `forecast_regression_prior`. The guard allows exactly that line, and refuses
+  any other path or inherent call into `codebase` and any reference from
+  `codebase` back to the forecast.
 - **`routines` → forecast (downward).** The sweep clock in
   `routines/sweep/tick.rs` calls `record_scheduled_backlog_forecast`. `routines` is
   outside the order, above `automation` and `auto_tasks` (next paragraph).
 
-Review has no edge into `app::codebase`. Selective-review retirement removed
+Review has no edge into `codebase`. Selective-review retirement removed
 admission's risk-model freeze and `TaskRiskinessModel::diff_model_identity`;
 admission captures the legacy `selective_before_landing` field as `None`.
 Codebase retains ownership of the estimator for its remaining consumers,
 including the authorized forecast call above. Review owns no risk-model
 identity port. The dependency guard rejects production review paths into
-`app::codebase`, including grouped imports, aliases and `super::` chains. The
-forecast's exact-line allowance does not apply to review.
+codebase, including grouped imports and `super::` chains, and calls to
+codebase-owned inherent `OrbitRuntime` methods derived from their defining
+impls. The forecast's exact-line allowance does not apply to review.
 
 Reviewer effort selection still needs the candidate's reviewable lines and
 changed files. It reads them through review's `ReviewCandidateSizePort`;
-`app/codebase/diff_stat.rs` implements the port on `ReviewPort`, a struct
-holding the runtime that `app/port.rs` binds, by delegating to the existing
-`candidate_review_size` calculation. This preserves path filters,
+`codebase/diff_stats.rs` implements the port on `OrbitRuntime` by delegating to
+the existing `candidate_review_size` calculation. This preserves path filters,
 counting and unreadable-repository or commit fallbacks while removing the
 remaining inherent-method back-edge. The port carries only optional counts,
 with no estimator identity or selective-review policy.
@@ -457,9 +454,8 @@ condition hold's continuity limit are owned by the `orbit-clock` crate below
 Core [ORB-22688] and named through `contracts`, the one contract that reads and
 writes a file, under a root its caller names. The
 `ScheduleDisplayState` `auto_tasks` projects is in `contracts::schedule_display`.
-`app::routine` re-exports the clock operations (`clock_status`, `install_clock`,
-`set_clock_enabled`, `set_clock_cadence`, convergence and inspection) for outer
-consumers, and `application::contracts` re-exports the clock settings. Resident owns
+`routines::clock` and `routines::status` re-export them for outer consumers, a
+compatibility shim whose retirement is a follow-up. Resident owns
 `resident::ResidentRoutineStatusPort`, whose `disabled_resident_cycle_routine_name`
 returns only `Option<String>`; `routines/resident_port.rs` implements it on
 `OrbitRuntime` [ORB-22956]. The existing `resident_cycle_routine_disabled`
@@ -534,24 +530,23 @@ shim until its remaining callers import `job::run::definition`, a follow-up.
 This cuts the direct `run` ↔ `pipeline` cycle, not the larger strongly
 connected component both modules still sit in.
 
-`codebase/diff_stat.rs` owns landed task line aggregation over landed diff
+`codebase/diff_stats.rs` owns landed task line aggregation over landed diff
 rows, shared by agent facts and experiment readout. Experiment reads agent
 facts, while the dependency guard rejects agents paths, grouped imports,
 `super::` chains and calls to experiment-owned inherent methods. This cuts
 the direct agents/experiment cycle; the separate crew_memory cycle remains.
 
-`app::codebase` (the analytics behind `orbit codebase`) sits outside the order
-but above `task` [ORB-22625]. Task owns the pure block classification
+`codebase` (the analytics behind `orbit codebase`) sits outside the order but
+above `task` [ORB-22625]. Task owns the pure block classification
 (`task::block_cause`: `BlockCause`, `Anchor`, `classify_block`, `actor_kind`,
 `entry_marks_run`), which its blocked-recovery readout calls, and records a
-done landing's diff stats through `task::TaskCodebasePort`, which
-`app::codebase` implements on `TaskPort` in `app/codebase/diff_stat.rs`, bound
-in `app/port.rs`. `codebase` keeps the
+done landing's diff stats through `task::TaskCodebasePort`, which `codebase`
+implements on `OrbitRuntime` in `codebase/diff_stats.rs`. `codebase` keeps the
 failed-claim settlement read that needs `distributed`, so `task -> codebase ->
 distributed` no longer climbs; it also keeps the persisted representation of
 `BlockCause`, and re-exports the moved names as a compatibility shim for
-`app::agent` and its own modules, whose retirement is a follow-up. The guard
-refuses every `task` path into `app::codebase`.
+`agents` and its own modules, whose retirement is a follow-up. The guard's
+`task` upper-module list names `codebase`.
 
 `resident` (resident orchestrator mandates) sits outside the order but above
 `task` [ORB-22955]: it drives task writes and reads task history, so task
@@ -567,23 +562,26 @@ resident-defined inherent method from `task` is refused.
 `notice` (fleet notices) sits outside the order but above `task` [ORB-23017].
 It reads tasks for poster authority and linked-task status, so a transition
 into done closes linked notices only through `task::TaskNoticePort`, which
-`app/notice` implements in `app/notice/close.rs` and `app/port.rs` binds. The hook delegates
+`notice` implements on `OrbitRuntime` in `notice/close.rs`. The hook delegates
 to `materialize_notice_closures_for_done_task`, keeping the unit return and
 the best-effort warn-on-failure log. The closure tick, dedupe keys, revision
-checks, owner fencing and closure timing stay in notice. The guard refuses
-`application/task` paths referencing `app::notice`.
+checks, owner fencing and closure timing stay in notice. The guard's `task`
+upper-module list names `notice`, so a path, grouped tree, `super::` chain
+or call to a notice-defined inherent method from `task` is refused.
 
 `evolution` (the capability-gap ledger) sits outside the order but above
 `task` [ORB-23018]. It reads tasks for cost validation and proposal state and
 replays task comments for recovery. Task writes project checkpoint costs only
 through `task::TaskEvolutionPort::project_task_checkpoint_costs`, implemented
-in `app/evolution/ledger.rs` and bound in `app/port.rs`, forwarding to the existing
+on `OrbitRuntime` in `evolution/operations.rs` by forwarding to the existing
 `ingest_checkpoint_costs`. The call stays immediately after the durable task
 mutation under the task lock: ingestion errors still propagate after the
 comment commits. Proposal refresh, coordination authority checks, source-key
-deduplication and persisted occurrences stay unchanged, as does the
+deduplication and persisted occurrences stay unchanged, as does the public
 `reconcile_evolution_checkpoint` replay path for interrupted ingestion. The
-guard refuses `application/task` paths referencing `app::evolution`.
+guard's `task` upper-module list names `evolution`, refusing task paths,
+grouped trees, `super::` chains and evolution-owned inherent calls. All public
+evolution APIs remain available.
 
 `agent_corpus` (the workspace agent corpus) sits outside the order but above
 `task` [ORB-23421]. It reads decision rules, task history and tasks back, and
@@ -630,7 +628,7 @@ the lower modules’ direct edges into `landing`.
 - [ORB-22625] — moved the block classification into `task`, routed the done-landing diff stats through `task::TaskCodebasePort`, and added `codebase` to the guarded `task` upper modules.
 - [ORB-22956] — cut resident's cycle status back-edge through `resident::ResidentRoutineStatusPort`, implemented by `routines`, and guarded resident references and inherent calls into routines.
 - [ORB-22955] — cut task's grant-answer and resident-comment calls into `resident` through `task::TaskResidentPort`, implemented by `resident`, and added `resident` to the guarded `task` upper modules.
-- [ORB-22688] — moved the host sweep clock (`routines/clock`, its settings and unit templates) into the `orbit-clock` crate, which names only `orbit-common` and so compiles outside the serial Core library; Core re-exported it at the old `routines/clock` paths, since replaced by the `app::routine` and `application::contracts` re-exports.
+- [ORB-22688] — moved the host sweep clock (`routines/clock`, its settings and unit templates) into the `orbit-clock` crate, which names only `orbit-common` and so compiles outside the serial Core library; Core re-exports it at the old paths.
 - [ORB-22623] — cut automation's and auto_tasks' back-edges into `routines` by moving the clock settings and `ScheduleDisplayState` to `contracts`, and guarded the direction.
 - [ORB-22807] — removed visual review: `visual_delivery`, `review::ReviewVisualPort`, `distributed::DistributedVisualPort`, `task::mock_admission` and `task::visual_review_json` are gone, `landing` calls down into `task`, `job` and `distributed` only, and the guard's `visual_delivery` rule is dropped.
 - [ORB-23017] — cut task's done-transition notice closure through `task::TaskNoticePort`, implemented by `notice`, and added `notice` to the guarded `task` upper modules.

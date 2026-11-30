@@ -1,18 +1,12 @@
 //! Crew registry handlers.
 
+use crate::state::{DashboardState, Ws};
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::app::run::Command as RunCommand;
 use serde_json::json;
 
-use crate::state::run_read;
-use crate::state::{DashboardState, Ws};
-
 pub(super) async fn list_crews(Ws(runtime): Ws) -> Response {
-    match run_read(&runtime, RunCommand::crew_registry()) {
-        Ok(registry) => Json(registry).into_response(),
-        Err(error) => super::helpers::server_error(error),
-    }
+    Json(runtime.configured_crew_registry_projection()).into_response()
 }
 
 /// Read crew registries from the same pinned workspace generation.
@@ -36,7 +30,7 @@ pub(super) async fn list_all_crews(
             let runtime = pinned.runtime_for(&entry.id).ok()?;
             Some((
                 entry.id.clone(),
-                run_read(&runtime, RunCommand::crew_registry()).ok()?,
+                runtime.configured_crew_registry_projection(),
             ))
         })
         .into_iter()

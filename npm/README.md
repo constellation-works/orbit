@@ -45,7 +45,7 @@ npm install -g @orbit-tools/cli
 Windows via WSL2 has not yet been verified on a Windows host. Native Windows
 is not supported; building from source does not change that. Running the npm
 command in a native Windows shell fails with `EBADPLATFORM` because the package
-supports macOS and Linux only. See the [Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md) for setup.
+supports macOS and Linux only. See the [Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/windows-wsl2.md) for setup.
 
 ## Environment variables
 

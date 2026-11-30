@@ -16,21 +16,20 @@
 //! and no regeneration. A `machine.task_prefix` that contradicts the ids the
 //! local task store has already minted fails closed there, at the allocator.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_config::{ConfigScope, ConfigStore, load_machine_settings};
 use orbit_types::identity::{MACHINE_ID_PREFIX, validate_machine_name, validate_new_task_prefix};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The global `config.toml` this machine's `[machine]` table lives in.
 pub const CONFIG_TOML_FILE: &str = "config.toml";
 /// Pre-ORB-12725 identity file, kept only to name it in the refusal when it
 /// is the sole identity source.
 const LEGACY_HOST_TOML_FILE: &str = "host.toml";
-
-static MACHINE_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// This machine's identity, as admitted from the global `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,11 +261,7 @@ fn write_machine_identity(
 ) -> Result<(), OrbitError> {
     let path = config_path(global_root);
     ConfigStore::with_write_lock(&path, || {
-        let mut store = ConfigStore::open(
-            &orbit_common::Env::capture(),
-            ConfigScope::Global,
-            path.clone(),
-        )?;
+        let mut store = ConfigStore::open(ConfigScope::Global, path.clone())?;
         store.set_machine_identity(&identity.id, &identity.name, &identity.task_prefix)?;
         orbit_config::seed_new_machine_defaults(&mut store)?;
         store.save()
@@ -281,6 +276,8 @@ pub fn os_hostname() -> Option<String> {
         .map(|name| name.to_string_lossy().trim().to_string())
         .filter(|name| !name.is_empty())
 }
+
+static MACHINE_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Generate an opaque, stable `hm_<hex>` machine id. Called exactly once per
 /// machine (at create); the persisted value is never regenerated.

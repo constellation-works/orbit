@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_engine::RunLifecycle;
-use orbit_store::contract::JobRunQuery;
+use orbit_engine::RuntimeHost;
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState, ReviewEvidenceHold};
 use serde_json::{Value, json};
 
@@ -17,7 +17,8 @@ fn hold_key(hold: &ReviewEvidenceHold) -> String {
 
 /// Seed a persisted run and optional outcome, without starting a worker.
 fn seed_run(fixture: &Fixture, input: Value, at: DateTime<Utc>, output: Option<Value>) {
-    let mut run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let mut run = fixture
+        .runtime
         .insert_job_run(
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             1,
@@ -41,10 +42,7 @@ fn seed_run(fixture: &Fixture, input: Value, at: DateTime<Utc>, output: Option<V
         .runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.job_run()
-                .put(&fixture.runtime.workspace_id().unwrap(), &run, Some(&state))
-        })
+        .upsert_job_run_for_workspace(&fixture.runtime.workspace_id().unwrap(), &run, Some(&state))
         .unwrap();
 }
 
@@ -53,10 +51,7 @@ fn recent_runs(fixture: &Fixture) -> Vec<JobRun> {
         .runtime
         .sqlite_store()
         .unwrap()
-        .read()
-        .unwrap()
-        .job_run()
-        .list(
+        .list_job_runs_for_workspace(
             &fixture.runtime.workspace_id().unwrap(),
             &JobRunQuery {
                 job_id: Some(REVIEW_EVIDENCE_FULFILMENT_JOB.into()),
@@ -121,12 +116,7 @@ fn age_out(fixture: &Fixture, key: &str) {
         .runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            for (run, state) in &paired {
-                tx.job_run().put(&workspace_id, run, *state)?;
-            }
-            Ok(())
-        })
+        .upsert_job_runs_for_workspace(&workspace_id, &paired)
         .unwrap();
     let window = recent_runs(fixture);
     assert_eq!(window.len(), 200);
@@ -157,9 +147,10 @@ fn a_final_fulfilment_outcome_stays_closed_after_aging_out() {
     );
     age_out(&fixture, &key);
     let before = recent_runs(&fixture);
-    let tick =
-        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
-            .unwrap();
+    let tick = fixture
+        .runtime
+        .run_review_evidence_fulfilment_tick(Utc::now())
+        .unwrap();
     assert!(tick.skipped.is_none(), "{tick:?}");
     assert!(
         tick.dispatched.is_empty(),
@@ -196,10 +187,7 @@ fn retryable_and_missing_outcomes_keep_their_budget_after_aging_out() {
         for attempt in 2..=3 {
             age_out(&fixture, &key);
             let (run_id, result) = fulfil_once(&fixture);
-            let run = orbit_core::test_support::EngineHost::new(&fixture.runtime)
-                .get_job_run(&run_id)
-                .unwrap()
-                .unwrap();
+            let run = fixture.runtime.get_job_run(&run_id).unwrap().unwrap();
             assert_eq!(
                 run.input.unwrap()["attempt_key"],
                 format!("{key}#{attempt}"),
@@ -209,11 +197,10 @@ fn retryable_and_missing_outcomes_keep_their_budget_after_aging_out() {
             assert_eq!(result["retryable"], true);
         }
         age_out(&fixture, &key);
-        let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
-            &fixture.runtime,
-            Utc::now(),
-        )
-        .unwrap();
+        let tick = fixture
+            .runtime
+            .run_review_evidence_fulfilment_tick(Utc::now())
+            .unwrap();
         assert!(tick.skipped.is_none(), "{tick:?}");
         assert!(
             tick.dispatched.is_empty(),

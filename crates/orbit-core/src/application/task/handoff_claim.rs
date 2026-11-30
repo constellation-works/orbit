@@ -1,7 +1,7 @@
 //! Resolve an accepted handoff to its owning execution claim.
 
 use orbit_common::{ClaimRefusalKind, OrbitError};
-use orbit_store::contract::ClaimInspection;
+use orbit_store::contracts::ClaimInspection;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 
 use crate::OrbitRuntime;
@@ -14,7 +14,7 @@ impl OrbitRuntime {
         &self,
         handoff_id: &str,
     ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
-        for claim in self.resolve_execution_claims()? {
+        for claim in self.stores().tasks().resolve_execution_claims()? {
             let Some(accepted) = self
                 .stores()
                 .tasks()

@@ -5,14 +5,13 @@
 //! host could serve is refused. The fixture composes the host OS and labels,
 //! so each test behaves the same on every machine CI runs it on.
 
-use orbit_common::OrbitError;
-use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
+use orbit_core::{
+    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus,
+};
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
 use orbit_types::task::HostOs;
-use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -56,7 +55,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -129,9 +128,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
 
     let placement = "waits for a host labelled `gpu` (requires_labels): no registered serving \
                      host carries them";
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&plain, &[], None, 50, &[])
-            .unwrap();
+    let readiness = plain.workspace_auto_readiness(&[], None, 50, &[]).unwrap();
     let entry = readiness["tasks"]
         .as_array()
         .unwrap()
@@ -157,7 +154,7 @@ fn a_host_without_the_labels_withholds_the_task_and_names_the_wait() {
     assert_eq!(row["placement_wait"], placement, "{listed}");
 
     let refused = plain
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+        .submit_ship_run(orbit_core::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: std::slice::from_ref(&labelled.id),

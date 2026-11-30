@@ -3,8 +3,7 @@ summary: "MCP Session Context — Decisions"
 type: design
 title: "MCP Session Context — Decisions"
 owner: codex
-created_date: 2026-05-21
-updated_date: 2026-08-22
+last_updated: 2026-08-22
 last_validated: 2026-10-17
 status: Accepted
 feature: mcp-session-context

@@ -3,9 +3,8 @@ summary: "Lexical task search using SQLite FTS5 BM25."
 type: design
 title: "Task Search — Overview"
 owner: codex
-created_date: 2026-05-09
-updated_date: 2026-11-15
-last_validated: 2026-11-27
+last_updated: 2026-11-15
+last_validated: 2026-11-15
 status: Implemented
 stage: shipped
 next: "—"
@@ -71,7 +70,7 @@ The index retains `semantic.db` for persisted-path compatibility. The first
 writable open migrates earlier FTS layouts and removes the obsolete `embeddings`
 and `id_allocations` tables; vacuum runs when either existed. Read-only runtimes can search an
 existing index, while an unavailable index uses the bundle substring fallback.
-See [upgrade guidance](../../runbooks/RB-20-upgrades.md#lexical-search-migration).
+See [upgrade guidance](../../runbooks/upgrades.md#lexical-search-migration).
 
 The public query mode is lexical. There is no inference backend, download,
 background worker, or separate executable. Friction retrieval is unchanged.
@@ -83,9 +82,9 @@ All rows describe landed behavior at the current integration checkout.
 | Concern | Current source | Task |
 |---------|----------------|------|
 | Lexical index, transactional replacement/rebuild, chunking and legacy-schema migration | [lexical/](../../../crates/orbit-search/src/lexical/) | [ORB-12742] removed the semantic stack and retained lexical search; [ORB-24482] kept search current after claim-transaction evidence writes; [ORB-24636] recorded sidecar coverage on unchanged-text writes |
-| Ranked task candidates, bundle supplementation and partial-match labels | [search/candidate.rs](../../../crates/orbit-core/src/app/search/candidate.rs) | [ORB-14596] added partial matches; [ORB-14790] bounded their scan |
-| Workspace-scoped fan-out and interleaving | [search/federated.rs](../../../crates/orbit-core/src/app/search/federated.rs) | [ORB-11027] delivered federated search |
-| Reindex and unified task/friction search entry points | [search/runtime.rs](../../../crates/orbit-core/src/app/search/runtime.rs) | [ORB-12742] retained the lexical query and rebuild surfaces |
+| Ranked task candidates, bundle supplementation and partial-match labels | [search/candidates.rs](../../../crates/orbit-core/src/application/search/candidates.rs) | [ORB-14596] added partial matches; [ORB-14790] bounded their scan |
+| Workspace-scoped fan-out and interleaving | [search/federated.rs](../../../crates/orbit-core/src/application/search/federated.rs) | [ORB-11027] delivered federated search |
+| Reindex and unified task/friction search entry points | [search/runtime.rs](../../../crates/orbit-core/src/application/search/runtime.rs) | [ORB-12742] retained the lexical query and rebuild surfaces |
 | CLI/MCP operation declaration | [governance/search.rs](../../../crates/orbit-common/src/governance/search.rs) | [ORB-15942] migrated search to the operation registry |
 
 ## Task References

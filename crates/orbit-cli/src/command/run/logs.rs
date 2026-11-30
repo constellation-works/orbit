@@ -1,10 +1,7 @@
 use clap::Args;
-use orbit_common::Env;
-use orbit_core::Core;
-use orbit_core::app::run::PipelineWorkerLogSnapshot;
-use orbit_core::app::run::RunCliInvocationProfile;
-use orbit_core::app::run::{Command, exec};
-use orbit_types::workflow::JobRun;
+use orbit_core::application::job::PipelineWorkerLogSnapshot;
+use orbit_core::runtime::audit::run_logs::RunCliInvocationProfile;
+use orbit_core::{JobRun, OrbitRuntime};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -12,11 +9,10 @@ use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::time::Duration;
 
-use crate::command::{CommandOut, Payload};
-use crate::output::common::sink::OutputMode;
+use crate::command::{CommandOut, Execute, Payload};
+use crate::output::sink::OutputMode;
 
-use super::steps::RunRead;
-use orbit_core::app::run::{LogFollower, LogSnapshot};
+use super::steps::{RunRead, resolve_run, resolve_step_filter};
 
 #[derive(Args)]
 #[command(
@@ -42,19 +38,18 @@ pub struct RunLogsArgs {
     pub no_reconcile: bool,
 }
 
-impl RunLogsArgs {
-    pub(super) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+impl Execute for RunLogsArgs {
+    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
         if self.follow {
             return follow_logs_payload(
-                core,
-                env,
+                runtime,
                 self.run_id.as_deref(),
                 self.step_id.as_deref(),
                 RunRead::from_no_reconcile(self.no_reconcile),
             );
         }
         run_logs_payload(
-            core,
+            runtime,
             self.run_id.as_deref(),
             self.step_id.as_deref(),
             RunRead::from_no_reconcile(self.no_reconcile),
@@ -62,47 +57,32 @@ impl RunLogsArgs {
     }
 }
 
-enum FollowError {
-    Runtime(orbit_common::OrbitError),
-    Io(std::io::Error),
-}
-
-impl From<orbit_common::OrbitError> for FollowError {
-    fn from(error: orbit_common::OrbitError) -> Self {
-        Self::Runtime(error)
-    }
-}
-
-impl From<std::io::Error> for FollowError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-#[derive(Default)]
-struct FollowedPrefix {
-    bytes: usize,
-    hash: DefaultHasher,
-}
-
 fn follow_logs_payload(
-    core: &Core,
-    env: &Env,
+    runtime: &OrbitRuntime,
     run_id: Option<&str>,
     step_id: Option<&str>,
     read: RunRead,
 ) -> CommandOut {
-    let follower = exec(core, Command::follow_logs(run_id, step_id, read))?.value;
-    let log_path = orbit_common::observability::logging::global_jsonl_log_path(env)?;
+    let run = resolve_run(runtime, run_id, read)?;
+    let steps = runtime.collect_run_audit_steps(&run.run_id)?;
+    let step_filter = resolve_step_filter(&run, &steps, step_id)?;
+    let runtime = runtime.clone();
+    let log_path = orbit_common::observability::logging::global_jsonl_log_path()?;
     Ok(Payload::stream(
-        json!({"run_id": follower.run_id(), "follow": true}),
+        json!({"run_id": run.run_id, "follow": true}),
         Box::new(move |sink, writer| {
             let json = matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson);
-            let result = follow_logs(&follower, &log_path, json, writer);
+            let result = follow_logs(
+                &runtime,
+                &run.run_id,
+                step_filter.as_deref(),
+                read,
+                &log_path,
+                json,
+                writer,
+            );
             match result {
-                Err(FollowError::Io(error))
-                    if crate::output::common::pipe::is_broken_pipe(&error) =>
-                {
+                Err(FollowError::Io(error)) if crate::output::pipe::is_broken_pipe(&error) => {
                     Ok(())
                 }
                 Err(FollowError::Io(error)) => Err(error.into()),
@@ -118,12 +98,14 @@ fn follow_logs_payload(
 /// writer. Keep only offsets, counts and checksums while following. Durable
 /// captures cover a disabled or rotated trace feed without discarding output.
 fn follow_logs(
-    follower: &LogFollower,
+    runtime: &OrbitRuntime,
+    run_id: &str,
+    step: Option<&str>,
+    read: RunRead,
     path: &std::path::Path,
     json: bool,
     writer: &mut dyn Write,
 ) -> Result<(), FollowError> {
-    let run_id = follower.run_id();
     let mut feeds = vec![(path.to_path_buf(), 0)];
     if let Some(agent_path) = orbit_common::observability::logging::agent_jsonl_log_path(path) {
         feeds.push((agent_path, 0));
@@ -133,17 +115,17 @@ fn follow_logs(
     loop {
         // Read state first, then drain output. A terminal record guarantees its
         // invocation captures have already been persisted.
-        let run = follower.state()?;
-        if !follower.step_filtered() {
+        let run = read.show(runtime, run_id)?;
+        if step.is_none() {
             for (path, offset) in &mut feeds {
                 drain_provider_lines(path, run_id, offset, &mut streamed, json, writer)?;
             }
         }
-        if follower.step_filtered() || run.state.is_terminal() {
+        if step.is_some() || run.state.is_terminal() {
             // The step filter and the emitted-invocation set apply before any
             // blob is read, so each capture is loaded once however long the
             // run keeps polling.
-            let records = follower.captures(&completed)?;
+            let records = runtime.collect_new_run_cli_invocations(run_id, step, &completed)?;
             let mut captures = std::collections::BTreeMap::<(String, String), String>::new();
             for record in &records {
                 completed.insert(record.event_id.clone());
@@ -174,7 +156,7 @@ fn follow_logs(
                 // a following reader never silently loses retained evidence.
                 if prefix.is_some() && remainder.is_none() {
                     writeln!(
-                        crate::output::common::sink::stderr().lock(),
+                        std::io::stderr().lock(),
                         "Live logs differ from the retained capture; replaying captured {stream} for {provider}."
                     )?;
                 }
@@ -185,8 +167,8 @@ fn follow_logs(
             }
             if run.state.is_terminal() {
                 if records.is_empty()
-                    && !follower.step_filtered()
-                    && let Some(snapshot) = follower.worker_log()?
+                    && step.is_none()
+                    && let Some(snapshot) = runtime.read_pipeline_worker_log(run_id)?
                     && let Some(content) = snapshot.content
                 {
                     emit_follow_record(run_id, "worker", "stderr", &content, json, writer)?;
@@ -198,6 +180,29 @@ fn follow_logs(
         writer.flush()?;
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+enum FollowError {
+    Runtime(orbit_core::OrbitError),
+    Io(std::io::Error),
+}
+
+impl From<orbit_core::OrbitError> for FollowError {
+    fn from(error: orbit_core::OrbitError) -> Self {
+        Self::Runtime(error)
+    }
+}
+
+impl From<std::io::Error> for FollowError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+#[derive(Default)]
+struct FollowedPrefix {
+    bytes: usize,
+    hash: DefaultHasher,
 }
 
 fn drain_provider_lines(
@@ -272,9 +277,7 @@ fn emit_follow_record(
         })?;
         writeln!(writer)?;
     } else if stream == "stderr" {
-        crate::output::common::sink::stderr()
-            .lock()
-            .write_all(text.as_bytes())?;
+        std::io::stderr().lock().write_all(text.as_bytes())?;
     } else {
         writer.write_all(text.as_bytes())?;
     }
@@ -282,19 +285,25 @@ fn emit_follow_record(
 }
 
 fn run_logs_payload(
-    core: &Core,
+    runtime: &OrbitRuntime,
     run_id: Option<&str>,
     step_id: Option<&str>,
     read: RunRead,
 ) -> CommandOut {
-    let LogSnapshot {
-        run,
-        records,
-        worker,
-    } = exec(core, Command::logs(run_id, step_id, read))?.value;
+    let run = resolve_run(runtime, run_id, read)?;
+    let audit_steps = runtime.collect_run_audit_steps(&run.run_id)?;
+    let step_filter = resolve_step_filter(&run, &audit_steps, step_id)?;
+    // The step filter applies before any blob is read.
+    let records = runtime.collect_new_run_cli_invocations(
+        &run.run_id,
+        step_filter.as_deref(),
+        &HashSet::new(),
+    )?;
+
     if records.is_empty() {
-        return worker_log_fallback_payload(worker, &run);
+        return worker_log_fallback_payload(runtime, &run);
     }
+
     let doc = json!({
         "run_id": run.run_id,
         "job_id": run.job_id,
@@ -322,10 +331,8 @@ fn run_logs_payload(
 /// invocation to show. That worker still writes its own
 /// `<run_id>.worker.log` directly; fall back to it instead of reporting no
 /// logs when the file is actually sitting on disk.
-fn worker_log_fallback_payload(
-    worker_log: Option<PipelineWorkerLogSnapshot>,
-    run: &JobRun,
-) -> CommandOut {
+fn worker_log_fallback_payload(runtime: &OrbitRuntime, run: &JobRun) -> CommandOut {
+    let worker_log = runtime.read_pipeline_worker_log(&run.run_id)?;
     let doc = json!({
         "run_id": run.run_id,
         "job_id": run.job_id,

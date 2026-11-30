@@ -11,10 +11,6 @@ pub const DEFAULT_BATCH_SIZE: usize = 5;
 /// Upper bound on members in one attempt; also the largest observation page.
 pub const MAX_BATCH_SIZE: usize = 50;
 
-/// Most distinct members one consumer's working state retains, and most
-/// failed records it keeps; the store refuses a checkpoint above either.
-pub const MEMBER_CAPACITY: usize = 1000;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StateTriggerKind {
@@ -49,12 +45,6 @@ pub enum StateTriggerKind {
     /// a cycle and no cycle is live: one member per mandate, admitted one at
     /// a time.
     ResidentDue,
-    /// A fleet notice of kind `warn` that an operator did not post and that
-    /// has been open for `[decision_channel] notice_after`: one member per
-    /// notice. The key and the fingerprint are the notice id, so a re-post
-    /// or a corroboration does not notify again. The member settles when
-    /// the notice leaves open or its notification is assessed.
-    NoticeStanding,
 }
 
 impl StateTriggerKind {
@@ -76,10 +66,6 @@ impl StateTriggerKind {
             // ships in a later slice; a state routine on this kind targets
             // that job by this canonical name.
             StateTriggerKind::DecisionRequested => "decision_request_pipeline",
-            // The notification job the same transport plugin ships for a
-            // standing notice. This trigger names it; the job itself is a
-            // later slice.
-            StateTriggerKind::NoticeStanding => "notice_standing_pipeline",
             StateTriggerKind::ResidentDue => "resident_cycle_pipeline",
         }
     }
@@ -497,6 +483,14 @@ impl StateMember {
     }
 }
 
+/// Trimmed non-empty `task.crew`, or `None` when unset. Matches the identity
+/// `resolve_crew_for_run_input` requires to be unanimous across a bundle.
+pub fn bundle_crew(crew: Option<&str>) -> Option<String> {
+    crew.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 /// One claim over a batch of due members [ORB-12746]. `member` is the first
 /// member and `members` the whole batch; a record persisted before batching
 /// carries `member` alone, which [`MemberAttempt::members`] reads as a batch
@@ -604,6 +598,10 @@ pub struct MemberState {
     pub scan_after: Option<String>,
 }
 
+/// Most distinct members one consumer's working state retains, and most
+/// failed records it keeps; the store refuses a checkpoint above either.
+pub const MEMBER_CAPACITY: usize = 1000;
+
 impl MemberState {
     /// Distinct keys the pending, assessed and withheld working state holds:
     /// a member pending beside its withheld reason or superseded assessment
@@ -673,12 +671,4 @@ pub struct BatchMember {
     /// `settled`, `max_wait` or `grant` for a member about to be admitted;
     /// `admitted` for one already in flight.
     pub reason: String,
-}
-
-/// Trimmed non-empty `task.crew`, or `None` when unset. Matches the identity
-/// `resolve_crew_for_run_input` requires to be unanimous across a bundle.
-pub fn bundle_crew(crew: Option<&str>) -> Option<String> {
-    crew.map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
 }

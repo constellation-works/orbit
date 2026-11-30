@@ -8,10 +8,27 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
+use orbit_store::contracts::{DrainIntentRecord, DrainIntentState};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+
+/// The drain intent as readiness and the dashboard report it: `intent` is
+/// `off`, `on` or `paused`; `by`, `source`, `at` and `reason` say who set it,
+/// from which surface, when and why (absent while `off`).
+#[must_use]
+pub fn drain_intent_json(record: Option<&DrainIntentRecord>) -> Value {
+    match record {
+        None => json!({ "intent": "off" }),
+        Some(record) => json!({
+            "intent": record.intent.as_str(),
+            "by": record.actor,
+            "source": record.source,
+            "at": record.updated_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "reason": record.reason,
+        }),
+    }
+}
 
 /// One drain's admission window: from when it started to when it stopped
 /// admitting (its deadline, an admissions stop or cancel, or its end,
@@ -34,7 +51,7 @@ impl OrbitRuntime {
         let runs =
             self.stores()
                 .jobs()
-                .list_job_runs_filtered(&orbit_store::contract::JobRunQuery {
+                .list_job_runs_filtered(&orbit_store::contracts::JobRunQuery {
                     job_id: Some(orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB.to_string()),
                     recency_since: Some(since),
                     include_steps: false,
@@ -126,22 +143,5 @@ impl OrbitRuntime {
                 "drain intent not recorded"
             );
         }
-    }
-}
-
-/// The drain intent as readiness and the dashboard report it: `intent` is
-/// `off`, `on` or `paused`; `by`, `source`, `at` and `reason` say who set it,
-/// from which surface, when and why (absent while `off`).
-#[must_use]
-pub fn drain_intent_json(record: Option<&DrainIntentRecord>) -> Value {
-    match record {
-        None => json!({ "intent": "off" }),
-        Some(record) => json!({
-            "intent": record.intent.as_str(),
-            "by": record.actor,
-            "source": record.source,
-            "at": record.updated_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            "reason": record.reason,
-        }),
     }
 }

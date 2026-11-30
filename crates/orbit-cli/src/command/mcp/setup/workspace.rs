@@ -1,11 +1,9 @@
 use std::env;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use orbit_cmd::registry_runtime::{RegisteredRuntimeFactory, global_root_for};
-use orbit_common::Env;
-use orbit_common::OrbitError;
+use orbit_core::OrbitError;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceRegistry};
 
@@ -22,11 +20,9 @@ pub(super) struct WorkspaceLayout {
 
 pub(super) fn resolve_workspace_layout(
     root_override: Option<&Path>,
-    global_orbit_dir: Option<&Path>,
-    env: &Env,
 ) -> Result<WorkspaceLayout, OrbitError> {
     let cwd = env::current_dir().map_err(|err| OrbitError::Io(err.to_string()))?;
-    resolve_workspace_layout_for_cwd(&cwd, root_override, global_orbit_dir, env)
+    resolve_workspace_layout_for_cwd(&cwd, root_override)
 }
 
 /// Resolve the checkout these MCP setup commands operate on.
@@ -39,10 +35,8 @@ pub(super) fn resolve_workspace_layout(
 fn resolve_workspace_layout_for_cwd(
     cwd: &Path,
     root_override: Option<&Path>,
-    global_orbit_dir: Option<&Path>,
-    env: &Env,
 ) -> Result<WorkspaceLayout, OrbitError> {
-    let explicit_root = explicit_orbit_root(cwd, root_override, env)?;
+    let explicit_root = explicit_orbit_root(cwd, root_override)?;
     let explicit_root = explicit_root.as_deref();
     let registry_root = registry_root(explicit_root);
 
@@ -53,7 +47,7 @@ fn resolve_workspace_layout_for_cwd(
         .flatten();
     let (repo_root, orbit_root) = match registered_paths {
         Some(paths) => paths,
-        None => unregistered_checkout_paths(cwd, explicit_root, global_orbit_dir, env)?,
+        None => unregistered_checkout_paths(cwd, explicit_root)?,
     };
     let workspace_id = registry_root
         .as_deref()
@@ -75,17 +69,17 @@ fn resolve_workspace_layout_for_cwd(
 fn explicit_orbit_root(
     cwd: &Path,
     root_override: Option<&Path>,
-    env: &Env,
 ) -> Result<Option<PathBuf>, OrbitError> {
-    let env_root = env.orbit_root().and_then(OsStr::to_str);
+    let env_root = env::var("ORBIT_ROOT").ok();
     let raw = root_override
         .map(|root| root.to_string_lossy())
         .or_else(|| {
             env_root
+                .as_deref()
                 .filter(|value| !value.trim().is_empty())
                 .map(std::borrow::Cow::Borrowed)
         });
-    raw.map(|raw| orbit_core::app::workspace::resolve_root_path_value(env, &raw, cwd))
+    raw.map(|raw| orbit_core::runtime::resolve_root_path_value(&raw, cwd))
         .transpose()
 }
 
@@ -114,16 +108,13 @@ fn has_registry(global_root: &Path) -> bool {
 /// catalog needs to be embedded. A repo-local `.orbit` is workspace data and
 /// has no catalog of its own, so it is not a launch root. Callers omit the
 /// result from federated entries.
-pub(super) fn embedded_launch_root(
-    candidate: &Path,
-    global_orbit_dir: Option<&Path>,
-) -> Option<PathBuf> {
+pub(super) fn embedded_launch_root(candidate: &Path) -> Option<PathBuf> {
     if candidate.as_os_str().is_empty() || !has_registry(candidate) {
         return None;
     }
     let candidate = canonical_or_original(candidate);
-    match global_orbit_dir {
-        Some(default_root) if paths_equivalent(&candidate, default_root) => None,
+    match workspace_registry::global_orbit_dir() {
+        Ok(default_root) if paths_equivalent(&candidate, &default_root) => None,
         _ => Some(candidate),
     }
 }
@@ -226,11 +217,9 @@ fn sole_checkout_for_root<'a>(
 fn unregistered_checkout_paths(
     cwd: &Path,
     root_override: Option<&Path>,
-    global_orbit_dir: Option<&Path>,
-    env: &Env,
 ) -> Result<(PathBuf, PathBuf), OrbitError> {
     let Some(root) = root_override else {
-        return walk_up_checkout_paths(cwd, global_orbit_dir, env);
+        return walk_up_checkout_paths(cwd);
     };
 
     let repo_root = root
@@ -246,14 +235,10 @@ fn unregistered_checkout_paths(
     Ok((repo_root.to_path_buf(), root.to_path_buf()))
 }
 
-fn walk_up_checkout_paths(
-    cwd: &Path,
-    global_orbit_dir: Option<&Path>,
-    env: &Env,
-) -> Result<(PathBuf, PathBuf), OrbitError> {
+fn walk_up_checkout_paths(cwd: &Path) -> Result<(PathBuf, PathBuf), OrbitError> {
     if cwd.file_name().is_some_and(|name| name == ".orbit")
         && cwd.is_dir()
-        && !is_global_orbit_dir(cwd, global_orbit_dir)
+        && !is_global_orbit_dir(cwd)
     {
         return Ok((cwd.parent().unwrap_or(cwd).to_path_buf(), cwd.to_path_buf()));
     }
@@ -261,10 +246,10 @@ fn walk_up_checkout_paths(
     // Skip the user's global $HOME/.orbit during ancestor walk-up. It is the
     // global Orbit root, not a workspace, so adopting it would silently write
     // workspace-scope MCP configs to home-scope paths.
-    let home = env_home_dir(env);
+    let home = env_home_dir();
     for ancestor in cwd.ancestors() {
         let orbit_root = ancestor.join(".orbit");
-        if orbit_root.is_dir() && !is_global_orbit_dir(&orbit_root, global_orbit_dir) {
+        if orbit_root.is_dir() && !is_global_orbit_dir(&orbit_root) {
             return Ok((ancestor.to_path_buf(), orbit_root));
         }
         if home
@@ -299,8 +284,11 @@ fn registered_workspace_id(global_root: &Path, repo_root: &Path) -> Option<Strin
         .map(|selected| selected.workspace.id)
 }
 
-fn is_global_orbit_dir(candidate: &Path, global_orbit_dir: Option<&Path>) -> bool {
-    global_orbit_dir.is_some_and(|global| paths_equivalent(candidate, global))
+fn is_global_orbit_dir(candidate: &Path) -> bool {
+    let Ok(global) = workspace_registry::global_orbit_dir() else {
+        return false;
+    };
+    paths_equivalent(candidate, &global)
 }
 
 fn paths_equivalent(left: &Path, right: &Path) -> bool {
@@ -311,12 +299,12 @@ fn canonical_or_original(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub(super) fn env_home_dir(env: &Env) -> Option<PathBuf> {
-    env.home()
+pub(super) fn env_home_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            env.userprofile()
+            env::var_os("USERPROFILE")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         })

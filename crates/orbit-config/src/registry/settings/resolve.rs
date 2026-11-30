@@ -1,5 +1,7 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use orbit_common::OrbitError;
-use orbit_common::env_vars;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::identity::{
     Crew, is_env_var_name, resolve_crew, validate_machine_id, validate_machine_name,
@@ -7,87 +9,12 @@ use orbit_types::identity::{
 };
 use orbit_types::workflow::automation::members::MaterialField;
 use orbit_types::workflow::{ConventionTemplate, PrBodyTemplateSource, Provider, TemplateSurface};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use super::super::{
-    CONSTELLATION_DEFAULT_PROVIDER_ENV, ConfigAllowedValues, DEFAULT_WORKFLOW_CREW, describe,
+    CONSTELLATION_DEFAULT_PROVIDER_ENV, ConfigAllowedValues, DEFAULT_WORKFLOW_CREW,
+    LEGACY_DEFAULT_WORKFLOW_CREW, describe,
 };
 use crate::memory_limit::MemoryLimit;
-
-/// `workflow.test_paths` default: test directories and test-file naming
-/// conventions shared across languages, not one toolchain's layout.
-const DEFAULT_TEST_PATHS: &[&str] = &[
-    "**/test/**",
-    "**/tests/**",
-    "**/__tests__/**",
-    "**/spec/**",
-    "**/testdata/**",
-    "**/*_test.*",
-    "**/*.test.*",
-    "**/test_*.*",
-    "**/*_spec.*",
-    "**/*.spec.*",
-];
-
-/// `workflow.non_code_paths` default: prose, configuration, data and media.
-const DEFAULT_NON_CODE_PATHS: &[&str] = &[
-    "docs/**",
-    "**/*.md",
-    "**/*.mdx",
-    "**/*.rst",
-    "**/*.txt",
-    "**/*.json",
-    "**/*.yaml",
-    "**/*.yml",
-    "**/*.toml",
-    "**/*.lock",
-    "**/*.csv",
-    "**/*.golden",
-    "**/*.png",
-    "**/*.jpg",
-    "**/*.jpeg",
-    "**/*.gif",
-    "**/*.webp",
-    "**/*.svg",
-    "**/*.ico",
-    "**/LICENSE*",
-];
-
-/// Built-in `workflow.purpose_crews.final_recovery`: the strongest reasoning crews, so
-/// the last automated look at a failed task is the most capable one.
-pub(crate) const DEFAULT_FINAL_RECOVERY_CREWS: &[&str] = &["sol:100", "opus:20"];
-
-/// Default `retention.audit_days` and `retention.runs_days`.
-pub(super) const DEFAULT_RETENTION_DAYS: u32 = 60;
-
-/// Default `machine.worker_memory_high`: throttle one run well before it can
-/// crowd out the host (2026-09-23 OOM outage, ORB-12903).
-pub(super) const DEFAULT_WORKER_MEMORY_HIGH: MemoryLimit = MemoryLimit::Percent(40);
-
-/// Default `machine.worker_memory_max`: one runaway run keeps at most half of
-/// physical RAM, leaving the rest for the host and sibling runs.
-pub(super) const DEFAULT_WORKER_MEMORY_MAX: MemoryLimit = MemoryLimit::Percent(50);
-
-const DEFAULT_WORKER_TASKS_MAX: u32 = 4096;
-
-/// Default `workflow.mid_run_steering.max_rounds`.
-const DEFAULT_MID_RUN_STEERING_MAX_ROUNDS: u8 = 2;
-
-/// Default `workflow.standing_drain.window`: the 24-hour drain window cap.
-pub(super) const DEFAULT_STANDING_DRAIN_WINDOW_SECONDS: u64 = 86_400;
-
-/// Default `workflow.standing_drain.min_resubmit_interval`: ten minutes.
-pub(super) const DEFAULT_STANDING_DRAIN_MIN_RESUBMIT_SECONDS: u64 = 600;
-
-/// Default `[decision_channel] notice_after`: one hour.
-pub(super) const NOTICE_AFTER_DEFAULT_SECONDS: u64 = 3600;
-
-/// Shortest admitted `notice_after` wait.
-pub(super) const NOTICE_AFTER_MIN_SECONDS: u64 = 60;
-
-/// Longest admitted `notice_after` wait: 30 days.
-pub(super) const NOTICE_AFTER_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// Add the physical layer to value-admission errors while preserving other
 /// error kinds for callers that distinguish I/O and store failures.
@@ -153,6 +80,45 @@ pub(super) fn resolve_light_delivery_paths(
         orbit_types::task::DEFAULT_LIGHT_DELIVERY_PATHS,
     )
 }
+
+/// `workflow.test_paths` default: test directories and test-file naming
+/// conventions shared across languages, not one toolchain's layout.
+const DEFAULT_TEST_PATHS: &[&str] = &[
+    "**/test/**",
+    "**/tests/**",
+    "**/__tests__/**",
+    "**/spec/**",
+    "**/testdata/**",
+    "**/*_test.*",
+    "**/*.test.*",
+    "**/test_*.*",
+    "**/*_spec.*",
+    "**/*.spec.*",
+];
+
+/// `workflow.non_code_paths` default: prose, configuration, data and media.
+const DEFAULT_NON_CODE_PATHS: &[&str] = &[
+    "docs/**",
+    "**/*.md",
+    "**/*.mdx",
+    "**/*.rst",
+    "**/*.txt",
+    "**/*.json",
+    "**/*.yaml",
+    "**/*.yml",
+    "**/*.toml",
+    "**/*.lock",
+    "**/*.csv",
+    "**/*.golden",
+    "**/*.png",
+    "**/*.jpg",
+    "**/*.jpeg",
+    "**/*.gif",
+    "**/*.webp",
+    "**/*.svg",
+    "**/*.ico",
+    "**/LICENSE*",
+];
 
 fn resolve_path_filter_default(
     key: &str,
@@ -224,6 +190,10 @@ pub(super) fn resolve_generated_paths(
     Ok(resolved)
 }
 
+/// Built-in `workflow.purpose_crews.final_recovery`: the strongest reasoning crews, so
+/// the last automated look at a failed task is the most capable one.
+pub(crate) const DEFAULT_FINAL_RECOVERY_CREWS: &[&str] = &["sol:100", "opus:20"];
+
 /// Trim forge logins, drop blanks and duplicates, and keep a stable order.
 /// Forge logins are case-insensitive, so they are compared lowercased.
 pub(super) fn normalize_logins(raw: Vec<String>) -> Vec<String> {
@@ -236,6 +206,9 @@ pub(super) fn normalize_logins(raw: Vec<String>) -> Vec<String> {
     logins.dedup();
     logins
 }
+
+/// Default `retention.audit_days` and `retention.runs_days`.
+pub(super) const DEFAULT_RETENTION_DAYS: u32 = 60;
 
 pub(super) fn resolve_retention_days(
     raw: Option<u32>,
@@ -262,6 +235,14 @@ pub(super) fn resolve_retention_days(
         _ => resolve_bounded_range(raw, default, key),
     }
 }
+
+/// Default `machine.worker_memory_high`: throttle one run well before it can
+/// crowd out the host (2026-09-23 OOM outage, ORB-12903).
+pub(super) const DEFAULT_WORKER_MEMORY_HIGH: MemoryLimit = MemoryLimit::Percent(40);
+/// Default `machine.worker_memory_max`: one runaway run keeps at most half of
+/// physical RAM, leaving the rest for the host and sibling runs.
+pub(super) const DEFAULT_WORKER_MEMORY_MAX: MemoryLimit = MemoryLimit::Percent(50);
+const DEFAULT_WORKER_TASKS_MAX: u32 = 4096;
 
 /// Admit a systemd memory size through [`MemoryLimit::parse`].
 ///
@@ -295,6 +276,9 @@ pub(super) fn resolve_machine_labels(raw: Option<Vec<String>>) -> Result<Vec<Str
     orbit_types::task::normalize_host_labels(raw.unwrap_or_default(), "machine.labels")
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
+
+/// Default `workflow.mid_run_steering.max_rounds`.
+const DEFAULT_MID_RUN_STEERING_MAX_ROUNDS: u8 = 2;
 
 /// Each steering round re-dispatches an agent step, so the key's declared
 /// maximum bounds how many a run may spend before it holds instead.
@@ -448,6 +432,9 @@ pub(super) fn resolve_default_crew(
     if crews.contains_key(DEFAULT_WORKFLOW_CREW) {
         return Ok(Some(DEFAULT_WORKFLOW_CREW.to_string()));
     }
+    if crews.contains_key(LEGACY_DEFAULT_WORKFLOW_CREW) {
+        return Ok(Some(LEGACY_DEFAULT_WORKFLOW_CREW.to_string()));
+    }
     if crews.is_empty() || !require_selection {
         return Ok(None);
     }
@@ -459,13 +446,7 @@ pub(super) fn resolve_default_crew(
 
 pub(super) fn default_pass_list() -> Vec<String> {
     #[allow(unused_mut)]
-    let mut vars = vec![
-        env_vars::HOME,
-        env_vars::PATH,
-        env_vars::CODEX_HOME,
-        env_vars::TMPDIR,
-        env_vars::USER,
-    ];
+    let mut vars = vec!["HOME", "PATH", "CODEX_HOME", "TMPDIR", "USER"];
     #[cfg(target_os = "macos")]
     vars.push("__CF_USER_TEXT_ENCODING");
     vars.into_iter().map(ToString::to_string).collect()
@@ -568,12 +549,12 @@ pub(super) fn resolve_build_output_env(
         let reserved = identity.starts_with("ORBIT_")
             || matches!(
                 identity.as_str(),
-                env_vars::PATH
-                    | env_vars::HOME
-                    | env_vars::USER
-                    | env_vars::LOGNAME
-                    | env_vars::SHELL
-                    | env_vars::TMPDIR
+                "PATH"
+                    | "HOME"
+                    | "USER"
+                    | "LOGNAME"
+                    | "SHELL"
+                    | "TMPDIR"
                     | "TMP"
                     | "TEMP"
                     | "PWD"
@@ -660,96 +641,6 @@ pub(super) fn resolve_mcp_toolsets(raw: Option<Vec<String>>) -> Result<Vec<Strin
         kept.push(trimmed.to_string());
     }
     Ok(kept)
-}
-
-/// `machine.web.trusted_hosts`: lowercase DNS names in first-seen order
-/// without duplicates. A scheme, port, path, IP literal or loopback name is
-/// refused: loopback Hosts already have their own gate, and the dashboard
-/// matches a trusted Host only on its default HTTPS port.
-pub(super) fn resolve_web_trusted_hosts(
-    raw: Option<Vec<String>>,
-) -> Result<Vec<String>, OrbitError> {
-    const KEY: &str = "machine.web.trusted_hosts";
-    let mut hosts: Vec<String> = Vec::new();
-    for entry in raw.unwrap_or_default() {
-        let host = entry.trim().to_ascii_lowercase();
-        let valid_label = |label: &str| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        };
-        let dns_name = !host.is_empty() && host.len() <= 253 && host.split('.').all(valid_label);
-        if !dns_name || host.parse::<std::net::IpAddr>().is_ok() || host == "localhost" {
-            return Err(OrbitError::InvalidInput(format!(
-                "{KEY} has invalid entry '{}'; expected a DNS name without scheme or port, \
-                 such as node.tailnet.ts.net, that is not an IP address or localhost",
-                entry.trim()
-            )));
-        }
-        if !hosts.contains(&host) {
-            hosts.push(host);
-        }
-    }
-    Ok(hosts)
-}
-
-/// `machine.web.trusted_logins`: trimmed login names in first-seen order
-/// without duplicates, compared exactly against `Tailscale-User-Login`.
-pub(super) fn resolve_web_trusted_logins(
-    raw: Option<Vec<String>>,
-) -> Result<Vec<String>, OrbitError> {
-    const KEY: &str = "machine.web.trusted_logins";
-    let mut logins: Vec<String> = Vec::new();
-    for entry in raw.unwrap_or_default() {
-        let login = entry.trim();
-        if login.is_empty() || login.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(OrbitError::InvalidInput(format!(
-                "{KEY} has invalid entry '{}'; expected a Tailscale login name such as user@example.com",
-                login.escape_debug()
-            )));
-        }
-        if !logins.iter().any(|kept| kept == login) {
-            logins.push(login.to_string());
-        }
-    }
-    Ok(logins)
-}
-
-/// `machine.web.public_url`: a normalized HTTP or HTTPS origin that readers
-/// can use to open dashboard links.
-pub(super) fn resolve_web_public_url(raw: Option<String>) -> Result<Option<String>, OrbitError> {
-    const KEY: &str = "machine.web.public_url";
-    let Some(value) = resolve_optional_non_empty(raw, KEY)? else {
-        return Ok(None);
-    };
-    let parsed = url::Url::parse(&value).map_err(|_| {
-        OrbitError::InvalidInput(format!(
-            "{KEY} must be an http or https origin without a path, query, or fragment; \
-             for example https://node.tailnet.ts.net"
-        ))
-    })?;
-    let authority = parsed
-        .as_str()
-        .split_once("://")
-        .map(|(_, remainder)| remainder.split('/').next().unwrap_or_default())
-        .unwrap_or_default();
-    if !matches!(parsed.scheme(), "http" | "https")
-        || parsed.host_str().is_none()
-        || authority.contains('@')
-        || parsed.path() != "/"
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(OrbitError::InvalidInput(format!(
-            "{KEY} must be an http or https origin without a path, query, or fragment; \
-             for example https://node.tailnet.ts.net"
-        )));
-    }
-    Ok(Some(parsed.origin().ascii_serialization()))
 }
 
 /// `machine.mcp.role`: unset, or one role name.
@@ -856,30 +747,10 @@ pub(super) fn resolve_tag_requires_labels(
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
 }
 
-/// `[decision_channel] notice_after`: `Some(seconds)` when a warn notice
-/// must stand that long before it is observed, `None` for `off`.
-///
-/// Unset is the default hour. `off` in any ASCII case observes nothing.
-/// Any other value is a duration from one minute through 30 days.
-pub(super) fn resolve_notice_after(raw: Option<String>) -> Result<Option<u64>, OrbitError> {
-    let Some(raw) = raw else {
-        return Ok(Some(NOTICE_AFTER_DEFAULT_SECONDS));
-    };
-    if raw.eq_ignore_ascii_case("off") {
-        return Ok(None);
-    }
-    let seconds =
-        orbit_common::protocol::tool_input::parse_duration_seconds(&raw).map_err(|error| {
-            OrbitError::InvalidInput(format!("decision_channel.notice_after: {error}"))
-        })?;
-    if (NOTICE_AFTER_MIN_SECONDS..=NOTICE_AFTER_MAX_SECONDS).contains(&seconds) {
-        Ok(Some(seconds))
-    } else {
-        Err(OrbitError::InvalidInput(format!(
-            "decision_channel.notice_after has invalid value {raw:?}; expected \"off\" or a duration from {NOTICE_AFTER_MIN_SECONDS} to {NOTICE_AFTER_MAX_SECONDS} seconds"
-        )))
-    }
-}
+/// Default `workflow.standing_drain.window`: the 24-hour drain window cap.
+pub(super) const DEFAULT_STANDING_DRAIN_WINDOW_SECONDS: u64 = 86_400;
+/// Default `workflow.standing_drain.min_resubmit_interval`: ten minutes.
+pub(super) const DEFAULT_STANDING_DRAIN_MIN_RESUBMIT_SECONDS: u64 = 600;
 
 /// A `workflow.standing_drain.*` duration (`30m`, `24h`): `default_seconds`
 /// when unset, else the parsed value within `min..=max` seconds.

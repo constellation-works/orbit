@@ -33,18 +33,13 @@
 //! `user_facing_ui` finding adds the `ui` tag to a task that lacks it; apply
 //! never removes one. A `verified_no_diff` assessment that is a no-diff
 //! deliverable rather than an already-fixed finding adds `no-diff-expected`
-//! the same way [ORB-26836]; see `no_diff`. A pilot-block-patterns task whose
-//! prepared corpus mapping is set is not that deliverable, so apply does not
-//! add the tag. See `corpus_mapping`.
+//! the same way [ORB-26836]; see `no_diff`.
 //!
 //! An applied assessment also holds or gates the task: backlog holds from
 //! applied findings (`admission`), prerequisite resolution (`blockers`) and
 //! verified-no-diff holds (`no_diff`).
 
 mod admission;
-
-mod corpus_mapping;
-
 mod apply;
 mod assessment;
 mod attachment_budget;
@@ -59,11 +54,7 @@ mod freshness;
 mod gate_source;
 mod guide_gate;
 pub(crate) mod input;
-
-mod named_step;
 mod no_diff;
-
-mod note;
 mod persist;
 mod post_deploy;
 mod prepare;
@@ -71,8 +62,6 @@ mod promotion;
 mod recheck;
 mod skip;
 pub(crate) mod source;
-
-mod ui_qa;
 mod validation_tools;
 
 pub(crate) use admission::{
@@ -101,9 +90,9 @@ use post_deploy::post_deploy;
 pub(crate) use prepare::prepare;
 pub use promotion::task_pilot_warnings;
 pub(crate) use promotion::{
-    DECISION_PENDING, FOOTPRINT_UNRESOLVED, HeldPilotWarnings, PILOT_HOLD_CLEARANCE_SUMMARY,
-    PromotionFindings, auto_approval_hold_classification, auto_approval_opted_out,
-    held_pilot_warnings, promotion_findings, recommendation_has_evidence, warning_hold_findings,
+    FOOTPRINT_UNRESOLVED, HeldPilotWarnings, PILOT_HOLD_CLEARANCE_SUMMARY, PromotionFindings,
+    auto_approval_hold_classification, auto_approval_opted_out, held_pilot_warnings,
+    promotion_findings, recommendation_has_evidence, warning_hold_findings,
 };
 pub(crate) use source::requested_base_branch;
 
@@ -122,79 +111,6 @@ use super::legacy_decisions;
 /// run dispatched that pilot [ORB-19544].
 pub(crate) const UNRESOLVED_PILOT_EVENT: &str = "task_pilot_unresolved";
 
-/// Actor that seals a task-pilot replay receipt on its audit comment.
-const PILOT_ACTOR: &str = "task-pilot";
-/// The tag a `user_facing_ui` finding adds: tasks whose change a user sees.
-const UI_TAG: &str = orbit_types::task::UI_TAG;
-
-/// Field carrying the deterministic validation-tool feasibility findings, on
-/// both a prepared task snapshot and the assessment apply reports for it
-/// [ORB-11980].
-pub(super) const VALIDATION_TOOL_WARNINGS: &str = "validation_tool_warnings";
-
-/// Prepared-snapshot and partition field listing the `(criterion, tool)`
-/// operator-only tool mentions the deterministic detector found, which the
-/// pilot classifies in `operator_tool_classifications` [ORB-21291]. Written
-/// only when a task has one, so other tasks keep their prepared shape.
-pub(super) const OPERATOR_TOOL_CANDIDATES: &str = "operator_tool_candidates";
-
-/// Prepared-snapshot field carrying the host-verified deterministic
-/// `comment-hygiene` batch preparation result [ORB-26787]. Written only for
-/// selector-free `comment-hygiene` chores.
-pub(super) const COMMENT_HYGIENE_BATCH: &str = "comment_hygiene_batch";
-
-/// Partition field mapping each qualifying `comment-hygiene` task ID to its
-/// deterministic batch preparation payload [ORB-26787].
-pub(super) const COMMENT_HYGIENE_BATCHES: &str = "comment_hygiene_batches";
-
-/// Prepared-snapshot field carrying the effective `[workflow.agent_corpus]`
-/// mapping for a task whose template depends on the corpus. Written whether
-/// or not a mapping is set, and omitted for every other task.
-pub(super) const AGENT_CORPUS_MAPPING: &str = "agent_corpus_mapping";
-
-/// Partition field mapping each corpus-dependent task ID to the effective
-/// `[workflow.agent_corpus]` mapping prepare stated for it.
-pub(super) const AGENT_CORPUS_MAPPINGS: &str = "agent_corpus_mappings";
-
-/// Prepared-snapshot fields carrying the task's durable context creation
-/// grant: the exact selectors it authorizes and the identity of the record.
-pub(super) const CONTEXT_CREATION_SELECTORS: &str = "context_creation_selectors";
-pub(super) const CONTEXT_CREATION_IDENTITY: &str = "context_creation_identity";
-
-/// Prepared-snapshot and partition field carrying the existing selectors
-/// trusted preparation explicitly established as required changes.
-pub(super) const REQUIRED_EXISTING_SELECTORS: &str = "required_existing_selectors";
-
-/// Assessment fields apply attaches: granted creation targets the pilot
-/// omitted and apply kept, and dropped missing selectors no grant covers,
-/// each naming the operator reauthorization path.
-pub(super) const CONTEXT_CREATION_RETAINED: &str = "context_creation_retained";
-pub(super) const CONTEXT_REAUTHORIZATION_REQUIRED: &str = "context_reauthorization_required";
-
-/// Assessment field apply attaches: a review-filed task's evidence selectors
-/// the pilot omitted and apply kept.
-pub(super) const CONTEXT_EVIDENCE_RETAINED: &str = "context_evidence_retained";
-
-/// Optional agent-proposed selector/reason records, validated before review
-/// evidence can leave the lock footprint and persisted in the assessment.
-pub(super) const CONTEXT_EVIDENCE_DROPPED: &str = "context_evidence_dropped";
-
-/// The pilot's finding that a review-filed bug's defect does not exist at
-/// the pinned revision: null, or `{"evidence": "..."}` citing `path:line`.
-/// Apply records it as a REJECTED finding verdict and rejects the task.
-pub(super) const FINDING_INVALID: &str = "finding_invalid";
-
-/// The pilot's typed finding that an acceptance criterion names behaviour
-/// the pinned code or contract contradicts: an array of
-/// `{"criterion": <1-based index>, "evidence": "..."}`. Every entry holds
-/// promotion; there is no advisory opt-out. Absent or null on a historical
-/// receipt reads as empty.
-pub(super) const CONTRACT_CONFLICTS: &str = "contract_conflicts";
-
-/// Assessment field apply attaches when it rewrote a model formatting slip
-/// (today a scalar or missing `evidence_gaps`) instead of rejecting it.
-pub(super) const PILOT_NORMALIZATIONS: &str = "pilot_normalizations";
-
 /// The history entry recording that pilot run `run_id` left a task
 /// undecided. The note keeps the JSON text history views have always shown;
 /// readers take the run from the typed decision.
@@ -210,8 +126,6 @@ pub(crate) fn unresolved_pilot_entry(run_id: &str, at: DateTime<Utc>) -> TaskHis
         decision: Some(TaskDecision::PilotUnresolved {
             pilot_run_id: run_id.to_string(),
         }),
-        surface: None,
-        caller: None,
     }
 }
 
@@ -235,6 +149,11 @@ pub(crate) fn unresolved_pilot_run_id(entry: &TaskHistoryEntry) -> Option<Cow<'_
 pub(crate) fn pilot_assessable_status(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Proposed | TaskStatus::Backlog)
 }
+
+/// Actor that seals a task-pilot replay receipt on its audit comment.
+const PILOT_ACTOR: &str = "task-pilot";
+/// The tag a `user_facing_ui` finding adds: tasks whose change a user sees.
+const UI_TAG: &str = orbit_types::task::UI_TAG;
 
 /// Task-pilot audit comments that carry a receipt, newest first.
 ///
@@ -281,6 +200,61 @@ fn superseded_outcome(task_id: &str, reason: &str, status: TaskStatus, detail: &
         "detail": detail,
     })
 }
+
+/// Field carrying the deterministic validation-tool feasibility findings, on
+/// both a prepared task snapshot and the assessment apply reports for it
+/// [ORB-11980].
+pub(super) const VALIDATION_TOOL_WARNINGS: &str = "validation_tool_warnings";
+
+/// Prepared-snapshot and partition field listing the `(criterion, tool)`
+/// operator-only tool mentions the deterministic detector found, which the
+/// pilot classifies in `operator_tool_classifications` [ORB-21291]. Written
+/// only when a task has one, so other tasks keep their prepared shape.
+pub(super) const OPERATOR_TOOL_CANDIDATES: &str = "operator_tool_candidates";
+
+/// Prepared-snapshot field carrying the host-verified deterministic
+/// `comment-hygiene` batch preparation result [ORB-26787]. Written only for
+/// selector-free `comment-hygiene` chores.
+pub(super) const COMMENT_HYGIENE_BATCH: &str = "comment_hygiene_batch";
+
+/// Partition field mapping each qualifying `comment-hygiene` task ID to its
+/// deterministic batch preparation payload [ORB-26787].
+pub(super) const COMMENT_HYGIENE_BATCHES: &str = "comment_hygiene_batches";
+
+/// Prepared-snapshot fields carrying the task's durable context creation
+/// grant: the exact selectors it authorizes and the identity of the record.
+pub(super) const CONTEXT_CREATION_SELECTORS: &str = "context_creation_selectors";
+pub(super) const CONTEXT_CREATION_IDENTITY: &str = "context_creation_identity";
+
+/// Assessment fields apply attaches: granted creation targets the pilot
+/// omitted and apply kept, and dropped missing selectors no grant covers,
+/// each naming the operator reauthorization path.
+pub(super) const CONTEXT_CREATION_RETAINED: &str = "context_creation_retained";
+pub(super) const CONTEXT_REAUTHORIZATION_REQUIRED: &str = "context_reauthorization_required";
+
+/// Assessment field apply attaches: a review-filed task's evidence selectors
+/// the pilot omitted and apply kept.
+pub(super) const CONTEXT_EVIDENCE_RETAINED: &str = "context_evidence_retained";
+
+/// Optional agent-proposed selector/reason records, validated before review
+/// evidence can leave the lock footprint and persisted in the assessment.
+pub(super) const CONTEXT_EVIDENCE_DROPPED: &str = "context_evidence_dropped";
+
+/// The pilot's finding that a review-filed bug's defect does not exist at
+/// the pinned revision: null, or `{"evidence": "..."}` citing `path:line`.
+/// Apply records it as a REJECTED finding verdict and rejects the task.
+pub(super) const FINDING_INVALID: &str = "finding_invalid";
+
+/// The pilot's typed finding that an acceptance criterion names behaviour
+/// the pinned code or contract contradicts: an array of
+/// `{"criterion": <1-based index>, "evidence": "..."}`. Every entry holds
+/// promotion; there is no advisory opt-out. Absent or null on a historical
+/// receipt reads as empty.
+pub(super) const CONTRACT_CONFLICTS: &str = "contract_conflicts";
+
+/// Assessment field apply attaches when it rewrote a model formatting slip
+/// (today a scalar or missing `evidence_gaps`) instead of rejecting it.
+pub(super) const PILOT_NORMALIZATIONS: &str = "pilot_normalizations";
 
 #[cfg(test)]
 mod tests;

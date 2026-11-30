@@ -1,9 +1,4 @@
 //! Missing-required prerequisite recovery through the real-Git PR executor.
-mod bounds;
-mod failed_workflow;
-mod provider_fields;
-mod rate_limit;
-
 use super::*;
 use orbit_types::workflow::{PR_INFRASTRUCTURE_RESERVED_EVENT, pr_infrastructure_reservations};
 
@@ -40,11 +35,9 @@ fn prepare_source(row: &Path, source: &str) -> Fixture {
         &initial.repo,
         &["push", "--force-with-lease", "origin", BRANCH],
     );
-    let candidate = initial.head();
-    let base_sha = git(&initial.repo, &["rev-parse", BASE]);
     Fixture {
-        base_sha,
-        candidate,
+        candidate: initial.head(),
+        base_sha: git(&initial.repo, &["rev-parse", BASE]),
         ..initial
     }
 }
@@ -710,7 +703,7 @@ fn missing_required_prerequisite_refuses_incomplete_or_foreign_evidence() {
                             value["workflow_runs"].as_array_mut().unwrap().push(second);
                         }),
                         "spent" => {
-                            let response = orbit_engine::run_private_vcs_operation(&orbit_common::Env::capture(), "ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60000})).unwrap();
+                            let response = orbit_engine::run_private_vcs_operation("ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60000})).unwrap();
                             let evidence: orbit_types::workflow::PrInfrastructureEvidence =
                                 serde_json::from_value(response["evidence"].clone()).unwrap();
                             let mut reservation =
@@ -876,3 +869,8 @@ fn missing_required_prerequisite_holds_unreadable_evidence() {
         },
     );
 }
+
+mod bounds;
+mod failed_workflow;
+mod provider_fields;
+mod rate_limit;

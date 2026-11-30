@@ -18,7 +18,7 @@
 use std::fmt;
 
 use orbit_common::OrbitError;
-use orbit_store::contract::JobRunQuery;
+use orbit_store::contracts::JobRunQuery;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
@@ -164,22 +164,22 @@ impl OrbitRuntime {
         &self,
         row: &TaskRow,
     ) -> Result<Option<Value>, OrbitError> {
-        let base = match self.base_eligibility(row, true) {
+        let base = match self.base_eligibility(row) {
             Ok(Some(base)) => base,
             Ok(None) => return Ok(None),
-            // Unreadable pilot evidence keeps the action disabled. Submit
-            // still propagates errors from its coordinated eligibility read.
+            // A comment store failure is not "not warning-held". The detail
+            // stays up; submit still propagates the error.
             Err(error) => {
                 tracing::warn!(
                     task_id = %row.task.id,
                     error = %error,
-                    "pilot evidence unreadable for escalation triage eligibility",
+                    "pilot comments unreadable for escalation triage eligibility",
                 );
                 return Ok(Some(json!({
                     "available": false,
                     "subject": "pilot_warning",
                     "reason": "comments_unreadable",
-                    "detail": format!("the task's pilot evidence could not be read: {error}"),
+                    "detail": format!("the task's pilot comments could not be read: {error}"),
                     "run_id": Value::Null,
                 })));
             }
@@ -247,7 +247,7 @@ impl OrbitRuntime {
         }
         let row = self.get_task_row(task_id)?;
         let task = &row.task;
-        let Some(base) = self.base_eligibility(&row, false)? else {
+        let Some(base) = self.base_eligibility(&row)? else {
             return Err(EscalationTriageSubmitError::Refused(match task.status {
                 // A proposed task with no held warnings: the readout hides
                 // the action, and the endpoint names the candidacy.
@@ -291,24 +291,19 @@ impl OrbitRuntime {
     }
 
     /// The candidacy half of eligibility: `Ok(None)` when no action is shown.
-    /// An unreadable receipt or prerequisite is an evidence error.
-    fn base_eligibility(
-        &self,
-        row: &TaskRow,
-        observational: bool,
-    ) -> Result<Option<BaseEligibility>, OrbitError> {
+    /// An unreadable pilot comment is an error, not a missing hold.
+    fn base_eligibility(&self, row: &TaskRow) -> Result<Option<BaseEligibility>, OrbitError> {
         let task = &row.task;
         match task.status {
             TaskStatus::Proposed => {
-                let candidacy = if observational {
-                    self.observe_pilot_warning_candidacy(row)?
-                } else {
-                    let comments = self.resolve_task_pilot_comments(&task.id, &row.comments)?;
-                    let dependencies = self.pilot_dependency_closure(task)?;
-                    pilot_warning_candidacy(task, &comments, &row.history, &dependencies, &|id| {
-                        self.warning_prerequisite_is_done(id)
-                    })
-                };
+                let comments = self.resolve_task_pilot_comments(&task.id, &row.comments)?;
+                let candidacy =
+                    pilot_warning_candidacy(task, &comments, &row.history, &|id: &str| {
+                        matches!(
+                            self.get_task(id),
+                            Ok(found) if found.status == TaskStatus::Done
+                        )
+                    });
                 match candidacy {
                     PilotWarningCandidacy::NotHeld => Ok(None),
                     other => Ok(Some(BaseEligibility {
@@ -343,7 +338,7 @@ impl OrbitRuntime {
         if let Some(run) = named.into_iter().next() {
             return Ok(Some(run.run_id));
         }
-        let holders = crate::app::port::TaskAutomation(self).escalation_triage_holders()?;
+        let holders = self.escalation_triage_holders()?;
         Ok(holders
             .get(task_id)
             .and_then(|runs| runs.iter().next().cloned()))

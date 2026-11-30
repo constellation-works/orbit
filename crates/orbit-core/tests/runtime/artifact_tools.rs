@@ -1,12 +1,9 @@
 //! Artifact diagnostics and the reviewer's list-before-read procedure, through
 //! the public tool boundary. Mutable fixtures run in isolated child processes.
 
-use orbit_common::{NotFoundKind, OrbitError};
-use orbit_core::application::task::{TaskAddParams, TaskStartRequest, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::ReviewGate;
-use orbit_engine::ReviewLandingRequest;
-use orbit_types::task::TaskStatus;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::{NotFoundKind, OrbitError, OrbitRuntime, TaskStatus};
+use orbit_engine::{ReviewLandingRequest, RuntimeHost};
 use orbit_types::task::{
     ArtifactManifestV2, ArtifactWriter, MAX_TASK_ARTIFACT_CONTENT_BYTES,
     TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME, TaskArtifact,
@@ -43,23 +40,21 @@ fn task_starts_admit_artifacts_before_any_persistence() {
             // cannot be satisfied by that transport-only rejection.
             fixture.runtime.start_task_with_identity_and_crew(
                 &task.id,
-                TaskStartRequest {
-                    note: None,
-                    comment: Some("Admitted artifacts".into()),
-                    agent: None,
-                    model: Some("codex".into()),
-                    crew_override: None,
-                    plan: None,
-                    field_edits: TaskUpdateParams {
-                        description: Some("Admitted start".into()),
-                        upsert_artifacts: vec![
-                            TaskArtifact::from_text("ordinary.txt", "ordinary evidence"),
-                            TaskArtifact::from_text(path, content),
-                        ],
-                        ..Default::default()
-                    },
-                    artifact_owner: None,
+                None,
+                Some("Admitted artifacts".into()),
+                None,
+                Some("codex".into()),
+                None,
+                None,
+                TaskUpdateParams {
+                    description: Some("Admitted start".into()),
+                    upsert_artifacts: vec![
+                        TaskArtifact::from_text("ordinary.txt", "ordinary evidence"),
+                        TaskArtifact::from_text(path, content),
+                    ],
+                    ..Default::default()
                 },
+                None,
             )
         };
         for reserved in [
@@ -255,7 +250,8 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
         stored.content
     );
 
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .record_review_landing(&ReviewLandingRequest {
             run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
             task_ids: vec![fixture.task_id.clone()],
@@ -269,10 +265,9 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
         .unwrap();
     let landings = fixture
         .runtime
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .read()
-        .and_then(|snapshot| snapshot.review().landings(&certificate.attempt_id))
+        .review_landings(&certificate.attempt_id)
         .unwrap();
     assert_eq!(
         landings.len(),
@@ -696,7 +691,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
             },
         )
         .expect_err("MCP absent ledger must stay refused, not fabricated");
-    for hint in ["orbit_task_show", "field: \"artifacts\""] {
+    for hint in ["orbit.task.show", "field: \"artifacts\""] {
         assert!(mcp_error.to_string().contains(hint), "{mcp_error}");
     }
     let read = runtime
@@ -710,7 +705,7 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
 
 fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints() {
     use orbit_core::adapter::command::ToolEntryPoint;
-    use orbit_types::telemetry::incident::{FailureClass, classify};
+    use orbit_store::contracts::{FailureClass, classify};
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
     let fixture = Fixture::new();
@@ -739,15 +734,10 @@ fn unknown_task_tools_preserve_audit_classification_and_suppress_disabled_hints(
         }
     }
     for name in ["orbit.task.get", "orbit.task.artifact.list"] {
-        let rows = orbit_core::app::audit::list_audit_events(
-            &fixture.runtime,
-            None,
-            Some(name.into()),
-            None,
-            None,
-            100,
-        )
-        .unwrap();
+        let rows = fixture
+            .runtime
+            .list_audit_events(None, Some(name.into()), None, None, 100)
+            .unwrap();
         assert_eq!(
             rows.len(),
             2,

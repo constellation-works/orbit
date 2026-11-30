@@ -1,13 +1,15 @@
 //! WAL file-set leasing: keep a WAL database's sidecars linked.
 
-use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+use rusqlite::{Connection, OpenFlags};
+
+use crate::OrbitError;
 
 use super::DEFAULT_BUSY_TIMEOUT_MS;
 use super::errors::{sqlite_operation_error, sqlite_path_error};
 use super::pragma;
-use crate::OrbitError;
 
 /// A live SQLite connection that keeps one WAL file set linked.
 ///

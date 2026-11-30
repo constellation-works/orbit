@@ -1,10 +1,9 @@
 //! A promotion that also records attribution publishes one durable commit.
 
 use chrono::Utc;
+use orbit_core::OrbitRuntime;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, TaskStatus};
 use serde_json::json;
 
@@ -36,8 +35,8 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
             ..Default::default()
         })
         .expect("task");
-    let run = RunLifecycle::insert_job_run(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    let run = RuntimeHost::insert_job_run(
+        &runtime,
         "task_pr_pipeline",
         1,
         Utc::now(),
@@ -45,8 +44,8 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
         None,
     )
     .expect("run");
-    RunLifecycle::apply_task_automation_update(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+    RuntimeHost::apply_task_automation_update(
+        &runtime,
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress),
@@ -58,7 +57,7 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     .expect("start");
 
     let output = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&runtime),
+        &runtime,
         "pr_promote",
         &json!({}),
         &json!({

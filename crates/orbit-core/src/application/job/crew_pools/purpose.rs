@@ -12,13 +12,43 @@ use orbit_config::canonical_crew_pool;
 use orbit_types::task::{Task, TaskComplexity};
 use orbit_types::workflow::{CREW_PURPOSE_TAG_PREFIX, CrewPurpose};
 
-use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::contracts::{
     CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
     RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
 use crate::application::task::BASELINE_RED_REPAIR_TAG;
+
+/// The purpose `tags` name for a task's crew: an explicit
+/// `crew-purpose:<purpose>` tag naming a `workflow.purpose_crews` purpose,
+/// else the system tag the task was filed with.
+pub(crate) fn task_crew_purpose(tags: &[String]) -> Option<CrewPurpose> {
+    tags.iter()
+        .filter_map(|tag| tag.strip_prefix(CREW_PURPOSE_TAG_PREFIX))
+        .filter_map(CrewPurpose::parse)
+        .find(|purpose| purpose.has_purpose_key())
+        .or_else(|| tags.iter().find_map(|tag| system_tag_purpose(tag)))
+}
+
+fn system_tag_purpose(tag: &str) -> Option<CrewPurpose> {
+    match tag {
+        BASELINE_RED_REPAIR_TAG => Some(CrewPurpose::BaselineRedRepair),
+        CI_FAILURE_TAG | DEPENDABOT_TAG | CODE_SCANNING_TAG => Some(CrewPurpose::SweepTasks),
+        _ if tag.starts_with(RECONCILIATION_FOLLOW_UP_TAG_PREFIX) => Some(CrewPurpose::SweepTasks),
+        _ => None,
+    }
+}
+
+/// The complexity pool an activity purpose draws from while its own pool is
+/// unset: the pool its activities named before purposes existed. `None` for
+/// a purpose no activity dispatches under a `workflow.purpose_crews` key.
+pub(super) fn activity_fallback_tier(purpose: CrewPurpose) -> Option<TaskComplexity> {
+    match purpose {
+        CrewPurpose::TaskPilot | CrewPurpose::AutoFix => Some(TaskComplexity::Low),
+        CrewPurpose::FailureRecovery => Some(TaskComplexity::Medium),
+        _ => None,
+    }
+}
 
 impl OrbitRuntime {
     /// The enabled members of `purpose`'s `workflow.purpose_crews` pool, with
@@ -33,17 +63,6 @@ impl OrbitRuntime {
         &self,
         purpose: CrewPurpose,
         inspection: bool,
-    ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        self.purpose_pool_candidates_on(purpose, inspection, PoolHost::Executing)
-    }
-
-    /// [`Self::purpose_pool_candidates`] for the members `host`'s hosts can
-    /// run. A creation draw (`PoolHost::Serving`) never reaches a purpose pool.
-    pub(super) fn purpose_pool_candidates_on(
-        &self,
-        purpose: CrewPurpose,
-        inspection: bool,
-        host: PoolHost<'_>,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
         if !purpose.has_purpose_key() {
             return Ok(None);
@@ -69,10 +88,7 @@ impl OrbitRuntime {
         let declared = self.declared_executor_host_os()?;
         let candidates = enabled
             .into_iter()
-            .filter(|candidate| match host {
-                PoolHost::Executor(os) => Self::crew_runs_on_os(&candidate.crew, &declared, os),
-                _ => self.crew_runs_on_host(&candidate.crew, &declared),
-            })
+            .filter(|candidate| self.crew_runs_on_host(&candidate.crew, &declared))
             .collect::<Vec<_>>();
         if candidates.is_empty() {
             tracing::info!(
@@ -130,36 +146,5 @@ impl OrbitRuntime {
             return Ok(None);
         };
         self.purpose_pool_candidates(purpose, false)
-    }
-}
-
-/// The purpose `tags` name for a task's crew: an explicit
-/// `crew-purpose:<purpose>` tag naming a `workflow.purpose_crews` purpose,
-/// else the system tag the task was filed with.
-pub(crate) fn task_crew_purpose(tags: &[String]) -> Option<CrewPurpose> {
-    tags.iter()
-        .filter_map(|tag| tag.strip_prefix(CREW_PURPOSE_TAG_PREFIX))
-        .filter_map(CrewPurpose::parse)
-        .find(|purpose| purpose.has_purpose_key())
-        .or_else(|| tags.iter().find_map(|tag| system_tag_purpose(tag)))
-}
-
-fn system_tag_purpose(tag: &str) -> Option<CrewPurpose> {
-    match tag {
-        BASELINE_RED_REPAIR_TAG => Some(CrewPurpose::BaselineRedRepair),
-        CI_FAILURE_TAG | DEPENDABOT_TAG | CODE_SCANNING_TAG => Some(CrewPurpose::SweepTasks),
-        _ if tag.starts_with(RECONCILIATION_FOLLOW_UP_TAG_PREFIX) => Some(CrewPurpose::SweepTasks),
-        _ => None,
-    }
-}
-
-/// The complexity pool an activity purpose draws from while its own pool is
-/// unset: the pool its activities named before purposes existed. `None` for
-/// a purpose no activity dispatches under a `workflow.purpose_crews` key.
-pub(super) fn activity_fallback_tier(purpose: CrewPurpose) -> Option<TaskComplexity> {
-    match purpose {
-        CrewPurpose::TaskPilot | CrewPurpose::AutoFix => Some(TaskComplexity::Low),
-        CrewPurpose::FailureRecovery => Some(TaskComplexity::Medium),
-        _ => None,
     }
 }

@@ -102,7 +102,9 @@ fn a_restricted_pull_drain_claims_only_allowed_crews_on_every_refill_and_resume(
             "{idle:#?}"
         );
     }
-    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &resumed)
+    let window = pair
+        .follower
+        .pull_drain_crew_window(&resumed)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert_eq!(
@@ -197,18 +199,19 @@ fn an_unknown_or_blank_restriction_refuses_before_the_probe() {
             "must not be empty",
         ),
     ] {
-        let refused = orbit_core::unit::distributed::submit_workspace_pull_run(
-            &pair.follower,
-            orbit_core::unit::distributed::WorkspacePullRequest {
-                selector: &selector,
-                for_seconds: Some(60),
-                max_active_leaf_runs: None,
-                allowed_crews: &names,
-                actor: None,
-            },
-            orbit_types::workflow::JobRunTrigger::cli(),
-        )
-        .expect_err("an invalid restriction refuses");
+        let refused = pair
+            .follower
+            .submit_workspace_pull_run(
+                orbit_core::WorkspacePullRequest {
+                    selector: &selector,
+                    for_seconds: Some(60),
+                    max_active_leaf_runs: None,
+                    allowed_crews: &names,
+                    actor: None,
+                },
+                orbit_types::workflow::JobRunTrigger::cli(),
+            )
+            .expect_err("an invalid restriction refuses");
         assert!(refused.to_string().contains(expected), "{refused}");
     }
     assert!(pair.wire.calls("orbit.drain.probe").is_empty());

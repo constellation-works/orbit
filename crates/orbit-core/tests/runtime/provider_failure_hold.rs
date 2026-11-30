@@ -26,23 +26,18 @@ use chrono::{Duration, Utc};
 #[cfg(unix)]
 use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
 use orbit_engine::WORKFLOW_RUN_FAILED_EVENT;
 #[cfg(unix)]
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
-#[cfg(unix)]
-use orbit_engine::test_support::impl_test_host;
-use orbit_engine::{Dispatch, RunLifecycle};
 #[cfg(unix)]
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, ResolvedCliExecutor,
     V2AuditWriter, execute_job_with_resume,
 };
-use orbit_store::contract::JobRunStepParams;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_store::contracts::{JobRunStepParams, JobRunStoreBackend};
 use orbit_tools::ToolContext;
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 #[cfg(unix)]
 use orbit_types::telemetry::ProviderLimitObservation;
 #[cfg(unix)]
@@ -104,7 +99,7 @@ pub(super) struct Fixture {
     _root: TempDir,
     pub(super) runtime: OrbitRuntime,
     pub(super) repo: PathBuf,
-    jobs: Arc<JobRuns>,
+    jobs: Arc<dyn JobRunStoreBackend>,
 }
 
 pub(super) fn fixture(config: &str) -> Fixture {
@@ -139,7 +134,7 @@ pub(super) fn fixture_in(
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
         .unwrap()
         .with_automation_machine_identity(machine.map(ToOwned::to_owned));
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -158,7 +153,7 @@ impl Fixture {
     }
 
     /// An admissible backlog task carrying `tags`, pinned to `crew` when one is given.
-    pub(super) fn tagged_task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
+    pub(super) fn tagged_task(&self, tags: &[&str], crew: Option<&str>) -> orbit_core::Task {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
         self.runtime
             .add_task(TaskAddParams {
@@ -223,7 +218,7 @@ impl Fixture {
                 &PipelineState::new(run.run_id.clone(), run.job_id, input),
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -240,7 +235,7 @@ impl Fixture {
     /// worker does.
     pub(super) fn fail(&self, run: &str, message: &str) {
         let now = Utc::now();
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .complete_job_run_step(
                 run,
                 &JobRunStepParams {
@@ -259,7 +254,7 @@ impl Fixture {
                 },
             )
             .unwrap();
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .finalize_job_run(run, JobRunState::Failed, now, Some(1))
             .unwrap();
     }
@@ -280,7 +275,7 @@ impl Fixture {
     }
 
     fn backlog(&self, allowed_crews: &[&str]) -> Value {
-        orbit_core::test_support::EngineHost::new(&self.runtime)
+        self.runtime
             .run_deterministic(
                 "list_backlog_tasks",
                 &json!({}),
@@ -546,7 +541,7 @@ fn a_hold_that_excludes_every_crew_defers_the_task_until_not_before() {
             Some(lapsed.text("lapsed fixture hold")),
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        fx.runtime
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -607,7 +602,7 @@ fn a_providerless_failure_with_no_crew_to_exclude_defers_until_not_before() {
             Some(lapsed.text("lapsed fixture hold")),
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(&fx.runtime)
+        fx.runtime
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -658,7 +653,7 @@ fn an_unavailable_login_keeps_this_host_off_the_crew_for_every_task() {
     );
 
     // The held task leaves the backlog; a later task still avoids the account.
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    fx.runtime
         .apply_task_automation_update(
             &held,
             TaskAutomationUpdate {
@@ -713,7 +708,7 @@ fn a_content_filter_refusal_moves_the_next_admission_to_another_provider() {
     let host = Pipeline::new(&fx, codex.path.clone());
     let audit = V2AuditWriter::with_disk_sinks(
         &fx.repo.join("audit"),
-        orbit_store::Store::open_in_memory().unwrap(),
+        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
         "ws_fixture",
         &run,
         "fixture",
@@ -819,90 +814,62 @@ impl<'a> Pipeline<'a> {
 }
 
 #[cfg(unix)]
-impl_test_host! {
-    impl Dispatch for Pipeline<'_> {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _config: &Value,
-            _input: &Value,
-            _context: ToolContext,
-        ) -> Result<Value, DispatchError> {
-            self.actions.lock().unwrap().push(action.to_string());
-            Ok(match action {
-                "setup" => json!({ "workspace_path": self.fixture.repo, "base_ref": "main" }),
-                _ => json!({ "action": action }),
-            })
-        }
-
-        fn resolve_cli_executor(
-            &self,
-            _provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            Ok(ResolvedCliExecutor {
-                command: self.codex.to_string_lossy().into_owned(),
-                args: Vec::new(),
-                inspection_args: None,
-                image_input: None,
-            })
-        }
+impl orbit_engine::test_support::NullRuntimeHost for Pipeline<'_> {
+    fn run_deterministic(
+        &self,
+        action: &str,
+        _config: &Value,
+        _input: &Value,
+        _context: ToolContext,
+    ) -> Result<Value, DispatchError> {
+        self.actions.lock().unwrap().push(action.to_string());
+        Ok(match action {
+            "setup" => json!({ "workspace_path": self.fixture.repo, "base_ref": "main" }),
+            _ => json!({ "action": action }),
+        })
     }
-}
 
-#[cfg(unix)]
-impl_test_host! {
-    impl HostEnvironment for Pipeline<'_> {
-        fn record_provider_limit(
-            &self,
-            observation: &ProviderLimitObservation,
-        ) -> Result<(), OrbitError> {
-            self.fixture
-                .runtime
-                .record_provider_limit(observation)
-                .map(|_| ())
-        }
+    fn resolve_cli_executor(&self, _provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        Ok(ResolvedCliExecutor {
+            command: self.codex.to_string_lossy().into_owned(),
+            args: Vec::new(),
+            inspection_args: None,
+            image_input: None,
+        })
     }
-}
 
-impl_test_host! { impl RuntimeHostRunSettings for Pipeline<'_> {} }
-
-#[cfg(unix)]
-impl_test_host! { impl RunLifecycle for Pipeline<'_> {} }
-
-#[cfg(unix)]
-impl_test_host! {
-    impl Recovery for Pipeline<'_> {
-        fn tool_context_for_activity(
-            &self,
-            _run_id: Option<&str>,
-            _fs_profile: Option<&str>,
-            _fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
-            _proc_allowed_programs: Option<&[String]>,
-        ) -> ToolContext {
-            ToolContext::default()
-        }
-
-        fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
-            Ok(None)
-        }
-
-        fn admit_final_recovery(
-            &self,
-            _run_id: &str,
-            _request: &FinalRecoveryAdmissionRequest,
-        ) -> Result<FinalRecoveryAdmission, OrbitError> {
-            *self.final_recovery_admissions.lock().unwrap() += 1;
-            Ok(FinalRecoveryAdmission::Admitted)
-        }
+    fn tool_context_for_activity(
+        &self,
+        _run_id: Option<&str>,
+        _fs_profile: Option<&str>,
+        _fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
+        _proc_allowed_programs: Option<&[String]>,
+    ) -> ToolContext {
+        ToolContext::default()
     }
-}
 
-#[cfg(unix)]
-impl_test_host! { impl ReviewGate for Pipeline<'_> {} }
+    fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
 
-#[cfg(unix)]
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for Pipeline<'_> {}
+    fn admit_final_recovery(
+        &self,
+        _run_id: &str,
+        _request: &FinalRecoveryAdmissionRequest,
+    ) -> Result<FinalRecoveryAdmission, OrbitError> {
+        *self.final_recovery_admissions.lock().unwrap() += 1;
+        Ok(FinalRecoveryAdmission::Admitted)
+    }
+
+    fn record_provider_limit(
+        &self,
+        observation: &ProviderLimitObservation,
+    ) -> Result<(), OrbitError> {
+        self.fixture
+            .runtime
+            .record_provider_limit(observation)
+            .map(|_| ())
+    }
 }
 
 #[cfg(unix)]

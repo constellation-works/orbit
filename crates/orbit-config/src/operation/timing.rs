@@ -1,5 +1,6 @@
-use orbit_common::OrbitError;
 use std::path::Path;
+
+use orbit_common::OrbitError;
 
 use super::keys::REVIEW_TIMING_KEY;
 

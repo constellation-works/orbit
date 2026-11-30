@@ -6,17 +6,15 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_config::AUTO_CONCURRENCY_PROFILE_WINDOW as WINDOW;
-use orbit_core::app::gc::test_support as gc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::profile::{
     BaseClass, ProfileLookup, ProfileSource, ResourceProfile,
 };
-use orbit_engine::RunLifecycle;
+use orbit_core::{JobRunState, OrbitRuntime};
+use orbit_engine::RuntimeHost;
 use orbit_store::Store;
-use orbit_store::contract::RunResourceMinute;
+use orbit_store::contracts::{ResourceUsageStoreBackend, RunResourceMinute};
 use orbit_types::task::TaskStatus;
-use orbit_types::workflow::JobRunState;
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -127,7 +125,8 @@ impl Fixture {
         seed: RunSeed,
     ) -> String {
         let started = admitted + Duration::minutes(seed.start_minute);
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
+        let mut run = self
+            .runtime
             .insert_job_run(seed.job, 1, started, Some(json!({"task_id": task})), None)
             .unwrap();
         run.created_at = started;
@@ -138,28 +137,26 @@ impl Fixture {
             run.state = JobRunState::Running;
         }
         self.store
-            .write(|tx| tx.job_run().put(workspace, &run, None))
+            .upsert_job_run_for_workspace(workspace, &run, None)
             .unwrap();
         for (index, (cpu, memory)) in seed.cpu.iter().zip(&seed.memory).enumerate() {
             self.store
-                .write(|tx| {
-                    tx.resource_usage().put_run_minute(&RunResourceMinute {
-                        workspace_id: workspace.to_string(),
-                        run_id: run.run_id.clone(),
-                        minute_index: index as u32,
-                        minute_started_at: started + Duration::minutes(index as i64),
-                        task_id: task.to_string(),
-                        work_class: class.to_string(),
-                        complexity: complexity.map(str::to_string),
-                        resumed: seed.resumed,
-                        delivery_admitted_at: Some(admitted),
-                        cpu_cores: *cpu,
-                        cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
-                        memory_bytes: *memory,
-                        samples: 12,
-                        crew_model: self.sampled_under.borrow().0.clone(),
-                        orbit_version: self.sampled_under.borrow().1.clone(),
-                    })
+                .record_run_resource_minute(&RunResourceMinute {
+                    workspace_id: workspace.to_string(),
+                    run_id: run.run_id.clone(),
+                    minute_index: index as u32,
+                    minute_started_at: started + Duration::minutes(index as i64),
+                    task_id: task.to_string(),
+                    work_class: class.to_string(),
+                    complexity: complexity.map(str::to_string),
+                    resumed: seed.resumed,
+                    delivery_admitted_at: Some(admitted),
+                    cpu_cores: *cpu,
+                    cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
+                    memory_bytes: *memory,
+                    samples: 12,
+                    crew_model: self.sampled_under.borrow().0.clone(),
+                    orbit_version: self.sampled_under.borrow().1.clone(),
                 })
                 .unwrap();
         }
@@ -168,14 +165,11 @@ impl Fixture {
 
     /// Mark a seeded live run finished `minutes` after it started.
     fn finish(&self, workspace: &str, run_id: &str, minutes: i64) {
-        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
-            .get_job_run(run_id)
-            .unwrap()
-            .unwrap();
+        let mut run = self.runtime.get_job_run(run_id).unwrap().unwrap();
         run.state = JobRunState::Success;
         run.finished_at = Some(run.created_at + Duration::minutes(minutes));
         self.store
-            .write(|tx| tx.job_run().put(workspace, &run, None))
+            .upsert_job_run_for_workspace(workspace, &run, None)
             .unwrap();
     }
 
@@ -920,7 +914,7 @@ fn no_diff_profiles_flag_build_like_deliveries_except_templates_that_build_by_de
 /// changing raw evidence. Linux legacy rows remain usable on Linux, and Mac
 /// rows from before orphans were adopted remain usable everywhere.
 fn profiles_exclude_untrusted_cpu_without_rewriting_raw_minutes() {
-    use orbit_store::contract::{
+    use orbit_store::contracts::{
         CPU_ACCOUNTING_LINUX, CPU_ACCOUNTING_MACOS, CPU_ACCOUNTING_MACOS_TREE_ONLY,
     };
 
@@ -951,23 +945,14 @@ fn profiles_exclude_untrusted_cpu_without_rewriting_raw_minutes() {
         // be excluded when it is untrusted, not just that run or minute.
         let mut rows = fixture
             .store
-            .read()
-            .unwrap()
-            .resource_usage()
-            .run_minutes(&fixture.workspace, &runs[0])
+            .run_resource_minutes(&fixture.workspace, &runs[0])
             .unwrap();
         rows[1].cpu_accounting = accounting.map(str::to_string);
-        fixture
-            .store
-            .write(|tx| tx.resource_usage().put_run_minute(&rows[1]))
-            .unwrap();
+        fixture.store.record_run_resource_minute(&rows[1]).unwrap();
         assert_eq!(
             fixture
                 .store
-                .read()
-                .unwrap()
-                .resource_usage()
-                .run_minutes(&fixture.workspace, &runs[0])
+                .run_resource_minutes(&fixture.workspace, &runs[0])
                 .unwrap(),
             rows,
             "raw counters, footprint and provenance remain readable"
@@ -1093,14 +1078,11 @@ fn gc_preserves_profiles_behind_ineligible_deliveries() {
             vec![RunSeed::flat(1, 50.0, GIB), resumed],
         );
     }
-    gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+    fixture.runtime.gc_runs(true, Some(30)).unwrap();
     assert!(
         fixture
             .store
-            .read()
-            .unwrap()
-            .resource_usage()
-            .run_minutes(&workspace, &batched_runs[1])
+            .run_resource_minutes(&workspace, &batched_runs[1])
             .unwrap()
             .is_empty()
     );
@@ -1169,7 +1151,7 @@ fn gc_keeps_each_crew_models_newest_window() {
             }],
         );
     }
-    gc::gc_runs(&fixture.runtime, true, Some(30)).unwrap();
+    fixture.runtime.gc_runs(true, Some(30)).unwrap();
     let found = fixture
         .runtime
         .resource_profile_for(

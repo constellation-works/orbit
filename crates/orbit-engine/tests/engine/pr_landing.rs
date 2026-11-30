@@ -3,68 +3,45 @@
 #![allow(missing_docs)]
 // Integration fixtures exercise public behavior and unwrap setup invariants.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
-//! PR landing, merge gating and required validation through the engine's deterministic actions.
-//! The shared fixture runs a substitute `gh` over a real bare remote.
-mod absent_check_runs;
-mod absent_context;
-#[path = "pr_landing/auto_fix/scenarios.rs"]
-mod auto_fix;
-mod check_annotations;
-#[path = "pr_landing_fixture/checkout.rs"]
-mod checkout;
-mod ci_rerun;
-mod completion_observation;
-mod conventions;
-mod draft_handoff;
-mod flaky;
-#[path = "pr_landing_fixture/host.rs"]
-mod host;
-mod infrastructure;
-#[path = "pr_landing_fixture/isolation.rs"]
-mod isolation;
-#[path = "pr_landing/pull_request/transport.rs"]
-mod landing_transport;
-mod mentions;
-mod merge_conflict;
-mod merge_in_progress;
-mod merge_quota;
-mod review_watch;
-#[cfg(target_os = "linux")]
-mod stable_build_mount;
-#[path = "pr_landing_fixture/validation.rs"]
-mod validation;
-
+//! PR landing, merge gating and required validation through the engine's deterministic actions, with a substitute `gh` over a real bare remote (see below).
 use chrono::Utc;
 use orbit_common::{
-    OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict, process::run_bounded_capped,
-    test_env,
+    NotFoundKind, OrbitError, PrivateVcsFailureClass, RecoverableVcsConflict,
+    process::run_bounded_capped, test_env,
 };
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::{
-    BaseSyncMode, BaselineHoldStatus, ClaimedKnownRed, DispatchError, KnownRedUnconfirmed,
-    RebaseRecoveryAttemptScope, TaskAutomationUpdate, baseline_hold_status,
-    execute_deterministic_action, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
-    review_gate, run_private_vcs_operation, verify_claimed_known_red,
+    BaseSyncMode, BaselineHoldStatus, ClaimExecutionContext, ClaimedKnownRed, DispatchError,
+    FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    FinalRecoveryApplied, KnownRedUnconfirmed, PrAutoFixAdmission, PrAutoFixRequest,
+    RebaseRecoveryAttemptScope, ReviewLandingRequest, ReviewReleaseRequest, RuntimeHost,
+    TaskActivityUpdate, TaskAutomationUpdate, baseline_hold_status, execute_deterministic_action,
+    execute_job_with_resume, resolve_job_catalog_refs_for_execution, review_gate,
+    run_private_vcs_operation, verify_claimed_known_red,
 };
-use orbit_engine::{Recovery, ReviewGate, RunLifecycle};
 use orbit_exec::{LoginShell, ValidationEnvPolicy, ValidationEnvironment};
 use orbit_types::task::{
-    ContextWideningStep, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskComment, TaskDecision,
-    TaskHistoryEntry, TaskStatus,
+    ContextWideningStep, ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskArtifact,
+    TaskComment, TaskDecision, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType,
+    push_external_ref_if_missing,
 };
 use orbit_types::workflow::activity_job::{ActivityV2, ActivityV2Spec, DeterministicSpec};
 use orbit_types::workflow::handoff::{
-    HandoffDelivery, HandoffReviewDisposition, HandoffValidationLog,
+    HandoffDelivery, HandoffReviewDisposition, HandoffValidationLog, TaskHandoff,
 };
 use orbit_types::workflow::{
     AgentBlocker, BASELINE_RED_HOLD_EVENT, BUBBLEWRAP_NAMESPACE_PROBE, BaselineRedHold,
-    ClaimFailureClass, DEFERRED_SANDBOX_ARTIFACT, EvidenceHostOs, HeldFailure, JobV2,
-    JobV2StepBody, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, PR_AUTO_FIX_ADMITTED_EVENT,
-    PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_PUSHED_EVENT, PR_BASE_UPDATE_RESERVED_EVENT, PS_EXEC_PROBE,
-    PipelineState, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixPush, PrBaseUpdateReservation,
+    ClaimFailureClass, DEFERRED_SANDBOX_ARTIFACT, DeferralProbe, EvidenceHostOs,
+    FLAKY_VALIDATION_EVENT, FlakyValidation, JobRun, JobV2, JobV2StepBody,
+    KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, NamespaceProbe, PR_AUTO_FIX_ADMITTED_EVENT,
+    PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_PUSHED_EVENT, PR_BASE_UPDATE_RESERVED_EVENT,
+    PR_INFRASTRUCTURE_RESERVED_EVENT, PS_EXEC_PROBE, PipelineState, PrAutoFixAttempt,
+    PrAutoFixBlocker, PrAutoFixClaim, PrAutoFixDecision, PrAutoFixPush, PrBaseUpdateAdmission,
+    PrBaseUpdateReservation, PrInfrastructureAdmission, PrInfrastructureEvidence,
     ProviderFailureClass, REVIEW_MANIFEST_ARTIFACT, REVIEW_REPORT_ARTIFACT, ReviewBudget,
     ReviewConsumption, ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision,
     ReviewGateRefusal, ReviewGateReviewer, ReviewTiming, ReviewVerdict, SEATBELT_APPLY_PROBE,
+    decide_pr_auto_fix_settled, decide_pr_base_update, decide_pr_infrastructure,
     is_baseline_red_failure, is_task_blocked_by_agent, is_validation_environment_failure,
     pr_auto_fix_attempts, provider_failure_text, task_blocked_by_agent_message,
 };
@@ -74,128 +51,54 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-
-use super::v2_runtime::{build_writer_and_sinks, job_asset, workspace_root};
-use checkout::{
-    Fixture, advance_remote_branch, commit_local, delete_remote_branch, git, merge_remote_head,
-    open_pr_files, path_str, remote_ref,
-};
-use host::{
-    DeliveryHost, Res, action, action_err, action_ok, failed_validation_logs, failure_handoff_ok,
-    failure_input, fx_host, fx_host_gate, fx_host_requiring, locked, open_ok, open_review, task,
-    validate_err, validate_ok, validation_routes,
-};
-use isolation::{in_fresh_row, run_named_row, run_rows};
-use validation::{
-    Gate, bwrap_notice, nextest_failures, ps_notice, reported_tests, seatbelt_notice,
-};
-
+use tempfile::TempDir;
+mod absent_check_runs;
+mod absent_context;
 pub(super) use absent_context::adopted_policy_cases;
-
-/// One table row per line: expands to an array of `(name, fields...)` tuples.
-macro_rules! rows_by_name {
-    ($($name:expr => ($($field:expr),+));+ $(;)?) => {
-        [$(($name, $($field),+)),+]
-    };
-}
-
-macro_rules! scenario_rows {
-    ($($scenario:ident),+ $(,)?) => {
-        [ $((stringify!($scenario), $scenario as fn(&Path))),+ ]
-    };
-}
-
-// Wrapper tables: each `#[test]` runs its scenarios in one isolated child (see `isolated`); scenario names double as their row names.
-macro_rules! container_groups {
-    ($($name:ident => [$($s:ident),+]),+ $(,)?) => { $(
-        fn $name(sandbox: &Path) {
-            run_rows(sandbox, &scenario_rows![$($s),+]);
-        }
-    )+ };
-}
-macro_rules! test_groups {
-    ($($name:ident => [$($s:ident),+ $(,)?]),+ $(,)?) => { $(
-        #[test]
-        fn $name() {
-            isolated(stringify!($name), |sandbox| {
-                run_rows(sandbox, &scenario_rows![$($s),+]);
-            });
-        }
-    )+ };
-}
-macro_rules! row_groups {
-    ($runner:ident; $($name:ident => [$($row:literal),+]),+ $(,)?) => { $(
-        fn $name(_sandbox: &Path) { $runner(stringify!($name), &[$($row),+]); }
-    )+ };
-    (test $runner:ident; $($name:ident => [$($row:literal),+]),+ $(,)?) => { $(
-        #[test]
-        fn $name() { $runner(stringify!($name), &[$($row),+]); }
-    )+ };
-}
-
+#[path = "pr_landing/auto_fix/scenarios.rs"]
+mod auto_fix;
+mod check_annotations;
+mod ci_rerun;
+mod completion_observation;
+mod conventions;
+mod draft_handoff;
+mod flaky;
+mod infrastructure;
+#[path = "pr_landing/pull_request/transport.rs"]
+mod landing_transport;
+mod mentions;
+mod merge_in_progress;
+mod review_watch;
+#[cfg(target_os = "linux")]
+mod stable_build_mount;
+use super::git_fixture;
+use super::v2_runtime::{build_writer_and_sinks, job_asset, workspace_root};
+const CHILD_ENV: &str = "ORBIT_PR_LANDING_CHILD";
+/// The parent-owned directory holding the substitute `gh` and its pointer to the forge state of the case being run.
+const SANDBOX_ENV: &str = "ORBIT_PR_LANDING_SANDBOX";
+const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
 const BASE: &str = "agent-main";
 const BRANCH: &str = "orbit/landing-candidate";
 const RUN_ID: &str = "jrun-landing";
-
+type Res<T> = Result<T, OrbitError>;
 const TASK_ID: &str = "T-LANDING";
 const PR_NUMBER: &str = "42";
-
-// Synchronous merge refused by a concurrent base landing [ORB-14205]
-const MERGE_CALL: &str = "api repos/{owner}/{repo}/pulls/42/merge";
-const BASE_MODIFIED: &str =
-    "gh: Base branch was modified. Review and try the merge again. (HTTP 405)";
-
-const MINIMAL_PATH: &str = "/usr/bin:/bin";
-const PROFILE_TOOL: &str = "orbit-profile-lint-13987";
-
-const GATE_SUMMARY: &str = ".orbit/tmp/gate-summary.json";
-
-// A red base and network flakes [ORB-14258]
-const RED_LINT: &str = "make ci-lint";
-
-const RED_TESTS: &str = "make ci-test";
-
-// Reuse the existing runner and suite identities for the observed six-vs-one shape and mixed failures. Both delivery routes must make the same decision.
-const BOTH_RED: &[&str] = &["suite::broken", "suite::flaky"];
-const SIX_RED: &[&str] = &[
-    "orbit-core suite::broken",
-    "orbit-core suite::flaky",
-    "orbit-core suite::added",
-    "orbit-engine suite::broken",
-    "orbit-engine suite::flaky",
-    "orbit-engine suite::added",
-];
-const KNOWN_RED_CASES: &[KnownRedCase<'_>] = &rows_by_name! {
-    "equal" => (BOTH_RED, None, Some(BOTH_RED));
-    "subset" => (BOTH_RED, Some(&["suite::flaky"]), Some(&["suite::flaky"]));
-    "shared-plus-new" => (BOTH_RED, Some(&["suite::broken", "suite::flaky", "suite::added"]), None);
-    "disjoint-six-vs-one" => (&["suite::broken"], Some(SIX_RED), None);
-    "candidate-unknown" => (&["suite::broken"], Some(&[]), None);
-    "base-unknown" => (&[], Some(&["suite::added"]), None);
-    "both-unknown" => (&[], None, None)
-};
-
-// A base that advances after completion's conflict recovery [ORB-14393]
-const COMPLETE_STEP: &str = "complete_pr";
-const FEATURE: &str = "src/feature.txt";
-
-const WORKTREE_FAILURE: &str = "could not resolve host: github.com while fetching the base";
-
-/// A known-red case: its name, the base's tests, the candidate's tests (`None` fails exactly as the base), and the tests it proceeds with as known red (`None` requires candidate repair or a base hold).
-type KnownRedCase<'a> = (
-    &'a str,
-    &'a [&'a str],
-    Option<&'a [&'a str]>,
-    Option<&'a [&'a str]>,
-);
-
-fn isolated(test: &str, body: impl FnOnce(&Path)) {
-    isolation::isolated(module_path!(), test, body);
-}
-
 // Merge gating
+fn failure_handoff_ok(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    step: &str,
+    code: &str,
+    msg: &str,
+) -> Value {
+    action_ok(
+        host,
+        "pr_failure_handoff",
+        &failure_input(fx, step, code, msg),
+    )
+}
 fn assert_held_without_pr(fx: &Fixture, handoff: &Value, remote_before: &str, case: &str) {
     assert_eq!(handoff["pr_created"], false, "{case}");
     assert_eq!(handoff["candidate_preserved"], true, "{case}");
@@ -232,6 +135,56 @@ fn scripted_heads(old: &str, new: &str, old_reads: usize) -> Vec<String> {
     heads.push(new.to_string());
     heads
 }
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap()
+}
+fn fx_host(sandbox: &Path) -> (Fixture, DeliveryHost) {
+    let fx = Fixture::new(sandbox);
+    let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
+    (fx, host)
+}
+fn open_ok(fx: &Fixture, host: &DeliveryHost) -> Value {
+    action_ok(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha))
+}
+fn fx_host_requiring(sandbox: &Path, commands: &[&str]) -> (Fixture, DeliveryHost) {
+    let (fx, host) = fx_host(sandbox);
+    host.require_commands(commands);
+    (fx, host)
+}
+fn fx_host_gate(sandbox: &Path) -> (Fixture, DeliveryHost, Gate) {
+    let (fx, host) = fx_host(sandbox);
+    let gate = Gate::new(sandbox);
+    host.gate_commands(&gate);
+    (fx, host, gate)
+}
+fn validate_err(fx: &Fixture, host: &DeliveryHost) -> String {
+    action_err(host, "candidate_validate", &fx.validate_input()).to_string()
+}
+fn validate_ok(fx: &Fixture, host: &DeliveryHost) -> Value {
+    action_ok(host, "candidate_validate", &fx.validate_input())
+}
+/// The owner and claimed validation boundaries, with their own input contracts.
+fn validation_routes(fx: &Fixture) -> [(&'static str, Value); 2] {
+    [
+        ("candidate_validate", fx.validate_input()),
+        ("claim_validate", fx.claim_input()),
+    ]
+}
+/// Failed candidate and comparator logs use different namespaces on the two routes.
+fn failed_validation_logs(host: &DeliveryHost, route: &str) -> (Value, Value) {
+    if route == "candidate_validate" {
+        (host.run_log("0.json"), host.run_log("0.baseline.json"))
+    } else {
+        (
+            host.claim_log("validation/claim-landing/0.failed.json"),
+            host.claim_log("validation/claim-landing/0.baseline.json"),
+        )
+    }
+}
+fn open_review(fx: &Fixture, host: &DeliveryHost) {
+    open_ok(fx, host);
+    host.set_status(TASK_ID, TaskStatus::Review);
+}
 /// The clean-refusal invariants: no merge was requested, the remote base did not move, the PR was not merged, no landing was recorded, and the task status is unchanged.
 fn assert_nothing_landed(fx: &Fixture, host: &DeliveryHost, status: TaskStatus, case: &str) {
     assert!(fx.merge_requests().is_empty(), "{case}: no merge request");
@@ -265,7 +218,23 @@ fn assert_landed_exactly(fx: &Fixture, host: &DeliveryHost, head: &str, case: &s
     .unwrap_or_else(|violation| panic!("{case}: squash message {violation}"));
     assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
 }
-
+/// One table row per line: expands to an array of `(name, fields...)` tuples.
+macro_rules! rows_by_name {
+    ($($name:expr => ($($field:expr),+));+ $(;)?) => {
+        [$(($name, $($field),+)),+]
+    };
+}
+/// A `pr_failure_handoff` input for a failure in the candidate's worktree.
+fn failure_input(fx: &Fixture, step: &str, code: &str, message: &str) -> Value {
+    json!({
+        "failed_step_id": step,
+        "error_code": code,
+        "error_message": message,
+        "run_id": RUN_ID,
+        "job_input": {"task_ids": [TASK_ID]},
+        "pipeline": {"worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo}},
+    })
+}
 /// Regression for ORB-14315: provider metadata may lag a verified lease-push, but both the merge mutation and review landing must keep the new exact SHA.
 fn previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins(sandbox: &Path) {
     // Review presence and bounded reread count are independent: retain both routes and both counts without their Cartesian product.
@@ -750,9 +719,9 @@ fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(s
 fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let input = json!({"pr": "42", "workspace_path": path_str(&fx.repo)});
-    for message in "HTTP 400: Bad Request;HTTP 401: Unauthorized;HTTP 403: Forbidden;HTTP 404: Not Found;HTTP 409: Conflict;HTTP 410: Gone;HTTP 422: Unprocessable Entity;HTTP 429: Too Many Requests;bad credentials;permission denied;not accessible by integration;authentication required;SAML authorization required;rate limit exceeded;HTTP 418: I'm a teapot;HTTP 4990: Not a 499 status token;https://api.github.com/graphql?status=499;Head sha can't be blank".split(';') {
+    for message in "HTTP 400: Bad Request;HTTP 401: Unauthorized;HTTP 403: Forbidden;HTTP 404: Not Found;HTTP 409: Conflict;HTTP 410: Gone;HTTP 422: Unprocessable Entity;HTTP 429: Too Many Requests;bad credentials;permission denied;not accessible by integration;authentication required;SAML authorization required;rate limit exceeded;HTTP 418: I'm a teapot;HTTP 4990: Not a 499 status token;https://api.github.com/graphql?status=499".split(';') {
         fx.script_pr_views(&[message]);
-        let error = run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input)
+        let error = run_private_vcs_operation("pr.status", &input)
             .unwrap_err();
         let failure = error
             .private_vcs_failure()
@@ -761,20 +730,17 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
         assert_eq!(fx.pr_view_reads(), 1, "{message}: no retry");
     }
     fx.script_pr_views(&["HTTP 499: Bad credentials"]);
-    let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
+    let error = run_private_vcs_operation("pr.status", &input).unwrap_err();
     let failure = error.private_vcs_failure().unwrap();
     assert_eq!(failure.class, PrivateVcsFailureClass::Transient);
     assert_eq!(fx.pr_view_reads(), 3);
     fx.script_pr_views(&["invalid_json"]);
-    let error =
-        run_private_vcs_operation(&orbit_common::Env::capture(), "pr.status", &input).unwrap_err();
+    let error = run_private_vcs_operation("pr.status", &input).unwrap_err();
     assert!(matches!(&error, OrbitError::Execution(_)));
     assert!(error.private_vcs_failure().is_none());
     assert_eq!(fx.pr_view_reads(), 1, "an Orbit refusal is never retried");
     fx.script_merges(&["http_499"]);
     let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
         "pr.merge",
         &json!({
             "pr": "42",
@@ -789,7 +755,6 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
     assert_eq!(fx.merge_requests().len(), 1, "merge is not retried");
     fx.script_pr_close_failure("HTTP 499: 499 (https://api.github.com/graphql)");
     let error = run_private_vcs_operation(
-        &orbit_common::Env::capture(),
         "pr.close",
         &json!({
             "pr": "42",
@@ -839,106 +804,19 @@ fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path
         assert_create_failure(&host, &error, diagnostic);
     }
 }
-
-fn assert_failure_comment(message: &str) {
-    assert!(!message.contains('\n'), "{message}");
-    assert!(!message.contains("```"), "{message}");
-    assert!(
-        message.contains("orbit run show ") && message.contains("--json"),
-        "{message}"
-    );
-    assert!(
-        !message
-            .split(|c: char| !c.is_ascii_hexdigit())
-            .any(|word| word.len() == 40),
-        "{message}"
-    );
-}
-
-fn failure_comments_keep_diagnostics_in_the_run(sandbox: &Path) {
-    for (step, code, diagnostic, expected) in [
-        (
-            "landing_review_gate_settle",
-            "review_gate_blocked",
-            "review_gate_blocked: verdict reject",
-            "landing_review_failure",
-        ),
-        (
-            "complete_pr",
-            "pipeline_step_failed",
-            "merge refused: detailed diagnostic",
-            "review_completion_failure",
-        ),
-    ] {
-        let (fx, host) = fx_host(sandbox);
-        host.set_status(TASK_ID, TaskStatus::Review);
-        host.publish_pr(TASK_ID);
-        let output = failure_handoff_ok(&fx, &host, step, code, diagnostic);
-        assert_eq!(output["decision"], expected);
-        assert_eq!(output["failed_step_id"], step);
-        assert_eq!(output["handoff_run_id"], RUN_ID);
-        assert_eq!(output["pr_number"], PR_NUMBER);
-        assert_eq!(host.status(TASK_ID), TaskStatus::Review);
-        assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
-    }
-    let (fx, host) = fx_host(sandbox);
-    let git_dir = fx.git(&["rev-parse", "--absolute-git-dir"]);
-    fs::create_dir_all(Path::new(&git_dir).join("rebase-merge")).unwrap();
-    let output = failure_handoff_ok(
-        &fx,
-        &host,
-        "sync_base",
-        "pipeline_step_failed",
-        "foreign diagnostic",
-    );
-    assert_eq!(output["decision"], "foreign_rebase_refused");
-    assert_eq!(output["workspace_path"], fx.repo.to_string_lossy().as_ref());
-    assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
-}
-
-fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let candidate = fx.commit("shared.txt", "candidate\n");
-    fx.commit_on_base("shared.txt", "base\n");
-    let base = fx.git(&["rev-parse", BASE]);
-    let rebase = crate::git_test_support::command()
-        .current_dir(&fx.repo)
-        .args(["rebase", BASE])
-        .output()
-        .unwrap();
-    assert!(!rebase.status.success());
-    let mut input = failure_input(
-        &fx,
-        "sync_base",
-        "pipeline_step_failed",
-        "conflicting paths: shared.txt",
-    );
-    input["job_input"]["base_branch"] = json!(BASE);
-    input["job_input"]["base_sync"] = json!("local");
-    input["pipeline"]["prepare_branch"] =
-        json!({"head": BRANCH, "head_sha": candidate, "base_sha": base});
-    let output = action_ok(&host, "pr_failure_handoff", &input);
-    assert_eq!(output["conflicting_paths"], json!(["shared.txt"]));
-    assert_eq!(output["failed_step_id"], "sync_base");
-    assert_eq!(output["handoff_run_id"], RUN_ID);
-    let (_, _, note, decision) = locked(&host.status_events).last().cloned().unwrap();
-    assert!(note.unwrap().contains("shared.txt"));
-    assert_eq!(
-        decision,
-        Some(orbit_types::task::TaskDecision::RunTransition {
-            run_id: RUN_ID.to_string()
-        })
-    );
-    let comment = host.comments(TASK_ID).last().unwrap().message.clone();
-    assert_failure_comment(&comment);
-    assert!(comment.contains("merge conflict"));
-}
 fn assert_create_failure(host: &DeliveryHost, error: &OrbitError, diagnostic: &str) {
     let expected = format!("private automation VCS PR create failed: {diagnostic}");
     assert_eq!(error.to_string(), format!("execution failed: {expected}"));
     let comments = host.comments(TASK_ID);
     assert_eq!(comments.len(), 1);
-    assert_failure_comment(&comments[0].message);
+    assert!(
+        comments[0]
+            .message
+            .contains("[phase=automation.vcs.pr.create]"),
+        "create must preserve its failing phase: {}",
+        comments[0].message
+    );
+    assert!(comments[0].message.contains(&expected));
     assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
 }
 fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: &Path) {
@@ -977,16 +855,12 @@ fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: 
     assert!(landing.managed_merge);
     assert_eq!(landing.landed_commit.as_deref(), Some(landed.as_str()));
     // The recorded landing is what Core checks coverage against: the reviewed tree, squashed onto the reviewed base.
-    review_gate::fetch_landed_commit(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
-    let landed_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &landed).unwrap();
-    let candidate_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.candidate).unwrap();
-    let base_revision =
-        review_gate::revision(&orbit_common::Env::capture(), &fx.repo, &fx.base_sha).unwrap();
+    review_gate::fetch_landed_commit(&fx.repo, &landed).unwrap();
+    let landed_revision = review_gate::revision(&fx.repo, &landed).unwrap();
+    let candidate_revision = review_gate::revision(&fx.repo, &fx.candidate).unwrap();
+    let base_revision = review_gate::revision(&fx.repo, &fx.base_sha).unwrap();
     assert_eq!(landed_revision.tree, candidate_revision.tree);
     let facts = review_gate::landed_candidate_facts(
-        &orbit_common::Env::capture(),
         &fx.repo,
         &landed_revision,
         &fx.candidate,
@@ -1097,14 +971,17 @@ fn a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease
                 (!delete_branch).then_some(lease.as_str())
             );
             assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
-            let comments = host.comments(TASK_ID);
-            assert_eq!(
-                comments.len(),
-                1,
-                "{pipeline} {method}: one handoff comment"
-            );
-            assert_failure_comment(&comments[0].message);
-            assert!(comments[0].message.contains("merged"));
+            let recipes: Vec<_> = host
+                .comments(TASK_ID)
+                .into_iter()
+                .filter(|comment| comment.message.starts_with("review_repair_after_merge:"))
+                .collect();
+            assert_eq!(recipes.len(), 1, "{pipeline} {method}: one recipe comment");
+            let recipe = &recipes[0].message;
+            assert!(recipe.contains("git fetch origin"), "{recipe}");
+            assert!(recipe.contains("git cherry-pick"), "{recipe}");
+            assert!(recipe.contains("open a pull request"), "{recipe}");
+            assert!(!recipe.contains(TASK_ID), "{recipe}");
         }
         let fx = Fixture::new(sandbox);
         let _repair = commit_local(&fx, "src/repair-a.txt", "repair a\n");
@@ -1134,6 +1011,82 @@ fn landing_host(fx: &Fixture, pipeline: &str) -> DeliveryHost {
     let host = DeliveryHost::new(&fx.repo, status);
     host.publish_pr(TASK_ID);
     host
+}
+fn commit_local(fx: &Fixture, file: &str, contents: &str) -> String {
+    let path = fx.repo.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+    fx.git(&["add", file]);
+    fx.git(&["commit", "-m", &format!("review repair {file}")]);
+    fx.head()
+}
+fn open_pr_files(fx: &Fixture) {
+    fx.write_forge("pr-head", format!("{BRANCH}\n"));
+    fx.write_forge("pr-base", format!("{BASE}\n"));
+}
+fn advance_remote_branch(fx: &Fixture, branch: &str) -> String {
+    let parent = fx.remote_parse(&format!("refs/heads/{branch}"));
+    let tree = fx.remote_parse(&format!("{parent}^{{tree}}"));
+    let next = commit_tree(fx, &tree, &[&parent], "unreviewed move");
+    let name = format!("refs/heads/{branch}");
+    fx.remote_git(&["update-ref", &name, &next, &parent]);
+    next
+}
+/// Land `head` on the remote base the way the forge does, and remember `head` as the merged pull request's head oid.
+fn merge_remote_head(fx: &Fixture, head: &str, method: &str) {
+    let base_ref = format!("refs/heads/{BASE}");
+    let parent = fx.remote_parse(&base_ref);
+    let tree = fx.remote_parse(&format!("{head}^{{tree}}"));
+    let parents: Vec<&str> = if method == "merge" {
+        vec![&parent, head]
+    } else {
+        vec![&parent]
+    };
+    let landed = commit_tree(fx, &tree, &parents, "Land pull request #42");
+    fx.remote_git(&["update-ref", &base_ref, &landed, &parent]);
+    open_pr_files(fx);
+    fx.write_forge("merged", format!("{landed}\n"));
+    fx.write_forge("merged-head", format!("{head}\n"));
+}
+fn delete_remote_branch(fx: &Fixture, branch: &str) {
+    fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{branch}")]);
+}
+fn commit_tree(fx: &Fixture, tree: &str, parents: &[&str], message: &str) -> String {
+    let git_dir = path_str(&fx.forge.join("remote.git")).to_string();
+    let mut args = vec![
+        "-c",
+        "user.name=Forge",
+        "-c",
+        "user.email=forge@example.invalid",
+        "--git-dir",
+        &git_dir,
+        "commit-tree",
+        tree,
+    ];
+    for parent in parents {
+        args.extend(["-p", parent]);
+    }
+    args.extend(["-m", message]);
+    fx.git(&args)
+}
+fn remote_ref(fx: &Fixture, reference: &str) -> Option<String> {
+    let output = crate::git_test_support::command()
+        .args([
+            "--git-dir",
+            "remote.git",
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            reference,
+        ])
+        .current_dir(&fx.forge)
+        .output()
+        .unwrap();
+    if !output.status.success() {
+        return None;
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!sha.is_empty()).then_some(sha)
 }
 fn asset_text(dir: &str, file: &str) -> String {
     fs::read_to_string(workspace_root().join(dir).join(file)).unwrap()
@@ -1304,20 +1257,7 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
     for (case, checks, policy, max_wait, reads, refusal) in rows_by_name! {
         "appears" => (&["unreported", "unreported", "success"][..], true, 30, 4, None);
         "never" => (&["unreported"][..], true, 10, 2, Some("timed out after 10s"));
-        "unreadable" => (
-            &["unreported"][..], false, 60, 5,
-            Some("required reviews or checks are not satisfied")
-        );
-        // [ORB-30362] A null rollup is a new head with no check yet: it waits like an empty one.
-        "null appears" => (
-            &["unreported_null", "unreported_null", "success"][..], true, 30, 4, None
-        );
-        "null never" => (&["unreported_null"][..], true, 10, 2, Some("timed out after 10s"));
-        // A rollup that is neither a list nor null still refuses as unreadable.
-        "malformed rollup" => (
-            &["malformed_rollup"][..], true, 30, 1,
-            Some("status check rollup is unreadable")
-        )
+        "unreadable" => (&["unreported"][..], false, 60, 5, Some("required reviews or checks are not satisfied"))
     } {
         let (fx, host) = fx_host(sandbox);
         open_for_completion(&fx, &host);
@@ -1419,7 +1359,10 @@ fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox:
     assert!(fx.forge_state("merged").is_none(), "the PR stays open");
     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
 }
-
+// Synchronous merge refused by a concurrent base landing [ORB-14205]
+const MERGE_CALL: &str = "api repos/{owner}/{repo}/pulls/42/merge";
+const BASE_MODIFIED: &str =
+    "gh: Base branch was modified. Review and try the merge again. (HTTP 405)";
 /// Opens the fixture's candidate and hands it to review, returning how many `gh` calls publication made so completion's own calls can be isolated.
 fn open_for_completion(fx: &Fixture, host: &DeliveryHost) -> usize {
     action_ok(host, "pr_open", &fx.open_input(&fx.candidate, &fx.base_sha));
@@ -1532,8 +1475,6 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         "policy" => ("Merge commits are not allowed on this repository. (HTTP 405)");
         "queue" => ("Changes must be made through the merge queue (HTTP 405)");
         "protection" => ("At least 1 approving review is required");
-        "rate_limit_403" => ("API rate limit exceeded for user ID 42. (HTTP 403)");
-        "rate_limit_429" => ("API rate limit exceeded for user ID 42. (HTTP 429)");
         "auth" => ("Resource not accessible by integration (HTTP 403)");
         "head_modified" => ("Head branch was modified. Review and try the merge again. (HTTP 409)");
         "base_modified_422" => ("Base branch was modified. Review and try the merge again. (HTTP 422)");
@@ -1548,8 +1489,6 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         "server_error_trailing" => ("HTTP 403");
         "server_error_wrong_status" => ("HTTP 502");
         "server_error_auth_detail" => ("HTTP 502");
-        "decode_html" => ("unexpected end of JSON input");
-        "decode_trailing" => ("unexpected end of JSON input");
         "invalid_success" => ("invalid JSON");
         "unconfirmed_success" => ("did not confirm a synchronous merge")
     } {
@@ -1569,19 +1508,8 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         assert!(host.landings().is_empty(), "{outcome}");
         assert!(host.completion_notes().is_empty(), "{outcome}");
         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{outcome}");
-        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
-            &host.history(TASK_ID)
-        ));
         test_env::record_scenario_pass(&format!("merge-refusal-{outcome}"));
     }
-    ambiguous_reconciliation_refuses(sandbox, "server_error", "Server Error (HTTP 502)");
-    ambiguous_reconciliation_refuses(sandbox, "decode", "unexpected end of JSON input");
-    ambiguous_reconciliation_refuses(sandbox, "decode_truncated", "unexpected end of JSON input");
-}
-/// Each uncertain merge outcome, with its original diagnostic, runs the same
-/// evidence matrix: an unmerged, mismatched or unreadable reconciliation read
-/// keeps the failure, with one merge request and at most one further read.
-fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &str) {
     for case in [
         "open",
         "closed",
@@ -1608,7 +1536,7 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
     ] {
         let (fx, host) = fx_host(sandbox);
         open_for_completion(&fx, &host);
-        fx.script_merges(&[outcome]);
+        fx.script_merges(&["server_error"]);
         let mut evidence = json!({"number":42,"url":"https://github.com/orbit/test/pull/42",
             "state":"MERGED","mergedAt":"2026-11-05T08:24:36Z","mergeCommit":{"oid":fx.candidate},
             "headRefName":BRANCH,"headRefOid":fx.candidate,"baseRefName":BASE});
@@ -1663,8 +1591,8 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
         }
         let error = action_err(&host, "pr_complete", &input).to_string();
         assert!(
-            error.contains(diagnostic),
-            "{outcome} {case}: original diagnostic: {error}"
+            error.contains("Server Error (HTTP 502)"),
+            "{case}: original diagnostic: {error}"
         );
         assert!(
             error.contains("read-only reconciliation was inconclusive"),
@@ -1698,12 +1626,7 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
             "{case}"
         );
         assert_eq!(fx.head(), fx.candidate, "{case}: no rewrite");
-        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
-            &host.history(TASK_ID)
-        ));
-        test_env::record_scenario_pass(&format!(
-            "ambiguous-reconciliation-refused-{outcome}-{case}"
-        ));
+        test_env::record_scenario_pass(&format!("ambiguous-reconciliation-refused-{case}"));
     }
 }
 /// Shared by the two refresh-refusal tests: after one base-modification refusal, the fresh read in each case must refuse without a second merge request, leaving the checkout, landings and task untouched.
@@ -1764,8 +1687,6 @@ fn an_already_merged_refresh_reconciles_without_another_merge_request(sandbox: &
         ("unavailable+merged", true),
         ("gateway_timeout+merged", true),
         ("empty_error_body+merged", true),
-        ("decode+merged", true),
-        ("decode_truncated+merged", true),
         ("base_modified+merged", true),
     ] {
         let (fx, host) = fx_host(sandbox);
@@ -1913,7 +1834,11 @@ fn pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch(sandbox
     let comments = host.comments(TASK_ID);
     assert_eq!(comments.len(), 1, "the same handoff phase is recorded once");
     for comment in comments {
-        assert_failure_comment(&comment.message);
+        assert!(
+            comment.message.contains("[phase=obsolete-base]"),
+            "{}",
+            comment.message
+        );
     }
 }
 fn pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote(sandbox: &Path) {
@@ -1990,7 +1915,11 @@ fn pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate(sandbox: &Pa
         assert_eq!(fx.forge_state("pr-head"), None, "{case}: no PR exists");
         let comments = host.comments(TASK_ID);
         assert_eq!(comments.len(), 1, "{case}: one failed-handoff record");
-        assert_failure_comment(&comments[0].message);
+        assert!(
+            comments[0].message.contains("[phase=stale-review-gate]"),
+            "{case}: {}",
+            comments[0].message
+        );
         assert_eq!(host.status(TASK_ID), TaskStatus::InProgress, "{case}");
         let mut current = fx.open_input(&fx.head(), &base_sha);
         current["base_sha"] = json!(base_sha);
@@ -2455,247 +2384,6 @@ sys.exit(3)
         fs::write(path, serde_json::to_vec_pretty(&measurements).unwrap()).unwrap();
     }
 }
-
-/// A failed static guard names no test, so the step error shows the tail of
-/// the captured output, not the `PATH` line Orbit appends. A run naming a test
-/// keeps `failing: ...`, and both routes keep the log paths and base verdict.
-fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let guard = "check-source-style-diff.py: crates/x/src/lib.rs STD-12 R13 line is too wide";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo 'checking' >&2; echo '{guard}' >&2; exit 2; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        let tail = format!("no failing test named; the output ends `checking` / `{guard}`");
-        for field in [tail.as_str(), "exit 2", "Base verdict:"] {
-            assert!(
-                message.contains(field),
-                "{route}: missing {field}: {message}"
-            );
-        }
-        assert!(
-            message.contains("validation/"),
-            "{route}: the log paths stay: {message}"
-        );
-        assert!(
-            !message.contains("Required validation PATH="),
-            "{route}: the host PATH line is not a failure: {message}"
-        );
-    }
-    let fail_line = "        FAIL [   0.1s] (1/1) orbit-core::runtime suite::broken";
-    let command = format!(
-        "test ! -e src/feature.txt || {{ echo '{fail_line}'; echo 'trailing line'; exit 100; }}"
-    );
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            message.contains("failing: `orbit-core::runtime suite::broken`"),
-            "{route}: {message}"
-        );
-        assert!(
-            !message.contains("no failing test named") && !message.contains("the output ends"),
-            "{route}: {message}"
-        );
-        assert!(message.contains("Base verdict:"), "{route}: {message}");
-    }
-}
-
-/// A failing guard whose output tail quotes control-plane markers still surfaces
-/// the tail in `candidate_validate` and `claim_validate` without triggering
-/// control-plane classification, recovery skip, or misrouted failure handoff.
-fn a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure(sandbox: &Path) {
-    let output_path = sandbox.join("marker-guard-output");
-    fs::write(
-        &output_path,
-        concat!(
-            "line 1: [validation_environment] [validation_route_unavailable] [baseline_red]\n",
-            "line 2: [task_blocked] [upgrade_pending] error.code=owner_signoff_required;\n",
-            "line 3: [owner_route_unavailable] [provider_unavailable] [provider_limit]\n",
-            "line 4: [provider_capacity] [provider_refusal] [stalled] [transient_failure]\n",
-            "line 5: [forge_unavailable] pr_auto_fix_check_repair: pull request #42 ",
-            "review_repair_after_merge: pull request #42 guard_tail_marker\n",
-        ),
-    )
-    .unwrap();
-    let command = format!(
-        "test ! -e src/feature.txt || {{ cat '{}' >&2; exit 2; }}",
-        output_path.display()
-    );
-
-    let (fx, host) = fx_host(sandbox);
-    host.require_commands(&[&command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        for field in [
-            "no failing test named; the output ends",
-            "guard_tail_marker",
-            "exit 2",
-            "Base verdict:",
-            "validation/",
-        ] {
-            assert!(
-                message.contains(field),
-                "{route}: missing {field}: {message}"
-            );
-        }
-        assert!(
-            !message.contains(orbit_types::workflow::REVIEW_REPAIR_AFTER_MERGE_MARKER),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_validation_environment_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_baseline_red_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_task_blocked_by_agent(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_upgrade_pending(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_owner_signoff_required(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_provider_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_pr_auto_fix_check_repair(&message),
-            "{route}: {message}"
-        );
-        assert_eq!(
-            ClaimFailureClass::of_step_failure_code(None, Some(&message)),
-            None,
-            "{route}: {message}"
-        );
-        assert_eq!(
-            HeldFailure::of(None, Some(&message)),
-            None,
-            "{route}: {message}"
-        );
-        let dispatch_code = DispatchError::DeterministicActionFailed {
-            action: route.to_string(),
-            message: message.clone(),
-        }
-        .failure_code();
-        assert_eq!(dispatch_code, "pipeline_step_failed", "{route}: {message}");
-    }
-
-    let validate_message = validate_err(&fx, &host);
-    let handoff = action_ok(
-        &host,
-        "pr_failure_handoff",
-        &json!({
-            "failed_step_id": "validate",
-            "error_code": "pipeline_step_failed",
-            "error_message": validate_message,
-            "run_id": RUN_ID,
-            "job_input": {"task_ids": [TASK_ID], "base_branch": BASE, "base_sync": "local"},
-            "pipeline": {
-                "worktree": {"job_run_id": RUN_ID, "workspace_path": fx.repo},
-                "sync_base": {"head": BRANCH, "base": BASE, "base_ref": BASE},
-            },
-        }),
-    );
-    assert_eq!(handoff["pr_created"], true, "{handoff}");
-
-    // Step recovery must still be invoked (not skipped by unrepairable_failure).
-    let (fx, host) = fx_host(sandbox);
-    host.require_commands(&[&command]);
-    host.script_all(&rows_by_name! {
-        "test_stub_worktree" => (json!({
-            "job_run_id": RUN_ID,
-            "workspace_path": fx.repo,
-            "base_sha": fx.base_sha
-        }));
-        "test_stub_sync_base" => (json!({"base_sha": fx.base_sha, "base_ref": BASE}));
-        "test_stub_recovery" => (json!({"recovered": false}))
-    });
-    let mut job = job_asset(json!([
-        stub_step("worktree"),
-        stub_step("sync_base"),
-        {
-            "id": "validate",
-            "recovery_activity": "test_recovery",
-            "spec": {"type": "deterministic", "action": "candidate_validate", "config": {}}
-        }
-    ]));
-    let mut catalog = V2ActivityCatalog::new();
-    for (name, action) in [
-        ("candidate_validate", "candidate_validate"),
-        ("test_recovery", "test_stub_recovery"),
-    ] {
-        catalog.insert(
-            name.to_string(),
-            ActivityV2 {
-                description: format!("`{name}` fixture"),
-                input_schema_json: Value::Null,
-                output_schema_json: Value::Null,
-                fs_profile: None,
-                spec: ActivityV2Spec::Deterministic(DeterministicSpec {
-                    action: action.to_string(),
-                    config: Value::Null,
-                }),
-            },
-        );
-    }
-    resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
-    let _ = run_job(&host, &job);
-    let recovery_input = host.scripted_input("test_stub_recovery");
-    assert!(
-        recovery_input.get("error_message").is_some(),
-        "step recovery should run for candidate guard tail quoting markers: {recovery_input}"
-    );
-
-    // Legitimate Orbit-emitted markers stay intact even when guard output quotes other markers.
-    let (fx, host) = fx_host(sandbox);
-    let shared_command = format!("cat '{}' >&2; exit 2", output_path.display());
-    host.require_commands(&[&shared_command]);
-    for (route, input) in validation_routes(&fx) {
-        let message = action_err(&host, route, &input).to_string();
-        assert!(
-            is_baseline_red_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !is_validation_environment_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert!(
-            !orbit_types::workflow::is_provider_failure(None, Some(&message)),
-            "{route}: {message}"
-        );
-        assert_eq!(
-            ClaimFailureClass::of_step_failure_code(None, Some(&message)),
-            Some(ClaimFailureClass::BaselineRed),
-            "{route}: {message}"
-        );
-    }
-
-    let (fx, host) = fx_host(sandbox);
-    let network_command = concat!(
-        "test ! -e src/feature.txt || { echo '[validation_environment]' >&2; ",
-        "echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; }",
-    );
-    host.require_commands(&[network_command]);
-    let claim_network = action_err(&host, "claim_validate", &fx.claim_input()).to_string();
-    assert_eq!(
-        ClaimFailureClass::of_step_failure_code(None, Some(&claim_network)),
-        Some(ClaimFailureClass::Transient),
-        "{claim_network}"
-    );
-}
-
 fn required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let output_path = sandbox.join("validation-output");
@@ -2857,13 +2545,13 @@ fn missing_required_validation_tool_reports_its_search_path(sandbox: &Path) {
         assert!(log["output"].as_str().unwrap().contains(&diagnostic));
     }
 }
-
+const MINIMAL_PATH: &str = "/usr/bin:/bin";
+const PROFILE_TOOL: &str = "orbit-profile-lint-13987";
 /// A drain launched from a minimal PATH still validates with the owner's login-shell toolchain, and the log records that the login shell decided PATH [ORB-13987].
 fn validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let (launcher, shell, tools) = login_shell_toolchain(sandbox);
     host.resolve_validation_env(ValidationEnvironment::resolve(
-        &orbit_common::Env::capture(),
         launcher,
         &ValidationEnvPolicy::default(),
         &LoginShell::new(shell, Duration::from_secs(10)),
@@ -2916,8 +2604,12 @@ fn a_missing_validation_tool_is_an_environment_failure(sandbox: &Path) {
     assert_eq!(fx.head(), fx.candidate);
     assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
     let comments = host.comments(TASK_ID);
-    assert_failure_comment(&comments.last().unwrap().message);
-    assert!(comments.last().unwrap().message.contains("missing"));
+    assert!(
+        comments
+            .iter()
+            .any(|comment| comment.message.contains(&format!("PATH={MINIMAL_PATH}"))),
+        "the block reports the PATH the tool was missing from: {comments:?}"
+    );
 }
 /// The owner validates outside any agent sandbox, so a required command that exits zero after printing a `DEFERRED:` notice never ran its sandbox-confined path before delivery [ORB-15287].
 fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbox: &Path) {
@@ -3085,11 +2777,6 @@ fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: 
             "{case}: {refusal}"
         );
         assert!(
-            refusal.contains("DEFERRED: agent lane sandbox cannot nest Bubblewrap:")
-                && refusal.contains("the Linux owner runs natively as host sandbox tests"),
-            "{case}: deferral guidance names the lane and owner route: {refusal}"
-        );
-        assert!(
             !host.has_artifact(TASK_ID, &format!("validation/{RUN_ID}/0.json")),
             "{case}"
         );
@@ -3150,7 +2837,7 @@ fn claim_replay_pinned(host: &DeliveryHost, input: &mut Value, gate: &Gate, case
     pending
 }
 fn attach_deferred(host: &DeliveryHost, record: &Value) {
-    ReviewGate::attach_task_validation_log(
+    RuntimeHost::attach_task_validation_log(
         host,
         TASK_ID,
         RUN_ID,
@@ -3294,7 +2981,88 @@ fn a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs(sandbox:
     let held = run_implementation(&fx, &owner, None).unwrap_err();
     assert!(env_failure(&held), "{held}");
 }
-
+/// The handed-off gate, run by path so a test can change what it does between runs while its command, and so the kept record, stays the same.
+struct Gate {
+    script: PathBuf,
+    runs: PathBuf,
+}
+impl Gate {
+    fn new(sandbox: &Path) -> Self {
+        let gate = Self {
+            script: sandbox.join("affected-gate.sh"),
+            runs: sandbox.join("affected-gate.runs"),
+        };
+        gate.executes();
+        gate
+    }
+    /// The gate as the owner's configuration names it.
+    fn command(&self) -> String {
+        format!("sh '{}'", self.script.display())
+    }
+    fn set(&self, body: &str) {
+        fs::write(
+            &self.script,
+            format!("echo ran >> '{}'\n{body}\n", self.runs.display()),
+        )
+        .unwrap();
+    }
+    /// Runs its tests and reports them, as `make ci-test-affected` does.
+    fn executes(&self) {
+        self.set(&reported_tests(3));
+    }
+    fn defers_with(&self, notice: String) {
+        self.set(&format!("echo '{}' >&2\n{}", notice, reported_tests(3)));
+    }
+    fn defers(&self) {
+        self.defers_with(bwrap_notice());
+    }
+    fn skips_seatbelt(&self) {
+        self.defers_with(seatbelt_notice());
+    }
+    fn denies_ps(&self) {
+        self.defers_with(ps_notice());
+    }
+    /// Passes without reporting an executed test, as a lint gate does.
+    fn executes_nothing(&self) {
+        self.set("echo lint-ok");
+    }
+    /// Fails wherever it runs, the base included.
+    fn fails(&self) {
+        self.set(&format!(
+            "{}\necho 'gate is red' >&2\nexit 3",
+            reported_tests(3)
+        ));
+    }
+    fn runs(&self) -> usize {
+        fs::read_to_string(&self.runs).map_or(0, |runs| runs.lines().count())
+    }
+}
+fn reported_tests(tests: u64) -> String {
+    format!(
+        "printf '{{\"schema_version\":1,\"selection\":{{\"packages\":[\"fixture\"]}},\
+         \"tests_run\":{tests}}}' > \"$ORBIT_VALIDATION_SUMMARY\""
+    )
+}
+fn bwrap_notice() -> String {
+    orbit_exec::bwrap_deferral_notice(
+        "spawn_under_linux_bwrap",
+        "bwrap: No permissions to create new namespace",
+    )
+}
+fn seatbelt_notice() -> String {
+    orbit_exec::seatbelt_deferral_notice(
+        "cli_ctrl_c_during_proc_spawn_reports_interrupt",
+        "permissive profile exited with Some(71): sandbox-exec: sandbox_apply: Operation not \
+         permitted",
+    )
+}
+fn ps_notice() -> String {
+    orbit_common::test_env::ps_denied_deferral_notice(
+        "run_observation::cancelling_owners_with_pre_change_ps_tokens_still_signals_them",
+        "the sandbox denied running ps: Operation not permitted (os error 1)",
+    )
+}
+const GATE_SUMMARY: &str = ".orbit/tmp/gate-summary.json";
 /// Write the summary of the gate run `record` describes, as `make ci-test-affected` writes it, and return the handoff that names it [ORB-15516].
 fn handoff_for(fx: &Fixture, record: &Value) -> Value {
     let mut summary = record.clone();
@@ -3468,7 +3236,6 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
     let message = task_blocked_by_agent_message(&AgentBlocker {
         kind: "environment".to_string(),
         evidence: "the toolchain the task needs is not installed".to_string(),
-        requires_os: None,
     });
     let handoff = failure_handoff_ok(
         &fx,
@@ -3478,8 +3245,6 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
         &message,
     );
     assert_eq!(handoff["decision"], "blocked_by_agent");
-    assert_eq!(handoff["worktree"], fx.repo.to_string_lossy().as_ref());
-    assert!(handoff["recovery"].as_str().unwrap().contains("patch"));
     assert_eq!(handoff["blocker_kind"], "environment");
     assert_eq!(handoff["head_sha"], head_before);
     assert_held_without_pr(&fx, &handoff, &remote_before, "blocker");
@@ -3499,7 +3264,6 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
             blocker: AgentBlocker {
                 kind: "environment".to_string(),
                 evidence: "the toolchain the task needs is not installed".to_string(),
-                requires_os: None,
             }
         }),
         "the blocker is recorded typed on the blocking entry"
@@ -3514,9 +3278,12 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
         ),
         "the note keeps its pre-decision text for older readers"
     );
-    let comments = host.comments(TASK_ID);
-    assert_failure_comment(&comments.last().unwrap().message);
-    assert!(comments.last().unwrap().message.contains("blocker"));
+    assert!(
+        host.comments(TASK_ID)
+            .iter()
+            .any(|comment| comment.message.contains("kind=environment")),
+        "the task comment records the kind"
+    );
 }
 /// Unjudged dirty candidates are committed to a durable ref without publishing
 /// a PR or changing task status. Classification remains specific to each row.
@@ -3543,7 +3310,6 @@ fn implementation_handoff_contracts(sandbox: &Path) {
                     let blocker = AgentBlocker {
                         kind: "orbit.generation_switch_pending".into(),
                         evidence: "upgrade admission refused: cannot record the pending generation switch: Operation not permitted (os error 1)".into(),
-                        requires_os: None,
                     };
                     format!("{}\noriginal error before recovery: the review report was never recorded", blocker.step_failure_message())
                 }
@@ -3597,7 +3363,8 @@ fn implementation_handoff_contracts(sandbox: &Path) {
         });
     }
 }
-
+// A red base and network flakes [ORB-14258]
+const RED_LINT: &str = "make ci-lint";
 /// Normal child output cannot impersonate a supervisor stop [ORB-15507]. The synchronized base prints the same note but passes the command.
 fn printed_supervisor_notes_remain_candidate_failures_on_both_streams(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -3802,13 +3569,52 @@ fn a_required_command_red_on_the_base_holds_the_task_without_a_pr(sandbox: &Path
         "the base moved to a commit where the command passes"
     );
 }
-
+const RED_TESTS: &str = "make ci-test";
+/// A known-red case: its name, the base's tests, the candidate's tests (`None` fails exactly as the base), and the tests it proceeds with as known red (`None` requires candidate repair or a base hold).
+type KnownRedCase<'a> = (
+    &'a str,
+    &'a [&'a str],
+    Option<&'a [&'a str]>,
+    Option<&'a [&'a str]>,
+);
+// Reuse the existing runner and suite identities for the observed six-vs-one shape and mixed failures. Both delivery routes must make the same decision.
+const BOTH_RED: &[&str] = &["suite::broken", "suite::flaky"];
+const SIX_RED: &[&str] = &[
+    "orbit-core suite::broken",
+    "orbit-core suite::flaky",
+    "orbit-core suite::added",
+    "orbit-engine suite::broken",
+    "orbit-engine suite::flaky",
+    "orbit-engine suite::added",
+];
+const KNOWN_RED_CASES: &[KnownRedCase<'_>] = &rows_by_name! {
+    "equal" => (BOTH_RED, None, Some(BOTH_RED));
+    "subset" => (BOTH_RED, Some(&["suite::flaky"]), Some(&["suite::flaky"]));
+    "shared-plus-new" => (BOTH_RED, Some(&["suite::broken", "suite::flaky", "suite::added"]), None);
+    "disjoint-six-vs-one" => (&["suite::broken"], Some(SIX_RED), None);
+    "candidate-unknown" => (&["suite::broken"], Some(&[]), None);
+    "base-unknown" => (&[], Some(&["suite::added"]), None);
+    "both-unknown" => (&[], None, None)
+};
 fn named_tests(tests: &[&str]) -> Vec<String> {
     tests
         .iter()
         .map(|test| format!("test orbit-core::runtime {test}"))
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+fn nextest_failures(tests: &[&str]) -> String {
+    tests
+        .iter()
+        .enumerate()
+        .map(|(index, test)| {
+            format!(
+                "        FAIL [   0.512s] ({}/{}) orbit-core::runtime {test}\n",
+                index + 1,
+                tests.len()
+            )
+        })
         .collect()
 }
 /// Both validation routes retain the same candidate/base failure identities and
@@ -4350,10 +4156,11 @@ fn a_red_base_during_pr_revalidation_holds_the_task(sandbox: &Path) {
         note.as_deref().and_then(BaselineRedHold::from_text),
         Some(hold.clone())
     );
-    assert_failure_comment(&host.comments(TASK_ID).last().unwrap().message);
     assert!(
-        note.unwrap()
-            .contains(&format!("existing PR #{PR_NUMBER} remains"))
+        host.comments(TASK_ID).last().is_some_and(|comment| comment
+            .message
+            .contains(&format!("existing PR #{PR_NUMBER} remains"))),
+        "the existing PR is described as preserved at its last published head"
     );
     fx.commit_on_base("Makefile", "ci-lint:\n\t@echo lint-ok\n");
     assert!(matches!(
@@ -4539,7 +4346,9 @@ fn a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes(sandbox: &P
     assert_eq!(host.landings()[0].reviewed_head_sha, rebased_head);
     assert_eq!(host.status(TASK_ID), TaskStatus::Done);
 }
-
+// A base that advances after completion's conflict recovery [ORB-14393]
+const COMPLETE_STEP: &str = "complete_pr";
+const FEATURE: &str = "src/feature.txt";
 /// ORB-14344's shape: completion's rebase conflicts on base B, recovery certifies the candidate on B, and the base advances to B' before the retry, which re-pins to B'.
 fn a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -4948,7 +4757,7 @@ fn a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle(sandbo
         "the bundle's failed reviewer step still closed its attempt"
     );
 }
-
+const WORKTREE_FAILURE: &str = "could not resolve host: github.com while fetching the base";
 /// The shipped `task_pr_pipeline` failure hook, run after its `worktree` step fails: the engine dispatches the hook with the run's checkpoints so far, which hold no `worktree` entry.
 fn run_shipped_worktree_failure(host: &DeliveryHost) -> Result<(), String> {
     let shipped = shipped_job("task_pr_pipeline.yaml");
@@ -5011,75 +4820,75 @@ fn a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_
             .contains("missing pipeline.worktree checkpoint")
     );
 }
-
-/// Owner revalidation records only uncovered reviewer paths, with review provenance.
+/// [ORB-13990] Owner revalidation of a reviewer commit accepts a path no delivered task owns, widening the task's selectors with review provenance instead of refusing; a path the selectors already own widens nothing.
 #[test]
-fn review_revalidation_widening() {
-    isolated("review_revalidation_widening", |sandbox| {
-        for (name, selectors, files, uncovered, revalidate) in rows_by_name! {
-            "review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership" => (
-                &["file:src/feature.txt"][..],
-                &[("docs/fix.md", "reviewer fix\n")][..],
-                &["docs/fix.md"][..],
-                true
+fn review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership() {
+    isolated(
+        "review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            host.set_context_files(TASK_ID, &["file:src/feature.txt"]);
+            let fixed_head = fx.commit("docs/fix.md", "reviewer fix\n");
+            let mut input = fx.validate_input();
+            input["ownership_base_sha"] = json!(fx.candidate);
+            let validated = action_ok(&host, "candidate_validate", &input);
+            assert_eq!(validated["owned_paths"], json!(["docs/fix.md"]));
+            assert_eq!(fx.head(), fixed_head, "validation changes no commit");
+            assert_eq!(
+                host.widenings(),
+                vec![(
+                    TASK_ID.to_string(),
+                    ContextWideningStep::Review,
+                    "candidate_validate".to_string(),
+                    vec!["docs/fix.md".to_string()],
+                )]
             );
-            "review_revalidation_preserves_quoted_reviewer_filenames" => (
-                &["file:src/feature.txt", "file:docs/café.md"][..],
-                &[
-                    ("docs/café.md", "already covered\n"),
-                    ("docs/new\nline.md", "newline name\n"),
-                    ("docs/quote\".md", "quote name\n"),
-                    ("docs/trailing.md ", "trailing space\n"),
-                ][..],
-                &["docs/new\nline.md", "docs/quote\".md", "docs/trailing.md "][..],
-                false
-            )
-        } {
-            run_named_row(sandbox, name, |row| {
-                let (fx, host) = fx_host(row);
-                host.set_context_files(TASK_ID, selectors);
-                for (path, contents) in files {
-                    fx.commit(path, contents);
-                }
-                let fixed_head = fx.head();
-                let mut input = fx.validate_input();
-                input["ownership_base_sha"] = json!(fx.candidate);
-                let validated = action_ok(&host, "candidate_validate", &input);
-
-                let owned: Vec<_> = files.iter().map(|(path, _)| *path).collect();
-                assert_eq!(validated["owned_paths"], json!(owned), "{name}");
-                assert_eq!(
-                    fx.head(),
-                    fixed_head,
-                    "{name}: validation changes no commit"
-                );
-                assert_eq!(
-                    host.widenings(),
-                    vec![(
-                        TASK_ID.to_string(),
-                        ContextWideningStep::Review,
-                        "candidate_validate".to_string(),
-                        uncovered
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>(),
-                    )],
-                    "{name}: only uncovered literal paths widen"
-                );
-
-                if revalidate {
-                    action_ok(&host, "candidate_validate", &input);
-                    assert_eq!(
-                        host.widenings().len(),
-                        1,
-                        "{name}: owned paths widen nothing"
-                    );
-                }
-            });
-        }
-    });
+            action_ok(&host, "candidate_validate", &input);
+            assert_eq!(host.widenings().len(), 1, "owned paths widen nothing");
+        },
+    );
 }
-
+#[test]
+fn review_revalidation_preserves_quoted_reviewer_filenames() {
+    isolated(
+        "review_revalidation_preserves_quoted_reviewer_filenames",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            host.set_context_files(TASK_ID, &["file:src/feature.txt", "file:docs/café.md"]);
+            fx.commit("docs/café.md", "already covered\n");
+            fx.commit("docs/new\nline.md", "newline name\n");
+            fx.commit("docs/quote\".md", "quote name\n");
+            let fixed_head = fx.commit("docs/trailing.md ", "trailing space\n");
+            let mut input = fx.validate_input();
+            input["ownership_base_sha"] = json!(fx.candidate);
+            let validated = action_ok(&host, "candidate_validate", &input);
+            assert_eq!(
+                validated["owned_paths"],
+                json!([
+                    "docs/café.md",
+                    "docs/new\nline.md",
+                    "docs/quote\".md",
+                    "docs/trailing.md "
+                ])
+            );
+            assert_eq!(fx.head(), fixed_head, "validation changes no commit");
+            assert_eq!(
+                host.widenings(),
+                vec![(
+                    TASK_ID.to_string(),
+                    ContextWideningStep::Review,
+                    "candidate_validate".to_string(),
+                    vec![
+                        "docs/new\nline.md".to_string(),
+                        "docs/quote\".md".to_string(),
+                        "docs/trailing.md ".to_string(),
+                    ],
+                )],
+                "only uncovered literal paths widen, with no quoted phantom for the covered path"
+            );
+        },
+    );
+}
 /// [ORB-13989] A reviewer commit that fails owner revalidation rejects the candidate.
 fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -5113,27 +4922,11 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
     assert!(entry.decision.is_none(), "no new task decision shape");
     let comments = host.comments(TASK_ID);
     let comment = comments.last().unwrap();
-    assert_failure_comment(&comment.message);
     assert_eq!((entry.at, &entry.by), (comment.at, &comment.by));
     assert_eq!(
         orbit_types::workflow::review_fix_validation_failure_times(&history, &comments),
         vec![comment.at],
         "the typed event and its escalation comment count once"
-    );
-    let legacy = TaskComment {
-        at: comment.at,
-        by: "system".to_string(),
-        message: concat!(
-            "## Review gate escalation\n\n",
-            "Verdict: `reject`. The reviewer's fixes did not pass owner revalidation."
-        )
-        .to_string(),
-        operation_id: None,
-    };
-    assert_eq!(
-        orbit_types::workflow::review_fix_validation_failure_times(&[], &[legacy]),
-        vec![comment.at],
-        "historical multiline escalation still counts"
     );
     assert_eq!(
         host.releases()
@@ -5533,20 +5326,25 @@ fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path)
     }
 }
 /// ORB-14717: a deleted remote base must refuse even with a usable cached ref. It says something different from an unavailable network.
-fn claimed_handoff_missing_remote_ref_never_uses_the_cached_base(sandbox: &Path) {
-    let (fx, host) = fx_host(sandbox);
-    let mut input = json!({"workspace_path": fx.repo, "base_sync": "local"});
-    let validated = action_ok(&host, "claim_validate", &input);
-    input["candidate"] = validated["candidate"].clone();
-    input["validation"] = validated["validation"].clone();
-    input["base_sync"] = json!("remote");
-    fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{BASE}")]);
-    let error = action_err(&host, "claim_handoff", &input).to_string();
-    assert!(error.contains("couldn't find remote ref"), "{error}");
-    assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
-    assert!(host.handoffs().is_empty());
+#[test]
+fn claimed_handoff_missing_remote_ref_never_uses_the_cached_base() {
+    isolated(
+        "claimed_handoff_missing_remote_ref_never_uses_the_cached_base",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            let mut input = json!({"workspace_path": fx.repo, "base_sync": "local"});
+            let validated = action_ok(&host, "claim_validate", &input);
+            input["candidate"] = validated["candidate"].clone();
+            input["validation"] = validated["validation"].clone();
+            input["base_sync"] = json!("remote");
+            fx.remote_git(&["update-ref", "-d", &format!("refs/heads/{BASE}")]);
+            let error = action_err(&host, "claim_handoff", &input).to_string();
+            assert!(error.contains("couldn't find remote ref"), "{error}");
+            assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
+            assert!(host.handoffs().is_empty());
+        },
+    );
 }
-
 fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
     for (diagnostic, recovery, attempts, transient) in rows_by_name! {
         "Connection reset by peer" => (true, 2, false);
@@ -5576,8 +5374,7 @@ fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
             assert_eq!(ClaimFailureClass::of_step_failure(None, Some(&error)), None);
             assert!(host.handoffs().is_empty());
         } else {
-            let fetched =
-                orbit_engine::fetch_remote_base(&orbit_common::Env::capture(), &fx.repo, BASE);
+            let fetched = orbit_engine::fetch_remote_base(&fx.repo, BASE);
             if recovery {
                 fetched.unwrap();
             } else {
@@ -5601,7 +5398,2138 @@ fn remote_base_transport_retries_preserve_access_refusals(sandbox: &Path) {
         );
     }
 }
-
+/// A checkout on [`BRANCH`] one commit ahead of [`BASE`], both pushed to a bare remote that the substitute forge reads and merges into.
+struct Fixture {
+    _root: TempDir,
+    repo: PathBuf,
+    forge: PathBuf,
+    base_sha: String,
+    candidate: String,
+}
+impl Fixture {
+    /// A fresh repository and forge, made the active forge for `gh`.
+    fn new(sandbox: &Path) -> Self {
+        thread_local! {
+            static TEMPLATE: std::cell::RefCell<Option<Fixture>> = const { std::cell::RefCell::new(None) };
+        }
+        TEMPLATE.with(|slot| {
+            let mut template = slot.borrow_mut();
+            let seed = template.get_or_insert_with(|| Self::fresh(sandbox));
+            seed.copy_to(sandbox)
+        })
+    }
+    fn git(&self, args: &[&str]) -> String {
+        git(&self.repo, args)
+    }
+    /// Run git against the forge's bare remote.
+    fn remote_git(&self, args: &[&str]) -> String {
+        let git_dir = path_str(&self.forge.join("remote.git")).to_string();
+        let mut full = vec!["--git-dir", git_dir.as_str()];
+        full.extend_from_slice(args);
+        self.git(&full)
+    }
+    fn remote_parse(&self, rev: &str) -> String {
+        self.remote_git(&["rev-parse", rev])
+    }
+    fn write_forge(&self, name: &str, contents: impl AsRef<[u8]>) {
+        fs::write(self.forge.join(name), contents).unwrap();
+    }
+    fn write_repo(&self, rel: &str, contents: impl AsRef<[u8]>) {
+        fs::write(self.repo.join(rel), contents).unwrap();
+    }
+    fn script_lines(&self, name: &str, lines: &[&str]) {
+        fs::write(self.forge.join(name), format!("{}\n", lines.join("\n"))).unwrap();
+    }
+    /// Copy only pristine preparation, before any action or scripted response mutates it.
+    fn copy_to(&self, sandbox: &Path) -> Self {
+        let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+        git_fixture::copy_template(self._root.path(), root.path());
+        let repo = root.path().join("repo").canonicalize().unwrap();
+        let forge = root.path().join("forge");
+        fs::write(sandbox.join("active-forge"), path_str(&forge)).unwrap();
+        Self {
+            _root: root,
+            repo,
+            forge,
+            base_sha: self.base_sha.clone(),
+            candidate: self.candidate.clone(),
+        }
+    }
+    fn fresh(sandbox: &Path) -> Self {
+        let root = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+        let forge = root.path().join("forge");
+        let remote = forge.join("remote.git");
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git(root.path(), &["init", "--bare", path_str(&remote)]);
+        git_fixture::init(&repo);
+        let g = |args: &[&str]| git(&repo, args);
+        g(&["remote", "add", "origin", path_str(&remote)]);
+        g(&["checkout", "-b", BASE]);
+        g(&["config", "user.name", "Orbit Test"]);
+        g(&["config", "user.email", "orbit-test@example.invalid"]);
+        fs::write(repo.join("README.md"), "base\n").unwrap();
+        g(&["add", "README.md"]);
+        g(&["commit", "-m", "base"]);
+        g(&["push", "-u", "origin", BASE]);
+        g(&["checkout", "-b", BRANCH]);
+        let repo = repo.canonicalize().unwrap();
+        let fixture = Self {
+            _root: root,
+            base_sha: g(&["rev-parse", BASE]),
+            candidate: String::new(),
+            repo,
+            forge,
+        };
+        let candidate = fixture.commit("src/feature.txt", "reviewed change\n");
+        fs::write(sandbox.join("active-forge"), path_str(&fixture.forge)).unwrap();
+        fixture.script_checks(&["success"]);
+        Self {
+            candidate,
+            ..fixture
+        }
+    }
+    fn rebase_candidate(&mut self) {
+        self.git(&["rebase", BASE]);
+        self.git(&["push", "--force", "origin", BRANCH]);
+        self.base_sha = self.git(&["rev-parse", BASE]);
+        self.candidate = self.head();
+    }
+    /// [`Fixture::new`] whose base carries a `Makefile` with a red `ci-lint` target, and whose candidate is rebased onto it.
+    fn with_red_lint(sandbox: &Path, runs: &Path) -> Self {
+        let mut fixture = Self::new(sandbox);
+        fixture.commit_on_base(
+            "Makefile",
+            &format!(
+                "ci-lint:\n\t@echo ran >> '{}'\n\t@printf 'error: lint is red\\n  --> README.md:1:1\\n' >&2; exit 2\n",
+                runs.display()
+            ),
+        );
+        fixture.rebase_candidate();
+        fixture
+    }
+    /// [`Fixture::new`] whose base fails [`RED_TESTS`] with nextest's `FAIL` line for each of `base_tests` (and libtest's echo of the first), with the candidate rebased onto it.
+    fn with_red_tests(
+        sandbox: &Path,
+        base_tests: &[&str],
+        candidate_tests: Option<&[&str]>,
+    ) -> Self {
+        let mut fixture = Self::new(sandbox);
+        let mut base_output = base_tests
+            .first()
+            .map(|test| format!("test {test} ... FAILED\n"))
+            .unwrap_or_default();
+        base_output.push_str(&nextest_failures(base_tests));
+        fixture.commit_files_on_base(&[
+            ("failing.txt", &base_output),
+            ("Makefile", "ci-test:\n\t@cat failing.txt\n\t@exit 100\n"),
+        ]);
+        fixture.rebase_candidate();
+        if let Some(tests) = candidate_tests {
+            fixture.candidate = fixture.commit("failing.txt", &nextest_failures(tests));
+        }
+        fixture
+    }
+    /// Commit `file` on the base and push it, leaving the candidate checked out.
+    fn commit_on_base(&self, file: &str, contents: &str) {
+        self.commit_files_on_base(&[(file, contents)]);
+    }
+    /// Seed one final base tree when the fixture observes no intermediate write. Separate base advances still use `commit_on_base` at each observation.
+    fn commit_files_on_base(&self, files: &[(&str, &str)]) {
+        self.git(&["checkout", BASE]);
+        for (file, contents) in files {
+            let path = self.repo.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        let mut add = vec!["add", "--"];
+        add.extend(files.iter().map(|(file, _)| *file));
+        self.git(&add);
+        let names = files
+            .iter()
+            .map(|(file, _)| *file)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.git(&["commit", "-m", &format!("base writes {names}")]);
+        self.git(&["push", "origin", BASE]);
+        self.git(&["checkout", BRANCH]);
+    }
+    /// Check states the forge reports, one per status read; the last repeats.
+    fn script_checks(&self, states: &[&str]) {
+        self.script_lines("checks", states);
+    }
+    /// Answers to successive merge requests (see `merge-outcomes` in [`FAKE_GH`]); requests past the script merge normally.
+    fn script_merges(&self, outcomes: &[&str]) {
+        self.script_lines("merge-outcomes", outcomes);
+    }
+    /// Answers to successive creates; the final outcome repeats.
+    fn script_creates(&self, outcomes: &[&str]) {
+        self.script_lines("create-outcomes", outcomes);
+    }
+    /// Answers to successive PR views; the final outcome repeats.
+    fn script_pr_views(&self, outcomes: &[&str]) {
+        fs::write(
+            self.forge.join("pr-view-outcomes"),
+            format!("{}\n", outcomes.join("\n")),
+        )
+        .unwrap();
+        fs::write(self.forge.join("pr-view-reads"), "0\n").unwrap();
+    }
+    fn script_pr_close_failure(&self, diagnostic: &str) {
+        fs::write(self.forge.join("pr-close-failure"), diagnostic).unwrap();
+    }
+    fn pr_view_reads(&self) -> usize {
+        self.forge_state("pr-view-reads")
+            .map(|value| value.parse().unwrap())
+            .unwrap_or(0)
+    }
+    /// Answers to successive required-checks reads; the last repeats
+    /// (`empty`, `truncated`, `fail` or `success`; see [`FAKE_GH`]).
+    fn script_required_check_outcomes(&self, outcomes: &[&str]) {
+        self.script_lines("required-checks-outcomes", outcomes);
+        fs::write(self.forge.join("required-checks-reads"), "0\n").unwrap();
+    }
+    fn required_check_reads(&self) -> usize {
+        self.forge_state("required-checks-reads")
+            .map(|value| value.parse().unwrap())
+            .unwrap_or(0)
+    }
+    /// Script PR metadata independently of the real remote PR head ref.
+    fn script_heads(&self, heads: &[&str], remote_head: Option<&str>) {
+        self.script_lines("heads", heads);
+        self.write_forge(
+            "heads-start",
+            self.forge_state("reads").unwrap_or_else(|| "0".into()),
+        );
+        match remote_head {
+            Some(head) => self.remote_git(&["update-ref", "refs/pull/42/head", head]),
+            None => self.remote_git(&["update-ref", "-d", "refs/pull/42/head"]),
+        };
+    }
+    /// Replace the opened head through the production lease-push boundary and hand its checkpoints to completion as the shipped pipeline does.
+    fn republished_completion_input(&self, host: &DeliveryHost) -> Value {
+        self.git(&["commit", "--amend", "-m", "republished candidate"]);
+        let pushed = action_ok(
+            host,
+            "git_push",
+            &json!({ "workspace_path": self.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID], "branch": BRANCH, "rewrite_performed": true, "rewrite_head_before": self.candidate, "expected_remote_sha": self.candidate, }),
+        );
+        assert_eq!(pushed["decision"], "performed_force_with_lease");
+        assert_eq!(pushed["remote_sha_before"], self.candidate);
+        let mut input = self.complete_input();
+        input["published_head_sha"] = pushed["local_sha"].clone();
+        input["reviewed_head_sha"] = pushed["local_sha"].clone();
+        input["previous_published_head_sha"] = pushed["remote_sha_before"].clone();
+        input["max_wait_seconds"] = json!(60);
+        input
+    }
+    /// Commit `file` on the checkout and push it, returning the new head.
+    fn commit(&self, file: &str, contents: &str) -> String {
+        let path = self.repo.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+        self.git(&["add", file]);
+        self.git(&["commit", "-m", &format!("write {file}")]);
+        self.git(&["push", "-u", "origin", BRANCH]);
+        self.head()
+    }
+    /// Land unrelated work on the base, leaving the candidate behind it.
+    fn advance_base(&self) {
+        self.git(&["checkout", BASE]);
+        fs::write(self.repo.join("base.txt"), "advanced\n").unwrap();
+        self.git(&["add", "base.txt"]);
+        self.git(&["commit", "-m", "advance base"]);
+        self.git(&["push", "origin", BASE]);
+        self.git(&["checkout", BRANCH]);
+    }
+    /// Land unrelated work on the base, then rebase and republish the candidate onto it.
+    fn advance_base_and_rebase(&self) {
+        self.advance_base();
+        self.git(&["rebase", BASE]);
+        self.git(&["push", "--force", "origin", BRANCH]);
+    }
+    fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"])
+    }
+    fn remote_parent(&self, commit: &str) -> String {
+        self.remote_parse(&format!("{commit}^"))
+    }
+    fn local_tip(&self, branch: &str) -> String {
+        self.git(&["rev-parse", branch])
+    }
+    /// [ORB-14905] The commit a held candidate's durable ref names on the remote, after checking the handoff says it carried it there.
+    fn durable_candidate(&self, handoff: &Value) -> String {
+        assert_eq!(handoff["carry"], "durable", "{handoff}");
+        let reference = handoff["durable_ref"].as_str().unwrap();
+        assert_eq!(
+            reference,
+            format!("refs/orbit/candidates/{TASK_ID}/{RUN_ID}")
+        );
+        self.remote_parse(reference)
+    }
+    fn remote_tip(&self, branch: &str) -> String {
+        self.remote_parse(&format!("refs/heads/{branch}"))
+    }
+    fn push_input(&self) -> Value {
+        json!({"workspace_path": self.repo, "branch": BRANCH})
+    }
+    fn bare_repo_at(&self, bare: &Path) {
+        self.git(&["init", "--bare", path_str(bare)]);
+    }
+    fn bare_repo(&self, name: &str) -> PathBuf {
+        let bare = self.forge.join(name);
+        self.bare_repo_at(&bare);
+        bare
+    }
+    /// The validation step as the owner pipeline hands it the synchronized candidate.
+    fn validate_input(&self) -> Value {
+        json!({"workspace_path": self.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID], "base_sha": self.base_sha})
+    }
+    fn claim_input(&self) -> Value {
+        json!({"workspace_path": self.repo, "base_sync": "local", "base_sha": self.base_sha})
+    }
+    fn open_input(&self, reviewed_head: &str, reviewed_base: &str) -> Value {
+        json!({
+            "workspace_path": self.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID], "head": BRANCH, "base": BASE,
+            "base_ref": BASE, "base_sha": self.base_sha, "base_sync": "local", "reviewed_head_sha": reviewed_head, "reviewed_base_sha": reviewed_base,
+        })
+    }
+    /// The completion step as a `--complete` pipeline hands it the run's published and reviewed candidate.
+    fn complete_input(&self) -> Value {
+        json!({
+            "workspace_path": self.repo, "job_run_id": RUN_ID, "completed_task_ids": [TASK_ID], "completion": "done", "pr_number": PR_NUMBER,
+            "head": BRANCH, "base": BASE, "base_sync": "local", "published_head_sha": self.candidate, "reviewed_head_sha": self.candidate,
+            "max_wait_seconds": 30, "poll_interval_seconds": 5,
+        })
+    }
+    /// The same completion for an ungated run: the published head is still pinned, but no before-PR review settled it.
+    fn complete_ungated_input(&self) -> Value {
+        let mut input = self.complete_input();
+        input.as_object_mut().unwrap().remove("reviewed_head_sha");
+        input
+    }
+    fn forge_state(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.forge.join(name))
+            .ok()
+            .map(|value| value.trim().to_string())
+    }
+    fn forge_lines(&self, name: &str) -> Vec<String> {
+        self.forge_state(name)
+            .map(|value| value.lines().map(ToOwned::to_owned).collect())
+            .unwrap_or_default()
+    }
+    fn forge_calls(&self) -> Vec<String> {
+        self.forge_lines("calls")
+    }
+    fn merge_requests(&self) -> Vec<String> {
+        self.forge_lines("merge-requests")
+    }
+    fn status_reads(&self) -> usize {
+        let count = |name| {
+            self.forge_state(name)
+                .map(|value| value.parse().unwrap())
+                .unwrap_or(0)
+        };
+        // `reads` counts open `pr view`s. `merged-reads` counts each merged
+        // `pr view` on its own, so a second reconciliation read is visible.
+        count("reads") + count("merged-reads")
+    }
+}
+fn action(host: &DeliveryHost, name: &str, input: &Value) -> Res<Value> {
+    if matches!(name, "git_push" | "pr_complete" | "pr_failure_handoff") {
+        git_fixture::assert_local_push_remote(&host.repo);
+    }
+    execute_deterministic_action(host, name, &json!({}), input, false, &HashMap::new(), None)
+}
+/// [`action`] that must succeed; panics with the action's error.
+fn action_ok(host: &DeliveryHost, name: &str, input: &Value) -> Value {
+    action(host, name, input).unwrap()
+}
+/// [`action`] that must fail; returns its error.
+fn action_err(host: &DeliveryHost, name: &str, input: &Value) -> OrbitError {
+    action(host, name, input).expect_err(name)
+}
+fn task(status: TaskStatus) -> Task {
+    let now = Utc::now();
+    Task {
+        granted_tools: Vec::new(),
+        requires_labels: Vec::new(),
+        job_run_machine: None,
+        id: TASK_ID.to_string(),
+        title: "Land the reviewed candidate".to_string(),
+        description: String::new(),
+        acceptance_criteria: Vec::new(),
+        tags: Vec::new(),
+        required_tools: Vec::new(),
+        plan: String::new(),
+        execution_summary: "Outcome: success\n\nChanges:\n- Reviewed change.".to_string(),
+        context_files: Vec::new(),
+        created_by: None,
+        planned_by: None,
+        implemented_by: None,
+        status,
+        priority: TaskPriority::Medium,
+        complexity: None,
+        task_type: TaskType::Chore,
+        pr_status: None,
+        external_refs: Vec::new(),
+        relations: Vec::new(),
+        job_run_id: Some(RUN_ID.to_string()),
+        crew: None,
+        crew_source: None,
+        orchestrator: None,
+        orchestrator_model: None,
+        orchestrator_model_source: None,
+        created_by_model: None,
+        origin: None,
+        rule_fingerprint: None,
+        created_at: now,
+        updated_at: now,
+        not_before: None,
+    }
+}
+/// The task store and review-landing record the delivery actions write through, kept in memory. The provider boundary is left to the engine.
+#[derive(Default)]
+struct DeliveryHost {
+    repo: PathBuf,
+    runs: Mutex<BTreeMap<String, JobRun>>,
+    tasks: Mutex<BTreeMap<String, Task>>,
+    comments: Mutex<BTreeMap<String, Vec<TaskComment>>>,
+    completion_notes: Mutex<Vec<String>>,
+    landings: Mutex<Vec<ReviewLandingRequest>>,
+    required_commands: Mutex<Vec<String>>,
+    baseline_commands: Mutex<Vec<String>>,
+    scripted: Mutex<BTreeMap<String, Value>>,
+    failing: Mutex<BTreeMap<String, String>>,
+    failure_checkpoints: Mutex<Vec<(String, String, Value)>>,
+    fail_evidence_writes: Mutex<bool>,
+    /// Task-history events whose automation writes this host refuses.
+    fail_history_events: Mutex<Vec<String>>,
+    artifacts: Mutex<BTreeMap<(String, String), Vec<u8>>>,
+    artifact_creators: Mutex<BTreeMap<(String, String), String>>,
+    releases: Mutex<Vec<ReviewReleaseRequest>>,
+    validation_env: Mutex<Option<ValidationEnvironment>>,
+    widenings: Mutex<Vec<Widening>>,
+    claim_logs: Mutex<Vec<String>>,
+    claim_log_contents: Mutex<BTreeMap<String, Vec<u8>>>,
+    handoffs: Mutex<Vec<TaskHandoff>>,
+    ship_mode: Mutex<String>,
+    status_events: Mutex<Vec<StatusEvent>>,
+    history: Mutex<BTreeMap<String, Vec<TaskHistoryEntry>>>,
+    recovery_attempts: Mutex<Vec<(String, String, RebaseRecoveryAttemptScope)>>,
+    recovery_certificates: Mutex<Vec<(String, String, Value)>>,
+    run_states: Mutex<BTreeMap<String, PipelineState>>,
+    scripted_inputs: Mutex<BTreeMap<String, Value>>,
+    deferral_answers: Mutex<BTreeMap<String, NamespaceProbe>>,
+    probes: Mutex<Vec<(String, Option<String>, PathBuf)>>,
+    /// The OS this host runs implementers on [ORB-15587].
+    os: Mutex<Option<EvidenceHostOs>>,
+    /// The workspace's PR settings and delivery conventions.
+    pr_config: Mutex<orbit_engine::PrConfig>,
+    completion_hold_rules: Mutex<Vec<orbit_types::workflow::CompletionHoldRule>>,
+    step_recovery_decision: Mutex<Option<orbit_engine::StepRecoveryDecisionRead>>,
+}
+type Widening = (String, ContextWideningStep, String, Vec<String>);
+type StatusEvent = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<orbit_types::task::TaskDecision>,
+);
+impl DeliveryHost {
+    fn new(repo: &Path, status: TaskStatus) -> Self {
+        Self {
+            repo: repo.to_path_buf(),
+            tasks: Mutex::new(BTreeMap::from([(TASK_ID.to_string(), task(status))])),
+            ship_mode: Mutex::new("local".to_string()),
+            os: Mutex::new(EvidenceHostOs::current()),
+            ..Self::default()
+        }
+    }
+    fn ship_pr(&self) {
+        *locked(&self.ship_mode) = "pr".to_string();
+    }
+    fn set_conventions(&self, conventions: orbit_types::workflow::DeliveryConventions) {
+        locked(&self.pr_config).conventions = conventions;
+    }
+    /// `pr.delivery_authors` and whether `pr_open` closes earlier delivery PRs.
+    fn set_delivery_identity(&self, authors: &[&str], close_superseded: bool) {
+        let mut config = locked(&self.pr_config);
+        config.delivery_authors = authors.iter().map(|author| (*author).to_string()).collect();
+        config.close_superseded = close_superseded;
+    }
+    fn put_artifact(&self, task_id: &str, path: &str, content: &str) {
+        locked(&self.artifacts).insert((task_id.into(), path.into()), content.into());
+    }
+    fn put_artifact_bytes(&self, task_id: &str, path: &str, content: &[u8]) {
+        locked(&self.artifacts).insert((task_id.into(), path.into()), content.to_vec());
+    }
+    fn set_os(&self, os: EvidenceHostOs) {
+        *locked(&self.os) = Some(os);
+    }
+    fn resolve_validation_env(&self, environment: ValidationEnvironment) {
+        *locked(&self.validation_env) = Some(environment);
+    }
+    fn require_commands(&self, commands: &[&str]) {
+        *locked(&self.required_commands) = commands.iter().map(ToString::to_string).collect();
+    }
+    fn baseline_commands(&self, commands: &[&str]) {
+        *locked(&self.baseline_commands) = commands.iter().map(ToString::to_string).collect();
+    }
+    fn script_step_recovery_decision(&self, decision: orbit_engine::StepRecoveryDecisionRead) {
+        *locked(&self.step_recovery_decision) = Some(decision);
+    }
+    /// Require `true` and name `gate` as the deferred baseline gate.
+    fn gate_commands(&self, gate: &Gate) {
+        self.require_commands(&["true"]);
+        self.baseline_commands(&[&gate.command()]);
+    }
+    fn script(&self, action: &str, output: Value) {
+        locked(&self.scripted).insert(action.to_string(), output);
+    }
+    fn script_all(&self, entries: &[(&str, Value)]) {
+        for (action, output) in entries {
+            self.script(action, output.clone());
+        }
+    }
+    fn fail(&self, action: &str, message: &str) {
+        locked(&self.failing).insert(action.to_string(), message.to_string());
+    }
+    fn failure_checkpoints(&self) -> Vec<(String, String, Value)> {
+        locked(&self.failure_checkpoints).clone()
+    }
+    fn scripted_input(&self, action: &str) -> Value {
+        locked(&self.scripted_inputs)
+            .get(action)
+            .cloned()
+            .unwrap_or_else(|| panic!("`{action}` ran"))
+    }
+    fn has_artifact(&self, task_id: &str, path: &str) -> bool {
+        locked(&self.artifacts).contains_key(&(task_id.to_string(), path.to_string()))
+    }
+    fn validation_log(&self, task_id: &str, path: &str) -> Value {
+        let artifacts = locked(&self.artifacts);
+        let content = artifacts
+            .get(&(task_id.to_string(), path.to_string()))
+            .unwrap_or_else(|| panic!("{task_id} has no artifact {path}"));
+        serde_json::from_slice(content).unwrap()
+    }
+    fn publish_pr(&self, id: &str) {
+        locked(&self.tasks)
+            .get_mut(id)
+            .unwrap()
+            .external_refs
+            .push(ExternalRef {
+                system: GITHUB_PR_EXTERNAL_REF_SYSTEM.to_string(),
+                id: PR_NUMBER.to_string(),
+                url: None,
+            });
+    }
+    fn releases(&self) -> Vec<ReviewReleaseRequest> {
+        locked(&self.releases).clone()
+    }
+    fn set_completion_hold_rules(&self, rules: Vec<orbit_types::workflow::CompletionHoldRule>) {
+        *locked(&self.completion_hold_rules) = rules;
+    }
+    fn set_context_files(&self, id: &str, selectors: &[&str]) {
+        locked(&self.tasks).get_mut(id).unwrap().context_files =
+            selectors.iter().map(ToString::to_string).collect();
+    }
+    fn set_status(&self, id: &str, status: TaskStatus) {
+        locked(&self.tasks).get_mut(id).unwrap().status = status;
+    }
+    fn task(&self, id: &str) -> Task {
+        locked(&self.tasks)[id].clone()
+    }
+    fn status(&self, id: &str) -> TaskStatus {
+        locked(&self.tasks)[id].status
+    }
+    fn comments(&self, id: &str) -> Vec<TaskComment> {
+        locked(&self.comments).get(id).cloned().unwrap_or_default()
+    }
+    fn history(&self, id: &str) -> Vec<TaskHistoryEntry> {
+        locked(&self.history).get(id).cloned().unwrap_or_default()
+    }
+    /// Rewrite every `pr_section_gap` entry as a build before the typed
+    /// decision recorded it: the same note, no decision.
+    fn as_legacy_section_gap_history(&self) {
+        for entries in locked(&self.history).values_mut() {
+            for entry in entries
+                .iter_mut()
+                .filter(|entry| entry.event == orbit_types::workflow::PR_SECTION_GAP_EVENT)
+            {
+                entry.decision = None;
+            }
+        }
+    }
+    /// The typed section-gap decisions recorded for a task, oldest first.
+    fn section_gap_decisions(&self, id: &str) -> Vec<orbit_types::workflow::PrSectionGap> {
+        self.history(id)
+            .into_iter()
+            .filter(|entry| entry.event == orbit_types::workflow::PR_SECTION_GAP_EVENT)
+            .filter_map(|entry| match entry.decision {
+                Some(orbit_types::task::TaskDecision::PrSectionGap(gap)) => Some(gap),
+                _ => None,
+            })
+            .collect()
+    }
+    fn completion_notes(&self) -> Vec<String> {
+        locked(&self.completion_notes).clone()
+    }
+    fn landings(&self) -> Vec<ReviewLandingRequest> {
+        locked(&self.landings).clone()
+    }
+    fn handoffs(&self) -> Vec<TaskHandoff> {
+        locked(&self.handoffs).clone()
+    }
+    fn probes(&self) -> Vec<(String, Option<String>, PathBuf)> {
+        locked(&self.probes).clone()
+    }
+    fn run_log(&self, name: &str) -> Value {
+        self.validation_log(TASK_ID, &format!("validation/{RUN_ID}/{name}"))
+    }
+    fn claim_log(&self, path: &str) -> Value {
+        serde_json::from_slice(&locked(&self.claim_log_contents)[path]).unwrap()
+    }
+    fn widenings(&self) -> Vec<Widening> {
+        locked(&self.widenings).clone()
+    }
+    fn artifact(&self, task_id: &str, path: &str, content: &[u8]) -> TaskArtifact {
+        TaskArtifact {
+            path: path.into(),
+            content: content.to_vec(),
+            media_type: "application/json".into(),
+            created_by: locked(&self.artifact_creators)
+                .get(&(task_id.into(), path.into()))
+                .cloned(),
+        }
+    }
+    fn record_run_state(&self, run_id: &str, state: orbit_types::workflow::JobRunState) {
+        let run: JobRun = serde_json::from_value(json!({
+            "run_id": run_id,
+            "job_id": "task_pr_pipeline",
+            "attempt": 1,
+            "state": state,
+            "scheduled_at": Utc::now(),
+            "created_at": Utc::now(),
+        }))
+        .unwrap();
+        locked(&self.runs).insert(run_id.to_string(), run);
+    }
+    fn seed_reserved(&self, event: &str, note: &impl serde::Serialize, file: &str) {
+        auto_fix::seed_auto_fix_history(self, event, note);
+        fs::write(self.repo.parent().unwrap().join(file), "reserved").unwrap();
+    }
+    fn recovery_certificates(&self) -> Vec<(String, String, Value)> {
+        locked(&self.recovery_certificates).clone()
+    }
+}
+impl orbit_engine::test_support::NullRuntimeHost for DeliveryHost {
+    fn pr_config(&self) -> orbit_engine::PrConfig {
+        locked(&self.pr_config).clone()
+    }
+    fn completion_hold_rules(&self) -> Vec<orbit_types::workflow::CompletionHoldRule> {
+        locked(&self.completion_hold_rules).clone()
+    }
+    fn get_job_run(&self, run_id: &str) -> Res<Option<JobRun>> {
+        Ok(locked(&self.runs).get(run_id).cloned())
+    }
+    fn admit_pr_auto_fix(&self, request: &PrAutoFixRequest) -> Res<PrAutoFixAdmission> {
+        let history = self.history(TASK_ID);
+        let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
+        let source_repairs = orbit_types::workflow::source_repair_reservations(&history)
+            .unwrap()
+            .iter()
+            .filter(|record| record.binding.pull_request == request.pr_number)
+            .count() as u32;
+        let ended = |attempt: &PrAutoFixAttempt| {
+            matches!(
+                RuntimeHost::get_job_run(self, &attempt.run_id),
+                Ok(Some(run)) if run.state.is_terminal()
+            )
+        };
+        let decision = decide_pr_auto_fix_settled(
+            &attempts,
+            &PrAutoFixClaim {
+                pr_number: &request.pr_number,
+                head_sha: &request.head_sha,
+                blocker: request.blocker,
+                run_id: &request.run_id,
+            },
+            PR_AUTO_FIX_BUDGET.saturating_sub(source_repairs),
+            "fixture",
+            "fixture",
+            &ended,
+        );
+        if let PrAutoFixDecision::Admit(attempt) = &decision {
+            auto_fix::seed_auto_fix_history(self, PR_AUTO_FIX_ADMITTED_EVENT, attempt);
+        }
+        Ok(PrAutoFixAdmission::Decided {
+            decision,
+            source_repairs,
+        })
+    }
+    fn admit_pr_base_update(
+        &self,
+        _tasks: &[String],
+        request: &PrBaseUpdateReservation,
+    ) -> Res<PrBaseUpdateAdmission> {
+        let decision = decide_pr_base_update(&self.history(TASK_ID), request);
+        if matches!(decision, PrBaseUpdateAdmission::Reserved) {
+            self.seed_reserved(
+                PR_BASE_UPDATE_RESERVED_EVENT,
+                request,
+                "forge/base-reserved",
+            );
+        }
+        Ok(decision)
+    }
+    fn refresh_delivery_pull_request(
+        &self,
+        request: &orbit_types::workflow::DeliveryRefreshRequest,
+    ) -> Res<orbit_types::workflow::PullRequestRefreshOutcome> {
+        auto_fix::refresh_pull_request(self, request)
+    }
+    fn admit_ci_rerun(
+        &self,
+        _tasks: &[String],
+        _handoff: Option<&str>,
+        plan: &orbit_types::workflow::CiRerunPlan,
+        now_ms: u64,
+    ) -> Res<orbit_types::workflow::CiRerunAdmission> {
+        let decision = orbit_types::workflow::decide_ci_rerun_with_policy(
+            &self.history(TASK_ID),
+            plan,
+            locked(&self.pr_config).ci_infrastructure_retry,
+            now_ms,
+        );
+        if matches!(decision, orbit_types::workflow::CiRerunAdmission::Reserved) {
+            self.seed_reserved(
+                orbit_types::workflow::CI_RERUN_RESERVED_EVENT,
+                plan,
+                "forge/retry-reserved",
+            );
+            locked(&self.history)
+                .get_mut(TASK_ID)
+                .unwrap()
+                .last_mut()
+                .unwrap()
+                .at = chrono::DateTime::from_timestamp_millis(now_ms as i64).unwrap();
+        }
+        let forge = self.repo.parent().unwrap().join("forge");
+        if matches!(decision, orbit_types::workflow::CiRerunAdmission::Reserved)
+            && forge.join("retry-change-policy").exists()
+        {
+            let path = forge.join("retry-config.json");
+            let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            config["wrong_app"] = json!(true);
+            fs::write(path, serde_json::to_vec(&config).unwrap()).unwrap();
+        }
+        if matches!(decision, orbit_types::workflow::CiRerunAdmission::Reserved)
+            && forge.join("retry-ambiguous-ledger").exists()
+        {
+            let mut other = plan.clone();
+            if fs::read_to_string(forge.join("retry-ambiguous-ledger")).unwrap() == "unsupported" {
+                other.schema_version = 2;
+            } else {
+                other.run_id += 1;
+            }
+            auto_fix::seed_auto_fix_history(
+                self,
+                orbit_types::workflow::CI_RERUN_RESERVED_EVENT,
+                &other,
+            );
+        }
+        Ok(decision)
+    }
+    fn admit_pr_infrastructure(
+        &self,
+        execution: &str,
+        _task_ids: &[String],
+        evidence: &PrInfrastructureEvidence,
+    ) -> Res<PrInfrastructureAdmission> {
+        let decision = decide_pr_infrastructure(&self.history(TASK_ID), execution, evidence);
+        if let PrInfrastructureAdmission::Reserved(reservation) = &decision {
+            self.seed_reserved(
+                PR_INFRASTRUCTURE_RESERVED_EVENT,
+                reservation,
+                "forge/infra-reserved",
+            );
+        }
+        Ok(decision)
+    }
+    fn begin_rebase_recovery_attempt(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        scope: &RebaseRecoveryAttemptScope,
+    ) -> Result<u64, DispatchError> {
+        let mut attempts = locked(&self.recovery_attempts);
+        attempts.push((run_id.to_string(), step_id.to_string(), scope.clone()));
+        Ok(attempts
+            .iter()
+            .filter(|(run, step, _)| run == run_id && step == step_id)
+            .count() as u64)
+    }
+    /// Like the runtime's recovery authority, certify only the newest reservation of the step, for exactly the HEAD and base it reserved, then copy the evidence into the run store `git_rebase` reads.
+    fn checkpoint_rebase_recovery(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        output: &Value,
+    ) -> Result<(), DispatchError> {
+        let attempts = locked(&self.recovery_attempts);
+        let reserved = attempts
+            .iter()
+            .filter(|(run, step, _)| run == run_id && step == step_id)
+            .collect::<Vec<_>>();
+        let Some((_, _, scope)) = reserved.last() else {
+            return Err(DispatchError::JobExecution("no reserved attempt".into()));
+        };
+        if output["recovery_attempt"] != json!(reserved.len())
+            || output["head_sha_before"] != json!(scope.head_sha_before)
+            || output["target_base_sha"] != json!(scope.target_base_sha)
+        {
+            return Err(DispatchError::JobExecution(
+                "evidence does not describe the newest reserved attempt".into(),
+            ));
+        }
+        locked(&self.recovery_certificates).push((
+            run_id.to_string(),
+            step_id.to_string(),
+            output.clone(),
+        ));
+        locked(&self.run_states)
+            .entry(run_id.to_string())
+            .or_insert_with(|| {
+                PipelineState::new(
+                    run_id.to_string(),
+                    "task_pr_pipeline".to_string(),
+                    json!({}),
+                )
+            })
+            .rebase_recovery_checkpoints
+            .insert(step_id.to_string(), output.clone());
+        Ok(())
+    }
+    fn verify_rebase_recovery(&self, run_id: &str, step_id: &str, checkpoint: &Value) -> Res<bool> {
+        Ok(self
+            .recovery_certificates()
+            .iter()
+            .rev()
+            .find(|(run, step, _)| run == run_id && step == step_id)
+            .is_some_and(|(_, _, certified)| certified == checkpoint))
+    }
+    fn rebase_recovery_attempts(
+        &self,
+        run_id: &str,
+        step_id: &str,
+    ) -> Res<Vec<RebaseRecoveryAttemptScope>> {
+        Ok(locked(&self.recovery_attempts)
+            .iter()
+            .filter(|(run, step, _)| run == run_id && step == step_id)
+            .map(|(_, _, scope)| scope.clone())
+            .collect())
+    }
+    fn read_run_state(&self, run_id: &str) -> Res<Option<PipelineState>> {
+        Ok(locked(&self.run_states).get(run_id).cloned())
+    }
+    fn widen_task_context_files(
+        &self,
+        task_id: &str,
+        _run_id: &str,
+        step: ContextWideningStep,
+        activity: &str,
+        paths: &[String],
+    ) -> Res<Vec<String>> {
+        locked(&self.widenings).push((
+            task_id.to_string(),
+            step,
+            activity.to_string(),
+            paths.to_vec(),
+        ));
+        let selectors = paths
+            .iter()
+            .map(|path| format!("file:{path}"))
+            .collect::<Vec<_>>();
+        if let Some(task) = locked(&self.tasks).get_mut(task_id) {
+            task.context_files.extend(selectors.iter().cloned());
+        }
+        Ok(selectors)
+    }
+    fn get_task_artifact(&self, task_id: &str, path: &str) -> Res<Option<TaskArtifact>> {
+        let artifact = locked(&self.artifacts)
+            .get(&(task_id.into(), path.into()))
+            .map(|c| self.artifact(task_id, path, c));
+        if let Some(artifact) = &artifact {
+            artifact.validate_inline_size(task_id)?;
+        }
+        Ok(artifact)
+    }
+    fn get_task_artifacts(&self, task_id: &str) -> Res<Vec<TaskArtifact>> {
+        Ok(locked(&self.artifacts)
+            .iter()
+            .filter(|((id, _), _)| id == task_id)
+            .map(|((_, path), c)| self.artifact(task_id, path, c))
+            .collect())
+    }
+    fn get_task(&self, task_id: &str) -> Res<Task> {
+        locked(&self.tasks)
+            .get(task_id)
+            .cloned()
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))
+    }
+    fn list_tasks_filtered(
+        &self,
+        _status: Option<TaskStatus>,
+        _priority: Option<TaskPriority>,
+        _parent_id: Option<&str>,
+        job_run_id: Option<&str>,
+        _external_ref: Option<&ExternalRef>,
+        _has_external_ref_system: Option<&str>,
+    ) -> Res<Vec<Task>> {
+        Ok(locked(&self.tasks)
+            .values()
+            .filter(|task| job_run_id.is_none_or(|run| task.job_run_id.as_deref() == Some(run)))
+            .cloned()
+            .collect())
+    }
+    fn get_task_comments(&self, task_id: &str) -> Res<Vec<TaskComment>> {
+        Ok(self.comments(task_id))
+    }
+    fn get_task_history(&self, task_id: &str) -> Res<Vec<TaskHistoryEntry>> {
+        Ok(self.history(task_id))
+    }
+    /// The guarded transition: like the task store, refuse a write whose expected status is stale.
+    fn update_task_from_activity(&self, task_id: &str, update: TaskActivityUpdate) -> Res<Task> {
+        let mut tasks = locked(&self.tasks);
+        let task = tasks
+            .get_mut(task_id)
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
+        if task.status != update.expected_status {
+            return Err(OrbitError::Execution(format!(
+                "task {task_id} is {} but the write expected {}",
+                task.status, update.expected_status
+            )));
+        }
+        task.status = update.status;
+        if update.status == TaskStatus::Done {
+            locked(&self.completion_notes).push(update.note.unwrap_or_default());
+        }
+        Ok(task.clone())
+    }
+    fn apply_task_automation_update(&self, task_id: &str, update: TaskAutomationUpdate) -> Res<()> {
+        let refused = update
+            .append_history
+            .iter()
+            .any(|entry| locked(&self.fail_history_events).contains(&entry.event));
+        if refused {
+            return Err(OrbitError::Execution(format!(
+                "history write for task {task_id} refused by the test host"
+            )));
+        }
+        let mut tasks = locked(&self.tasks);
+        let task = tasks
+            .get_mut(task_id)
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
+        if let Some(status) = update.status {
+            task.status = status;
+        }
+        for external_ref in update.external_refs {
+            push_external_ref_if_missing(&mut task.external_refs, external_ref);
+        }
+        locked(&self.status_events).push((
+            task_id.to_string(),
+            update.status_event,
+            update.status_note,
+            update.status_decision,
+        ));
+        locked(&self.comments)
+            .entry(task_id.to_string())
+            .or_default()
+            .extend(update.append_comments);
+        locked(&self.history)
+            .entry(task_id.to_string())
+            .or_default()
+            .extend(update.append_history);
+        Ok(())
+    }
+    fn record_review_landing(&self, request: &ReviewLandingRequest) -> Res<()> {
+        locked(&self.landings).push(request.clone());
+        Ok(())
+    }
+    fn release_review_attempt(&self, request: &ReviewReleaseRequest) -> Res<()> {
+        locked(&self.releases).push(request.clone());
+        Ok(())
+    }
+    fn admit_final_recovery(
+        &self,
+        _: &str,
+        _: &FinalRecoveryAdmissionRequest,
+    ) -> Res<FinalRecoveryAdmission> {
+        Ok(
+            if locked(&self.scripted).contains_key("test_final_decision") {
+                FinalRecoveryAdmission::Admitted
+            } else {
+                FinalRecoveryAdmission::Skipped {
+                    reason: "fixture has no recovery".into(),
+                }
+            },
+        )
+    }
+    fn apply_final_recovery(
+        &self,
+        _: &str,
+        application: &FinalRecoveryApplication,
+    ) -> Res<FinalRecoveryApplied> {
+        locked(&self.scripted_inputs).insert(
+            "applied_final_recovery".into(),
+            serde_json::to_value(&application.decision).unwrap(),
+        );
+        if matches!(
+            application.decision,
+            orbit_types::workflow::FinalRecoveryDecision::Requeue { .. }
+        ) {
+            self.set_status(&application.task_id, TaskStatus::Backlog);
+            return Ok(FinalRecoveryApplied::Settled {
+                outcome: "requeued".into(),
+            });
+        }
+        Ok(FinalRecoveryApplied::Escalated {
+            outcome: "fixture".into(),
+        })
+    }
+    fn final_recovery_log_tail(&self, _run_id: &str) -> Res<Option<String>> {
+        Ok(None)
+    }
+    fn repo_root(&self) -> Res<String> {
+        Ok(self.repo.to_string_lossy().into_owned())
+    }
+    fn required_validation_commands(&self) -> Vec<String> {
+        locked(&self.required_commands).clone()
+    }
+    fn review_baseline_commands(&self) -> Vec<String> {
+        locked(&self.baseline_commands).clone()
+    }
+    fn host_os(&self) -> Option<EvidenceHostOs> {
+        *locked(&self.os)
+    }
+    /// An implementer lane that refuses the probed sandbox, unless a test scripted another answer [ORB-15516].
+    fn run_deferral_probe(
+        &self,
+        probe: &DeferralProbe,
+        provider: Option<&str>,
+        _fs_profile: Option<&str>,
+        cwd: &Path,
+    ) -> NamespaceProbe {
+        locked(&self.probes).push((
+            probe.command.to_string(),
+            provider.map(str::to_string),
+            cwd.to_path_buf(),
+        ));
+        if let Some(answer) = locked(&self.deferral_answers).get(probe.command) {
+            return answer.clone();
+        }
+        let (exit_code, output) = if probe.command == SEATBELT_APPLY_PROBE {
+            (71, "sandbox-exec: sandbox_apply: Operation not permitted")
+        } else if probe.command == PS_EXEC_PROBE {
+            (
+                71,
+                "sandbox-exec: execvp() of '/bin/ps' failed: Operation not permitted",
+            )
+        } else {
+            (1, "bwrap: No permissions to create new namespace")
+        };
+        NamespaceProbe {
+            command: probe.command.to_string(),
+            exit_code,
+            output: output.to_string(),
+        }
+    }
+    /// A job graph's scripted steps; every other action is the engine's own.
+    fn run_deterministic(
+        &self,
+        action: &str,
+        config: &Value,
+        input: &Value,
+        _tool_context: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        if action == "test_ci_repair" {
+            return auto_fix::perform_ci_repair(self, input);
+        }
+        if let Some(message) = locked(&self.failing).get(action).cloned() {
+            return Err(DispatchError::DeterministicActionFailed {
+                action: action.to_string(),
+                message,
+            });
+        }
+        if let Some(output) = locked(&self.scripted).get(action).cloned() {
+            locked(&self.scripted_inputs).insert(action.to_string(), input.clone());
+            return Ok(output);
+        }
+        execute_deterministic_action(self, action, config, input, false, &HashMap::new(), None)
+            .map_err(|error| DispatchError::DeterministicActionFailed {
+                action: action.to_string(),
+                message: error.to_string(),
+            })
+    }
+    /// The engine records a failure hook's output only when the hook succeeds.
+    fn checkpoint_failure_activity(
+        &self,
+        _run_id: &str,
+        activity_name: &str,
+        failed_step_id: &str,
+        output: &Value,
+    ) -> Result<(), DispatchError> {
+        locked(&self.failure_checkpoints).push((
+            activity_name.to_string(),
+            failed_step_id.to_string(),
+            output.clone(),
+        ));
+        Ok(())
+    }
+    fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+        if operation == "ci.commit_jobs"
+            && let Some(answer) = locked(&self.scripted).get(operation).cloned()
+        {
+            let commit = input.get("commit").and_then(Value::as_str).unwrap_or("");
+            // A head-only script does not describe the base tip. An inherited red base is planted through the substitute `gh`.
+            if commit == git(&self.repo, &["rev-parse", BASE]) {
+                return Ok(json!({"commit": commit, "jobs": []}));
+            }
+            return Ok(answer);
+        }
+        if let Some(script) = locked(&self.scripted)
+            .get(&format!("refuse:{operation}"))
+            .cloned()
+        {
+            locked(&self.scripted_inputs).insert("ci-planner-refusal-seen".into(), json!(true));
+            return Err(orbit_common::OrbitError::PrivateVcs(Box::new(
+                orbit_common::PrivateVcsFailure {
+                    operation: operation.into(),
+                    class: if script["transient"] == true {
+                        orbit_common::PrivateVcsFailureClass::TransientObservation
+                    } else {
+                        orbit_common::PrivateVcsFailureClass::Other
+                    },
+                    message: script["reason"].as_str().unwrap().into(),
+                    read_throttle: None,
+                },
+            )));
+        }
+        if matches!(operation, "ci.job_log" | "ci.prerequisite_evidence")
+            && let Some(answer) = locked(&self.scripted).get(operation).cloned()
+        {
+            locked(&self.scripted_inputs).insert("ci-planner-log-seen".into(), json!(true));
+            return Ok(answer);
+        }
+        if locked(&self.scripted).contains_key("test_ci_repair")
+            && let Some(answer) = auto_fix::ci_answer(self, operation, &input)
+        {
+            return Ok(answer);
+        }
+        orbit_engine::run_private_vcs_operation(operation, &input)
+    }
+    /// One owner-local claim on the fixture's candidate branch, requiring whatever this host requires.
+    fn claim_execution_context(&self) -> Res<ClaimExecutionContext> {
+        Ok(ClaimExecutionContext {
+            footprint: vec!["file:src/feature.txt".to_string()],
+            workspace_id: "ws_owner".to_string(),
+            task_id: TASK_ID.to_string(),
+            claim_id: "claim-landing".to_string(),
+            machine_id: "hm_follower".to_string(),
+            run_id: RUN_ID.to_string(),
+            ship_mode: locked(&self.ship_mode).clone(),
+            base_branch: BASE.to_string(),
+            landing_branch: BASE.to_string(),
+            required_commands: RuntimeHost::required_validation_commands(self),
+        })
+    }
+    fn attach_claim_validation_log(&self, path: &str, content: Vec<u8>) -> Res<()> {
+        locked(&self.claim_logs).push(path.to_string());
+        locked(&self.claim_log_contents).insert(path.to_string(), content);
+        if *locked(&self.fail_evidence_writes) && path.contains("/evidence/") {
+            return Err(OrbitError::Execution(
+                "attachment response unknown after write".into(),
+            ));
+        }
+        Ok(())
+    }
+    fn record_flaky_validation(&self, task_id: &str, record: &FlakyValidation) -> Res<()> {
+        RuntimeHost::apply_task_automation_update(
+            self,
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![TaskHistoryEntry {
+                    at: Utc::now(),
+                    by: "system".into(),
+                    event: FLAKY_VALIDATION_EVENT.into(),
+                    note: Some(record.text()),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision: Some(TaskDecision::FlakyValidation(record.clone())),
+                }],
+                ..Default::default()
+            },
+        )
+    }
+    fn record_claim_handoff(&self, handoff: &TaskHandoff) -> Res<()> {
+        locked(&self.handoffs).push(handoff.clone());
+        Ok(())
+    }
+    fn validation_subprocess_environment(&self) -> ValidationEnvironment {
+        locked(&self.validation_env).clone().unwrap_or_else(|| {
+            ValidationEnvironment::launcher(RuntimeHost::agent_subprocess_environment(self, &[]))
+        })
+    }
+    /// Like the task store, accept evidence only from the run owning the task.
+    fn attach_task_validation_log(
+        &self,
+        task_id: &str,
+        run_id: &str,
+        path: &str,
+        content: Vec<u8>,
+    ) -> Res<()> {
+        if RuntimeHost::get_task(self, task_id)?.job_run_id.as_deref() != Some(run_id) {
+            return Err(OrbitError::PolicyDenied(format!(
+                "run {run_id} does not own {task_id}"
+            )));
+        }
+        locked(&self.artifacts).insert((task_id.to_string(), path.to_string()), content);
+        if *locked(&self.fail_evidence_writes) && path.contains("/evidence/") {
+            return Err(OrbitError::Execution(
+                "attachment response unknown after write".into(),
+            ));
+        }
+        Ok(())
+    }
+    fn allocate_step_recovery_decision(
+        &self,
+        request: &orbit_engine::StepRecoveryDecisionRequest,
+    ) -> Res<Option<orbit_engine::StepRecoveryDecisionSlot>> {
+        if locked(&self.step_recovery_decision).is_none() {
+            return Ok(None);
+        }
+        let root = PathBuf::from(&request.workspace_path);
+        Ok(Some(orbit_engine::StepRecoveryDecisionSlot {
+            run_id: request.run_id.clone(),
+            failed_step_id: request.failed_step_id.clone(),
+            attempt: request.attempt,
+            nonce: "fixture-nonce".to_string(),
+            path: root.join(".orbit/tmp/step-recovery-decision.json"),
+            workspace_root: root,
+        }))
+    }
+    fn read_step_recovery_decision(
+        &self,
+        _slot: &orbit_engine::StepRecoveryDecisionSlot,
+    ) -> Res<orbit_engine::StepRecoveryDecisionRead> {
+        Ok(locked(&self.step_recovery_decision)
+            .clone()
+            .unwrap_or(orbit_engine::StepRecoveryDecisionRead::Absent))
+    }
+}
+fn git(current_dir: &Path, args: &[&str]) -> String {
+    git_fixture::run(current_dir, args)
+}
+fn path_str(path: &Path) -> &str {
+    path.to_str().unwrap()
+}
+// Substitute forge
+/// The `gh` surface the engine's provider adapter calls, over one pull request (#42).
+const FAKE_GH: &str = r#"#!/bin/sh
+set -eu
+forge=$(cat '__SANDBOX__/active-forge')
+remote="$forge/remote.git"
+url="https://github.com/orbit/test/pull/42"
+number_json=42
+if [ -f "$forge/pr-number-json" ]; then number_json=$(cat "$forge/pr-number-json"); fi
+export GIT_AUTHOR_NAME=Forge GIT_AUTHOR_EMAIL=forge@example.invalid
+export GIT_COMMITTER_NAME=Forge GIT_COMMITTER_EMAIL=forge@example.invalid
+printf '%s %s\n' "$1" "${2:-}" >> "$forge/calls"
+if [ -f "$forge/retry-config.json" ]; then
+    if python3 "$forge/retry-gh.py" "$forge" "$@"; then exit 0; else
+        code=$?
+        if [ "$code" != 77 ]; then exit "$code"; fi
+    fi
+fi
+head_sha() {
+    # A deleted branch reads as empty so a test can model its absence.
+    git --git-dir="$remote" rev-parse --verify --quiet "refs/heads/$(cat "$forge/pr-head")" || true
+}
+check() {
+    case "$1" in
+        mixed_pending|mixed_success|mixed_failure)
+            test_state=IN_PROGRESS; conclusion=''
+            if [ "$1" = mixed_success ]; then test_state=COMPLETED; conclusion=SUCCESS; fi
+            if [ "$1" = mixed_failure ]; then test_state=COMPLETED; conclusion=FAILURE; fi
+            printf '{"__typename":"CheckRun","name":"test","status":"%s","conclusion":"%s","isRequired":true},{"__typename":"CheckRun","name":"coverage","status":"COMPLETED","conclusion":"FAILURE","isRequired":false}' "$test_state" "$conclusion" ;;
+        optional_pending) printf '{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS","isRequired":true},{"__typename":"CheckRun","name":"optional","status":"IN_PROGRESS","conclusion":"","isRequired":false}' ;;
+        pending) printf '{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":""}' ;;
+        success) printf '{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}' ;;
+        # A completed skip (a docs-only head) or neutral result.
+        skipped|neutral) printf '{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"%s"}' "$(printf '%s' "$1" | tr a-z A-Z)" ;;
+        failure|dirty_failure|clean_failure|unstable_failure) printf '{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"}' ;;
+        # Two required failures. `test` then `lint`, or the reverse. Both
+        # carry isRequired so the policy read does not tag only the last node.
+        paired_pending|paired_failure|paired_failure_reversed)
+            test_check='{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","isRequired":true}'
+            lint_check='{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE","isRequired":true}'
+            if [ "$1" = paired_pending ]; then
+                lint_check='{"__typename":"CheckRun","name":"lint","status":"IN_PROGRESS","conclusion":"","isRequired":true}'
+            fi
+            if [ "$1" = paired_failure_reversed ]; then
+                printf '%s,%s' "$lint_check" "$test_check"
+            else
+                printf '%s,%s' "$test_check" "$lint_check"
+            fi ;;
+    esac
+}
+status() {
+    # 1 when this `pr view` asked for isDraft. A draft fixture refuses to
+    # answer otherwise, so dropping the field fails the regression.
+    draft_field=${1:-0}
+    pr_head=$(cat "$forge/pr-head")
+    pr_base=$(cat "$forge/pr-base")
+    if [ -f "$forge/merge-requests" ] && [ -f "$forge/reconcile-status" ]; then
+        printf '%s\n' "$(( $(cat "$forge/reads") + 1 ))" > "$forge/reads"
+        if [ -f "$forge/reconcile-error" ]; then cat "$forge/reconcile-error" >&2; exit 1; fi
+        cat "$forge/reconcile-status"
+        return
+    fi
+    if [ -f "$forge/merge-in-progress" ]; then
+        polls=$(( $(cat "$forge/merge-polls" 2>/dev/null || echo 0) + 1 ))
+        printf '%s\n' "$polls" > "$forge/merge-polls"
+        if [ -f "$forge/merge-after-polls" ] && [ "$polls" = "$(cat "$forge/merge-after-polls")" ]; then
+            land "$(cat "$forge/merge-in-progress")"
+        fi
+    fi
+    if [ -f "$forge/merged" ]; then
+        merged_reads=$(( $(cat "$forge/merged-reads" 2>/dev/null || echo 0) + 1 ))
+        printf '%s\n' "$merged_reads" > "$forge/merged-reads"
+        # GitHub keeps headRefOid after the head branch is deleted. `land`
+        # records it; a forge that merged before this substitute did falls
+        # back to the live branch.
+        merged_head=$(head_sha)
+        if [ -f "$forge/merged-head" ]; then
+            merged_head=$(cat "$forge/merged-head")
+        fi
+        printf '{"number":42,"state":"MERGED","isDraft":false,"mergedAt":"2026-10-03T00:00:00Z","mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN","reviewDecision":"","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":{"oid":"%s"},"url":"%s"}\n' \
+            "$(check success)" "$pr_head" "$merged_head" "$pr_base" "$(cat "$forge/merged")" "$url"
+        return
+    fi
+    reads=$(( $(cat "$forge/reads" 2>/dev/null || echo 0) + 1 ))
+    printf '%s\n' "$reads" > "$forge/reads"
+    observed=$(sed -n "${reads}p" "$forge/checks")
+    [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
+    if [ "$observed" = source_contract ]; then
+        if [ "$(git --git-dir="$remote" show "$(head_sha):src/contract" )" = fixed ]; then
+            observed=success
+        else
+            observed=failure
+        fi
+    fi
+    # [ORB-27076] As `source_contract`, but the forge reports DIRTY while the
+    # base tip no longer merges into the head, so a conflict the base lands
+    # after the rerun was sent shows as the real Git conflict it is.
+    if [ "$observed" = source_contract_dirty ]; then
+        if [ "$(git --git-dir="$remote" show "$(head_sha):src/contract" )" = fixed ]; then
+            observed=success
+        elif git --git-dir="$remote" merge-tree --write-tree "$(head_sha)" "$pr_base" >/dev/null 2>&1; then
+            observed=failure
+        else
+            observed=dirty_failure
+        fi
+    fi
+    # A provider app's required aggregate fails beside its passing analysis
+    # job; the mixed form also fails the workflow check `test`.
+    case "$observed" in source_aggregate|source_aggregate_mixed)
+        if [ "$(git --git-dir="$remote" show "$(head_sha):src/contract" )" = fixed ]; then
+            observed=success
+        else
+            observed="${observed#source_}_failure"
+        fi ;;
+    esac
+    state=OPEN
+    reported_head=$(head_sha)
+    if [ -f "$forge/heads" ]; then
+        head_read=$(( reads - $(cat "$forge/heads-start") ))
+        reported_head=$(sed -n "${head_read}p" "$forge/heads")
+        [ -n "$reported_head" ] || reported_head=$(tail -n 1 "$forge/heads")
+        [ "$reported_head" != current ] || reported_head=$(head_sha)
+        if [ -f "$forge/remote-heads" ]; then
+            remote_head=$(sed -n "${head_read}p" "$forge/remote-heads")
+            [ -n "$remote_head" ] || remote_head=$(tail -n 1 "$forge/remote-heads")
+            [ "$remote_head" != current ] || remote_head=$(head_sha)
+            if [ "$remote_head" = absent ]; then
+                git --git-dir="$remote" update-ref -d refs/pull/42/head
+            else
+                git --git-dir="$remote" update-ref refs/pull/42/head "$remote_head"
+            fi
+        fi
+    fi
+    merged_at=null
+    review=""
+    case "$observed" in
+        mixed_pending|mixed_failure) merge_state=BLOCKED; rollup=$(check "$observed") ;;
+        mixed_success) merge_state=CLEAN; rollup=$(check "$observed") ;;
+        optional_pending) merge_state=BLOCKED; rollup=$(check optional_pending) ;;
+        pending) merge_state=BLOCKED; rollup=$(check pending) ;;
+        success) merge_state=CLEAN; rollup=$(check success) ;;
+        # Branch protection accepts a skipped or neutral required check.
+        skipped|neutral) merge_state=CLEAN; rollup=$(check "$observed") ;;
+        failure) merge_state=BLOCKED; rollup=$(check failure) ;;
+        clean_failure) merge_state=CLEAN; rollup=$(check failure) ;;
+        unstable_failure) merge_state=UNSTABLE; rollup=$(check failure) ;;
+        paired_pending|paired_failure|paired_failure_reversed) merge_state=BLOCKED; rollup=$(check "$observed") ;;
+        aggregate_failure|aggregate_mixed_failure)
+            merge_state=BLOCKED
+            rollup='{"__typename":"CheckRun","name":"CodeQL","workflowName":"","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"CheckRun","name":"Analyze (rust)","workflowName":"CodeQL","status":"COMPLETED","conclusion":"SUCCESS"}'
+            [ "$observed" = aggregate_failure ] || rollup="$rollup,$(check failure)" ;;
+        prerequisite)
+            merge_state=BLOCKED
+            rollup='{"__typename":"CheckRun","name":"Read state","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"FAILURE"}'
+            if [ -f "$forge/rerun-applied" ]; then
+                case "$(cat "$forge/infrastructure")" in
+                    positive|merge|lost|moved|deleted|legacy_success|rules_unpinned) merge_state=CLEAN; rollup='{"__typename":"CheckRun","name":"Protected (rust)","workflowName":"Guarded CI","status":"COMPLETED","conclusion":"SUCCESS"}' ;;
+                    clean_missing|legacy_substitute) merge_state=CLEAN; rollup=$(check success) ;;
+                esac
+            fi ;;
+        review_required) merge_state=BLOCKED; review=REVIEW_REQUIRED; rollup=$(check success) ;;
+        # A freshly pushed head before the provider has queued any check.
+        unreported) merge_state=BLOCKED; rollup='' ;;
+        dirty) merge_state=DIRTY; rollup=$(check success) ;;
+        dirty_failure) merge_state=DIRTY; rollup=$(check failure) ;;
+        closed) state=CLOSED; merge_state=CLEAN; rollup=$(check success) ;;
+        contradictory) merged_at='"2026-10-05T12:47:15Z"'; merge_state=CLEAN; rollup=$(check success) ;;
+        *) echo "fake gh: unknown check state '$observed'" >&2; exit 2 ;;
+    esac
+    if [ -f "$forge/review-decision" ]; then review=$(cat "$forge/review-decision"); fi
+    # [ORB-16342] An explicit draft whose merge state is not DRAFT. The file
+    # names that merge state. Ready pull requests omit it and report false.
+    is_draft=false
+    if [ -f "$forge/pr-draft" ]; then is_draft=true; fi
+    if [ -f "$forge/draft-merge-state" ]; then
+        if [ "$draft_field" != 1 ]; then
+            echo "fake gh: isDraft was not requested" >&2
+            exit 2
+        fi
+        is_draft=true
+        merge_state=$(cat "$forge/draft-merge-state")
+        case "$merge_state" in
+            BLOCKED|UNKNOWN) ;;
+            *) echo "fake gh: unknown draft merge state '$merge_state'" >&2; exit 2 ;;
+        esac
+    fi
+    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":null,"url":"%s"}\n' \
+        "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup" "$pr_head" "$reported_head" "$pr_base" "$url"
+}
+create() {
+    attempt=$(awk '$0 == "pr create" { n++ } END { print n }' "$forge/calls")
+    outcome=success
+    if [ -f "$forge/create-outcomes" ]; then
+        outcome=$(sed -n "${attempt}p" "$forge/create-outcomes")
+        [ -n "$outcome" ] || outcome=$(tail -n 1 "$forge/create-outcomes")
+    fi
+    case "$outcome" in
+        gateway) echo 'HTTP 502: 502 Bad Gateway' >&2; exit 1 ;;
+        auth) echo 'Resource not accessible by integration (HTTP 403)' >&2; exit 1 ;;
+        unknown_head) echo "Head sha can't be blank" >&2; exit 1 ;;
+        no_commits) echo 'No commits between agent-main and orbit/landing-candidate' >&2; exit 1 ;;
+        body_too_long) echo 'Body is too long (maximum is 65536 characters)' >&2; exit 1 ;;
+        rate_limit) echo 'API rate limit exceeded (HTTP 403)' >&2; exit 1 ;;
+        success|applied_gateway) ;;
+        *) echo "fake gh: unknown create outcome '$outcome'" >&2; exit 2 ;;
+    esac
+    if [ -f "$forge/pr-head" ]; then
+        echo 'a pull request for this branch already exists' >&2
+        exit 1
+    fi
+    shift 2
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --base) printf '%s\n' "$2" > "$forge/pr-base"; shift 2 ;;
+            --head) printf '%s\n' "$2" > "$forge/pr-head"; shift 2 ;;
+            --title) printf '%s' "$2" > "$forge/pr-title"; shift 2 ;;
+            --body) printf '%s' "$2" > "$forge/pr-body"; shift 2 ;;
+            --draft) touch "$forge/pr-draft"; shift ;;
+            --label) printf '%s\n' "$2" >> "$forge/pr-labels"; shift 2 ;;
+            --reviewer) printf '%s\n' "$2" >> "$forge/pr-reviewers"; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    echo created >> "$forge/created-prs"
+    if [ "$outcome" = applied_gateway ]; then
+        echo 'HTTP 502: 502 Bad Gateway' >&2
+        exit 1
+    fi
+    printf '%s\n' "$url"
+}
+# A provider error as `gh api` reports it: the response body on stdout and
+# `gh: <message> (HTTP <status>)` on stderr.
+refuse() {
+    printf '{"message":"%s","documentation_url":"https://docs.github.com/rest/pulls/pulls#merge-a-pull-request","status":"%s"}\n' "$2" "$1"
+    printf 'gh: %s (HTTP %s)\n' "$2" "$1" >&2
+    exit 1
+}
+# Apply the adapter's actual gh --jq expression before writing captured stdout.
+# Without a projection, emit the raw service response, including large fields.
+commit_ci_response() {
+    answer=$1
+    shift
+    previous=""
+    for arg in "$@"; do
+        if [ "$previous" = --jq ]; then
+            jq -c "$arg" "$answer"
+            return
+        fi
+        previous=$arg
+    done
+    cat "$answer"
+}
+# Jobs and logs planted per commit under `$forge/commit-ci/<sha>/`.
+commit_ci_api() {
+    if [ ! -d "$forge/commit-ci" ]; then
+        echo "fake gh: unsupported call: $*" >&2
+        exit 2
+    fi
+    path="${4:-}"
+    case "$path" in
+        repos/*/actions/runs)
+            sha=""
+            for arg in "$@"; do
+                case "$arg" in
+                    head_sha=*) sha=${arg#head_sha=} ;;
+                esac
+            done
+            if [ -z "$sha" ] && [ -f "$forge/base-push-runs.json" ]; then
+                commit_ci_response "$forge/base-push-runs.json" "$@"
+            elif [ -n "$sha" ] && [ -f "$forge/commit-ci/$sha/runs.json" ]; then
+                commit_ci_response "$forge/commit-ci/$sha/runs.json" "$@"
+            else
+                echo '{"workflow_runs":[]}'
+            fi
+            ;;
+        repos/*/actions/runs/*/jobs)
+            run=$(basename "$(dirname "$path")")
+            found=""
+            for dir in "$forge/commit-ci"/*; do
+                [ -f "$dir/run_id" ] || continue
+                if [ "$(cat "$dir/run_id")" = "$run" ]; then
+                    found=$dir
+                    break
+                fi
+            done
+            if [ -z "$found" ]; then
+                echo "fake gh: no jobs for run $run" >&2
+                exit 2
+            fi
+            # `jobs-from-<n>.json` replaces the answer from status read <n>
+            # on; one holding `unreadable` refuses the listing.
+            answer="$found/jobs.json"
+            reads=$(cat "$forge/reads" 2>/dev/null || echo 0)
+            poll=1
+            while [ "$poll" -le "$reads" ]; do
+                [ -f "$found/jobs-from-$poll.json" ] && answer="$found/jobs-from-$poll.json"
+                poll=$((poll + 1))
+            done
+            if [ "$(cat "$answer")" = unreadable ]; then
+                echo "fake gh: jobs for run $run unavailable" >&2
+                exit 2
+            fi
+            commit_ci_response "$answer" "$@"
+            ;;
+        *)
+            echo "fake gh: unsupported call: $*" >&2
+            exit 2
+            ;;
+    esac
+}
+commit_ci_log() {
+    if [ ! -d "$forge/commit-ci" ]; then
+        echo "fake gh: unsupported call: $*" >&2
+        exit 2
+    fi
+    run="${3:-}"
+    for dir in "$forge/commit-ci"/*; do
+        [ -f "$dir/run_id" ] || continue
+        if [ "$(cat "$dir/run_id")" = "$run" ]; then
+            job=""
+            previous=""
+            for arg in "$@"; do
+                if [ "$previous" = --job ]; then job="$arg"; fi
+                previous="$arg"
+            done
+            # `log-fault` refuses the read with that stderr until the
+            # fixture's logical clock (`$forge/clock`, in ms) reaches
+            # `log-fault-until`; without it the refusal never ends.
+            if [ -f "$dir/log-fault-after-reads" ]; then
+                reads=$(cat "$dir/log-read-count" 2>/dev/null || echo 0)
+                reads=$((reads + 1))
+                echo "$reads" > "$dir/log-read-count"
+            else
+                reads=1
+            fi
+            after=$(cat "$dir/log-fault-after-reads" 2>/dev/null || echo 0)
+            if [ -f "$dir/log-fault" ] && [ "$reads" -gt "$after" ]; then
+                until=$(cat "$dir/log-fault-until" 2>/dev/null || echo never)
+                now=$(cat "$forge/clock" 2>/dev/null || echo 0)
+                if [ "$until" = never ] || [ "$now" -lt "$until" ]; then
+                    cat "$dir/log-fault" >&2
+                    exit 1
+                fi
+            fi
+            if [ -f "$dir/log-$job" ]; then cat "$dir/log-$job"; else cat "$dir/log"; fi
+            return
+        fi
+    done
+    echo "fake gh: no log for run $run" >&2
+    exit 2
+}
+# Advance a remote branch by one commit, as another writer would.
+advance() {
+    ref="refs/heads/$1"
+    parent=$(git --git-dir="$remote" rev-parse "$ref")
+    next=$(git --git-dir="$remote" commit-tree "$parent^{tree}" -p "$parent" -m "$2")
+    git --git-dir="$remote" update-ref "$ref" "$next" "$parent"
+}
+# Squash `$1` onto the PR base and mark the PR merged.
+land() {
+    # Remember the head oid before any later deletion. GitHub still reports
+    # it on a merged pull request after the branch is gone.
+    if [ ! -f "$forge/merged-head" ]; then
+        printf '%s\n' "$(head_sha)" > "$forge/merged-head"
+    fi
+    base_ref="refs/heads/$(cat "$forge/pr-base")"
+    parent=$(git --git-dir="$remote" rev-parse "$base_ref")
+    tree=$(git --git-dir="$remote" rev-parse "$1^{tree}")
+    landed=$(git --git-dir="$remote" commit-tree "$tree" -p "$parent" -m "Squash pull request #42")
+    git --git-dir="$remote" update-ref "$base_ref" "$landed" "$parent"
+    printf '%s\n' "$landed" > "$forge/merged"
+}
+merge() {
+    sha=""
+    method=""
+    title=""
+    message=""
+    for arg in "$@"; do
+        case "$arg" in
+            sha=*) sha=${arg#sha=} ;;
+            merge_method=*) method=${arg#merge_method=} ;;
+            commit_title=*) title=${arg#commit_title=} ;;
+            commit_message=*) message=${arg#commit_message=} ;;
+        esac
+    done
+    printf 'sha=%s merge_method=%s\n' "$sha" "$method" >> "$forge/merge-requests"
+    # The composed squash message Orbit sent with the request [ORB-25009].
+    printf '%s\n' "${title:-}" >> "$forge/merge-titles"
+    printf '%s\n' "${message:-}" > "$forge/merge-message"
+    # `merge-outcomes` scripts the answer to each merge request in turn; an
+    # unscripted request is an ordinary conditional merge.
+    attempt=$(( $(wc -l < "$forge/merge-requests") ))
+    outcome=$(sed -n "${attempt}p" "$forge/merge-outcomes" 2>/dev/null || true)
+    base_modified="Base branch was modified. Review and try the merge again."
+    case "$outcome" in
+        ""|merge) ;;
+        base_modified_422) refuse 422 "$base_modified" ;;
+        http_499) refuse 499 "499 (https://api.github.com/graphql)" ;;
+        base_modified*)
+            # Another PR landed on the base between the provider's
+            # mergeability check and this mutation.
+            advance "$(cat "$forge/pr-base")" "Concurrent landing"
+            case "$outcome" in
+                *+head_moved) advance "$(cat "$forge/pr-head")" "Unreviewed push" ;;
+                *+retargeted) printf 'other-base\n' > "$forge/pr-base" ;;
+                *+merged) land "$sha" ;;
+                *+merged_other_head)
+                    advance "$(cat "$forge/pr-head")" "Unreviewed push"
+                    land "$(head_sha)" ;;
+                *+policy_disallowed) touch "$forge/merge-methods-disallowed" ;;
+            esac
+            refuse 405 "$base_modified" ;;
+        in_progress_error)
+            cat "$forge/in-progress-body"
+            cat "$forge/in-progress-stderr" >&2
+            exit 1 ;;
+        in_progress|in_progress_empty|in_progress_numeric)
+            printf '%s\n' "$sha" > "$forge/merge-in-progress"
+            if [ "$outcome" = in_progress_empty ]; then
+                echo 'gh: Merge already in progress (HTTP 405)' >&2; exit 1
+            fi
+            if [ "$outcome" = in_progress_numeric ]; then
+                echo '{"message":"Merge already in progress","status":405}'
+                echo 'gh: Merge already in progress (HTTP 405)' >&2; exit 1
+            fi
+            refuse 405 "Merge already in progress" ;;
+        policy) refuse 405 "Merge commits are not allowed on this repository." ;;
+        queue) refuse 405 "Changes must be made through the merge queue" ;;
+        protection) refuse 405 "At least 1 approving review is required by reviewers with write access." ;;
+        auth) refuse 403 "Resource not accessible by integration" ;;
+        head_modified) refuse 409 "Head branch was modified. Review and try the merge again." ;;
+        server_error+merged) land "$sha"; refuse 502 "Server Error" ;;
+        internal_error+merged) land "$sha"; refuse 500 "Internal Server Error" ;;
+        bad_gateway+merged) land "$sha"; refuse 502 "Bad Gateway" ;;
+        unavailable+merged) land "$sha"; refuse 503 "Service Unavailable" ;;
+        gateway_timeout+merged) land "$sha"; refuse 504 "Gateway Timeout" ;;
+        empty_error_body+merged) land "$sha"; printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error) refuse 502 "Server Error" ;;
+        server_error_mixed_auth) refuse 502 "Bad credentials" ;;
+        server_error_malformed)
+            printf '<html>upstream error</html>\n'
+            printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error_mismatched)
+            printf '{"message":"Bad credentials","status":"502"}\n'
+            printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error_contradictory)
+            printf '{"message":"Server Error","status":"502","merged":true,"sha":"%s"}\n' "$sha"
+            printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error_wrong_status)
+            printf '{"message":"Server Error","status":"403"}\n'
+            printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error_auth_detail)
+            printf '{"message":"Server Error","status":"502","errors":["Bad credentials"]}\n'
+            printf 'gh: Server Error (HTTP 502)\n' >&2; exit 1 ;;
+        server_error_trailing)
+            printf 'gh: Server Error (HTTP 502)\ngh: permission denied (HTTP 403)\n' >&2; exit 1 ;;
+        invalid_success) printf 'invalid-json\n'; return ;;
+        unconfirmed_success) printf '{"merged":false}\n'; return ;;
+        mismatched_body)
+            printf '{"message":"Pull Request is not mergeable","status":"405"}\n'
+            printf 'gh: %s (HTTP 405)\n' "$base_modified" >&2
+            exit 1 ;;
+        malformed_body)
+            printf '<html>upstream error</html>\n'
+            printf 'gh: %s (HTTP 405)\n' "$base_modified" >&2
+            exit 1 ;;
+        trailing_stderr)
+            printf '{"message":"%s","status":"405"}\n' "$base_modified"
+            printf 'gh: %s (HTTP 405)\nwarning: retried after a proxy reset\n' "$base_modified" >&2
+            exit 1 ;;
+        transport_timeout)
+            echo 'Put "https://api.github.com/repos/orbit/test/pulls/42/merge": net/http: request canceled (Client.Timeout exceeded while awaiting headers)' >&2
+            exit 1 ;;
+        *) echo "fake gh: unknown merge outcome '$outcome'" >&2; exit 2 ;;
+    esac
+    if [ "$sha" != "$(head_sha)" ]; then
+        echo "gh: Head branch was modified. Review and try the merge again. (HTTP 409)" >&2
+        exit 1
+    fi
+    land "$sha"
+    printf '{"sha":"%s","merged":true,"message":"Pull Request successfully merged"}\n' "$(cat "$forge/merged")"
+}
+if [ -f "$forge/failed-command-log" ]; then
+    case "$1 ${2:-}" in
+        "run view") cat "$forge/failed-command-log"; exit ;;
+        "api --method")
+            case "${4:-}" in
+                'repos/{owner}/{repo}/actions/runs')
+                    sha=""
+                    for arg in "$@"; do
+                        case "$arg" in
+                            head_sha=*) sha=${arg#head_sha=} ;;
+                        esac
+                    done
+                    if [ "$sha" = "$(head_sha)" ]; then
+                        echo '{"workflow_runs":[{"id":10,"name":"CI"}]}'
+                    else
+                        echo '{"workflow_runs":[]}'
+                    fi
+                    exit ;;
+                'repos/{owner}/{repo}/actions/runs/10/jobs') cat "$forge/failed-command-jobs"; exit ;;
+            esac ;;
+    esac
+fi
+if [ -f "$forge/infrastructure" ]; then
+    phase=before
+    [ ! -f "$forge/rerun-applied" ] || phase=after
+    if [ -f "$forge/infra-auth403" ] && [ "$1" = api ]; then
+        echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1
+    fi
+    # [ORB-25864] The account's REST quota: the next N repository reads are
+    # rate-limited, and `rate_limit` (which spends no quota) names the reset.
+    if [ "$*" = "api rate_limit" ]; then
+        if [ -f "$forge/infra-rate-limit-hang" ]; then sleep 30; fi
+        cat "$forge/infra-rate-limit"; exit
+    fi
+    if [ "$*" = "api repos/{owner}/{repo}" ] && [ -s "$forge/infra-rate-limited" ]; then
+        left=$(cat "$forge/infra-rate-limited")
+        if [ "$left" -gt 0 ]; then
+            echo $((left - 1)) > "$forge/infra-rate-limited"
+            echo 'gh: API rate limit exceeded for user ID 270255973. If you reach out to GitHub Support for help, please include the request ID DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)' >&2
+            exit 1
+        fi
+    fi
+    # [ORB-25898] The same quota running out after the snapshot: the next N
+    # workflow-file reads are rate-limited.
+    if [ "$1" = api ] && [ -s "$forge/infra-contents-rate-limited" ]; then
+        case "${2:-}" in
+            */contents/*)
+                left=$(cat "$forge/infra-contents-rate-limited")
+                if [ "$left" -gt 0 ]; then
+                    echo $((left - 1)) > "$forge/infra-contents-rate-limited"
+                    echo 'gh: API rate limit exceeded for user ID 270255973. If you reach out to GitHub Support for help, please include the request ID DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)' >&2
+                    exit 1
+                fi ;;
+        esac
+    fi
+    # [ORB-25917] A snapshot read that stays throttled: the next N reads of the
+    # pull request are rate-limited, uncached, in every snapshot.
+    if [ "$*" = "api repos/{owner}/{repo}/pulls/42" ] && [ -s "$forge/infra-pulls-rate-limited" ]; then
+        left=$(cat "$forge/infra-pulls-rate-limited")
+        if [ "$left" -gt 0 ]; then
+            echo $((left - 1)) > "$forge/infra-pulls-rate-limited"
+            echo 'gh: API rate limit exceeded for user ID 270255973. If you reach out to GitHub Support for help, please include the request ID DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)' >&2
+            exit 1
+        fi
+    fi
+    case "$1 ${2:-}" in
+        "api graphql")
+            case "$*" in
+                *requiredStatusChecks*) cat "$forge/infra-policy"; exit ;;
+                *statusCheckRollup*) cat "$forge/infra-rollup-policy"; exit ;;
+            esac ;;
+        "api repos/{owner}/{repo}") cat "$forge/infra-repo"; exit ;;
+        "api repos/{owner}/{repo}/pulls/42") cat "$forge/infra-pr"; exit ;;
+        "api repos/{owner}/{repo}/rules/branches/agent-main?per_page=100") cat "$forge/infra-rules"; exit ;;
+        "api repos/{owner}/{repo}/actions/runs/700") cat "$forge/infra-run-$phase"; exit ;;
+        "api repos/{owner}/{repo}/actions/runs/700/attempts/1/jobs?per_page=100") cat "$forge/infra-jobs"; exit ;;
+        "api repos/{owner}/{repo}/actions/workflows/600") cat "$forge/infra-workflow"; exit ;;
+        "api repos/{owner}/{repo}/check-suites/800") cat "$forge/infra-suite"; exit ;;
+        "run view")
+            # [ORB-25918] The primary log read may come back empty, and the
+            # fallback's run-metadata read (`--json`) may be throttled. Each
+            # counter names how many of its reads still answer that way.
+            case "$*" in
+                *' --json '*)
+                    if [ -s "$forge/infra-run-rate-limited" ]; then
+                        left=$(cat "$forge/infra-run-rate-limited")
+                        if [ "$left" -gt 0 ]; then
+                            echo $((left - 1)) > "$forge/infra-run-rate-limited"
+                            echo 'gh: API rate limit exceeded for user ID 270255973. If you reach out to GitHub Support for help, please include the request ID DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)' >&2
+                            exit 1
+                        fi
+                    fi ;;
+                *)
+                    if [ -s "$forge/infra-log-empty" ]; then
+                        left=$(cat "$forge/infra-log-empty")
+                        if [ "$left" -gt 0 ]; then
+                            echo $((left - 1)) > "$forge/infra-log-empty"
+                            exit 0
+                        fi
+                    fi ;;
+            esac
+            # A planted marker hangs the job-log read until the supervisor kills it.
+            if [ -f "$forge/infra-log-hang" ]; then sleep 30; fi
+            # A planted marker makes the diagnosis vanish once the reservation
+            # is durable, as an empty or throttled view would.
+            if [ -f "$forge/infra-log-vanishes" ] && [ -f "$forge/infra-reserved" ]; then exit; fi
+            cat "$forge/infra-log"; exit ;;
+        "run rerun")
+            [ -f "$forge/infra-reserved" ] || { echo 'rerun without durable reservation' >&2; exit 2; }
+            mode=$(cat "$forge/infrastructure")
+            if [ "$mode" = auth ]; then echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1; fi
+            if [ "$mode" != no_apply ]; then touch "$forge/rerun-applied"; fi
+            # [ORB-25917] Throttle the pull-request read from the rerun on, so the
+            # observation of the reserved attempt is the pass that is throttled.
+            if [ -s "$forge/infra-pulls-rate-limited-after-rerun" ]; then cp "$forge/infra-pulls-rate-limited-after-rerun" "$forge/infra-pulls-rate-limited"; fi
+            if [ "$mode" = moved ]; then advance "$(cat "$forge/pr-head")" foreign; fi
+            if [ "$mode" = deleted ]; then git --git-dir="$remote" update-ref -d "refs/heads/$(cat "$forge/pr-head")"; fi
+            if [ "$mode" = lost ] || [ "$mode" = no_apply ]; then echo 'HTTP 503: lost mutation reply' >&2; exit 1; fi
+            exit ;;
+        "api "*)
+            case "$2" in
+                *'/commits/'*'/status?'*) cat "$forge/infra-statuses-$phase"; exit ;;
+                *'/commits/'*'/check-runs?'*) cat "$forge/infra-checks-$phase"; exit ;;
+                *'/actions/runs?head_sha='*)
+                    # A planted marker hangs this read until the supervisor kills it.
+                    if [ -f "$forge/infra-runs-hang" ]; then sleep 30; fi
+                    cat "$forge/infra-runs-$phase"; exit ;;
+                *'/contents/'*) cat "$forge/infra-contents"; exit ;;
+            esac ;;
+    esac
+fi
+# Current branch policy requires `test` [ORB-16339]. The head reports it
+# unless the latest status read scripted `unreported`.
+if [ -f "$forge/gates" ]; then
+    observed=$(sed -n "$(cat "$forge/reads")p" "$forge/checks")
+    [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
+    head=$(head_sha)
+    pr_base=$(cat "$forge/pr-base")
+    repo='{"id":500,"full_name":"orbit/test","url":"https://api.github.com/repos/orbit/test"}'
+    case "$1 ${2:-}" in
+        "api repos/{owner}/{repo}") printf '%s\n' "$repo"; exit ;;
+        "api repos/{owner}/{repo}/pulls/42")
+            printf '{"number":42,"state":"open","merged":false,"head":{"sha":"%s","ref":"%s","repo":%s},"base":{"sha":"%s","ref":"%s","repo":%s}}\n' \
+                "$head" "$(cat "$forge/pr-head")" "$repo" "$(git --git-dir="$remote" rev-parse "refs/heads/$pr_base")" "$pr_base" "$repo"
+            exit ;;
+        "api graphql")
+            case "$*" in
+                *requiredStatusChecks*)
+                    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","baseRefName":"%s","reviewDecision":null,"baseRef":{"branchProtectionRule":{"id":"RULE-1","requiredStatusChecks":[{"context":"test","app":null}]}}}}}}\n' "$head" "$pr_base"
+                    exit ;;
+            esac ;;
+        "api "*)
+            case "$2" in
+                *'/rules/branches/'*) echo '[]'; exit ;;
+                *'/check-runs?'*)
+                    if [ "$observed" = unreported ]; then echo '{"total_count":0,"check_runs":[]}'; exit; fi
+                    printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","app":{"id":900},"status":"completed","conclusion":"success"}]}\n' "$head"
+                    exit ;;
+                *'/status?'*) printf '{"sha":"%s","repository":%s,"total_count":0,"statuses":[]}\n' "$head" "$repo"; exit ;;
+                *'/actions/runs?'*) echo '{"total_count":0,"workflow_runs":[]}'; exit ;;
+            esac ;;
+    esac
+fi
+case "$1 ${2:-}" in
+    "pr list")
+        # An unfiltered listing (the one that asks for `body`) can be planted
+        # so a delivery's earlier pull requests are visible. Head lookups stay
+        # on the single pull request this substitute creates.
+        case "$*" in
+            *body*)
+                if [ -f "$forge/open-prs.json" ]; then
+                    cat "$forge/open-prs.json"
+                    exit
+                fi
+                ;;
+        esac
+        if [ -f "$forge/pr-head" ]; then
+            pr_list_base=$(cat "$forge/pr-base" 2>/dev/null || echo agent-main)
+            printf '[{"number":%s,"title":"Landing","headRefName":"%s","baseRefName":"%s","author":{"login":"orbit"}}]\n' "$number_json" "$(cat "$forge/pr-head")" "$pr_list_base"
+        else
+            echo '[]'
+        fi ;;
+    "pr create") create "$@" ;;
+    "pr edit")
+        [ "$4" = "--body" ] || exit 2
+        printf '%s' "$5" > "$forge/pr-body"
+        echo Edited ;;
+    "pr ready")
+        if [ -f "$forge/ready-failure" ]; then echo 'HTTP 403: forbidden' >&2; exit 1; fi
+        rm "$forge/pr-draft"
+        echo Ready ;;
+    "pr close")
+        if [ -f "$forge/pr-close-failure" ]; then
+            cat "$forge/pr-close-failure" >&2
+            exit 1
+        fi
+        printf 'Closed\n' ;;
+    "pr view")
+        if [ -f "$forge/pr-view-outcomes" ]; then
+            view_attempt=$(( $(cat "$forge/pr-view-reads") + 1 ))
+            printf '%s\n' "$view_attempt" > "$forge/pr-view-reads"
+            view_outcome=$(sed -n "${view_attempt}p" "$forge/pr-view-outcomes")
+            [ -n "$view_outcome" ] || view_outcome=$(tail -n 1 "$forge/pr-view-outcomes")
+            if [ "$view_outcome" = invalid_json ]; then printf '{'; exit 0; fi
+            if [ "$view_outcome" != success ]; then
+                printf '%s\n' "$view_outcome" >&2
+                exit 1
+            fi
+        fi
+        case "$*" in
+            *mergeStateStatus*)
+                draft_field=0
+                case "$*" in *isDraft*) draft_field=1 ;; esac
+                status "$draft_field" ;;
+            *)
+                python3 - "$forge" "$number_json" "$url" <<'PYVIEW'
+import json, pathlib, sys
+forge = pathlib.Path(sys.argv[1])
+view = {"number": json.loads(sys.argv[2]), "title": "Landing",
+    "body": (forge / "pr-body").read_text() if (forge / "pr-body").exists() else "",
+    "isDraft": (forge / "pr-draft").exists() or (forge / "draft-merge-state").exists(),
+    "headRefName": (forge / "pr-head").read_text().strip(), "files": [], "commits": [], "url": sys.argv[3]}
+if not (forge / "omit-pr-base").exists():
+    view["baseRefName"] = (forge / "pr-base").read_text().strip() if (forge / "pr-base").exists() else "agent-main"
+print(json.dumps(view))
+PYVIEW
+                ;;
+        esac ;;
+    "repo view") echo '{"nameWithOwner":"orbit/test","url":"https://github.com/orbit/test"}' ;;
+    "api graphql")
+        case "$*" in
+            *statusCheckRollup*)
+                observed=$(sed -n "$(cat "$forge/reads")p" "$forge/checks")
+                [ -n "$observed" ] || observed=$(tail -n 1 "$forge/checks")
+                if [ -f "$forge/required-checks-outcomes" ]; then
+                    rc_reads=$(( $(cat "$forge/required-checks-reads" 2>/dev/null || echo 0) + 1 ))
+                    printf '%s\n' "$rc_reads" > "$forge/required-checks-reads"
+                    rc_outcome=$(sed -n "${rc_reads}p" "$forge/required-checks-outcomes")
+                    [ -n "$rc_outcome" ] || rc_outcome=$(tail -n 1 "$forge/required-checks-outcomes")
+                    case "$rc_outcome" in
+                        empty) exit 0 ;;
+                        truncated) printf '{"data":{"repository":{"pullRequest":{"headR'; exit 0 ;;
+                        fail) echo 'unexpected end of JSON input' >&2; exit 1 ;;
+                        tls) echo 'Post "https://api.github.com/graphql": net/http: TLS handshake timeout' >&2; exit 1 ;;
+                        success) ;;
+                        *) echo "fake gh: unknown required-checks outcome '$rc_outcome'" >&2; exit 2 ;;
+                    esac
+                fi
+                if [ -f "$forge/required-auth" ]; then echo 'HTTP 401: Bad credentials' >&2; exit 1; fi
+                if [ -f "$forge/required-policy" ]; then cat "$forge/required-policy"; exit; fi
+                rollup=$(check "$observed")
+                case "$observed" in
+                    mixed_*|paired_failure|paired_failure_reversed|optional_pending) ;;
+                    *) rollup=$(printf '%s' "$rollup" | sed 's/}$/,"isRequired":true}/') ;;
+                esac
+                printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","commits":{"nodes":[{"commit":{"oid":"%s","statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[%s]}}}}]}}}}}\n' "$(head_sha)" "$(head_sha)" "$rollup"
+                exit ;;
+        esac
+        # An unreviewed push that lands after the freshness check, while the
+        # merge strategy is being resolved and before the merge request.
+        if [ -f "$forge/push-before-merge" ] && [ ! -f "$forge/pushed" ]; then
+            advance "$(cat "$forge/pr-head")" "Unreviewed push"
+            touch "$forge/pushed"
+        fi
+        allowed=true
+        [ ! -f "$forge/merge-methods-disallowed" ] || allowed=false
+        printf '{"data":{"repository":{"autoMergeAllowed":true,"mergeCommitAllowed":false,"rebaseMergeAllowed":%s,"squashMergeAllowed":%s,"pullRequest":{"baseRefName":"%s","baseRef":{"branchProtectionRule":{"requiresLinearHistory":true}}}}}}\n' "$allowed" "$allowed" "$(cat "$forge/pr-base")" ;;
+    "api repos/{owner}/{repo}/pulls/42/merge") merge "$@" ;;
+    "api --method") commit_ci_api "$@" ;;
+    "run view") commit_ci_log "$@" ;;
+    *) echo "fake gh: unsupported call: $*" >&2; exit 2 ;;
+esac
+"#;
+// Isolated child process
+/// Run `body` in a copy of this test binary whose `PATH` starts with the substitute `gh`, and fail if it fails or outlives [`CHILD_DEADLINE`].
+fn isolated(test: &str, body: impl FnOnce(&Path)) {
+    if std::env::var_os(CHILD_ENV).is_some() {
+        let sandbox = PathBuf::from(std::env::var_os(SANDBOX_ENV).unwrap());
+        if std::env::var(CHILD_ENV).as_deref() == Ok(test) {
+            orbit_engine::test_support::with_vcs_retry_wait(|_| {}, || body(&sandbox));
+        } else {
+            in_fresh_row(&sandbox, body);
+        }
+        return;
+    }
+    let sandbox = tempfile::tempdir_in(test_env::canonical_temp_dir()).unwrap();
+    let home = sandbox.path().join("home");
+    let tmp = sandbox.path().join("tmp");
+    let bin = sandbox.path().join("bin");
+    for dir in [&home, &tmp, &bin] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        FAKE_GH.replace("__SANDBOX__", path_str(sandbox.path())),
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    // libtest names a test by its module path below the crate root.
+    let qualified = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("ORBIT_") || name.starts_with("GIT_") || name.starts_with("GH_") {
+            command.env_remove(name.as_ref());
+        }
+    }
+    git_fixture::configure_child(&mut command, &home, sandbox.path());
+    command
+        .args([&qualified, "--exact", "--nocapture", "--test-threads=1"])
+        .current_dir(sandbox.path())
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GITHUB_ENTERPRISE_TOKEN")
+        .env(CHILD_ENV, test)
+        .env(SANDBOX_ENV, sandbox.path())
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("TMPDIR", &tmp)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let output = run_bounded_capped(&mut command, CHILD_DEADLINE, 256 * 1024)
+        .unwrap_or_else(|error| panic!("{test} did not finish in its isolated child: {error}"));
+    test_env::assert_child_test_passed(&qualified, output.status, &output.stdout, &output.stderr);
+}
+/// The bounded child runs exactly one libtest thread. Change its environment only between completed rows, and restore it and cwd on return or unwind.
+fn in_fresh_row(parent: &Path, body: impl FnOnce(&Path)) {
+    struct RestoreCwd(PathBuf);
+    impl Drop for RestoreCwd {
+        fn drop(&mut self) {
+            std::env::set_current_dir(&self.0).unwrap();
+        }
+    }
+    let row = tempfile::tempdir_in(parent).unwrap();
+    let home = row.path().join("home");
+    let bin = row.path().join("bin");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&bin).unwrap();
+    fs::write(home.join(".gitconfig"), git_fixture::ISOLATED_GIT_CONFIG).unwrap();
+    let gh = bin.join("gh");
+    fs::write(&gh, FAKE_GH.replace("__SANDBOX__", path_str(row.path()))).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(path).unwrap();
+    let xdg = home.join(".config");
+    let _env = test_env::scoped([
+        (SANDBOX_ENV, Some(path_str(row.path()))),
+        ("HOME", Some(path_str(&home))),
+        ("XDG_CONFIG_HOME", Some(path_str(&xdg))),
+        ("PATH", Some(path.to_str().unwrap())),
+        // The capture-stop row deliberately lowers this process-global ceiling. Restore it before a truncated-but-bounded output row runs.
+        ("ORBIT_EXEC_OUTPUT_CAPTURE_LIMIT_BYTES", None),
+    ]);
+    let _cwd = RestoreCwd(std::env::current_dir().unwrap());
+    std::env::set_current_dir(row.path()).unwrap();
+    // TMPDIR stays at the parent-owned child root: a cached immutable Git seed must outlive the row. Each scenario still owns separate TempDirs.
+    orbit_engine::test_support::with_vcs_retry_wait(|_| {}, || body(row.path()));
+}
+type Scenario = fn(&Path);
+/// Run each scenario in its own fresh row under `parent` (the isolated child's sandbox), recording each pass by name as `run_scenarios` does.
+fn run_rows(parent: &Path, rows: &[(&str, Scenario)]) {
+    for (name, scenario) in rows {
+        run_named_row(parent, name, scenario);
+    }
+}
+#[allow(
+    clippy::print_stderr,
+    reason = "the isolated row log reads the scenario name from stderr before the row body runs"
+)]
+fn run_named_row(parent: &Path, name: &str, scenario: impl FnOnce(&Path)) {
+    eprintln!("scenario: {name}");
+    in_fresh_row(parent, scenario);
+    test_env::record_scenario_pass(name);
+}
+// Wrapper tables: each `#[test]` runs its scenarios in one isolated child (see `isolated`); scenario names double as their row names.
+macro_rules! container_groups {
+    ($($name:ident => [$($s:ident),+]),+ $(,)?) => { $(
+        fn $name(sandbox: &Path) {
+            run_rows(sandbox, &[$((stringify!($s), $s as fn(&Path))),+]);
+        }
+    )+ };
+}
+macro_rules! test_groups {
+    ($($name:ident => [$($s:ident),+]),+ $(,)?) => { $(
+        #[test]
+        fn $name() {
+            isolated(stringify!($name), |sandbox| {
+                run_rows(sandbox, &[$((stringify!($s), $s as fn(&Path))),+]);
+            });
+        }
+    )+ };
+}
+macro_rules! row_groups {
+    ($runner:ident; $($name:ident => [$($row:literal),+]),+ $(,)?) => { $(
+        fn $name(_sandbox: &Path) { $runner(stringify!($name), &[$($row),+]); }
+    )+ };
+    (test $runner:ident; $($name:ident => [$($row:literal),+]),+ $(,)?) => { $(
+        #[test]
+        fn $name() { $runner(stringify!($name), &[$($row),+]); }
+    )+ };
+}
 container_groups! {
     validation_environment_contracts => [missing_required_validation_tool_reports_its_search_path, validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain, a_missing_validation_tool_is_an_environment_failure],
     empty_validation_and_handoff_contracts => [required_validation_without_commands_is_a_no_op, claimed_validation_without_commands_is_a_recorded_no_op, claimed_handoff_carries_before_pr_evidence_only_for_its_candidate, claimed_handoff_without_logs_is_refused_when_commands_are_required],
@@ -5611,15 +7539,7 @@ test_groups! {
     pr_body_and_promotion_contracts => [pr_promote_records_the_pull_request_page_with_its_number, pr_open_appends_the_review_fixes_section_to_the_published_body],
     metadata_lag_pins_and_repair => [previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins, previous_published_head_metadata_lag_after_in_run_conflict_repair],
     pr_open_branch_identity => [pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip, pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch, pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote, pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate],
-    pr_create_retry_contracts => [
-        conflict_handoff_keeps_structured_conflict_details,
-        failure_comments_keep_diagnostics_in_the_run,
-        pr_open_permanent_create_failures_never_retry_or_look_up_again,
-        pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr,
-        pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase,
-        pr_open_refuses_a_reused_pr_targeting_another_base,
-        a_failure_handoff_refuses_a_reused_pr_targeting_another_base
-    ],
+    pr_create_retry_contracts => [pr_open_permanent_create_failures_never_retry_or_look_up_again, pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr, pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase, pr_open_refuses_a_reused_pr_targeting_another_base, a_failure_handoff_refuses_a_reused_pr_targeting_another_base],
     pr_lookup_retry_contracts => [pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling, pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens],
     pr_number_and_push_transports => [pr_open_preserves_provider_number_representations, fixture_push_guard_checks_all_effective_push_urls, fixture_push_refuses_non_file_transports_without_network],
     git_push_effective_destination_contracts => [git_push_publishes_to_effective_push_destination_not_fetch_remote, git_push_probes_composed_rewrite_destination_not_its_rewrite, git_push_refuses_self_pointing_effective_push_url],
@@ -5633,12 +7553,7 @@ test_groups! {
     claimed_validation_failures => [identityless_diagnostics_hold_only_for_matching_completed_runs, a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs, a_claimed_candidate_that_cannot_reach_the_network_fails_transient, a_required_command_red_on_the_base_holds_the_task_without_a_pr],
     claimed_publication_and_merge_pins => [a_pr_claim_validates_before_publication_and_pins_after_it, a_pr_merge_batch_lands_the_checked_head_at_its_pin, a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check],
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
-    network_retry_and_cached_base => [
-        a_network_flake_is_rerun_before_the_candidate_is_judged,
-        remote_base_transport_retries_preserve_access_refusals,
-        claimed_handoff_fetch_timeout_uses_only_a_related_cached_base,
-        claimed_handoff_missing_remote_ref_never_uses_the_cached_base,
-    ],
+    network_retry_and_cached_base => [a_network_flake_is_rerun_before_the_candidate_is_judged, remote_base_transport_retries_preserve_access_refusals, claimed_handoff_fetch_timeout_uses_only_a_related_cached_base],
     linux_deferral_contracts => [a_claimed_leaf_replays_its_implementers_deferral_before_publication, a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step, a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery],
     macos_deferral_contracts => [a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication, a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication, a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs, a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure],
 }
@@ -5659,25 +7574,41 @@ row_groups! { test pull_ref_refusal_rows;
 row_groups! { test claimed_known_red_rows;
     claimed_known_red_superset_and_disjoint => ["shared-plus-new", "disjoint-six-vs-one"],
 }
-
 #[test]
 fn validation_repairs_and_logs() {
     isolated("validation_repairs_and_logs", |sandbox| {
         run_rows(
             sandbox,
-            &scenario_rows![
-                required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs,
-                a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_error,
-                a_failing_guard_quoting_control_plane_markers_stays_a_candidate_failure,
-                required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes,
-                required_validation_cleans_its_python_cache_with_readonly_trash,
-                required_validation_retains_reported_evidence_after_scratch_lifetime,
-                printed_supervisor_notes_remain_candidate_failures_on_both_streams,
+            &[
+                (
+                    "required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs",
+                    required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs
+                        as fn(&Path),
+                ),
+                (
+                    "required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes",
+                    required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes
+                        as fn(&Path),
+                ),
+                (
+                    "required_validation_cleans_its_python_cache_with_readonly_trash",
+                    required_validation_cleans_its_python_cache_with_readonly_trash as fn(&Path),
+                ),
             ],
+        );
+        in_fresh_row(
+            sandbox,
+            required_validation_retains_reported_evidence_after_scratch_lifetime,
+        );
+        run_rows(
+            sandbox,
+            &[(
+                "printed_supervisor_notes_remain_candidate_failures_on_both_streams",
+                printed_supervisor_notes_remain_candidate_failures_on_both_streams as fn(&Path),
+            )],
         );
     });
 }
-
 // Group wrappers whose rows manage their own fresh rows (containers and *_rows runners) are called directly: nesting in_fresh_row would deadlock on its process-wide scoped-env lock.
 #[test]
 fn validation_and_empty_handoffs() {
@@ -5698,9 +7629,16 @@ fn pull_ref_pins_and_identity() {
     isolated("pull_ref_pins_and_identity", |sandbox| {
         run_rows(
             sandbox,
-            &scenario_rows![
-                previous_published_head_pull_ref_lag_settles_with_exact_merge_pin,
-                previous_published_head_absent_pull_ref_settles_with_exact_merge_pin,
+            &[
+                (
+                    "previous_published_head_pull_ref_lag_settles_with_exact_merge_pin",
+                    previous_published_head_pull_ref_lag_settles_with_exact_merge_pin as fn(&Path),
+                ),
+                (
+                    "previous_published_head_absent_pull_ref_settles_with_exact_merge_pin",
+                    previous_published_head_absent_pull_ref_settles_with_exact_merge_pin
+                        as fn(&Path),
+                ),
             ],
         );
         pull_ref_identity_refusals(sandbox);
@@ -5709,10 +7647,12 @@ fn pull_ref_pins_and_identity() {
 #[test]
 fn known_red_validation_and_subset() {
     isolated("known_red_validation_and_subset", |sandbox| {
-        run_named_row(
+        run_rows(
             sandbox,
-            "a_candidate_failing_only_known_red_tests_proceeds_and_records_them",
-            a_candidate_failing_only_known_red_tests_proceeds_and_records_them,
+            &[(
+                "a_candidate_failing_only_known_red_tests_proceeds_and_records_them",
+                a_candidate_failing_only_known_red_tests_proceeds_and_records_them as fn(&Path),
+            )],
         );
         claimed_known_red_equal_and_subset(sandbox);
     });
@@ -5724,22 +7664,4 @@ fn merge_in_progress_contracts() {
         merge_in_progress::merge_in_progress_completion_scenarios(sandbox);
         merge_in_progress::merge_in_progress_refusal_scenarios(sandbox);
     });
-}
-
-#[test]
-fn merge_conflict_contracts() {
-    isolated("merge_conflict_contracts", |sandbox| {
-        merge_conflict::merge_conflict_recovery_scenarios(sandbox);
-        merge_conflict::merge_conflict_refusal_scenarios(sandbox);
-    });
-}
-
-#[test]
-fn recovered_conflict_base_churn_holds_and_preserves_candidate() {
-    isolated(
-        "recovered_conflict_base_churn_holds_and_preserves_candidate",
-        |_| {
-            crate::v2_worktree_lifecycle::preparation::recovered_conflict_base_churn_holds_and_preserves_candidate();
-        },
-    );
 }

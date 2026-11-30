@@ -14,11 +14,6 @@ use super::{ReviewBudget, ReviewConsumption, ReviewVerdict};
 /// [`ReviewGateRefusal::Abandoned`](super::ReviewGateRefusal::Abandoned).
 pub const REVIEW_ABANDONED_MARKER: &str = "review_abandoned:";
 
-/// Lead of the recipe a merged pull request's preserved before-landing review
-/// repair names. The failure handoff routes a step error that carries it to the
-/// repair's blocked hold, so child output must never reach it unneutralized.
-pub const REVIEW_REPAIR_AFTER_MERGE_MARKER: &str = "review_repair_after_merge:";
-
 /// What a before-landing review refusal says about its pull request: it
 /// awaits a recorded decision, so the run that refused it is held, not failed
 /// [ORB-15202].
@@ -102,6 +97,10 @@ pub enum ReviewerInvocationEvent {
     TimedOut { runtime_seconds: u64 },
 }
 
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 impl ReviewAttempt {
     /// Charge counted against the review budget at `now`.
     ///
@@ -138,6 +137,11 @@ impl ReviewAttempt {
             (None, ReviewAttemptState::Settled { .. }) => None,
         }
     }
+}
+
+/// Whole seconds from `start` to `end`; a clock behind `start` counts as zero.
+pub fn seconds_between(start: DateTime<Utc>, end: DateTime<Utc>) -> u64 {
+    u64::try_from(end.signed_duration_since(start).num_seconds()).unwrap_or(0)
 }
 
 /// An operator decision starting a fresh budget while retaining attempt history.
@@ -346,13 +350,4 @@ pub enum ReviewReservation {
         /// The candidate's reviewer runtime.
         consumed: ReviewConsumption,
     },
-}
-
-fn is_zero(value: &u64) -> bool {
-    *value == 0
-}
-
-/// Whole seconds from `start` to `end`; a clock behind `start` counts as zero.
-pub fn seconds_between(start: DateTime<Utc>, end: DateTime<Utc>) -> u64 {
-    u64::try_from(end.signed_duration_since(start).num_seconds()).unwrap_or(0)
 }

@@ -6,7 +6,6 @@
 //! port: on a shared host that could be another user's process, and a
 //! dashboard started with a different `--root` would show the wrong registry.
 
-use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -14,6 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 use url::Url;
 
 /// Printed by `orbit web serve` once its listener is bound.
@@ -35,12 +36,6 @@ const CONTROL_CAPACITY: usize = 8;
 const ADDRESS_CAPACITY: usize = 4;
 /// The log is truncated on launch past this size.
 const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
-
-/// The bundled status page, at the address Tauri serves app assets from.
-#[cfg(not(windows))]
-const STATUS_PAGE: &str = "tauri://localhost/index.html";
-#[cfg(windows)]
-const STATUS_PAGE: &str = "http://tauri.localhost/index.html";
 
 /// The window and app paths the supervisor drives.
 pub trait Shell: Send + 'static {
@@ -85,7 +80,6 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
-    /// Create starting state and the receiver that must be passed to [`supervise`].
     pub fn new() -> (Arc<Self>, Receiver<Control>) {
         let (control, receiver) = mpsc::sync_channel(CONTROL_CAPACITY);
         let sidecar = Arc::new(Self {
@@ -103,18 +97,14 @@ impl Sidecar {
         (sidecar, receiver)
     }
 
-    /// Snapshot the status page payload with `phase`, `title` and optional `detail`.
     pub fn status(&self) -> Value {
         lock(&self.status).clone()
     }
 
-    /// Ask the supervisor to skip the current retry delay. A full queue drops the request.
     pub fn retry(&self) {
         let _ = self.control.try_send(Control::Retry);
     }
 
-    /// Ask the supervisor to stop its current server and launch a fresh one.
-    /// A full queue drops the request.
     pub fn restart(&self) {
         let _ = self.control.try_send(Control::Restart);
     }
@@ -151,7 +141,7 @@ impl Sidecar {
         }
     }
 
-    /// Stop the server and give it a bounded window to drain. A
+    /// Stop the server and wait for it, bounded by [`STOP_TIMEOUT`]. A
     /// server that is being started is waited for and stopped too. Overlapping
     /// callers wait for the same server to be stopped and reaped.
     pub fn shutdown(&self) {
@@ -163,7 +153,6 @@ impl Sidecar {
         let _ = self.control.try_send(Control::Shutdown);
     }
 
-    /// Return whether teardown was requested, including while the server is still draining.
     pub fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::SeqCst)
     }
@@ -252,7 +241,7 @@ fn run_until_shutdown(shell: &dyn Shell, sidecar: &Arc<Sidecar>, control: &Recei
 fn backoff(failures: u32) -> Duration {
     match failures {
         0 => Duration::from_secs(1),
-        retries => Duration::from_secs(1u64 << retries.min(5)).min(MAX_BACKOFF),
+        n => Duration::from_secs(1u64 << n.min(5)).min(MAX_BACKOFF),
     }
 }
 
@@ -412,6 +401,12 @@ fn set_status(shell: &dyn Shell, sidecar: &Sidecar, status: Value) {
     }
 }
 
+/// The bundled status page, at the address Tauri serves app assets from.
+#[cfg(not(windows))]
+const STATUS_PAGE: &str = "tauri://localhost/index.html";
+#[cfg(windows)]
+const STATUS_PAGE: &str = "http://tauri.localhost/index.html";
+
 fn is_status_page(url: &Url) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
@@ -511,10 +506,6 @@ fn null_device() -> &'static str {
 /// An app started from the Dock or a desktop launcher gets a minimal `PATH`,
 /// so the installers' default locations are checked as well as `PATH`.
 /// `ORBIT_BIN` overrides the search.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the standalone launcher reads its executable override at resolution"
-)]
 fn resolve_orbit() -> Result<PathBuf, String> {
     if let Some(explicit) = std::env::var_os("ORBIT_BIN") {
         let path = PathBuf::from(explicit);
@@ -535,10 +526,6 @@ fn resolve_orbit() -> Result<PathBuf, String> {
         })
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "executable discovery uses the standalone launcher's installation and search paths"
-)]
 fn candidates() -> Vec<PathBuf> {
     let exe = if cfg!(windows) { "orbit.exe" } else { "orbit" };
     let home = std::env::home_dir();

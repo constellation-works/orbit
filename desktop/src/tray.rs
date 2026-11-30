@@ -7,8 +7,9 @@
 //! holds the app's global actions: open the window, restart the server, check
 //! for or install an update, launch at login and quit.
 
-use orbit_desktop::watcher::{AttentionItem, DashboardRoute};
 use std::sync::Arc;
+
+use orbit_desktop::watcher::{AttentionItem, DashboardRoute};
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, Wry};
@@ -47,12 +48,12 @@ impl Summary {
             Self::Live { drains, failed, .. } => {
                 let drains = match drains {
                     Some(1) => "1 drain running".into(),
-                    Some(count) => format!("{count} drains running"),
+                    Some(n) => format!("{n} drains running"),
                     None => "Drains unavailable".into(),
                 };
                 let failed = match failed {
                     Some(1) => "1 failure in 24 h".into(),
-                    Some(count) => format!("{count} failures in 24 h"),
+                    Some(n) => format!("{n} failures in 24 h"),
                     None => "failures unavailable".into(),
                 };
                 format!("{drains} · {failed}")

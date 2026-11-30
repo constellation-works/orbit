@@ -48,6 +48,7 @@ use orbit_types::workflow::{
     TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock, TransientInfraRequeue,
     TransientInfrastructure,
 };
+use rusqlite::TransactionBehavior;
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
@@ -232,7 +233,9 @@ impl OrbitRuntime {
     fn transient_infrastructure_clear_for(&self, class: TransientInfrastructure) -> bool {
         if !self
             .sqlite_store()
-            .and_then(|store| store.write(|_| Ok(())))
+            .and_then(|store| {
+                store.with_transaction_behavior(TransactionBehavior::Immediate, |_| Ok(()))
+            })
             .is_ok()
         {
             return false;
@@ -373,8 +376,6 @@ impl OrbitRuntime {
                             to_status: None,
                             operation_id: None,
                             decision: None,
-                            surface: None,
-                            caller: None,
                         }],
                     },
                 )?;
@@ -455,8 +456,6 @@ impl OrbitRuntime {
                             to_status: None,
                             operation_id: None,
                             decision: None,
-                            surface: None,
-                            caller: None,
                         }],
                         expected_status: Some(vec![TaskStatus::Blocked]),
                         ..Default::default()

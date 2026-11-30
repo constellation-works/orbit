@@ -2,25 +2,18 @@
 //! its unpublished candidate, and any outcome but an approve keeps that PR
 //! open and unmerged with the task in review [ORB-14849].
 
-mod security_state;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_common::OrbitError;
+use orbit_core::OrbitError;
+use orbit_core::TaskStatus;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
-use orbit_engine::Dispatch;
-use orbit_engine::Recovery;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_engine::execute_deterministic_action;
-use orbit_types::task::TaskStatus;
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate, execute_deterministic_action};
 use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM};
 use orbit_types::workflow::{JobRunState, REVIEW_CONTRACT_VERSION};
 use serde_json::{Value, json};
 
-use self::security_state::security_state_review_is_required_at_the_captured_delivery_layer;
 use super::review_gate_audit::Fixture;
 
 fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
@@ -45,7 +38,8 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
         .unwrap()
         .execution_summary;
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .checkpoint_step(
             run_id,
             0,
@@ -82,7 +76,8 @@ fn an_owner_before_landing_review_keeps_the_durable_task_summary() {
 /// out reviewer alike — and finalizing the failed run does not block it.
 fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
     let mut fixture = Fixture::before_landing();
-    let pre_push = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    let pre_push = fixture
+        .runtime
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -140,26 +135,23 @@ fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
         let handoff = failure_handoff(&fixture, failed_step, message);
         assert_eq!(handoff["decision"], "landing_review_failure", "{handoff}");
         assert_eq!(handoff["reason"], reason, "{handoff}");
-        assert_eq!(handoff["failed_step_id"], failed_step, "{handoff}");
         assert_eq!(handoff["pr_number"], "42");
         assert_eq!(handoff["task_status"], "review");
         assert_eq!(status(&fixture), TaskStatus::Review);
     }
-    assert_eq!(
-        landing_handoff_comment_count(&fixture, "Before-landing review stopped"),
-        3
+    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    assert!(
+        comments.iter().any(|comment| comment.message.starts_with(
+            "Before-landing review did not approve PR #42 (`review_timeout_incomplete`)"
+        )),
+        "{comments:#?}"
     );
 
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    RunLifecycle::mark_job_run_running(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
-        run_id,
-        Utc::now(),
-        std::process::id(),
-    )
-    .unwrap();
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+    RuntimeHost::mark_job_run_running(&fixture.runtime, run_id, Utc::now(), std::process::id())
+        .unwrap();
+    RuntimeHost::finalize_job_run(
+        &fixture.runtime,
         run_id,
         JobRunState::Failed,
         Utc::now(),
@@ -175,7 +167,8 @@ fn a_before_landing_review_that_does_not_approve_keeps_the_pr_open_in_review() {
 
 /// `pr_open` published PR #42 and `pr_promote` moved the task to review.
 pub(super) fn published(fixture: &Fixture) {
-    orbit_core::test_support::EngineHost::new(&fixture.runtime)
+    fixture
+        .runtime
         .apply_task_automation_update(
             &fixture.task_id,
             TaskAutomationUpdate {
@@ -198,22 +191,6 @@ fn status(fixture: &Fixture) -> TaskStatus {
     fixture.runtime.get_task(&fixture.task_id).unwrap().status
 }
 
-fn landing_handoff_comment_count(fixture: &Fixture, prefix: &str) -> usize {
-    let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    let run_command = format!("orbit run show {run_id} --json");
-    fixture
-        .runtime
-        .get_task_comments(&fixture.task_id)
-        .unwrap()
-        .into_iter()
-        .filter(|comment| comment.message.starts_with(prefix))
-        .inspect(|comment| {
-            assert_eq!(comment.message.lines().count(), 1, "{comment:?}");
-            assert!(comment.message.contains(&run_command), "{comment:?}");
-        })
-        .count()
-}
-
 fn failure_handoff(fixture: &Fixture, failed_step: &str, message: &str) -> Value {
     failure_handoff_after(fixture, failed_step, message, &json!({}))
 }
@@ -234,7 +211,7 @@ fn failure_handoff_after(
         .unwrap()
         .extend(steps.as_object().unwrap().clone());
     execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &fixture.runtime,
         "pr_failure_handoff",
         &json!({}),
         &json!({
@@ -257,15 +234,12 @@ fn failure_handoff_after(
 fn candidate_reviewed(fixture: &Fixture) -> (orbit_types::workflow::ReviewLedger, bool) {
     let ledger = fixture
         .runtime
-        .sqlite_store()
+        .review_store()
         .unwrap()
-        .read()
-        .and_then(|snapshot| {
-            snapshot.review().ledger(
-                &fixture.runtime.workspace_id().unwrap(),
-                fixture.input["admission"]["lineage_key"].as_str().unwrap(),
-            )
-        })
+        .review_ledger(
+            &fixture.runtime.workspace_id().unwrap(),
+            fixture.input["admission"]["lineage_key"].as_str().unwrap(),
+        )
         .unwrap()
         .unwrap();
     let attempt = ledger.attempts.last().unwrap();
@@ -577,9 +551,20 @@ fn an_incomplete_before_landing_review_pushes_its_reviewer_commit_and_merges_not
     assert_eq!(stranded.remote("refs/heads/main"), main_before);
     assert_eq!(handoff["task_status"], "review", "{handoff}");
     assert_eq!(status(&stranded.fixture), TaskStatus::Review);
-    assert_eq!(
-        landing_handoff_comment_count(&stranded.fixture, "Before-landing review stopped"),
-        1
+    let comments = stranded
+        .fixture
+        .runtime
+        .get_task_comments(&stranded.fixture.task_id)
+        .unwrap();
+    assert!(
+        comments.iter().any(|comment| {
+            comment
+                .message
+                .starts_with("Before-landing review did not approve PR #42")
+                && comment.message.contains("was pushed to the PR branch")
+                && comment.message.contains("neither approved nor revalidated")
+        }),
+        "{comments:#?}"
     );
 }
 
@@ -635,12 +620,22 @@ fn a_before_landing_review_of_a_pr_merged_outside_orbit_says_so_and_names_the_st
     assert_eq!(handoff["decision"], "landing_review_failure", "{handoff}");
     assert_eq!(handoff["reviewer_push"], Value::Null, "{handoff}");
     assert_eq!(stranded.remote("refs/heads/candidate"), stranded.published);
-    assert_eq!(
-        landing_handoff_comment_count(
-            &stranded.fixture,
-            "Before-landing review ended because the pull request had already merged"
-        ),
-        1
+    let comments = stranded
+        .fixture
+        .runtime
+        .get_task_comments(&stranded.fixture.task_id)
+        .unwrap();
+    let handoff_note = comments
+        .iter()
+        .rfind(|comment| comment.message.starts_with("Before-landing review ended"))
+        .unwrap_or_else(|| panic!("{comments:#?}"));
+    assert!(
+        handoff_note
+            .message
+            .contains("already merged outside Orbit")
+            && !handoff_note.message.contains("stays open and unmerged"),
+        "{}",
+        handoff_note.message
     );
 }
 
@@ -753,9 +748,19 @@ fn a_reviewer_commit_is_not_pushed_over_a_pr_branch_that_moved() {
     assert_eq!(stranded.remote("refs/heads/candidate"), moved);
     assert_eq!(stranded.remote(&expected_ref), reviewer_commit);
     assert_eq!(status(&stranded.fixture), TaskStatus::Review);
-    assert_eq!(
-        landing_handoff_comment_count(&stranded.fixture, "Before-landing review stopped"),
-        1
+    let comments = stranded
+        .fixture
+        .runtime
+        .get_task_comments(&stranded.fixture.task_id)
+        .unwrap();
+    assert!(
+        comments.iter().any(|comment| {
+            comment.message.contains("push_lease_lost")
+                && comment.message.contains("PR branch is unchanged")
+                && comment.message.contains(&reviewer_commit)
+                && comment.message.contains(&expected_ref)
+        }),
+        "{comments:#?}"
     );
 }
 
@@ -791,9 +796,21 @@ fn a_rejected_before_landing_review_pushes_nothing() {
     assert_eq!(stranded.remote("refs/heads/candidate"), stranded.published);
     assert_eq!(stranded.remote(&expected_ref), reviewer_commit);
     assert_eq!(status(&stranded.fixture), TaskStatus::Review);
-    assert_eq!(
-        landing_handoff_comment_count(&stranded.fixture, "Before-landing review stopped"),
-        1
+    let comments = stranded
+        .fixture
+        .runtime
+        .get_task_comments(&stranded.fixture.task_id)
+        .unwrap();
+    assert!(
+        comments.iter().any(|comment| {
+            comment
+                .message
+                .starts_with("Before-landing review did not approve PR #42")
+                && comment.message.contains(&reviewer_commit)
+                && comment.message.contains(&expected_ref)
+                && comment.message.contains("not pushed to the PR branch")
+        }),
+        "{comments:#?}"
     );
 }
 
@@ -821,7 +838,7 @@ fn setup_before_landing_remote() -> (Fixture, PathBuf, String) {
 
 /// A before-landing review that times out mid-repair commits its uncommitted
 /// repairs, preserves that commit on a durable candidate ref (never pushing to
-/// the PR branch), and records the commit and ref in the handoff output.
+/// the PR branch), and names the commit and ref in the delivery comment.
 fn a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_ref() {
     let (fixture, bare, published_head) = setup_before_landing_remote();
     std::fs::write(
@@ -867,9 +884,12 @@ fn a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_
         git(&bare, &["rev-parse", &format!("{preserved_commit}^")]),
         published_head
     );
-    assert_eq!(
-        landing_handoff_comment_count(&fixture, "Before-landing review stopped"),
-        1
+    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    assert!(
+        comments.iter().any(|comment| {
+            comment.message.contains(&preserved_commit) && comment.message.contains(&expected_ref)
+        }),
+        "{comments:#?}"
     );
 }
 
@@ -908,16 +928,7 @@ fn a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_na
         .write_all(index_input.as_bytes())
         .unwrap();
     assert!(child.wait().unwrap().success());
-    std::fs::write(
-        fixture.repo.join("conflict.txt"),
-        "resolved locally\nsk-syntheticlandingcanary000000\n",
-    )
-    .unwrap();
-    std::fs::write(
-        fixture.repo.join(".env"),
-        "ENV_CANARY=synthetic_landing_env_canary\n",
-    )
-    .unwrap();
+    std::fs::write(fixture.repo.join("conflict.txt"), "resolved locally\n").unwrap();
 
     let run_id = fixture.input["job_run_id"].as_str().unwrap();
     let expected_artifact = format!("landing-review-uncommitted-{run_id}.patch");
@@ -955,406 +966,14 @@ fn a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_na
         .expect("uncommitted diff artifact is saved on the task");
     let diff_text = String::from_utf8_lossy(&artifact.content);
     assert!(diff_text.contains("resolved locally"), "{diff_text}");
-    assert!(
-        !diff_text.contains(".env") && !diff_text.contains("synthetic_landing_env_canary"),
-        "protected env file leaked into landing-review patch: {diff_text}"
-    );
-    assert!(
-        !diff_text.contains("sk-syntheticlandingcanary000000")
-            && diff_text.contains("[REDACTED_SECRET]"),
-        "unredacted credential canary leaked into landing-review patch: {diff_text}"
-    );
-    let env_blob = git(&fixture.repo, &["hash-object", ".env"]);
-    let exists = crate::git_test_support::command()
-        .args(["cat-file", "-e", &env_blob])
-        .current_dir(&fixture.repo)
-        .output()
-        .unwrap()
-        .status
-        .success();
-    assert!(
-        !exists,
-        "protected .env blob {env_blob} must not enter repository object store"
-    );
 
-    assert_eq!(
-        landing_handoff_comment_count(&fixture, "Before-landing review stopped"),
-        1
-    );
-}
-
-fn failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions() {
-    let (fixture, _bare, _) = setup_before_landing_remote();
-    std::fs::write(fixture.repo.join(".env"), "old_private_value\n").unwrap();
-    std::fs::write(fixture.repo.join(".env.deleted"), "deleted_private_value\n").unwrap();
-    git(&fixture.repo, &["add", "-f", ".env", ".env.deleted"]);
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "published protected files"],
-    );
-    let published_head = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    std::fs::write(fixture.repo.join(".env"), "new_private_value\n").unwrap();
-    std::fs::remove_file(fixture.repo.join(".env.deleted")).unwrap();
-    std::fs::write(
-        fixture.repo.join("candidate.txt"),
-        "eligible repair\nsk-syntheticlandingcanary000000\n",
-    )
-    .unwrap();
-    git(&fixture.repo, &["add", "-u"]);
-    git(&fixture.repo, &["commit", "-q", "-m", "reviewer repair"]);
-    git(&fixture.repo, &["remote", "remove", "origin"]);
-
-    let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    let artifact_path = format!("landing-review-fix-{run_id}.patch");
-    let handoff = failure_handoff_after(
-        &fixture,
-        "landing_review_gate_settle",
-        "review_gate_blocked: verdict reject",
-        &json!({
-            "sync_base": {"head": "candidate"}, "push": {"local_sha": published_head},
+    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    assert!(
+        comments.iter().any(|comment| {
+            comment.message.contains(&expected_artifact) && comment.message.contains(reason)
         }),
+        "{comments:#?}"
     );
-    assert_eq!(
-        handoff["reviewer_preservation"]["decision"], "preserve_failed",
-        "{handoff}"
-    );
-    assert_eq!(
-        handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
-        "{handoff}"
-    );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
-    let diff = String::from_utf8_lossy(&artifact.content);
-    assert!(
-        diff.contains("eligible repair") && diff.contains("[REDACTED_SECRET]"),
-        "{diff}"
-    );
-    for forbidden in [
-        ".env",
-        "old_private_value",
-        "new_private_value",
-        "deleted_private_value",
-        "sk-syntheticlandingcanary000000",
-    ] {
-        assert!(!diff.contains(forbidden), "leaked {forbidden}: {diff}");
-    }
-}
-
-/// Runs the failed-preservation fallback for a reviewer commit on top of
-/// `published_head` and returns the `landing-review-fix` patch it saved.
-fn failed_preservation_patch(fixture: &Fixture, published_head: &str) -> String {
-    let handoff = failure_handoff_after(
-        fixture,
-        "landing_review_gate_settle",
-        "review_gate_blocked: verdict reject",
-        &json!({
-            "sync_base": {"head": "candidate"}, "push": {"local_sha": published_head},
-        }),
-    );
-    let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    let artifact_path = format!("landing-review-fix-{run_id}.patch");
-    assert_eq!(
-        handoff["reviewer_preservation"]["decision"], "preserve_failed",
-        "{handoff}"
-    );
-    assert_eq!(
-        handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
-        "{handoff}"
-    );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
-    String::from_utf8_lossy(&artifact.content).into_owned()
-}
-
-/// A reviewer commit that replaces a published protected directory with an
-/// ordinary file of the same name. A literal pathspec for `d` also matches the
-/// published `d/.env`, so the fallback must exclude that descendant.
-fn failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_file_replaces_a_directory()
- {
-    let (fixture, _bare, _) = setup_before_landing_remote();
-    std::fs::create_dir(fixture.repo.join("d")).unwrap();
-    std::fs::write(fixture.repo.join("d/.env"), "old_private_value\n").unwrap();
-    git(&fixture.repo, &["add", "-f", "d"]);
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "published protected directory"],
-    );
-    let published_head = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    git(&fixture.repo, &["rm", "-q", "-r", "d"]);
-    std::fs::write(fixture.repo.join("d"), "ordinary replacement\n").unwrap();
-    git(&fixture.repo, &["add", "d"]);
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "reviewer replaces directory"],
-    );
-    git(&fixture.repo, &["remote", "remove", "origin"]);
-
-    let diff = failed_preservation_patch(&fixture, &published_head);
-    assert!(diff.contains("ordinary replacement"), "{diff}");
-    for forbidden in [".env", "old_private_value"] {
-        assert!(!diff.contains(forbidden), "leaked {forbidden}: {diff}");
-    }
-}
-
-/// A reviewer commit that replaces a published ordinary file with a directory
-/// holding a protected file. The published `d` is a literal pathspec match for
-/// the new `d/.env`, so the fallback must exclude that protected addition.
-fn failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_directory_replaces_a_file()
- {
-    let (fixture, _bare, _) = setup_before_landing_remote();
-    std::fs::write(fixture.repo.join("d"), "ordinary published file\n").unwrap();
-    git(&fixture.repo, &["add", "d"]);
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "published ordinary file"],
-    );
-    let published_head = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    git(&fixture.repo, &["rm", "-q", "d"]);
-    std::fs::create_dir(fixture.repo.join("d")).unwrap();
-    std::fs::write(fixture.repo.join("d/.env"), "new_private_value\n").unwrap();
-    std::fs::write(fixture.repo.join("d/notes.txt"), "ordinary nested note\n").unwrap();
-    git(&fixture.repo, &["add", "-f", "d"]);
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "reviewer replaces file"],
-    );
-    git(&fixture.repo, &["remote", "remove", "origin"]);
-
-    let diff = failed_preservation_patch(&fixture, &published_head);
-    assert!(
-        diff.contains("ordinary nested note") && diff.contains("ordinary published file"),
-        "{diff}"
-    );
-    for forbidden in [".env", "new_private_value"] {
-        assert!(!diff.contains(forbidden), "leaked {forbidden}: {diff}");
-    }
-}
-
-/// Clone `source_repo`, check out `base_rev`, apply `patch`, and return the
-/// temporary root whose `checkout` subdirectory holds the patched files.
-fn apply_patch_in_fresh_checkout(
-    source_repo: &Path,
-    base_rev: &str,
-    patch: &[u8],
-) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
-    let checkout = root.path().join("checkout");
-    git(
-        root.path(),
-        &[
-            "clone",
-            "-q",
-            source_repo.to_str().unwrap(),
-            checkout.to_str().unwrap(),
-        ],
-    );
-    git(&checkout, &["checkout", "-q", base_rev]);
-    let patch_file = root.path().join("recovery.patch");
-    std::fs::write(&patch_file, patch).unwrap();
-    let output = crate::git_test_support::command()
-        .args(["apply", patch_file.to_str().unwrap()])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git apply failed ({}):\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    root
-}
-
-fn refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace() {
-    let mut fixture = Fixture::before_landing();
-    let tracked_before = b"\x00\x01\x02\x03\xff\n".to_vec();
-    let raw_before = b"hdr\xfe\xfd\n".to_vec();
-    let trailing_before = b"first line\nsecond line\n".to_vec();
-    let no_nl_before = b"seed\n".to_vec();
-    std::fs::write(fixture.repo.join("tracked.bin"), &tracked_before).unwrap();
-    std::fs::write(fixture.repo.join("raw.dat"), &raw_before).unwrap();
-    std::fs::write(fixture.repo.join("trailing.txt"), &trailing_before).unwrap();
-    std::fs::write(fixture.repo.join("no_nl.txt"), &no_nl_before).unwrap();
-    git(
-        &fixture.repo,
-        &["add", "tracked.bin", "raw.dat", "trailing.txt", "no_nl.txt"],
-    );
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "seed binary and text"],
-    );
-
-    let bare = fixture._root.path().join("origin.git");
-    git(
-        fixture._root.path(),
-        &["init", "--bare", "-q", bare.to_str().unwrap()],
-    );
-    git(
-        &fixture.repo,
-        &["remote", "add", "origin", bare.to_str().unwrap()],
-    );
-    git(
-        &fixture.repo,
-        &["push", "-q", "origin", "main", "candidate"],
-    );
-    let published_head = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    published(&fixture);
-    fixture.input["before_landing"] = json!(true);
-    fixture.admit();
-
-    let tracked_after = b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04".to_vec();
-    let raw_after = b"hdr\x80\x81\xff\n".to_vec();
-    let trailing_after = b"first line\nfinal spaces   \n".to_vec();
-    let no_nl_after = b"no newline   ".to_vec();
-    let added_bin = b"\x7fELF\x00\x01\x02\xff".to_vec();
-    std::fs::write(fixture.repo.join("tracked.bin"), &tracked_after).unwrap();
-    std::fs::write(fixture.repo.join("raw.dat"), &raw_after).unwrap();
-    std::fs::write(fixture.repo.join("trailing.txt"), &trailing_after).unwrap();
-    std::fs::write(fixture.repo.join("no_nl.txt"), &no_nl_after).unwrap();
-    std::fs::write(fixture.repo.join("added.bin"), &added_bin).unwrap();
-    // Detach HEAD to force commit_reviewer_repairs refusal while keeping
-    // tracked ordinary edits and an untracked protected .env in the worktree.
-    git(&fixture.repo, &["checkout", "--detach", "-q", "HEAD"]);
-    std::fs::write(fixture.repo.join(".env"), "ENV_CANARY=refused_commit\n").unwrap();
-
-    let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    let expected_artifact = format!("landing-review-uncommitted-{run_id}.patch");
-    let handoff = failure_handoff_after(
-        &fixture,
-        "landing_review",
-        "review_timeout_incomplete: timed out mid-repair",
-        &json!({
-            "sync_base": {"head": "candidate"},
-            "push": {"local_sha": published_head},
-        }),
-    );
-    assert_eq!(
-        handoff["reviewer_preservation"]["decision"], "commit_refused",
-        "{handoff}"
-    );
-    assert_eq!(
-        handoff["reviewer_preservation"]["diff_artifact"], expected_artifact,
-        "{handoff}"
-    );
-
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &expected_artifact)
-        .unwrap()
-        .expect("uncommitted diff artifact is saved on the task");
-    let applied_root = apply_patch_in_fresh_checkout(&bare, &published_head, &artifact.content);
-    let applied = applied_root.path().join("checkout");
-    assert_eq!(
-        std::fs::read(applied.join("tracked.bin")).unwrap(),
-        tracked_after
-    );
-    assert_eq!(std::fs::read(applied.join("raw.dat")).unwrap(), raw_after);
-    assert_eq!(
-        std::fs::read(applied.join("trailing.txt")).unwrap(),
-        trailing_after
-    );
-    assert_eq!(
-        std::fs::read(applied.join("no_nl.txt")).unwrap(),
-        no_nl_after
-    );
-    assert_eq!(std::fs::read(applied.join("added.bin")).unwrap(), added_bin);
-    assert!(!applied.join(".env").exists());
-}
-
-fn refused_durable_push_patch_reproduces_saved_commit_binary_changes() {
-    let mut fixture = Fixture::before_landing();
-    std::fs::write(fixture.repo.join("tracked.bin"), b"\x00\x01\x02\x03\xff\n").unwrap();
-    std::fs::write(fixture.repo.join("raw.dat"), b"hdr\xfe\xfd\n").unwrap();
-    std::fs::write(fixture.repo.join("trailing.txt"), b"first\nsecond\n").unwrap();
-    git(
-        &fixture.repo,
-        &["add", "tracked.bin", "raw.dat", "trailing.txt"],
-    );
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "published binary base"],
-    );
-    let bare = fixture._root.path().join("origin.git");
-    git(
-        fixture._root.path(),
-        &["init", "--bare", "-q", bare.to_str().unwrap()],
-    );
-    git(
-        &fixture.repo,
-        &["remote", "add", "origin", bare.to_str().unwrap()],
-    );
-    git(
-        &fixture.repo,
-        &["push", "-q", "origin", "main", "candidate"],
-    );
-    let published_head = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    published(&fixture);
-    fixture.input["before_landing"] = json!(true);
-    fixture.admit();
-
-    let tracked_after = b"\x00\x89PNG\r\n\x1a\n\x00\xff\xfe\x04".to_vec();
-    let raw_after = b"hdr\x80\x81\xff\n".to_vec();
-    let trailing_after = b"first\nfinal spaces   \n".to_vec();
-    let added_bin = b"\x7fELF\x00\x01\x02\xff".to_vec();
-    std::fs::write(fixture.repo.join("tracked.bin"), &tracked_after).unwrap();
-    std::fs::write(fixture.repo.join("raw.dat"), &raw_after).unwrap();
-    std::fs::write(fixture.repo.join("trailing.txt"), &trailing_after).unwrap();
-    std::fs::write(fixture.repo.join("added.bin"), &added_bin).unwrap();
-    git(
-        &fixture.repo,
-        &["add", "tracked.bin", "raw.dat", "trailing.txt", "added.bin"],
-    );
-    git(
-        &fixture.repo,
-        &["commit", "-q", "-m", "reviewer binary commit"],
-    );
-    git(&fixture.repo, &["remote", "remove", "origin"]);
-
-    let handoff = failure_handoff_after(
-        &fixture,
-        "landing_review_gate_settle",
-        "review_gate_blocked: verdict reject",
-        &json!({
-            "sync_base": {"head": "candidate"},
-            "push": {"local_sha": published_head},
-        }),
-    );
-    let run_id = fixture.input["job_run_id"].as_str().unwrap();
-    let artifact_path = format!("landing-review-fix-{run_id}.patch");
-    assert_eq!(
-        handoff["reviewer_preservation"]["decision"], "preserve_failed",
-        "{handoff}"
-    );
-    assert_eq!(
-        handoff["reviewer_preservation"]["diff_artifact"], artifact_path,
-        "{handoff}"
-    );
-
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &artifact_path)
-        .unwrap()
-        .unwrap();
-    let applied_root =
-        apply_patch_in_fresh_checkout(&fixture.repo, &published_head, &artifact.content);
-    let applied = applied_root.path().join("checkout");
-    assert_eq!(
-        std::fs::read(applied.join("tracked.bin")).unwrap(),
-        tracked_after
-    );
-    assert_eq!(std::fs::read(applied.join("raw.dat")).unwrap(), raw_after);
-    assert_eq!(
-        std::fs::read(applied.join("trailing.txt")).unwrap(),
-        trailing_after
-    );
-    assert_eq!(std::fs::read(applied.join("added.bin")).unwrap(), added_bin);
 }
 
 // Related boundary scenarios share the isolated table fixture.
@@ -1370,11 +989,5 @@ crate::scenario_table!(
     an_accepted_reviewer_fix_on_a_pr_merged_outside_orbit_defers_to_the_push_step,
     a_rejected_before_landing_review_pushes_nothing,
     a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_ref,
-    a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_names_refusal,
-    failed_reviewer_commit_preservation_excludes_protected_changes_and_deletions,
-    failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_file_replaces_a_directory,
-    failed_reviewer_commit_preservation_excludes_protected_descendants_when_a_directory_replaces_a_file,
-    refused_reviewer_commit_patch_reproduces_tracked_binary_and_final_whitespace,
-    refused_durable_push_patch_reproduces_saved_commit_binary_changes,
-    security_state_review_is_required_at_the_captured_delivery_layer
+    a_timed_out_before_landing_review_saves_uncommittable_diff_as_artifact_and_names_refusal
 );

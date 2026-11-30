@@ -52,7 +52,9 @@ fn capacity_window(allowed: &str) {
     // pass settles the release and requests `sol` work again.
     let second = pair.running_leaf(&drain, 1);
     assert_ne!(second, first);
-    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+    let window = pair
+        .follower
+        .pull_drain_crew_window(&drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert!(
@@ -80,7 +82,9 @@ fn capacity_window(allowed: &str) {
                 && refusal.contains("capacity backoff")),
         "a drain held only by the backoff says it admits again once it lifts: {pass}"
     );
-    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+    let window = pair
+        .follower
+        .pull_drain_crew_window(&drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert!(window.held_until_lift(), "{window:#?}");

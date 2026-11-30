@@ -36,12 +36,8 @@ use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskHistoryEntry};
 use serde_json::{Map, Value, json};
 
 use super::admission::OPERATOR_TOOL_CLASSIFICATIONS;
-use super::note::{NOTES, NOTES_DROPPED};
 use super::promotion::{WARNING_FIELDS, finding_holds_promotion, warning_text};
-use super::{
-    CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_DROPPED, CONTEXT_EVIDENCE_RETAINED,
-    VALIDATION_TOOL_WARNINGS,
-};
+use super::{CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, VALIDATION_TOOL_WARNINGS};
 use crate::OrbitRuntime;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
@@ -85,16 +81,7 @@ const VERDICTS: [&str; 3] = ["resolved", "still_holds", "changed"];
 /// an edited criterion that now requires invoking the tool. The pilot
 /// must re-classify every current mention; a mention it leaves
 /// unclassified fails safe to an operator hold.
-/// `context_evidence_dropped` is here too: a prior drop already narrowed
-/// the stored footprint, so replaying it names a selector that is no
-/// longer an omitted, resolving review evidence selector. The prior
-/// receipt keeps the verified record; a re-check proposes only fresh
-/// drops, which apply validates against the currently prepared
-/// footprint.
-/// `notes` and `notes_dropped` are here too: a re-check returns its own notes
-/// and is never handed the earlier ones, so the latest applied assessment
-/// alone says what a task's notes are.
-const HOST_FIELDS: [&str; 18] = [
+const HOST_FIELDS: [&str; 15] = [
     "task_id",
     "context_files_before",
     VALIDATION_TOOL_WARNINGS,
@@ -104,22 +91,13 @@ const HOST_FIELDS: [&str; 18] = [
     CONTEXT_CREATION_RETAINED,
     "context_reauthorization_required",
     CONTEXT_EVIDENCE_RETAINED,
-    CONTEXT_EVIDENCE_DROPPED,
     "explore_brief",
     OPERATOR_TOOL_CLASSIFICATIONS,
     MODE,
     MODE_REASON,
     PRIOR_ASSESSMENT_ID,
     RECHECK_KEPT_FIELDS,
-    NOTES,
-    NOTES_DROPPED,
 ];
-
-/// The prior assessment's note fields, withheld from a re-check's input.
-const NOTE_FIELDS: [&str; 2] = [NOTES, NOTES_DROPPED];
-
-/// The single-valued finding that the work is already on the base.
-const ALREADY_LANDED: &str = "already_landed";
 
 /// What the run asked for: a forced full pilot, and the age bound.
 pub(super) struct RecheckRequest {
@@ -213,14 +191,7 @@ pub(super) fn plan(
     if let Some(reason) = unbounded_scope(&diff) {
         return Ok(RecheckPlan::full(reason, prior_id));
     }
-    // Note text is model output about the task: the re-check pilot is never
-    // handed the earlier notes, and apply never carries them forward.
-    let mut prior_assessment = prior.clone();
-    if let Some(fields) = prior_assessment.as_object_mut() {
-        for field in NOTE_FIELDS {
-            fields.remove(field);
-        }
-    }
+    let prior_assessment = prior.clone();
     Ok(RecheckPlan {
         mode: MODE_RECHECK,
         reason: None,
@@ -295,6 +266,9 @@ pub(super) fn holding_findings(assessment: &Value) -> Vec<Value> {
     findings
 }
 
+/// The single-valued finding that the work is already on the base.
+const ALREADY_LANDED: &str = "already_landed";
+
 /// Repository paths the assessment's selectors anchor.
 fn footprint_paths(assessment: &Value) -> Vec<String> {
     assessment["context_files_after"]
@@ -318,12 +292,7 @@ fn footprint_moved(
     paths: &[String],
 ) -> Option<bool> {
     let spec = format!("{prior}^{{commit}}");
-    let known = run_git(
-        &orbit_common::Env::capture(),
-        workspace_root,
-        &["cat-file", "-e", &spec],
-    )
-    .ok()?;
+    let known = run_git(workspace_root, &["cat-file", "-e", &spec]).ok()?;
     if !known.success {
         return None;
     }
@@ -333,7 +302,7 @@ fn footprint_moved(
     let objects = |revision: &str| -> Option<String> {
         let mut args = vec!["ls-tree", revision, "--"];
         args.extend(paths.iter().map(String::as_str));
-        let listed = run_git(&orbit_common::Env::capture(), workspace_root, &args).ok()?;
+        let listed = run_git(workspace_root, &args).ok()?;
         listed.success.then_some(listed.stdout)
     };
     Some(objects(prior)? != objects(current)?)

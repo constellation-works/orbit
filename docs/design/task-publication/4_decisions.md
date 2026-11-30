@@ -1,8 +1,7 @@
 ---
 title: Task Publication — Decisions
 owner: codex
-created_date: 2026-08-29
-updated_date: 2026-11-04
+last_updated: 2026-11-04
 last_validated: 2026-10-28
 status: Accepted
 feature: task-publication

@@ -27,7 +27,7 @@ use orbit_common::text::floor_char_boundary;
 use orbit_types::workflow::{CandidateCarry, CandidateCarryOutput};
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 use crate::executor::automation::input::{input_string_field, required_input_string};
 
 use super::super::commit::commit_claimed_partial;
@@ -40,9 +40,7 @@ const MAX_CARRY_REASON_BYTES: usize = 1024;
 
 /// Make the failed leaf's unpublished candidate fetchable from
 /// `origin`, and report where it is.
-pub(in crate::executor::automation) fn claim_candidate_carry<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation) fn claim_candidate_carry<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -50,7 +48,7 @@ pub(in crate::executor::automation) fn claim_candidate_carry<
         .map_err(|error| OrbitError::Execution(error.to_string()))
 }
 
-fn candidate_carry<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn candidate_carry<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<CandidateCarryOutput, OrbitError> {
@@ -100,7 +98,7 @@ fn candidate_carry<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     else {
         return Ok(none("the leaf recorded no candidate branch"));
     };
-    let Some(mut head_sha) = branch_tip(&host.process_env(), workspace_path, &branch) else {
+    let Some(mut head_sha) = branch_tip(workspace_path, &branch) else {
         return Ok(none(&format!("branch '{branch}' no longer resolves")));
     };
     let partial = step("commit", "commit_sha").is_none();
@@ -110,7 +108,7 @@ fn candidate_carry<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
             "Partial implementation candidate [{task_id}]\n\nOrbit-Partial-Candidate-Run: {run_id}\n\
              Orbit-Failed-Step: {failed_step}"
         );
-        match commit_claimed_partial(&host.process_env(), workspace_path, &message) {
+        match commit_claimed_partial(workspace_path, &message) {
             Ok(Some(commit)) => head_sha = commit,
             Ok(None) => return Ok(none("the leaf left no uncommitted candidate")),
             Err(error) => {
@@ -157,7 +155,7 @@ fn candidate_carry<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
 /// cannot be read, stays `published`. A carry failure keeps the local tip
 /// as `failed`, with the pushed head and reason, so a later claim on this
 /// host resumes the reviewer fix instead of reverting to the pushed head.
-fn carry_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn carry_published<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: Option<&Path>,
     branch: &str,
@@ -174,8 +172,7 @@ fn carry_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     let Some(workspace_path) = workspace_path else {
         return output;
     };
-    let Some(local_sha) =
-        branch_tip(&host.process_env(), workspace_path, branch).filter(|tip| tip != published_sha)
+    let Some(local_sha) = branch_tip(workspace_path, branch).filter(|tip| tip != published_sha)
     else {
         return output;
     };
@@ -203,13 +200,8 @@ fn carry_published<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
 }
 
 /// The commit `refs/heads/<branch>` names in `workspace_path`, if any.
-fn branch_tip(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-    branch: &str,
-) -> Option<String> {
+fn branch_tip(workspace_path: &Path, branch: &str) -> Option<String> {
     git_output(
-        process_env,
         workspace_path,
         &[
             "rev-parse",
@@ -227,9 +219,7 @@ fn branch_tip(
 /// `refs/orbit/candidates/<task_id>/<run_id>` on `origin`, so a run on any
 /// host can fetch it. Returns the ref, or the bounded push diagnostic.
 /// [ORB-14905] An owner-local hold carries its candidate the same way.
-pub(in crate::executor::automation::vcs) fn carry_to_durable_ref<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn carry_to_durable_ref<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     branch: &str,
@@ -244,16 +234,14 @@ pub(in crate::executor::automation::vcs) fn carry_to_durable_ref<
 /// Push `commit`, made in the checkout of `branch`, to `target_ref` under
 /// `refs/orbit/candidates/` on `origin`. The error is the bounded push
 /// diagnostic.
-pub(in crate::executor::automation::vcs) fn push_candidate_ref<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn push_candidate_ref<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     branch: &str,
     commit: &str,
     target_ref: &str,
 ) -> Result<(), String> {
-    ensure_origin_publishes_elsewhere(&host.process_env(), workspace_path, branch)
+    ensure_origin_publishes_elsewhere(workspace_path, branch)
         .and_then(|_| {
             host.run_private_vcs_operation(
                 CANDIDATE_REF_PUSH,

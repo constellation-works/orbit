@@ -4,6 +4,8 @@
 mod auto_task;
 mod claim;
 mod config;
+#[cfg(feature = "test-support")]
+mod null_host;
 mod plugin_broker;
 mod recovery;
 mod revalidation;
@@ -22,6 +24,8 @@ pub use claim::{
     ClaimExecutionContext, HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate,
 };
 pub use config::{CrewConfig, PrConfig};
+#[cfg(feature = "test-support")]
+pub use null_host::NullRuntimeHost;
 pub use plugin_broker::{PLUGIN_BROKER_ENV, PluginBrokerHandle, PluginBrokerRun};
 pub use recovery::{
     CompletionObservationAdmission, CompletionOwnerLiveness, FinalRecoveryAdmission,
@@ -36,10 +40,7 @@ pub use review::{
     ReviewLandingRequest, ReviewReleaseRequest, ReviewReportCorrectionRequest,
     ReviewerInvocationRequest,
 };
-pub use runtime_host::{
-    Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHost,
-    RuntimeHostProcessEnvironment, RuntimeHostRunSettings,
-};
+pub use runtime_host::RuntimeHost;
 pub use scratch_gc::{ScratchGcEntry, ScratchGcReport};
 pub use script_step::{
     ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,

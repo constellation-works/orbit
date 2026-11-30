@@ -1,6 +1,5 @@
-use orbit_types::identity::ReasoningEffort;
-
 use crate::providers::common::render_prompt_with_embedded_envelope;
+use orbit_types::identity::ReasoningEffort;
 
 pub(crate) struct GrokCliTransport {
     model: Option<String>,

@@ -1,8 +1,8 @@
 ---
 type: design
 summary: "Spec: Output Modes and Sink Resolution"
-last_validated: 2026-11-27
-last_updated: 2026-11-27
+last_validated: 2026-11-04
+last_updated: 2026-11-04
 ---
 
 # Spec: Output Modes and Sink Resolution
@@ -27,9 +27,9 @@ The sink is resolved once at startup and answers every environment question. Not
 
 `width == 0` disables truncation rather than assuming 80. Assuming a width for a sink that has none produces silently truncated data in a file, which is worse than a long line.
 
-Prose blocks word-wrap to this width in terminal `table` mode: diagnostic summary prose, the `orbit task show` record and `--fields` text, and table notices. Explicit line breaks are preserved. Continuations align with the text after a `- ` bullet or a short `Label: ` prefix; other lines retain their leading indent. If the indent would split a token, the whole line wraps without hanging indentation. The wrapper uses display columns and breaks between words; a token wider than an entire line is split to fit.
+Prose blocks word-wrap to this width in terminal `table` mode: diagnostic summary prose, the `orbit task show` record and `--fields` text, and table notices. Explicit line breaks are preserved, and a wrapped line's continuations keep its leading indent, so a bullet's text stays under its bullet (an inline `Label:` value's continuation returns to the margin). The wrapper uses display columns and breaks between words; a token wider than an entire line is split to fit.
 
-`config show` carries each row's trailing-prose column alongside its text [ORB-23503], so
+`config show` carries each row's trailing-prose column alongside its text, so
 values and tags containing spaces retain their padded cells when descriptions
 wrap. Continuations align with the description column when it leaves at least
 24 columns; narrower terminals use a shallow hanging indent. When even the
@@ -61,7 +61,6 @@ Precedence, first match wins:
 
 - `json` for a list command emits a single array or its documented envelope; for a detail command, a single object. For example, `orbit run history --json` retains `{"runs":[...]}` (including with `--incidents`), and `--failures --json` uses `{"failures":[...]}`. `--format json` is pretty-printed only when `is_tty`; `--json` keeps its historical pretty form (see Migration). Commands with no table or plain view preserve pretty JSON in those human modes.
 - `ndjson` emits one complete JSON value per line and flushes per record. List commands emit their rows in listing order without a document envelope; an empty list emits no records. This includes ordinary, incident and failure rows from `orbit run history`. List commands assemble their record payload before rendering, so records flush incrementally only after collection. Command-specific stream payloads such as `orbit log tail` emit as data arrives using their selected line format.
-- Workspace `orbit doctor` keeps its JSON list as a bare array, where `status: "error"` and `status: "warning"` rows give the failure and warning counts. Its NDJSON output appends one summary record after the check rows: `{"summary":{"failures":N,"warnings":N,"text":"..."}}`.
 - `table` and `json` for the same invocation describe the same records. The table may omit fields and reformat values; it may not contain a value absent from the payload, and it may not omit a record the payload includes.
 
 ## 4. Payload Rules
@@ -74,9 +73,9 @@ Precedence, first match wins:
 
 ## 5. Streams
 
-- **stdout carries the payload and nothing else.** Warnings, counts, empty-state prose, and diagnostics go to stderr in every mode. Progress follows §6. A terminal-only notice whose text is already in the `json`/`ndjson` document is written to stderr only in `table` and `plain` modes; `json` and `ndjson` keep that text in the document without duplicating it on stderr [ORB-26684]. The notes on `orbit search` use this exception.
+- **stdout carries the payload and nothing else.** Warnings, counts, empty-state prose, and diagnostics go to stderr in every mode. Progress follows §6. A terminal-only notice whose text is already in the `json`/`ndjson` document is written to stderr only in `table` and `plain` modes; `json` and `ndjson` keep that text in the document without duplicating it on stderr. The notes on `orbit search` use this exception.
 - **Errors go to stderr.** In `json`/`ndjson` modes an error is a single JSON object on stderr using the existing `error_payload` shape (`error`, `code`, and the optional `did_you_mean` / `artifact_origin` / task-bundle fields); in other modes it is a plain message. Implemented in [ORB-10570]; the payload previously went to stdout, which is a **breaking change** for a script that parsed it there.
-- **Missing values name a recovery listing.** Missing tasks, runs, jobs, tools and workspace selectors point to their listing command. Omitting the run ID on an empty workspace reports that no runs exist. Only the `request_not_found` decision refusal omits the machine-code prefix from its plain message; other decision refusals include the prefix. JSON errors keep the stable `code` field. Explicit, more specific guidance takes precedence over a generic listing. Task and run recovery uses the caller's syntax: the CLI names `orbit task list` and `orbit run history` (or `orbit task show <id> --fields delivery` when a task ID was passed); MCP names `orbit_task_list` and `orbit_run {"action":"list"}` (or `orbit_task_show {"id":"<id>","field":"delivery"}`). When a task has no delivery run, the remedy reads the task without a projection: `orbit task show <id>` on the CLI or `orbit_task_show {"id":"<id>"}` over MCP [ORB-25809].
+- **Missing values name a recovery listing.** Missing tasks, runs, jobs, tools and workspace selectors point to their listing command. Omitting the run ID on an empty workspace reports that no runs exist. Only the `request_not_found` decision refusal omits the machine-code prefix from its plain message; other decision refusals include the prefix. JSON errors keep the stable `code` field. Explicit, more specific guidance takes precedence over a generic listing. Task and run recovery uses the caller's syntax: the CLI names `orbit task list` and `orbit run history` (or `orbit task show <id> --fields delivery` when a task ID was passed); MCP names `orbit_task_list` and `orbit_run {"action":"list"}` (or `orbit_task_show {"id":"<id>","field":"delivery"}`). When a task has no delivery run, the remedy reads the task without a projection: `orbit task show <id>` on the CLI or `orbit_task_show {"id":"<id>"}` over MCP.
 - **Usage errors follow the same rule.** An argv clap rejects is reported before any matches exist, so the mode is resolved from argv lexically: the last `--format <mode>` / `--format=<mode>` whose value is a mode (rung 1), any `--json`/`--ops` token (rung 2), then `ORBIT_FORMAT` and the sink as usual; nothing after a bare `--` counts. In `json`/`ndjson` the error is `{"error": <clap's message>, "code": "usage_error"}` on stderr. A `--format` value that is not a mode — the invalid value being reported, or `audit export`'s own `--format csv` — is not a request, so it falls through to `ORBIT_FORMAT`. Help and version output, including the help clap prints in place of a missing subcommand, are never rewritten.
 - **Exit codes are load-bearing.** `0` success, `1` command failure (a missing record included — a missing task and a missing friction record are both `*_not_found`), `2` usage error. A command that printed an error object must not exit `0`.
 - **A broken pipe is not an error.** `EPIPE` on stdout exits `0` silently — `orbit task list | head` must not print a panic.
@@ -91,7 +90,7 @@ Precedence, first match wins:
 
 1. ~~Introduce the sink and the global `--format`; leave every command body untouched.~~ Done [ORB-10569].
 2. ~~Route the existing per-command `--json` branches through the resolver so precedence is centralized.~~ Done [ORB-10586]. That routing now reads the global `--json` and command-local `--ops` booleans from parsed matches at any level — the same walk `--format` uses — and passes them as `OutputSink::resolve`'s `legacy_json` rung. The individual output-only `json` fields are removed.
-3. ~~Convert command bodies to return payloads.~~ Done [ORB-10586] for the command execution (`ExecuteCore`) signature; follow-up [ORB-11596] converted remaining record-output bodies that still forked on a command-local `--json` and wrote with `println!` / `CommandOutput::Silent`, so `--format json|ndjson` now projects those records through `output::common::render::emit`. Streams (`orbit log tail`) keep writing as they arrive and select JSONL vs the four-column view from `sink.mode()`, not from the local flag. [ORB-11622] converted `orbit workspace init` onto the same payload path. Doctor repair counts are also complete: [ORB-11597] moved the notices to stderr and added structured result rows. Non-record health/status trailers are also complete: [ORB-21576] moved them to stderr in every mode. `workspace remove` returns a detail payload containing `workspace`, `id`, `removed: true`, and `left_task_store` (null when none remains, otherwise the leftover partition's `path` and `task_bundles`); its human view confirms removal and describes the retained partition when present.
+3. ~~Convert command bodies to return payloads.~~ Done [ORB-10586] for the `Execute` signature; follow-up [ORB-11596] converted remaining record-output bodies that still forked on a command-local `--json` and wrote with `println!` / `CommandOutput::Silent`, so `--format json|ndjson` now projects those records through `output::render::emit`. Streams (`orbit log tail`) keep writing as they arrive and select JSONL vs the four-column view from `sink.mode()`, not from the local flag. [ORB-11622] converted `orbit workspace init` onto the same payload path. Doctor repair counts are also complete: [ORB-11597] moved the notices to stderr and added structured result rows. Non-record health/status trailers are also complete: [ORB-21576] moved them to stderr in every mode. Human-only confirmations that never had a structured document (for example `workspace remove`) still return `Silent`.
 4. ~~Once a command returns a payload, delete its inline table construction and let the renderer own it.~~ Done for every list and detail command [ORB-10586]. A command builds a `Table` and hands it back inside the payload; `Table::print` is gone, and `Table::emit` is called only by the renderer.
 5. ~~Move error output to stderr and audit exit codes.~~ Done [ORB-10570].
 
@@ -118,8 +117,5 @@ The global shorthand replaces the redundant per-command fields and the registry-
 - [ORB-11597] — Move doctor repair notices to stderr and include repair counts in structured result rows.
 - [ORB-11622] — Convert workspace initialization to shared payload rendering.
 - [ORB-21576] — Move non-record health/status trailers off stdout to stderr in every mode.
-- [ORB-23503] — Fit `orbit config show` text output to the terminal width while keeping padded cells.
-- [ORB-25809] — Keep run-not-found recovery remedies from passing a missing run ID as a task ID.
-- [ORB-26684] — Restrict terminal-only notices already present in the JSON/NDJSON document to `table` and `plain` stderr.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

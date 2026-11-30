@@ -48,7 +48,7 @@ pub enum McpToolset {
     Automation,
     /// Codebase analytics reads.
     Codebase,
-    /// Lexical search over tasks, frictions and decision requests.
+    /// Lexical search over tasks and frictions.
     Search,
     /// UI presentation entrypoints (`orbit_ui`).
     Ui,

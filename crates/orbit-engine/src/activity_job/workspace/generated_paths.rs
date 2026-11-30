@@ -17,7 +17,7 @@ use std::path::Path;
 use orbit_common::fs::path_glob::RelativePathGlob;
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process_supervised};
 
-use crate::context::{GeneratedPath, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::{GeneratedPath, RuntimeHost};
 
 use super::rebase_recovery::git_mutation_output;
 use super::rebase_repairs::has_conflict_markers;
@@ -28,17 +28,16 @@ const REGENERATE_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 /// The conflicting paths that match a configured generated path, each with
 /// the command that regenerates it. The first matching glob wins.
 pub(crate) fn conflicted_generated_paths(
-    host: &(impl HostEnvironment + ?Sized),
+    host: &dyn RuntimeHost,
     conflicting_paths: &[String],
 ) -> Vec<GeneratedPath> {
     let configured = host
-        .run_settings()
-        .generated_paths
-        .iter()
+        .generated_paths()
+        .into_iter()
         .filter_map(|generated| {
             RelativePathGlob::new(&generated.path)
                 .ok()
-                .map(|glob| (glob, generated.command.clone()))
+                .map(|glob| (glob, generated.command))
         })
         .collect::<Vec<_>>();
     conflicting_paths
@@ -60,12 +59,12 @@ pub(crate) fn conflicted_generated_paths(
 /// continuation stages the regenerated files with the rest of the
 /// resolution. The error is the reason the repair fails.
 pub(super) fn regenerate(
-    host: &(impl HostEnvironment + RuntimeHostProcessEnvironment + ?Sized),
+    host: &dyn RuntimeHost,
     root: &Path,
     generated: &[GeneratedPath],
 ) -> Result<(), String> {
     for entry in generated {
-        take_a_side(&host.process_env(), root, &entry.path)?;
+        take_a_side(root, &entry.path)?;
     }
     let mut commands = Vec::<&str>::new();
     for entry in generated {
@@ -97,9 +96,9 @@ pub(super) fn regenerate(
 /// Write the upstream side (`--ours` while rebasing), or the replayed side
 /// when upstream has none, over the conflicted file. Only the worktree is
 /// written; the unmerged index entries stay for the continuation to stage.
-fn take_a_side(process_env: &orbit_common::Env, root: &Path, path: &str) -> Result<(), String> {
+fn take_a_side(root: &Path, path: &str) -> Result<(), String> {
     for side in ["--ours", "--theirs"] {
-        let output = git_mutation_output(process_env, root, &["checkout", side, "--", path])
+        let output = git_mutation_output(root, &["checkout", side, "--", path])
             .map_err(|error| format!("take a side of generated path {path}: {error}"))?;
         if output.success {
             return Ok(());
@@ -109,13 +108,8 @@ fn take_a_side(process_env: &orbit_common::Env, root: &Path, path: &str) -> Resu
     Ok(())
 }
 
-fn run_generator(
-    host: &(impl HostEnvironment + RuntimeHostProcessEnvironment + ?Sized),
-    root: &Path,
-    command: &str,
-) -> Result<(), String> {
+fn run_generator(host: &dyn RuntimeHost, root: &Path, command: &str) -> Result<(), String> {
     let supervised = run_process_supervised(
-        &host.process_env(),
         &ExecRequest {
             program: "/bin/sh".to_string(),
             args: vec!["-c".to_string(), command.to_string()],

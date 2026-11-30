@@ -40,8 +40,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
-use orbit_store::Store;
-use orbit_store::contract::{HostResourceMinute, RunResourceMinute};
+use orbit_store::contracts::{HostResourceMinute, ResourceUsageStoreBackend, RunResourceMinute};
 use orbit_types::workflow::JobRun;
 
 use super::super::delivery_class::DeliveryResourceClass;
@@ -100,7 +99,7 @@ impl ResourceSource {
 
 /// Aggregates one worker's samples into minutes and writes each as it ends.
 pub(crate) struct RunResourceSampler {
-    store: Arc<Store>,
+    store: Arc<dyn ResourceUsageStoreBackend>,
     source: ResourceSource,
     proc_root: PathBuf,
     workspace_id: String,
@@ -118,13 +117,26 @@ pub(crate) struct RunResourceSampler {
     last_host: Option<(DateTime<Utc>, HostUsageReading)>,
 }
 
+fn positive_usec(duration: TimeDelta) -> Option<u64> {
+    u64::try_from(duration.num_microseconds()?)
+        .ok()
+        .filter(|wall| *wall > 0)
+}
+
+/// Difference of cumulative proportional shares: rounding stays in the interval
+/// and the sum of all segments is exactly the original counter delta.
+fn interval_share(delta: u64, from: u64, to: u64, wall: u64) -> u64 {
+    let scaled = |elapsed| u128::from(delta) * u128::from(elapsed) / u128::from(wall);
+    (scaled(to) - scaled(from)) as u64
+}
+
 impl RunResourceSampler {
     /// A sampler for `run_id` that reads `scope` and `<proc_root>/{stat,meminfo}`.
     /// A run that already has minutes was restarted part way through: it
     /// continues after them and is marked resumed.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn new(
-        store: Arc<Store>,
+        store: Arc<dyn ResourceUsageStoreBackend>,
         scope: WorkerScopeCgroup,
         proc_root: PathBuf,
         workspace_id: String,
@@ -143,12 +155,20 @@ impl RunResourceSampler {
         )
     }
 
-    /// A sampler that reads the process tree `tree` reads. The same minute
-    /// rows as [`Self::new`]. A tree read returning `None` skips that sample.
+    /// A sampler that reads the process tree `read` returns. The same minute
+    /// rows as [`Self::new`]. `read` returning `None` skips that sample.
+    /// `locate` reads where a process that left the tree went, as
+    /// `process_start_and_parent` does.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(in crate::application::job::pipeline::worker) fn from_process_tree(
-        store: Arc<Store>,
-        tree: TreeSampler,
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_process_tree(
+        store: Arc<dyn ResourceUsageStoreBackend>,
+        read: impl FnMut() -> Option<Vec<orbit_common::process::ancestry::ProcessTreeProcess>>
+        + Send
+        + 'static,
+        locate: impl FnMut(u32) -> Option<(orbit_common::process::ancestry::ProcessStartKey, u32)>
+        + Send
+        + 'static,
         proc_root: PathBuf,
         workspace_id: String,
         run_id: String,
@@ -157,7 +177,7 @@ impl RunResourceSampler {
     ) -> Self {
         Self::assemble(
             store,
-            ResourceSource::Tree(tree),
+            ResourceSource::Tree(TreeSampler::new(read, locate)),
             proc_root,
             workspace_id,
             run_id,
@@ -167,7 +187,7 @@ impl RunResourceSampler {
     }
 
     fn assemble(
-        store: Arc<Store>,
+        store: Arc<dyn ResourceUsageStoreBackend>,
         source: ResourceSource,
         proc_root: PathBuf,
         workspace_id: String,
@@ -176,12 +196,7 @@ impl RunResourceSampler {
         started_at: DateTime<Utc>,
     ) -> Self {
         let first_minute = store
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .resource_usage()
-                    .run_minutes(&workspace_id, &run_id)
-            })
+            .run_resource_minutes(&workspace_id, &run_id)
             .ok()
             .and_then(|minutes| minutes.last().map(|minute| minute.minute_index + 1))
             .unwrap_or(0);
@@ -391,9 +406,9 @@ impl RunResourceSampler {
                 0.0
             },
             cpu_accounting: if cfg!(target_os = "macos") {
-                Some(orbit_store::contract::CPU_ACCOUNTING_MACOS.to_string())
+                Some(orbit_store::contracts::CPU_ACCOUNTING_MACOS.to_string())
             } else if cfg!(target_os = "linux") {
-                Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.to_string())
+                Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.to_string())
             } else {
                 None
             },
@@ -402,10 +417,7 @@ impl RunResourceSampler {
             crew_model: self.crew_model.clone(),
             orbit_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         };
-        if let Err(error) = self
-            .store
-            .write(|tx| tx.resource_usage().put_run_minute(&row))
-        {
+        if let Err(error) = self.store.record_run_resource_minute(&row) {
             tracing::debug!(
                 target: "orbit.core.job_run",
                 run_id = self.run_id,
@@ -429,10 +441,7 @@ impl RunResourceSampler {
             samples: minute.samples,
             recorded_by_run_id: Some(self.run_id.clone()),
         };
-        if let Err(error) = self
-            .store
-            .write(|tx| tx.resource_usage().put_host_minute(&row))
-        {
+        if let Err(error) = self.store.offer_host_resource_minute(&row) {
             tracing::debug!(
                 target: "orbit.core.job_run",
                 run_id = self.run_id,
@@ -515,15 +524,13 @@ impl OrbitRuntime {
         adopted: bool,
     ) -> Option<ResourceSamplerThread> {
         let class = self.delivery_resource_class(run, adopted)?;
-        let store: Arc<Store> = Arc::new(self.sqlite_store().ok()?);
+        let store: Arc<dyn ResourceUsageStoreBackend> = Arc::new(self.sqlite_store().ok()?);
         let workspace_id = self.workspace_id().ok()?;
         ResourceSamplerThread::spawn(
             RunResourceSampler::from_process_tree(
                 store,
-                TreeSampler::new(
-                    super::tree::session_tree_reader(std::process::id()),
-                    orbit_common::process::ancestry::process_start_and_parent,
-                ),
+                super::tree::session_tree_reader(std::process::id()),
+                orbit_common::process::ancestry::process_start_and_parent,
                 PathBuf::from("/proc"),
                 workspace_id,
                 run.run_id.clone(),
@@ -546,7 +553,7 @@ impl OrbitRuntime {
     ) -> Option<ResourceSamplerThread> {
         let scope = scope?;
         let class = self.delivery_resource_class(run, adopted)?;
-        let store: Arc<Store> = Arc::new(self.sqlite_store().ok()?);
+        let store: Arc<dyn ResourceUsageStoreBackend> = Arc::new(self.sqlite_store().ok()?);
         let workspace_id = self.workspace_id().ok()?;
         ResourceSamplerThread::spawn(
             RunResourceSampler::new(
@@ -561,17 +568,4 @@ impl OrbitRuntime {
             .with_crew_model(run.crew_model.clone()),
         )
     }
-}
-
-fn positive_usec(duration: TimeDelta) -> Option<u64> {
-    u64::try_from(duration.num_microseconds()?)
-        .ok()
-        .filter(|wall| *wall > 0)
-}
-
-/// Difference of cumulative proportional shares: rounding stays in the interval
-/// and the sum of all segments is exactly the original counter delta.
-fn interval_share(delta: u64, from: u64, to: u64, wall: u64) -> u64 {
-    let scaled = |elapsed| u128::from(delta) * u128::from(elapsed) / u128::from(wall);
-    (scaled(to) - scaled(from)) as u64
 }

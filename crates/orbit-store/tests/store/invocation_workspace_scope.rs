@@ -5,55 +5,31 @@
 /// Replay a historical collision through the public import/upsert boundary.
 fn colliding_runs() -> (Store, String) {
     let store = Store::open_in_memory().expect("memory store");
-    let now = Utc::now();
-    let run = orbit_types::workflow::JobRun {
-        build: None,
-        executed_on: None,
-        run_id: "jrun-collision".into(),
-        job_id: "job".into(),
-        attempt: 1,
-        state: JobRunState::Pending,
-        scheduled_at: now,
-        started_at: None,
-        finished_at: None,
-        duration_ms: None,
-        created_at: now,
-        pid: None,
-        pid_start_time: None,
-        input: None,
-        retry_source_run_id: None,
-        knowledge_metrics: None,
-        resolved_crew: None,
-        crew_model: None,
-        steps: Vec::new(),
-    };
-    store
-        .write(|tx| tx.job_run().put("ws_a", &run, None))
+    let run = workspace_job_run_store(store.clone(), "ws_a")
+        .insert_job_run("job", 1, Utc::now(), None, None)
         .expect("insert run");
     store
-        .write(|tx| tx.job_run().put("ws_b", &run, None))
+        .upsert_job_run_for_workspace("ws_b", &run, None)
         .expect("import legacy colliding run");
     (store, run.run_id)
 }
 
 fn record_invocation(store: &Store, workspace_id: &str, run_id: &str, activity_id: &str) {
     store
-        .write(|tx| {
-            tx.invocation().insert(
-                workspace_id,
-                &InvocationInsertParams {
-                    agent_execution_id: None,
-                    job_run_id: run_id.to_string(),
-                    account: None,
-                    activity_id: activity_id.to_string(),
-                    agent: "claude".to_string(),
-                    provider: None,
-                    model: None,
-                    task_ids: Vec::new(),
-                    trace: InvocationTrace::default(),
-                },
-            )
-        })
+        .insert_invocation_trace_record(
+            workspace_id,
+            &InvocationInsertParams {
+                agent_execution_id: None,
+                job_run_id: run_id.to_string(),
+                account: None,
+                activity_id: activity_id.to_string(),
+                agent: "claude".to_string(),
+                provider: None,
+                model: None,
+                task_ids: Vec::new(),
+                trace: InvocationTrace::default(),
+            },
+        )
         .expect("record invocation");
 }
 
@@ -69,10 +45,7 @@ fn colliding_run_ids_keep_invocations_in_their_own_workspace() {
 
     let run_listing = |workspace: &str| {
         store
-            .read()
-            .unwrap()
-            .invocation()
-            .list(&InvocationQuery {
+            .list_invocation_records(&InvocationQuery {
                 workspace_id: Some(workspace.to_string()),
                 job_run_id: Some(run_id.clone()),
                 ..InvocationQuery::default()
@@ -87,18 +60,12 @@ fn colliding_run_ids_keep_invocations_in_their_own_workspace() {
 
     assert!(
         store
-            .read()
-            .unwrap()
-            .reliability()
             .count_invocations_by_activity("ws_a", since, until)
             .expect("count ws_a")
             .is_empty(),
         "ws_a's reliability counts included ws_b's invocation"
     );
     let b_counts = store
-        .read()
-        .unwrap()
-        .reliability()
         .count_invocations_by_activity("ws_b", since, until)
         .expect("count ws_b");
     assert_eq!(b_counts.len(), 1);
@@ -106,9 +73,6 @@ fn colliding_run_ids_keep_invocations_in_their_own_workspace() {
 
     let coverage = |workspace: &str| {
         store
-            .read()
-            .unwrap()
-            .reliability()
             .count_invocation_job_runs(workspace, since, until, &["implement_one".to_string()])
             .expect("count run coverage")
     };
@@ -251,27 +215,25 @@ fn stored_sol_costs_preserve_history_and_reprice_from_the_august_21_cut() {
     for (index, (at, usage, requests, _)) in cases.iter().enumerate() {
         let activity = format!("sol-{index}");
         store
-            .write(|tx| {
-                tx.invocation().insert(
-                    "ws_sol",
-                    &InvocationInsertParams {
-                        agent_execution_id: None,
-                        job_run_id: "pricing-replay".to_string(),
-                        account: None,
-                        activity_id: activity.clone(),
-                        agent: "codex".to_string(),
-                        provider: Some("openai".to_string()),
-                        model: Some("gpt-5.6-sol".to_string()),
-                        task_ids: Vec::new(),
-                        trace: InvocationTrace {
-                            usage: usage.clone(),
-                            provider_cost_usd: Some(42.125),
-                            long_prompt_requests: requests.clone(),
-                            ..Default::default()
-                        },
+            .insert_invocation_trace_record(
+                "ws_sol",
+                &InvocationInsertParams {
+                    agent_execution_id: None,
+                    job_run_id: "pricing-replay".to_string(),
+                    account: None,
+                    activity_id: activity.clone(),
+                    agent: "codex".to_string(),
+                    provider: Some("openai".to_string()),
+                    model: Some("gpt-5.6-sol".to_string()),
+                    task_ids: Vec::new(),
+                    trace: InvocationTrace {
+                        usage: usage.clone(),
+                        provider_cost_usd: Some(42.125),
+                        long_prompt_requests: requests.clone(),
+                        ..Default::default()
                     },
-                )
-            })
+                },
+            )
             .unwrap();
         // Timestamp setup is private to this disposable fixture; assertions
         // exercise the public stored-invocation read boundary.
@@ -282,20 +244,14 @@ fn stored_sol_costs_preserve_history_and_reprice_from_the_august_21_cut() {
         .unwrap();
     }
     let rows = store
-        .read()
-        .unwrap()
-        .invocation()
-        .list(&InvocationQuery {
+        .list_invocation_records(&InvocationQuery {
             workspace_id: Some("ws_sol".to_string()),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(rows.len(), cases.len());
     let facts = store
-        .read()
-        .unwrap()
-        .invocation()
-        .list_accounting_facts(&InvocationAccountingQuery {
+        .list_invocation_accounting_facts(&InvocationAccountingQuery {
             workspace_id: Some("ws_sol".to_string()),
             since: None,
             until: "2030-01-01T00:00:00Z".parse().unwrap(),

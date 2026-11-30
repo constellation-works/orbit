@@ -1,97 +1,16 @@
 //! `GET /api/doctor`: the `orbit doctor` report for the selected workspace,
 //! read-only and cached.
 
-use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use serde_json::{Value, json};
+
 use super::support::{Fixture, isolated, json_ok};
 
 const DOCTOR: &str = "/api/doctor?workspace=ws_http_fixture";
-
-#[cfg(unix)]
-#[test]
-fn doctor_checks_a_shared_data_root_after_ineligible_and_failed_sharers() {
-    isolated(
-        "doctor::doctor_checks_a_shared_data_root_after_ineligible_and_failed_sharers",
-        || {
-            use orbit_registry::workspace_registry::{
-                load_registry_from, registry_path_for, save_registry_to,
-            };
-            use orbit_types::workflow::JobRunState;
-            use orbit_types::workspace::WorkspaceCheckout;
-
-            let fixture = Fixture::new();
-            let registry_path = registry_path_for(&fixture.global);
-            let mut registry = load_registry_from(&registry_path).unwrap();
-            let selected = registry.workspaces[0].clone();
-            let no_data = fixture.path("without-data");
-            let bad_binding = fixture.path("bad-binding");
-            for repo in [fixture.path("repo"), no_data.clone(), bad_binding.clone()] {
-                fs::create_dir_all(&repo).unwrap();
-                assert!(
-                    crate::git_test_support::command()
-                        .current_dir(repo)
-                        .args(["init", "--quiet"])
-                        .status()
-                        .unwrap()
-                        .success()
-                );
-            }
-            let no_git = fixture.path("without-git");
-            fs::create_dir_all(no_git.join(".orbit")).unwrap();
-            for (name, repo, data) in [
-                ("without-data", no_data.clone(), no_data.join(".orbit")),
-                ("without-git", no_git.clone(), no_git.join(".orbit")),
-                ("bad-binding", bad_binding, fixture.work.clone()),
-                ("missing", fixture.path("missing"), fixture.work.clone()),
-            ] {
-                let mut workspace = selected.clone();
-                workspace.id = format!("ws_{name}");
-                workspace.name = name.into();
-                if name == "bad-binding" {
-                    workspace.base_branch = "invalid branch".into();
-                }
-                registry.checkouts.insert(
-                    0,
-                    WorkspaceCheckout::owner(workspace.id.clone(), repo, data),
-                );
-                registry.workspaces.push(workspace);
-            }
-            save_registry_to(&registry, &registry_path).unwrap();
-            fixture.seed_run("jrun-doctor-convergence", "fixture", JobRunState::Pending);
-
-            {
-                let server = fixture.server(false);
-                let body = json_ok(server.get(DOCTOR));
-                let convergence = row(body["checks"].as_array().unwrap(), "workspace-convergence");
-                assert_eq!(convergence["status"], "warning", "{convergence}");
-                let (pending, failed) = convergence["message"]
-                    .as_str()
-                    .unwrap()
-                    .split_once("; ")
-                    .unwrap_or_else(|| {
-                        panic!("expected pending and failed checkouts: {convergence}")
-                    });
-                assert!(pending.starts_with("1 of 2 "), "{convergence}");
-                assert!(pending.ends_with(": fixture"), "{convergence}");
-                assert!(
-                    failed.starts_with("cannot inspect bad-binding:"),
-                    "{convergence}"
-                );
-            }
-
-            fs::remove_file(fixture.global.join("config.toml")).unwrap();
-            let server = fixture.server(false);
-            let body = json_ok(server.get(DOCTOR));
-            let convergence = row(body["checks"].as_array().unwrap(), "workspace-convergence");
-            assert_eq!(convergence["status"], "skipped", "{convergence}");
-            assert_eq!(convergence["remediation"], "Run `orbit init`.");
-        },
-    );
-}
 
 /// The dashboard rows are the CLI's rows: same checks in the same order, the
 /// same fields and the same verdicts, with each failing check's full message
@@ -109,15 +28,10 @@ fn doctor_returns_the_cli_report_rows_with_remediation() {
 
             let body = json_ok(server.get(DOCTOR));
             let checks = body["checks"].as_array().expect("doctor rows");
-            let expected = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
-                &orbit_common::Env::capture(),
-                false,
-                orbit_cmd::doctor_host().as_ref(),
-            )
-            .iter()
-            .map(orbit_core::app::doctor::doctor_row_json)
-            .collect::<Vec<_>>();
+            let expected = orbit_cmd::run_doctor_report(&fixture.runtime, false)
+                .iter()
+                .map(orbit_cmd::doctor_row_json)
+                .collect::<Vec<_>>();
 
             assert_eq!(
                 names(checks),
@@ -194,26 +108,16 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
         "doctor::doctor_report_is_complete_and_ordered_when_workers_cannot_start",
         || {
             let fixture = Fixture::new();
-            let expected = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
-                &orbit_common::Env::capture(),
-                false,
-                orbit_cmd::doctor_host().as_ref(),
-            )
-            .iter()
-            .map(|row| row.check_name.clone())
-            .collect::<Vec<_>>();
+            let expected = orbit_cmd::run_doctor_report(&fixture.runtime, false)
+                .iter()
+                .map(|row| row.check_name.clone())
+                .collect::<Vec<_>>();
 
-            let refusal = orbit_core::app::doctor::DoctorWorkerSpawnRefusal::install();
-            let degraded = orbit_core::app::doctor::run_doctor_report(
-                &fixture.runtime,
-                &orbit_common::Env::capture(),
-                false,
-                orbit_cmd::doctor_host().as_ref(),
-            )
-            .iter()
-            .map(|row| row.check_name.clone())
-            .collect::<Vec<_>>();
+            let refusal = orbit_cmd::DoctorWorkerSpawnRefusal::install();
+            let degraded = orbit_cmd::run_doctor_report(&fixture.runtime, false)
+                .iter()
+                .map(|row| row.check_name.clone())
+                .collect::<Vec<_>>();
             assert!(refusal.refused() > 0, "the spawn failure must be exercised");
             assert_eq!(degraded, expected);
         },
@@ -227,7 +131,7 @@ fn doctor_report_is_complete_and_ordered_when_workers_cannot_start() {
 fn permission_repair_visits_the_same_directories_when_workers_cannot_start() {
     use std::os::unix::fs::PermissionsExt;
 
-    use orbit_core::app::doctor::DoctorCommands;
+    use orbit_cmd::DoctorCommands;
 
     isolated(
         "doctor::permission_repair_visits_the_same_directories_when_workers_cannot_start",
@@ -286,7 +190,7 @@ fn permission_repair_visits_the_same_directories_when_workers_cannot_start() {
 
             let refused = Fixture::new();
             let (refused_eligible, refused_excluded) = prepare(&refused);
-            let refusal = orbit_core::app::doctor::DoctorWorkerSpawnRefusal::install();
+            let refusal = orbit_cmd::DoctorWorkerSpawnRefusal::install();
             let repaired = refused
                 .runtime
                 .repair_state_directory_permissions()

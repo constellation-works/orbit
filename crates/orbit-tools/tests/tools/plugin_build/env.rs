@@ -1,12 +1,12 @@
+use std::path::{Path, PathBuf};
+
+use super::spec;
 use orbit_tools::plugin::ResolvedCommit;
 use orbit_tools::plugin::{
     PLUGIN_BUILD_DENIED_ENV, PLUGIN_BUILD_DENIED_ENV_PREFIXES, PLUGIN_BUILD_TOOLCHAIN_LOCATORS,
     PluginBuildHostEnv, PluginBuildPhase, is_denied_build_env, plan_plugin_build,
     plugin_build_environment,
 };
-use std::path::{Path, PathBuf};
-
-use super::spec;
 
 /// §3.5: the locator list and the denylist never overlap, and a phase's
 /// environment holds no denied name, no operator variable outside the
@@ -43,7 +43,6 @@ fn a_build_environment_never_carries_a_denied_or_ambient_name() {
         checkout: checkout.path().to_path_buf(),
     };
     let plan = plan_plugin_build(
-        &orbit_common::Env::capture(),
         &spec(&[("out", "bin/out")]),
         "git+https://user:token@example.test/demo.git#aaaa",
         &commit,

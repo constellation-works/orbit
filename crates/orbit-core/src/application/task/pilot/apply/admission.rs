@@ -40,18 +40,11 @@ pub(in super::super) struct PreparedTaskSnapshot {
     /// Identity of the durable context creation grant the task held at
     /// preparation, `None` for none (or a payload prepared before grants).
     pub(in super::super) context_creation_identity: Option<String>,
-    /// Existing selectors trusted preparation explicitly established as
-    /// required changes alongside any creation grants.
-    pub(in crate::application::task::pilot) required_existing_selectors: Vec<String>,
     /// The pilot mode preparation chose for the task.
     pub(in super::super) pilot_mode: PilotModeSnapshot,
     /// Host-verified deterministic `comment-hygiene` batch preparation, when
     /// this task is a selector-free `comment-hygiene` chore [ORB-26787].
     pub(in super::super) comment_hygiene_batch: Option<Value>,
-    /// Effective `[workflow.agent_corpus]` mapping for a corpus-dependent
-    /// task. Absent when the template does not depend on the corpus,
-    /// including a payload prepared before the field existed.
-    pub(in crate::application::task::pilot) agent_corpus_mapping: Option<Value>,
 }
 
 /// How preparation asked the pilot to assess a task. The default, also read

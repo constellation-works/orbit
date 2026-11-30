@@ -16,34 +16,8 @@ use orbit_common::fs::git::{
 };
 use orbit_common::fs::io::{FileLockOptions, FileLockTimeout, with_exclusive_file_lock_options};
 use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
-
 const ORIGIN_AVAILABILITY_PROBE_TIMEOUT_MS: u64 = GIT_REMOTE_TIMEOUT.as_millis() as u64;
-
 const ORIGIN_AVAILABILITY_PROBE_MIN_TIMEOUT_MS: u64 = 1_000;
-
-#[cfg(feature = "test-support")]
-thread_local! {
-    static WORKTREE_SETUP_FETCH_LIMITS: Cell<Option<WorktreeSetupFetchLimits>> =
-        const { Cell::new(None) };
-}
-
-#[cfg(feature = "test-support")]
-#[derive(Clone, Copy)]
-struct WorktreeSetupFetchLimits {
-    hold_limit: Duration,
-    lock_wait: Duration,
-}
-
-enum WorktreeFetchLockError {
-    Lock(io::Error),
-    Fetch(OrbitError),
-}
-
-impl From<io::Error> for WorktreeFetchLockError {
-    fn from(error: io::Error) -> Self {
-        Self::Lock(error)
-    }
-}
 
 /// Fetch `origin/<branch>` into the local remote-tracking ref.
 ///
@@ -60,16 +34,11 @@ impl From<io::Error> for WorktreeFetchLockError {
 /// the smaller of the activity's fetch budget, [`GIT_REMOTE_TIMEOUT`] and
 /// what is left of that limit; a raised `git_timeouts.fetch` cannot lengthen
 /// the hold.
-pub fn fetch_remote_base(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    base: &str,
-) -> Result<(), OrbitError> {
-    fetch_remote_base_within(process_env, repo_root, base, GIT_FETCH_LOCK_HOLD_LIMIT)
+pub fn fetch_remote_base(repo_root: &Path, base: &str) -> Result<(), OrbitError> {
+    fetch_remote_base_within(repo_root, base, GIT_FETCH_LOCK_HOLD_LIMIT)
 }
 
 pub(crate) fn fetch_remote_base_within(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     base: &str,
     hold_limit: Duration,
@@ -77,7 +46,6 @@ pub(crate) fn fetch_remote_base_within(
     let branch = normalize_base_branch(base)?;
     if let Some(deadline) = GIT_DEADLINE.with(Cell::get) {
         let common = git_output(
-            process_env,
             repo_root,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
@@ -99,16 +67,15 @@ pub(crate) fn fetch_remote_base_within(
                 timeout: remaining.min(options.timeout),
                 ..options
             },
-            || fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit.min(remaining)),
+            || fetch_remote_base_locked(repo_root, &branch, hold_limit.min(remaining)),
         );
     }
-    with_git_fetch_lock(process_env, repo_root, || {
-        fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit)
+    with_git_fetch_lock(repo_root, || {
+        fetch_remote_base_locked(repo_root, &branch, hold_limit)
     })
 }
 
 fn fetch_remote_base_locked(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     branch: &str,
     hold_limit: Duration,
@@ -150,7 +117,7 @@ fn fetch_remote_base_locked(
                 fetch_ms: attempt_ms,
                 ..current
             });
-            git_run(process_env, repo_root, &["fetch", "origin", &spec])?
+            git_run(repo_root, &["fetch", "origin", &spec])?
         };
         if outcome.success && !outcome.timed_out {
             return Ok(());
@@ -255,17 +222,16 @@ fn is_git_transport_failure(stderr: &str) -> bool {
 }
 
 pub(in crate::executor::automation) fn resolve_worktree_start_point(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     base: &str,
     sync_mode: BaseSyncMode,
 ) -> Result<String, OrbitError> {
     let branch = normalize_base_branch(base)?;
     match sync_mode {
-        BaseSyncMode::Local => resolve_local_base_ref(process_env, repo_root, &branch),
+        BaseSyncMode::Local => resolve_local_base_ref(repo_root, &branch),
         BaseSyncMode::Remote => {
-            fetch_remote_base(process_env, repo_root, &branch)?;
-            resolve_remote_base_ref(process_env, repo_root, &branch)
+            fetch_remote_base(repo_root, &branch)?;
+            resolve_remote_base_ref(repo_root, &branch)
         }
     }
 }
@@ -274,19 +240,16 @@ pub(in crate::executor::automation) fn resolve_worktree_start_point(
 /// parks transport outages as held runs; landing and post-admission callers
 /// keep their existing failure and recovery behavior.
 pub(in crate::executor::automation) fn resolve_worktree_start_point_for_admission(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     base: &str,
     sync_mode: BaseSyncMode,
 ) -> Result<String, OrbitError> {
     match sync_mode {
-        BaseSyncMode::Local => {
-            resolve_worktree_start_point(process_env, repo_root, base, sync_mode)
-        }
+        BaseSyncMode::Local => resolve_worktree_start_point(repo_root, base, sync_mode),
         BaseSyncMode::Remote => {
             let branch = normalize_base_branch(base)?;
-            fetch_remote_base_for_worktree_setup(process_env, repo_root, &branch)?;
-            resolve_remote_base_ref(process_env, repo_root, &branch)
+            fetch_remote_base_for_worktree_setup(repo_root, &branch)?;
+            resolve_remote_base_ref(repo_root, &branch)
         }
     }
 }
@@ -318,6 +281,19 @@ pub fn with_worktree_setup_fetch_limits<T>(
     operation()
 }
 
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy)]
+struct WorktreeSetupFetchLimits {
+    hold_limit: Duration,
+    lock_wait: Duration,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static WORKTREE_SETUP_FETCH_LIMITS: Cell<Option<WorktreeSetupFetchLimits>> =
+        const { Cell::new(None) };
+}
+
 fn worktree_setup_fetch_limits() -> (Duration, Duration) {
     #[cfg(feature = "test-support")]
     if let Some(limits) = WORKTREE_SETUP_FETCH_LIMITS.with(Cell::get) {
@@ -331,12 +307,8 @@ fn worktree_setup_fetch_limits() -> (Duration, Duration) {
 
 /// Fetch origin for pre-admission setup while retaining enough lock-timeout
 /// detail to tell an origin outage from ordinary lock contention.
-fn fetch_remote_base_for_worktree_setup(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    branch: &str,
-) -> Result<(), OrbitError> {
-    let common_dir = git_common_dir(process_env, repo_root)?;
+fn fetch_remote_base_for_worktree_setup(repo_root: &Path, branch: &str) -> Result<(), OrbitError> {
+    let common_dir = git_common_dir(repo_root)?;
     let lock_target = git_fetch_lock_target(&common_dir);
     let (hold_limit, lock_wait) = worktree_setup_fetch_limits();
     let mut options = FileLockOptions::default();
@@ -345,7 +317,7 @@ fn fetch_remote_base_for_worktree_setup(
     // deadline. The production pair (30 s timeout, 3 s warning) is unchanged.
     options.warn_after = options.warn_after.min(lock_wait);
     let result = with_exclusive_file_lock_options(&lock_target, "git fetch", options, || {
-        fetch_remote_base_locked(process_env, repo_root, branch, hold_limit)
+        fetch_remote_base_locked(repo_root, branch, hold_limit)
             .map_err(WorktreeFetchLockError::Fetch)
     });
 
@@ -357,11 +329,22 @@ fn fetch_remote_base_for_worktree_setup(
         Err(WorktreeFetchLockError::Fetch(error)) => Err(error),
         Err(WorktreeFetchLockError::Lock(error))
             if is_git_fetch_lock_timeout(&error)
-                && origin_probe_confirms_transport_failure(process_env, repo_root, branch) =>
+                && origin_probe_confirms_transport_failure(repo_root, branch) =>
         {
             Err(origin_unavailable_refusal(error))
         }
         Err(WorktreeFetchLockError::Lock(error)) => Err(error.into()),
+    }
+}
+
+enum WorktreeFetchLockError {
+    Lock(io::Error),
+    Fetch(OrbitError),
+}
+
+impl From<io::Error> for WorktreeFetchLockError {
+    fn from(error: io::Error) -> Self {
+        Self::Lock(error)
     }
 }
 
@@ -373,11 +356,7 @@ fn is_git_fetch_lock_timeout(error: &io::Error) -> bool {
             .is_some_and(|timeout| timeout.label == "git fetch")
 }
 
-fn origin_probe_confirms_transport_failure(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    branch: &str,
-) -> bool {
+fn origin_probe_confirms_transport_failure(repo_root: &Path, branch: &str) -> bool {
     let mut budget = GitTimeoutBudget::current();
     let probe_timeout_ms = budget
         .fetch_ms
@@ -390,11 +369,7 @@ fn origin_probe_confirms_transport_failure(
     budget.fetch_ms = probe_timeout_ms;
     let _budget = GitTimeoutBudgetGuard::install(budget);
     let ref_name = format!("refs/heads/{branch}");
-    match git_run(
-        process_env,
-        repo_root,
-        &["ls-remote", "--heads", "origin", &ref_name],
-    ) {
+    match git_run(repo_root, &["ls-remote", "--heads", "origin", &ref_name]) {
         Ok(outcome) if outcome.timed_out => true,
         Ok(outcome) if outcome.success => false,
         Ok(outcome) => is_git_transport_failure(&outcome.stderr),
@@ -439,16 +414,11 @@ pub(in crate::executor::automation) fn normalize_base_branch(
     Ok(branch.to_string())
 }
 
-fn resolve_local_base_ref(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    branch: &str,
-) -> Result<String, OrbitError> {
+fn resolve_local_base_ref(repo_root: &Path, branch: &str) -> Result<String, OrbitError> {
     // Fully qualified: an unqualified name resolves to a same-named tag
     // before the branch, so the returned ref must name the branch exactly.
     let local_base = format!("refs/heads/{branch}");
     if git_command_success(
-        process_env,
         repo_root,
         &["rev-parse", "--verify", &format!("{local_base}^{{commit}}")],
     )? {
@@ -460,16 +430,11 @@ fn resolve_local_base_ref(
     )))
 }
 
-fn resolve_remote_base_ref(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    branch: &str,
-) -> Result<String, OrbitError> {
+fn resolve_remote_base_ref(repo_root: &Path, branch: &str) -> Result<String, OrbitError> {
     // Fully qualified: the short `origin/<branch>` can resolve to a tag
     // named `origin/<branch>` before the remote-tracking branch.
     let remote_base = format!("refs/remotes/origin/{branch}");
     if git_command_success(
-        process_env,
         repo_root,
         &[
             "rev-parse",

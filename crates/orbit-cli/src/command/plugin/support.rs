@@ -1,8 +1,5 @@
 use clap::ValueEnum;
-use orbit_core::app::plugin::{
-    PluginSeedOutcome, PluginSkillLink, PluginSummary, PluginSummaryJsonProfile,
-    plugin_summary_json,
-};
+use orbit_core::adapter::command::{self, PluginSeedOutcome, PluginSkillLink, PluginSummary};
 use orbit_types::plugin::{PluginDisabledLayer, PluginGrant, PluginStatus};
 use serde_json::{Value, json};
 
@@ -20,7 +17,7 @@ pub enum PluginScope {
 /// the operator sees what runs even when stdout is machine-readable.
 pub(super) fn show_build_plan(plan: &str) {
     use std::io::Write;
-    let mut stderr = crate::output::common::sink::stderr();
+    let mut stderr = std::io::stderr();
     let _ = writeln!(stderr, "{plan}");
     let _ = stderr.flush();
 }
@@ -57,7 +54,7 @@ pub(super) fn host_state(summary: &PluginSummary) -> &'static str {
 
 /// JSON projection shared by every CLI plugin record and mutation receipt.
 pub(super) fn plugin_record(summary: &PluginSummary) -> Value {
-    plugin_summary_json(summary, PluginSummaryJsonProfile::Cli)
+    command::plugin_summary_json(summary, command::PluginSummaryJsonProfile::Cli)
 }
 
 /// The individual manifest declarations shown beside agent consent.
@@ -69,41 +66,6 @@ pub(super) fn declared_agent_tool_names(summary: &PluginSummary) -> String {
         .map(|tool| tool.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// Name the pages a manifest declares, and the tools each may call, in what
-/// `add` and `enable` show the operator.
-pub(super) fn append_pages_consent_text(text: &mut String, summary: &PluginSummary) {
-    if summary.pages.is_empty() {
-        return;
-    }
-    text.push_str("\n\nPages (shown under Plugins in the dashboard):");
-    for page in &summary.pages {
-        let tools = if page.tools.is_empty() {
-            "no tools".to_string()
-        } else {
-            format!("calls {}", page.tools.join(", "))
-        };
-        text.push_str(&format!("\n  {} ({}): {tools}", page.id, page.title));
-        if !page.actions.is_empty() {
-            let actions = page
-                .actions
-                .iter()
-                .map(|action| action.tool.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            text.push_str(&format!(
-                "\n    actions: {actions} (each run asks for your confirmation in the dashboard)"
-            ));
-        }
-        if let Some(diagnostic) = page
-            .diagnostic
-            .as_deref()
-            .filter(|_| summary.status == PluginStatus::Active)
-        {
-            text.push_str(&format!("\n    inactive: {diagnostic}"));
-        }
-    }
 }
 
 /// Show the agent mutation request and the host's recorded answer at enable.

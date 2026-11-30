@@ -12,18 +12,6 @@ impl OrbitRuntime {
         state: PipelineState,
         definition: JobV2,
     ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-        self.observe_handoff_publication_with(source, task, state, definition, None, false)
-    }
-
-    pub(super) fn observe_handoff_publication_with(
-        &self,
-        source: JobRun,
-        task: Task,
-        state: PipelineState,
-        definition: JobV2,
-        history: Option<&[TaskHistoryEntry]>,
-        observational: bool,
-    ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
         let checkpoint = state
             .failure_activity_checkpoint
             .as_ref()
@@ -138,7 +126,7 @@ impl OrbitRuntime {
             .as_ref()
             .is_some_and(|i| i.get(SOURCE_REPAIR_KEY).is_some())
         {
-            Some(self.source_repair_adopted_binding_with(
+            Some(self.source_repair_adopted_binding(
                 owner,
                 &task,
                 worktree,
@@ -148,10 +136,9 @@ impl OrbitRuntime {
                     "resume_candidate",
                     "candidate_resume",
                 )?,
-                history,
             )?)
         } else {
-            self.read_owner_publication_binding_with(&owner.run_id, false, observational, history)?
+            self.read_owner_publication_binding(&owner.run_id, false)?
         };
         if branch
             != prior
@@ -228,12 +215,9 @@ impl OrbitRuntime {
         if state.pipeline.get("commit").is_some_and(|v| !v.is_null()) {
             authenticated_checkpoint(definition, state, "commit", "git_commit")?;
         }
-        let commit = if observational {
-            self.observe_run_delivery_for_task(&owner.run_id, &task)?
-        } else {
-            self.observe_task_delivery(&task.id, Some(&owner.run_id))?
-        }
-        .commit;
+        let commit = self
+            .observe_task_delivery(&task.id, Some(&owner.run_id))?
+            .commit;
         let mut allowed = vec![field(worktree, "base_sha")?.to_string()];
         if matches!(
             commit.status,
@@ -242,17 +226,10 @@ impl OrbitRuntime {
             && let Some(committed) = &commit.head_sha
         {
             allowed.push(committed.clone());
-            // A handoff at the owner's failed sync can preserve the exact
-            // host commit (or one preservation commit on it). In that case
-            // the failed step contributes no head evidence.
-            let preserved_before_sync = resumed.is_none()
-                && checkpoint.failed_step_id == "sync_base"
-                && parent == *committed;
-            if !preserved_before_sync
-                && state
-                    .pipeline
-                    .get("sync_base")
-                    .is_some_and(|v| !v.is_null())
+            if state
+                .pipeline
+                .get("sync_base")
+                .is_some_and(|v| !v.is_null())
             {
                 let prepared =
                     authenticated_checkpoint(definition, state, "prepare_branch", "pr_prepare")?;
@@ -275,42 +252,18 @@ impl OrbitRuntime {
                 }
                 let synchronized = field(sync, "head_sha")?;
                 allowed.push(synchronized.into());
-                // A host validation retry or before-PR reviewer may advance the
-                // synchronized candidate. Reuse normal publication's
-                // validation-repair, settlement and exact-head host validation
-                // contract; the hook's push alone certifies no work.
+                // A before-PR reviewer may advance the synchronized candidate.
+                // Reuse normal publication's settlement and exact-head host
+                // validation contract; the hook's push alone certifies no work.
                 let checkpoint = |id: &str, action: &str| {
                     authenticated_checkpoint(definition, state, id, action)
                 };
-                let implementation = if state.pipeline.get("validate").is_some_and(|v| !v.is_null())
-                {
-                    let tested =
-                        field(checkpoint("validate", "candidate_validate")?, "tested_head")?;
-                    super::publication::ValidationEvidence {
-                        runtime: self,
-                        run_id: &owner.run_id,
-                        task_id: &task.id,
-                        base: base_sha,
-                        branch,
-                    }
-                    .implementation_head(
-                        definition,
-                        state,
-                        &checkpoint,
-                        (synchronized, tested),
-                    )?
-                } else {
-                    synchronized
-                };
-                if implementation != synchronized {
-                    allowed.push(implementation.into());
-                }
                 let reviewed = super::publication::reviewed_head(
                     definition,
                     state,
                     &checkpoint,
                     false,
-                    implementation,
+                    synchronized,
                     (branch, base_sha),
                     repo,
                 )?;
@@ -357,7 +310,7 @@ impl OrbitRuntime {
             .as_ref()
             .map(|resumed| resumed.binding())
             .transpose()?;
-        let mut result = self.bind_source_publication_with(
+        let mut result = self.bind_source_publication(
             source.clone(),
             task.clone(),
             source_state.clone(),
@@ -372,7 +325,6 @@ impl OrbitRuntime {
                 certified_tip: None,
                 preserved_review_tip: None,
             },
-            observational,
         )?;
         if field(output, "pr_url")? != result.2.pull_request_url
             || prior.as_ref().is_some_and(|b| {

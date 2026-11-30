@@ -7,7 +7,6 @@
 //! holds again with the same code on the same head stops at a ceiling and is
 //! then reported under its hold code.
 
-use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
 
@@ -44,7 +43,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
     let completion_held =
         fx.delivered_leaf(301, "done", Shelf::Review, LeafEnd::Held(INCONCLUSIVE));
     fx.blocked(&completion_held, "hold-head", "orbit-bot", false, &[]);
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
+    fx.runtime
         .apply_task_automation_update(
             &completion_held.task,
             TaskAutomationUpdate {
@@ -64,8 +63,6 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
                         matched_task_id: None,
                         run_id: completion_held.run.clone(),
                     })),
-                    surface: None,
-                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -77,11 +74,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
 
     // A drain started without `--auto-fix` hands back no held leaf.
     let plain = fx.pass(&drain, "done", false);
-    assert_eq!(plain["auto_fix"]["started"], json!([]), "{plain}");
-    assert_eq!(
-        plain["auto_fix"]["hold_reason"], "auto_fix_not_granted",
-        "{plain}"
-    );
+    assert!(plain.get("auto_fix").is_none(), "{plain}");
     for (_, leaf) in &leaves {
         assert!(fx.retries(&leaf.run).is_empty(), "{plain}");
     }
@@ -374,9 +367,10 @@ fn auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion() {
     let green = fx.pass(&drain, "done", true);
     let entry = started(&green, &leaf.task).unwrap_or_else(|| panic!("{green}"));
     assert_eq!(entry["reason"], "checks_green_after_hold");
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 10, &[])
-            .unwrap();
+    let readiness = fx
+        .runtime
+        .workspace_auto_readiness(&[], None, 10, &[])
+        .unwrap();
     assert!(
         readiness["out_of_run_auto_fix"]
             .as_array()
@@ -418,149 +412,8 @@ fn a_repo_with_no_required_checks_hands_back_check_runs_absent_hold() {
     assert_eq!(fx.retries(&leaf.run).len(), 1);
 }
 
-/// A stale required-checks answer under the unchanged published head holds as
-/// inconclusive evidence, so matching red evidence on that head reaches the
-/// repair ledger; a confirmed move to another head still repairs nothing.
-fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
-    let fx = fixture();
-    let drain = fx.drain();
-    let stale = fx.delivered_leaf(412, "done", Shelf::Review, LeafEnd::HeldStaleCheckAnswer);
-    let moved = fx.delivered_leaf(413, "done", Shelf::Review, LeafEnd::HeldAutoFixStop);
-    for leaf in [&stale, &moved] {
-        fx.blocked(
-            leaf,
-            "published-head",
-            "orbit-bot",
-            false,
-            &["Test shard 13"],
-        );
-    }
-    let pass = fx.pass(&drain, "done", true);
-    let entry = started(&pass, &stale.task).unwrap_or_else(|| panic!("{pass}"));
-    assert_eq!(entry["blocker"], "failed_checks", "{pass}");
-    assert_eq!(fx.retries(&stale.run).len(), 1, "{pass}");
-    assert_eq!(
-        repair_skip(&pass, &moved.task).as_deref(),
-        Some("auto_fix_stopped"),
-        "{pass}"
-    );
-    assert!(fx.retries(&moved.run).is_empty(), "{pass}");
-
-    // A replacement head the hold does not own is never repaired. Each leaf
-    // below is fresh with no live retry, so the verdict must read the forge
-    // and reach the published-head identity guard instead of stopping at
-    // `live_run` [ORB-28519].
-    let red = fx.delivered_leaf(414, "done", Shelf::Review, LeafEnd::HeldStaleCheckAnswer);
-    fx.blocked(
-        &red,
-        "replacement-head",
-        "orbit-bot",
-        false,
-        &["Test shard 13"],
-    );
-    let conflicting = fx.delivered_leaf(415, "done", Shelf::Review, LeafEnd::HeldStaleCheckAnswer);
-    fx.blocked(
-        &conflicting,
-        "replacement-head",
-        "orbit-bot",
-        true,
-        &["Test shard 13"],
-    );
-    let other = fx.pass(&drain, "done", true);
-    for leaf in [&red, &conflicting] {
-        assert_eq!(
-            repair_skip(&other, &leaf.task).as_deref(),
-            Some("publication_identity_changed"),
-            "{other}"
-        );
-        assert!(started(&other, &leaf.task).is_none(), "{other}");
-        assert!(fx.retries(&leaf.run).is_empty(), "{other}");
-        assert!(out_of_run_records(&fx, &leaf.task).is_empty(), "{other}");
-        let readiness = fx
-            .runtime
-            .task_pr_auto_fix_readiness(&leaf.task, true)
-            .unwrap();
-        assert_eq!(readiness["available"], false, "{readiness}");
-        assert_eq!(
-            readiness["reason"], "publication_identity_changed",
-            "{readiness}"
-        );
-        match fx
-            .runtime
-            .start_task_pr_auto_fix(&leaf.task, true, Some("dashboard"))
-        {
-            Err(orbit_core::application::job::TaskAutoFixError::Refused(refusal)) => {
-                assert_eq!(refusal.reason(), "publication_identity_changed");
-            }
-            other => panic!("expected publication_identity_changed refusal, got {other:?}"),
-        }
-        assert!(fx.retries(&leaf.run).is_empty());
-        assert!(out_of_run_records(&fx, &leaf.task).is_empty());
-    }
-
-    // An Orbit-audited clean base refresh of the published head remains
-    // eligible: the same identity guard passes when the audit links the head.
-    let audited_head = "audited-head";
-    orbit_core::app::audit::record_audit_event(
-        &fx.runtime,
-        &orbit_store::contract::AuditEventInsertParams {
-            execution_id: format!("audit-pr-refresh-{}", red.number),
-            command: "pr_refresh".to_string(),
-            subcommand: Some("updated".to_string()),
-            tool_name: None,
-            target_type: Some("pull_request".to_string()),
-            target_id: Some(red.number.to_string()),
-            role: "system".to_string(),
-            status: orbit_types::telemetry::AuditEventStatus::Success,
-            exit_code: 0,
-            duration_ms: 0,
-            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
-            arguments_json: Some(
-                serde_json::json!({
-                    "step": "pr_refresh",
-                    "task_id": red.task,
-                    "actor": "resident",
-                    "pull_request": red.number,
-                    "head_branch": red.head,
-                    "base_branch": "main",
-                    "head_sha": "published-head",
-                    "new_head_sha": audited_head,
-                })
-                .to_string(),
-            ),
-            stdout_truncated: None,
-            stderr_truncated: None,
-            error_message: None,
-            host: None,
-            pid: std::process::id(),
-            session_id: None,
-            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
-            caller_machine_id: None,
-            caller_machine_name: None,
-            process_machine_id: None,
-            process_machine_name: None,
-            transport: None,
-            effective_capabilities: Default::default(),
-            origin_session_id: None,
-            mcp_call_id: None,
-            lease_id: None,
-            task_id: Some(red.task.clone()),
-            job_run_id: None,
-            activity_id: None,
-            step_index: None,
-        },
-    )
-    .unwrap();
-    fx.blocked(&red, audited_head, "orbit-bot", false, &["Test shard 13"]);
-    let audited = fx.pass(&drain, "done", true);
-    let entry = started(&audited, &red.task).unwrap_or_else(|| panic!("{audited}"));
-    assert_eq!(entry["blocker"], "failed_checks", "{audited}");
-    assert_eq!(fx.retries(&red.run).len(), 1, "{audited}");
-}
-
 crate::scenario_table!(
     held_handback_scenarios,
-    a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red,
     auto_fix_stop_waits_for_green_on_published_head_then_resumes_completion,
     held_delivery_leaves_are_handed_back_to_completion,
     a_lineage_that_keeps_holding_on_the_same_head_stops_at_the_ceiling,

@@ -1,8 +1,7 @@
 ---
 title: Model Ranking — Decisions
 owner: claude
-created_date: 2026-11-08
-updated_date: 2026-11-11
+last_updated: 2026-11-11
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking

@@ -1,22 +1,20 @@
 //! implement_one durations for Analytics › Metrics: the windowed trend by
 //! complexity and actor, and the 30-day actor table per complexity.
 
+use std::collections::{BTreeMap, HashMap};
+
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::Core;
-use orbit_core::app::audit::InvocationQuery;
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::{InvocationQuery, OrbitRuntime};
 use orbit_types::task::{UNSET_BUCKET, complexity_bucket_ord};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::{DiagnosticsRange, actor_label};
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 const ACTIVITY: &str = "implement_one";
@@ -30,14 +28,6 @@ const BUCKET_SERIES: [&str; 3] = ["low", "medium", "hard"];
 /// Complexities the window totals report, `all` aside.
 const TOTAL_SERIES: [&str; 5] = ["low", "medium", "hard", "xhard", UNSET_BUCKET];
 
-struct Run {
-    at: DateTime<Utc>,
-    actor: String,
-    complexity: String,
-    duration_ms: u64,
-    task_id: Option<String>,
-}
-
 pub(in crate::api) async fn diagnostics_implement_one(
     State(state): State<DashboardState>,
     Ws(runtime): Ws,
@@ -48,7 +38,7 @@ pub(in crate::api) async fn diagnostics_implement_one(
         "succeeded" => true,
         "all" => false,
         _ => {
-            return map_runtime_error(orbit_common::OrbitError::InvalidInput(
+            return map_runtime_error(orbit_core::OrbitError::InvalidInput(
                 "outcome must be succeeded or all".to_string(),
             ));
         }
@@ -76,32 +66,37 @@ pub(in crate::api) async fn diagnostics_implement_one(
     }
 }
 
+struct Run {
+    at: DateTime<Utc>,
+    actor: String,
+    complexity: String,
+    duration_ms: u64,
+    task_id: Option<String>,
+}
+
 fn implement_one_trend(
-    runtime: &Core,
+    runtime: &OrbitRuntime,
     range: &DiagnosticsRange,
     succeeded_only: bool,
-) -> Result<Value, orbit_common::OrbitError> {
+) -> Result<Value, orbit_core::OrbitError> {
     let complexity_since = Utc::now() - Duration::days(COMPLEXITY_ACTORS_DAYS);
     // The task complexity map is independent of the invocation rows, so it
     // is read alongside them rather than after.
     let (records, complexity_by_task) = std::thread::scope(|scope| {
-        let complexity = scope.spawn(|| run_read(runtime, RunCommand::task_complexity_by_id()));
-        let records = run_read(
-            runtime,
-            RunCommand::invocations(InvocationQuery {
-                succeeded_candidate_only: succeeded_only,
-                since: TrendWindow::read_since(range).map(|since| since.min(complexity_since)),
-                activity_id: Some(ACTIVITY.to_string()),
-                limit: RECORD_LIMIT,
-                // The trend reads durations, actors and task links only.
-                skip_tool_calls: true,
-                ..Default::default()
-            }),
-        );
+        let complexity = scope.spawn(|| runtime.task_complexity_by_id());
+        let records = runtime.workspace_invocation_records(InvocationQuery {
+            succeeded_candidate_only: succeeded_only,
+            since: TrendWindow::read_since(range).map(|since| since.min(complexity_since)),
+            activity_id: Some(ACTIVITY.to_string()),
+            limit: RECORD_LIMIT,
+            // The trend reads durations, actors and task links only.
+            skip_tool_calls: true,
+            ..Default::default()
+        });
         let complexity = complexity
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        Ok::<_, orbit_common::OrbitError>((records?, complexity?))
+        Ok::<_, orbit_core::OrbitError>((records?, complexity?))
     })?;
     let truncated = records.len() >= RECORD_LIMIT;
     let runs: Vec<Run> = records

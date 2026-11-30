@@ -8,12 +8,13 @@
 //! the mapping lives here; the host reads the file at the delivery's base
 //! revision, so a task can select instructions but never write them.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     MAX_TAG_INSTRUCTION_TAGS, TagInstructionRole, normalize_instruction_tag,
 };
-use std::collections::BTreeMap;
-use std::path::Path;
 
 use crate::config_document;
 

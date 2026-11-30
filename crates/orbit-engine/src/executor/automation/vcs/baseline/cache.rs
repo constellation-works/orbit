@@ -3,7 +3,7 @@ use super::super::required::command::RequiredCommandRun;
 use super::super::worktree::scratch_checkout_path;
 use super::command::run_validation_command_until;
 use super::compare::{BaseCommandResult, BaselineCheck, not_comparable};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 use orbit_common::OrbitError;
 use orbit_common::fs::git::git_common_dir;
 use orbit_common::security::release::sha256_hex;
@@ -39,16 +39,7 @@ pub(in super::super) struct CachePaths {
     pub(in super::super) worktree: PathBuf,
 }
 
-/// A base run this repository's cache records: the scratch checkout it ran
-/// in and the lock it held throughout.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(in super::super) struct RecordedBaseRun {
-    pub(in super::super) worktree: PathBuf,
-    pub(in super::super) lock: PathBuf,
-}
-
 pub(in super::super) fn cache_paths(
-    process_env: &orbit_common::Env,
     repo: &Path,
     base_sha: &str,
     command: &str,
@@ -71,14 +62,22 @@ pub(in super::super) fn cache_paths(
     identity.push('\0');
     identity.push_str(&serde_json::json!(build_output_env).to_string());
     let key = sha256_hex(identity.as_bytes());
-    let dir = git_common_dir(process_env, repo)?.join(CACHE_DIR);
+    let dir = git_common_dir(repo)?.join(CACHE_DIR);
     Ok(CachePaths {
         result: dir.join(format!("{key}.json")),
         lock: dir.join(format!("{key}.lock")),
         inconclusive_hold: dir.join(format!("{key}.hold-inconclusive.json")),
         claim_inconclusive: dir.join(format!("{key}.claim-inconclusive.json")),
-        worktree: scratch_checkout_path(process_env, repo, &format!("{CACHE_DIR}-{key}"))?,
+        worktree: scratch_checkout_path(repo, &format!("{CACHE_DIR}-{key}"))?,
     })
+}
+
+/// A base run this repository's cache records: the scratch checkout it ran
+/// in and the lock it held throughout.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(in super::super) struct RecordedBaseRun {
+    pub(in super::super) worktree: PathBuf,
+    pub(in super::super) lock: PathBuf,
 }
 
 /// Every base run whose cache lock exists. The lock file is created before
@@ -86,11 +85,8 @@ pub(in super::super) fn cache_paths(
 /// run's checkout (and so its host validation target) existed; holding the
 /// lock proves no base run is using either.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(in super::super) fn recorded_base_runs(
-    process_env: &orbit_common::Env,
-    repo: &Path,
-) -> Vec<RecordedBaseRun> {
-    let Ok(dir) = git_common_dir(process_env, repo).map(|common| common.join(CACHE_DIR)) else {
+pub(in super::super) fn recorded_base_runs(repo: &Path) -> Vec<RecordedBaseRun> {
+    let Ok(dir) = git_common_dir(repo).map(|common| common.join(CACHE_DIR)) else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -109,8 +105,7 @@ pub(in super::super) fn recorded_base_runs(
                 return None;
             }
             Some(RecordedBaseRun {
-                worktree: scratch_checkout_path(process_env, repo, &format!("{CACHE_DIR}-{key}"))
-                    .ok()?,
+                worktree: scratch_checkout_path(repo, &format!("{CACHE_DIR}-{key}")).ok()?,
                 lock: entry.path(),
             })
         })
@@ -119,9 +114,7 @@ pub(in super::super) fn recorded_base_runs(
 
 /// The result another run already recorded for `command` on `base_sha` with
 /// `selection`, judged against it, without waiting for or starting a run.
-pub(in crate::executor::automation::vcs) fn cached_base_check<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in super::super) fn cached_base_check<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     base_sha: &str,
@@ -129,21 +122,19 @@ pub(in crate::executor::automation::vcs) fn cached_base_check<
     selection: Option<&Value>,
 ) -> Option<BaselineCheck> {
     let cache = cache_paths(
-        &host.process_env(),
         workspace_path,
         base_sha,
         command,
         selection,
-        &host.run_settings().validation_build_output_env,
+        &host.validation_build_output_env(),
     )
     .ok()?;
     let result = read_cached(&cache.result, selection)?;
-    let not_comparable = not_comparable(selection, &result);
     Some(BaselineCheck {
         base_sha: base_sha.to_string(),
+        not_comparable: not_comparable(selection, &result),
         result: Ok(result),
         cached: true,
-        not_comparable,
         exact_replay: selection
             .is_some_and(|selection| selection.get(super::compare::FAILING_TESTS_KEY).is_some()),
     })
@@ -165,7 +156,7 @@ pub(super) fn read_cached(path: &Path, selection: Option<&Value>) -> Option<Base
 }
 
 /// Run `command` in a fresh detached worktree of `base_sha`, then remove it.
-pub(super) fn run_on_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub(super) fn run_on_base<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     worktree: &Path,
@@ -174,32 +165,25 @@ pub(super) fn run_on_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?
     selection: Option<&Value>,
     deadline: Option<Instant>,
 ) -> Result<RequiredCommandRun, OrbitError> {
-    in_detached_worktree(
-        &host.process_env(),
-        workspace_path,
-        worktree,
-        base_sha,
-        |checkout| {
-            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                return Err(OrbitError::Execution(
-                    "the base comparison deadline expired during checkout".into(),
-                ));
-            }
-            run_validation_command_until(host, checkout, command, selection, deadline)
-        },
-    )?
+    in_detached_worktree(workspace_path, worktree, base_sha, |checkout| {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(OrbitError::Execution(
+                "the base comparison deadline expired during checkout".into(),
+            ));
+        }
+        run_validation_command_until(host, checkout, command, selection, deadline)
+    })?
 }
 
 /// Check `commit` out into a fresh detached worktree at `worktree`, run `f`
 /// there, then remove the worktree whatever `f` returned.
 pub(in super::super) fn in_detached_worktree<T>(
-    process_env: &orbit_common::Env,
     workspace_path: &Path,
     worktree: &Path,
     commit: &str,
     f: impl FnOnce(&Path) -> T,
 ) -> Result<T, OrbitError> {
-    remove_worktree(process_env, workspace_path, worktree);
+    remove_worktree(workspace_path, worktree);
     if let Some(parent) = worktree.parent() {
         orbit_common::fs::io::create_private_dir_all(parent).map_err(|error| {
             OrbitError::Execution(format!("create '{}': {error}", parent.display()))
@@ -207,7 +191,6 @@ pub(in super::super) fn in_detached_worktree<T>(
     }
     let path = worktree.to_string_lossy();
     let added = git_run(
-        process_env,
         workspace_path,
         &[
             "worktree",
@@ -220,23 +203,22 @@ pub(in super::super) fn in_detached_worktree<T>(
         ],
     )?;
     if !added.success {
-        remove_worktree(process_env, workspace_path, worktree);
+        remove_worktree(workspace_path, worktree);
         return Err(OrbitError::Execution(format!(
             "git worktree add {commit}: {}",
             added.stderr.trim()
         )));
     }
     let result = f(worktree);
-    remove_worktree(process_env, workspace_path, worktree);
+    remove_worktree(workspace_path, worktree);
     Ok(result)
 }
 
 /// Best-effort removal of a base worktree and its registration.
-fn remove_worktree(process_env: &orbit_common::Env, workspace_path: &Path, worktree: &Path) {
+fn remove_worktree(workspace_path: &Path, worktree: &Path) {
     if worktree.exists() {
         let path = worktree.to_string_lossy();
         let _ = git_run(
-            process_env,
             workspace_path,
             &["worktree", "remove", "--force", "--end-of-options", &path],
         );
@@ -249,5 +231,5 @@ fn remove_worktree(process_env: &orbit_common::Env, workspace_path: &Path, workt
             );
         }
     }
-    let _ = git_run(process_env, workspace_path, &["worktree", "prune"]);
+    let _ = git_run(workspace_path, &["worktree", "prune"]);
 }

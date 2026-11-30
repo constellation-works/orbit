@@ -3,8 +3,8 @@
 
 Read-only and offline except for `orbit task show`, which supplies each landed
 task's tags and execution summary. Without Orbit (`--offline`, or the CLI is
-missing or fails) tasks come from commit subjects and `Orbit-Task` trailers; task-store tags
-and execution summaries are unavailable, so the decision rests on the detector.
+missing or fails) tasks come from the `[ORB-NNNNN]` in commit subjects alone and
+the decision rests on the detector.
 
 Mechanical signals, each compared against the commit's first parent:
 
@@ -35,14 +35,11 @@ from pathlib import PurePosixPath
 
 BREAKING_TAG = "breaking-change"
 
-SCHEMA_REGISTRY = "crates/orbit-store/src/driver/sqlite/host/schema/mod.rs"
-LEGACY_SCHEMA_REGISTRY = "crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs"
-LAYOUT_REGISTRY = "crates/orbit-store/src/migrate/layout/registry.rs"
-LEGACY_LAYOUT_REGISTRY = "crates/orbit-store/src/workflow/layout/registry.rs"
+SCHEMA_REGISTRY = "crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs"
+LAYOUT_REGISTRY = "crates/orbit-store/src/workflow/layout/registry.rs"
 HELP_GOLDENS = "crates/orbit-cli/tests/help_goldens"
 MCP_SNAPSHOT = "crates/orbit-cli/tests/snapshots/mcp_tools_list.json"
-CONFIG_KEYS = "crates/orbit-config/src/registry/key.rs"
-LEGACY_CONFIG_KEYS = "crates/orbit-config/src/registry/keys.rs"
+CONFIG_KEYS = "crates/orbit-config/src/registry/keys.rs"
 SEEDED_ASSET_DIRS = tuple(f"crates/orbit-core/assets/{kind}/"
                           for kind in ("routines", "activities", "jobs"))
 # Crates whose deny_unknown_fields types are records Orbit stores or exchanges
@@ -114,22 +111,14 @@ def const_value(text, name):
 
 def detect_version_bumps(git, parent, commit, changed):
     found = []
-    for paths, name, kind in (
-        ((SCHEMA_REGISTRY, LEGACY_SCHEMA_REGISTRY), "SUPPORTED_SCHEMA_VERSION", "schema-version"),
-        ((LAYOUT_REGISTRY, LEGACY_LAYOUT_REGISTRY), "SUPPORTED_LAYOUT_VERSION", "layout-version"),
-    ):
-        if changed.isdisjoint(paths):
+    for path, name, kind in ((SCHEMA_REGISTRY, "SUPPORTED_SCHEMA_VERSION", "schema-version"),
+                             (LAYOUT_REGISTRY, "SUPPORTED_LAYOUT_VERSION", "layout-version")):
+        if path not in changed:
             continue
-        new_path, new = next(
-            ((path, val) for path in paths if (val := const_value(git.show(commit, path), name)) is not None),
-            (None, None),
-        )
-        old = next(
-            (val for path in paths if (val := const_value(git.show(parent, path), name)) is not None),
-            None,
-        )
+        old = const_value(git.show(parent, path), name)
+        new = const_value(git.show(commit, path), name)
         if old is not None and new is not None and new > old:
-            found.append(signal(kind, new_path, f"{name} {old} → {new}"))
+            found.append(signal(kind, path, f"{name} {old} → {new}"))
     return found
 
 
@@ -1914,20 +1903,10 @@ def deprecated_keys(text):
 
 
 def detect_deprecated_keys(git, parent, commit, changed):
-    if changed.isdisjoint((CONFIG_KEYS, LEGACY_CONFIG_KEYS)):
+    if CONFIG_KEYS not in changed:
         return []
-    # The release range can span the registry file move. Find the owner at
-    # each revision so the move itself does not signal new deprecations.
-    source = CONFIG_KEYS
-    current = git.show(commit, source)
-    if current is None:
-        source = LEGACY_CONFIG_KEYS
-        current = git.show(commit, source)
-    previous = git.show(parent, CONFIG_KEYS)
-    if previous is None:
-        previous = git.show(parent, LEGACY_CONFIG_KEYS)
-    added = deprecated_keys(current) - deprecated_keys(previous)
-    return [signal("deprecated-key", source, f"`{key}` added to DEPRECATED_CONFIG_KEYS")
+    added = deprecated_keys(git.show(commit, CONFIG_KEYS)) - deprecated_keys(git.show(parent, CONFIG_KEYS))
+    return [signal("deprecated-key", CONFIG_KEYS, f"`{key}` added to DEPRECATED_CONFIG_KEYS")
             for key in sorted(added)]
 
 
@@ -2169,7 +2148,7 @@ def main(argv=None):
     parser.add_argument("--repo", default=".", help="repository to survey (default: .)")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--offline", action="store_true",
-                        help="don't call Orbit; use commit subjects and Orbit-Task trailers without task-store tags or summaries")
+                        help="don't call Orbit; take tasks from commit subjects only")
     parser.add_argument("--orbit-bin", default="orbit", help="orbit CLI to read tasks with")
     args = parser.parse_args(argv)
     report = survey(args.repo, args.range, args.orbit_bin, args.offline)

@@ -5,7 +5,7 @@ use std::path::Path;
 use orbit_common::OrbitError;
 use serde_json::json;
 
-use crate::context::HostEnvironment;
+use crate::context::RuntimeHost;
 
 use super::super::super::ci::log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, diagnostic_excerpt,
@@ -29,21 +29,6 @@ const RUNNER_LOSS: &[&str] = &[
     "the hosted runner encountered an error",
 ];
 
-const CONCLUSION_SIGNATURE_PREFIX: &str = "concluded ";
-
-/// A failed waiter whose log names only an awaited cancellation, timeout, or
-/// the waiter's own deadline. Any other emitted line, including a dependency
-/// record, is a different failure.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum AwaitedStop {
-    /// `ci-await: … concluded cancelled`.
-    Cancelled,
-    /// `ci-await: … concluded timed_out`.
-    TimedOut,
-    /// `ci-await: timed out after …`.
-    Timeout,
-}
-
 /// The step a failed job's signature falls back to naming.
 pub(super) fn failed_step(job: &CiCommitJobEvidence) -> &str {
     job.failed_step
@@ -54,7 +39,7 @@ pub(super) fn failed_step(job: &CiCommitJobEvidence) -> &str {
 
 /// Every job on `commit`. An answer without a job list is a failed read,
 /// never an empty one.
-pub(super) fn commit_jobs<H: HostEnvironment + ?Sized>(
+pub(super) fn commit_jobs<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace: &Path,
     commit: &str,
@@ -98,6 +83,19 @@ pub(super) fn job_label(job: &CiCommitJobEvidence) -> String {
         Some(workflow) => format!("{workflow} / {name}"),
         None => name.to_string(),
     }
+}
+
+/// A failed waiter whose log names only an awaited cancellation, timeout, or
+/// the waiter's own deadline. Any other emitted line, including a dependency
+/// record, is a different failure.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AwaitedStop {
+    /// `ci-await: … concluded cancelled`.
+    Cancelled,
+    /// `ci-await: … concluded timed_out`.
+    TimedOut,
+    /// `ci-await: timed out after …`.
+    Timeout,
 }
 
 /// The awaited stop a log reports when every emitted line is that signal or
@@ -185,6 +183,8 @@ pub(super) fn concluded_stopped(job: &CiCommitJobEvidence) -> Option<&str> {
     job.conclusion.value().and_then(CiJobConclusion::stopped)
 }
 
+const CONCLUSION_SIGNATURE_PREFIX: &str = "concluded ";
+
 /// Signature of a stop classified from the job conclusion, with no log.
 pub(super) fn conclusion_signature(conclusion: &str) -> String {
     format!("{CONCLUSION_SIGNATURE_PREFIX}{conclusion}")
@@ -223,16 +223,13 @@ pub(super) fn transient_evidence(log: &str) -> Option<String> {
 /// [`transient_evidence`], or the infrastructure signature this workspace
 /// declares that a failed job's log carries. Declared signatures live in
 /// configuration, so core knows no repository's scripts.
-pub(super) fn infrastructure_evidence<H: HostEnvironment + ?Sized>(
+pub(super) fn infrastructure_evidence<H: RuntimeHost + ?Sized>(
     host: &H,
     log: &str,
 ) -> Option<String> {
     transient_evidence(log).or_else(|| {
-        declared_infrastructure_signature(
-            log,
-            &host.run_settings().pr_config.ci_infrastructure_signatures,
-        )
-        .map(str::to_string)
+        declared_infrastructure_signature(log, &host.pr_config().ci_infrastructure_signatures)
+            .map(str::to_string)
     })
 }
 

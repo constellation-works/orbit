@@ -10,28 +10,13 @@ use super::super::process::execute_with_transient_retry;
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
 
-/// Identity and merge-state fields `gh pr view` can answer without the rollup.
-///
-/// `statusCheckRollup` is not in this list. Asking for it makes `gh` send one
-/// GraphQL document that also selects `mergeable` and `mergeStateStatus`, and
-/// expands the rollup through `checkSuite.workflowRun`. On a head with many
-/// check runs GitHub fails that document with "Something went wrong while
-/// executing your query". [`super::status_rollup`] reads the checks afterwards.
-const PR_STATUS_VIEW_FIELDS: &str = concat!(
-    "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,",
-    "reviewDecision,headRefName,headRefOid,baseRefName,",
-    "mergeCommit,url,autoMergeRequest",
-);
-
 /// The pull requests on one head branch in `state`.
 pub(in crate::executor::automation::vcs::operations) fn pr_list(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let head = required_string(input, "head")?;
     let state = optional_string(input, "state").unwrap_or("open");
     list_pull_requests(
-        process_env,
         input,
         &[
             "--state",
@@ -47,11 +32,9 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list(
 /// Every open pull request with its body, which is how a run finds its
 /// tasks' earlier delivery pull requests. Bounded by [`PR_LIST_OPEN_LIMIT`].
 pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     list_pull_requests(
-        process_env,
         input,
         &[
             "--state",
@@ -64,11 +47,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_list_open(
     )
 }
 
-fn list_pull_requests(
-    process_env: &orbit_common::Env,
-    input: &Value,
-    filters: &[&str],
-) -> Result<Value, OrbitError> {
+fn list_pull_requests(input: &Value, filters: &[&str]) -> Result<Value, OrbitError> {
     let workspace_path = required_string(input, "workspace_path")?;
     let args = ["pr", "list"]
         .iter()
@@ -76,7 +55,6 @@ fn list_pull_requests(
         .map(|arg| (*arg).to_string())
         .collect::<Vec<_>>();
     let result = execute_with_transient_retry(
-        process_env,
         "gh",
         &args,
         Some(Path::new(workspace_path)),
@@ -97,7 +75,6 @@ fn list_pull_requests(
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_view(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -115,7 +92,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
         "number,title,body,isDraft,headRefName,baseRefName,files,commits,url".to_string(),
     ];
     let result = execute_with_transient_retry(
-        process_env,
         "gh",
         &args,
         Some(Path::new(workspace_path)),
@@ -134,7 +110,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_view(
 /// rule in one GraphQL snapshot. Completion resolves a method from this live
 /// state before asking GitHub to merge; it never mutates repository settings.
 pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -146,7 +121,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
     })?;
 
     let repository = execute_with_transient_retry(
-        process_env,
         "gh",
         &[
             "repo".to_string(),
@@ -180,7 +154,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_merge_capabilities(
 
     let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){autoMergeAllowed mergeCommitAllowed rebaseMergeAllowed squashMergeAllowed pullRequest(number:$number){baseRefName baseRef{branchProtectionRule{requiresLinearHistory}}}}}";
     let response = execute_with_transient_retry(
-        process_env,
         "gh",
         &[
             "api".to_string(),
@@ -294,26 +267,24 @@ fn normalize_merge_capabilities(
 /// actually merged, and if not, what is holding it — so it selects the merge
 /// state fields instead of widening a shared projection.
 pub(in crate::executor::automation::vcs::operations) fn pr_status(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
     let workspace_path = required_string(input, "workspace_path")?;
-    let Some(pr_number) = pr_number_from_selector(selector) else {
+    if !valid_pr_selector(selector) {
         return Err(OrbitError::InvalidInput(format!(
             "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
         )));
-    };
+    }
     let args = vec![
         "pr".to_string(),
         "view".to_string(),
         selector.to_string(),
         "--json".to_string(),
-        PR_STATUS_VIEW_FIELDS.to_string(),
+        "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefName,headRefOid,baseRefName,mergeCommit,url,autoMergeRequest".to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
         super::super::super::completion_deadline::Deadline::from_input(input)?.execute(
-            process_env,
             "gh",
             args,
             Path::new(workspace_path),
@@ -321,7 +292,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         )?
     } else {
         execute_with_transient_retry(
-            process_env,
             "gh",
             &args,
             Some(Path::new(workspace_path)),
@@ -329,18 +299,11 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             "PR status",
         )?
     };
-    let mut pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
+    let pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
         OrbitError::Execution(format!(
             "private automation VCS PR status returned invalid JSON: {error}"
         ))
     })?;
-    super::status_rollup::attach_status_check_rollup(
-        process_env,
-        input,
-        Path::new(workspace_path),
-        pr_number,
-        &mut pull_request,
-    )?;
     Ok(json!({ "pull_request": pull_request }))
 }
 
@@ -354,7 +317,6 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 /// never failed. The answer carries the head commit it describes; the reader
 /// in `pr/answers.rs` refuses one that is truncated or names another head.
 pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
@@ -400,14 +362,12 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
     loop {
         let executed = match deadline {
             Some(deadline) => deadline.execute(
-                process_env,
                 "gh",
                 args.clone(),
                 Path::new(workspace_path),
                 "PR required checks",
             ),
             None => execute_with_transient_retry(
-                process_env,
                 "gh",
                 &args,
                 Some(Path::new(workspace_path)),

@@ -246,7 +246,6 @@ Most ignored keys stop being recognised on 2026-12-07 or
 | A boolean `machine.worker_containment` (a deprecated value, not a retired key) | Rewritten in place, and the key stays settable: `true` becomes `warn`, `false` becomes `off`, or `strict` when `worker_containment_strict = true` is also set |
 | `workflow.crew_performance_types` | `workflow.task_types` |
 | `workflow.system_crew`, `crew: system` in a template or job | Ignored. System work routes through the [pools](#system-work). |
-| `crew_memory.enabled` | Ignored. Crew memory runs only while an experiment with a memory arm is running. |
 | `[visual_review]`, `[ux_rules]`, `[lease]`, `[assistance]`, `[workflow.crew_ladder]`, `[workflow.regression_risk]`, `[workflow.explore_brief]`, `[review.selective_before_landing]`, `[machine.web_terminal]`, `[machine.web_session]`, `workflow.explore.*`, `workflow.crew_performance*`, `workflow.auto_ship`, `review.verify_findings`, `publication.routine_*`, the `explorer` and `visual_review` purpose pools | Ignored. The feature was removed. |
 | `[attention]`, `[notice]`, `[resident.evolution]`, the `[runtime]` log keys, and any other key under `pr`, `commit`, `workflow`, `machine`, `execution`, `experiments`, `retention`, `automation`, `ci_failure`, `jobs`, `security_alert_sweep` or `worktree` that warns as deprecated | Ignored. The value is fixed, and the warning states it. |
 
@@ -322,7 +321,7 @@ default_crew = "sol"
 | `vision` | Default `true`: the crew may be given images when its executor declares `image_input`. `false` opts a text-only model out. |
 | `description` | Short summary for people. |
 | `tags` | Discovery labels. |
-| `env` | Variables this crew's agents receive on top of `execution.env.pass`, as `NAME` or `NAME=SOURCE`, except the reserved task-identity names (`ORBIT_TASK_ID`, `ORBIT_ACTIVE_TASK_ID`, `AGENT_TASK`). Global config only. See [Provider credentials](#provider-credentials). |
+| `env` | Variables this crew's agents receive on top of `execution.env.pass`, as `NAME` or `NAME=SOURCE`. Global config only. See [Provider credentials](#provider-credentials). |
 | `kind` | `agent` (default) or `human`. See [Human crews](#human-crews). |
 
 Set a field with `orbit config set crews.<name>.<field> <value>`, for example
@@ -332,9 +331,8 @@ command cannot create a crew: add a `[crews.<name>]` table with `provider` and
 
 At dispatch the first crew that is set wins: an explicit crew on the run or
 activity input, then the task's `crew`, then `default_crew`. `default_crew`
-must name a defined crew. If you define crews and leave `default_crew` and
-`CONSTELLATION_DEFAULT_PROVIDER` unset, Orbit uses the `opus` crew if defined.
-If `opus` is missing, Orbit refuses to load and lists the available crews.
+must name a defined crew. If you define crews and leave it unset, Orbit uses
+an `opus` (or legacy `claude`) crew, and otherwise refuses to load.
 
 `gemini` is the legacy Google CLI lane. `ollama` and `openai_compat` are
 recognized provider IDs with no shipped executor, so a crew naming one loads
@@ -600,7 +598,7 @@ and `machine.task_prefix`. `orbit config keys` prints the same list.
 | `workflow.task_pilot_freshness.source_sensitivity` | **Advanced.** string · **Default:** `ignore`<br>Whether a branch-head change counts as that drift: `ignore`, `context_files` (only when a path the task's selectors name changed) or `any`. |
 | `workflow.mid_run_steering.enabled` | bool · **Default:** `false`<br>Lead a run's later prompts with the operator comments written on its task since the run last read them. The shipped pipelines do not commit while one is undelivered. |
 | `workflow.mid_run_steering.max_rounds` | **Advanced.** integer · **Default:** `2`<br>Steering rounds a run may spend at the promotion gate before it holds as `steering_unconsumed` (1–10). |
-| `workflow.standing_drain.enabled` | bool · **Default:** `false`<br>Let the owner host's clock submit one bounded drain, as `orbit run auto` does, when none is live, `backlog` or `proposed` work waits and the drain intent is `on` (a hand start set it and no hand stop paused it since). Setting it is the operator's decision, like creating a routine. See [Standing drain](/how-to/continuous-delivery/#standing-drain) for its intent and recovery behavior. |
+| `workflow.standing_drain.enabled` | bool · **Default:** `false`<br>Let the owner host's clock submit one bounded drain, as `orbit run auto` does, when none is live, `backlog` or `proposed` work waits and the drain intent is `on` (a hand start set it and no hand stop paused it since). Setting it is the operator's decision, like creating a routine. |
 | `workflow.standing_drain.window` | **Advanced.** string · **Default:** `"24h"`<br>Window of each keeper drain, `1m` to `24h`. |
 | `workflow.standing_drain.concurrency` | **Advanced.** integer · **Default:** unset<br>Worker ceiling of each keeper drain (1–64). Unset uses the drain job's default, as `orbit run auto` without `--concurrency` does. |
 | `workflow.standing_drain.complete` | **Advanced.** bool · **Default:** `false`<br>Keeper drains land shipped tasks and mark them `done`, like `orbit run auto --complete`. |
@@ -632,19 +630,15 @@ and `machine.task_prefix`. `orbit config keys` prints the same list.
 | `machine.worker_tasks_max` | **Advanced.** integer · **Default:** `4096`<br>Global only. Worker scope `TasksMax=` (processes plus threads). The macOS watchdog counts processes only. |
 | `machine.mcp.toolsets` | array&lt;string&gt; · **Default:** `[]`<br>Global only. MCP toolsets `orbit mcp serve` and `orbit mcp listen` advertise beside the role or the default surface. A server's `--toolset` replaces this list. See [MCP toolsets](/how-to/mcp-integration/#toolsets). |
 | `machine.mcp.role` | string · **Default:** unset<br>Global only. MCP role `orbit mcp serve` and `orbit mcp listen` serve: `operator`, `manager`, `resident`, `agent` or `reader`. Unset serves the default surface. A server's `--role` replaces it. See [MCP roles](/how-to/mcp-integration/#roles). |
-| `machine.web.trusted_hosts` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Global only. DNS names, besides loopback, that `orbit web serve` admits as `Host`, such as a Tailscale Serve name. No scheme or port. A request through one needs a listed `Tailscale-User-Login`. See [Open it over Tailscale Serve](/how-to/dashboard/#open-it-over-tailscale-serve). |
-| `machine.web.trusted_logins` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Global only. Tailscale login names admitted through a trusted host. Required when `machine.web.trusted_hosts` is set; `orbit web serve` refuses to start without it. |
-| `machine.web.public_url` | string · **Default:** Unset<br>Global only. HTTP or HTTPS origin readers can use to open this machine's dashboard links, with no path, query, or fragment. Set an address reachable from the reader, such as a Tailscale Serve origin or the loopback address of a local dashboard or tunnel. See [Set the public dashboard address](/how-to/dashboard/#set-the-public-dashboard-address). |
-| `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Global only, Linux only. Worker scope `CPUQuota=` as a percentage of one core (`400` is four cores). `0` or unset sets no limit. |
+| `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** unset<br>Global only, Linux only. Worker scope `CPUQuota=` as a percentage of one core (`400` is four cores). `0` or unset sets no limit. |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Global only. Forecast admission: `off`; `shadow` records what it would admit and admits as `off`; `enforce` admits the candidates whose profile fits under the forecast. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Global only. Maximum forecast CPU utilization as a percentage of host cores (1–100). Distinct from the throttle's `cpu_high_percent`. |
 | `machine.auto_concurrency.min_profile_deliveries` | integer · **Default:** `10`<br>Global only. Completed deliveries needed before a profile is used without fallback. |
-| `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Global only. Share of the host's GitHub API quota, per resource (`core`, `graphql`), that agents' `github.*` reads may not spend; once the remaining count is at or below it they are refused locally until the reset. `0` disables the refusal (0–100). See [GitHub quota reserve](#github-quota-reserve). |
-| `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>Global only. The same for background reads (sweeps, auto-task sources, deterministic job steps). Delivery keeps no reserve. `0` disables the refusal (0–100). See [GitHub quota reserve](#github-quota-reserve). |
-| `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Global only. Shortest interval between two reads of GitHub's rate-limit endpoint on the host that a command's own timeout did not cut short (10–3600). A cut-short read records nothing and does not start the interval. See [GitHub quota reserve](#github-quota-reserve). |
+| `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Global only. Share of the host's GitHub API quota, per resource (`core`, `graphql`), that agents' `github.*` reads may not spend; once the remaining count is at or below it they are refused locally until the reset. `0` disables the refusal (0–100). |
+| `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>Global only. The same for background reads (sweeps, auto-task sources, deterministic job steps). Delivery keeps no reserve. `0` disables the refusal (0–100). |
+| `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Global only. Shortest interval between two reads of GitHub's rate-limit endpoint on the host that a command's own timeout did not cut short (10–3600). A cut-short read records nothing and does not start the interval. `orbit tool run github.auth.status` shows the quota record under `quota`. |
 | `tasks.id_start` | integer · **Default:** Unset<br>Floor for this machine's task-ID allocator. Moves only forward, so machines can hold disjoint ID ranges. |
 | `decision_channel.enabled` | bool · **Default:** `false`<br>Raise decision requests for work held on a human decision. |
-| `decision_channel.notice_after` | string · **Default:** `"60m"`<br>How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it. A duration such as `60m`, or `off` to observe none. |
 | `experiments.enabled` | bool · **Default:** `false`<br>Allow experiments to start in this workspace. While false, `orbit experiment start` is refused; drafts can still be defined and edited. |
 | `seeding.routines` | string or array&lt;string&gt; · **Default:** `all`<br>Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems, such as `["worktree_gc", "store_gc"]`. Narrowing it retires a left-out default you never edited; an edited copy moves to `.orbit/.retired-managed/`. |
 | `seeding.auto_tasks` | string or array&lt;string&gt; · **Default:** `all`<br>The same policy for shipped default auto-tasks, by name, such as `["doc-duties", "qa-sweep"]`. |
@@ -663,7 +657,7 @@ and `machine.task_prefix`. `orbit config keys` prints the same list.
 | `commit.body_template` | **Advanced.** string · **Default:** Unset<br>Template for single-task commit bodies, before the trailers. |
 | `branch.name_template` | **Advanced.** string · **Default:** `{{prefix}}/{{task_id}}-{{hash}}`<br>Template for single-task delivery branch names; must contain `{{task_id}}` and `{{hash}}`. |
 | `pr.task_url_template` | **Advanced.** string · **Default:** Unset<br>URL template that links a task ID in pull request descriptions. |
-| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER`<br>Environment variables passed to agent subprocesses. Your list replaces the default. macOS also passes `__CF_USER_TEXT_ENCODING` by default. `ORBIT_TASK_ID`, `ORBIT_ACTIVE_TASK_ID` and `AGENT_TASK` are reserved: an activity bound to one task receives its own ID in all three, and any other activity receives none, whatever `pass`, a crew `env` or the launching process holds. See [Provider credentials](#provider-credentials). |
+| `execution.env.pass` | array&lt;string&gt; · **Default:** `HOME`, `PATH`, `CODEX_HOME`, `TMPDIR`, `USER`<br>Environment variables passed to agent subprocesses. Your list replaces the default. macOS also passes `__CF_USER_TEXT_ENCODING` by default. See [Provider credentials](#provider-credentials). |
 | `execution.env.login_auth` | array&lt;string&gt; · **Default:** `[]`<br>Providers (`claude`, `codex`) whose agents sign in through the CLI's own login. Their credential variables in `execution.env.pass` are not reported when unset. Orbit reads no credential; this is your declaration. |
 | `execution.codex.sandbox` | string · **Default:** `workspace-write`<br>Codex sandbox mode: `read-only`, `workspace-write` or `danger-full-access`. |
 | `execution.codex.approval_policy` | **Advanced.** string · **Default:** Unset<br>Codex approval policy: `untrusted`, `on-request` or `never`. |
@@ -692,50 +686,6 @@ Notes:
   `orbit auto-task toggle delivery-code-review on`.
 - An installed plugin's declared settings are settable as
   `plugins.<ns>.<key>`, and crew fields as `crews.<name>.<field>`.
-
-## GitHub quota reserve
-
-Every GitHub API call this host makes spends one account's quota. Orbit
-tracks that quota and holds background and agent reads back, so delivery
-keeps a reserve.
-
-```toml
-[machine.github_quota]
-agent_reserve_percent = 20
-background_reserve_percent = 10
-refresh_interval_seconds = 60
-```
-
-These keys are global only. Set them with `orbit config set --global`.
-
-- **What is tracked.** One record per GitHub host and account, with the
-  REST (`core`) and GraphQL (`graphql`) buckets counted apart. Orbit
-  refreshes it from GitHub's rate-limit endpoint, which costs no quota,
-  at most once per `refresh_interval_seconds` (10–3600 seconds, default
-  `60`). A refresh cut short by the calling command's own timeout records
-  nothing and does not start the interval.
-- **Who keeps a reserve.** Delivery (opening, completing, landing and
-  merging pull requests, and the task forge) keeps no reserve and runs
-  the quota to zero. Background reads (sweeps, auto-task sources, and
-  `github.*` calls a deterministic job step makes) stop at
-  `background_reserve_percent` (default `10`). Agent `github.*` reads stop
-  at `agent_reserve_percent` (default `20`). A reserve of `0` disables
-  that class's refusal. A read is refused locally, without calling
-  GitHub, once the remaining count is at or below its class's reserve.
-- **Holds.** After GitHub's authenticated primary rate-limit answer for a
-  resource, or a rate-limit read showing that resource empty, every read
-  of that resource on the host, delivery included, is refused locally
-  until GitHub's reset. The other resource is unaffected. A local refusal
-  carries the same typed throttle as GitHub's own answer: it names the
-  resource and the time reads may resume. Do not retry before then.
-  When GitHub's answer cannot be read, or answers for an
-  unauthenticated caller, reads stay allowed and the quota reports
-  `unknown`, never zero remaining.
-- **Check the record.** `orbit tool run github.auth.status` reports the
-  record under `quota`: per resource the limit, remaining count and reset
-  time (`state: unknown` when GitHub's answer could not be read), whether
-  agent, background or delivery reads are currently refused, and each
-  class's call and refusal counts in the current window.
 
 ## Host evidence
 

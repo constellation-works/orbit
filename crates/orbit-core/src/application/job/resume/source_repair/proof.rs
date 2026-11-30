@@ -3,16 +3,6 @@ use super::observation::{authenticated_checkpoint, auto_fix_advanced_head};
 use super::*;
 use crate::application::task::NativePublicationIdentity;
 
-/// The flags a publication-chain read takes: the explicit operator path, the
-/// held retry lineage, preloaded history, and whether the read observes.
-#[derive(Clone, Copy)]
-pub(super) struct PublicationReads<'a> {
-    pub(super) explicit: bool,
-    pub(super) held_retry_lineage: Option<&'a [String]>,
-    pub(super) history: Option<&'a [TaskHistoryEntry]>,
-    pub(super) observational: bool,
-}
-
 /// Authenticated publication identity, independent of recovery admission.
 pub(crate) struct NativePublicationProof {
     pub(crate) branch: String,
@@ -60,14 +50,13 @@ impl OrbitRuntime {
         let Some(source) = self.get_job_run_backend(run_id)? else {
             return Ok(None);
         };
-        let backlog = task.status == TaskStatus::Backlog;
         if source.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
             || source
                 .executed_on
                 .as_ref()
                 .is_none_or(|origin| origin.machine_id != machine.machine_id)
             || source.input.as_ref().is_none_or(|input| {
-                (!backlog && input["completion"] != "done")
+                input["completion"] != "done"
                     || input["claimed"] == true
                     || carried_task_ids(input) != BTreeSet::from([task.id.clone()])
             })
@@ -113,7 +102,6 @@ impl OrbitRuntime {
         let rules = crate::runtime::RuntimeKernel::completion_hold_rules(self);
         if !rules.is_empty()
             && let Some(hold) = orbit_engine::candidate_commit_completion_hold(
-                self.env(),
                 rules,
                 task,
                 &self.paths().repo_root,
@@ -212,34 +200,6 @@ impl OrbitRuntime {
         explicit: bool,
         held_retry_lineage: Option<&[String]>,
     ) -> Result<NativePublicationProof, OrbitError> {
-        self.authenticate_publication_chain_with(
-            source,
-            task,
-            state,
-            job,
-            PublicationReads {
-                explicit,
-                held_retry_lineage,
-                history: None,
-                observational: false,
-            },
-        )
-    }
-
-    pub(super) fn authenticate_publication_chain_with(
-        &self,
-        source: &JobRun,
-        task: &Task,
-        state: &PipelineState,
-        job: &JobV2,
-        reads: PublicationReads<'_>,
-    ) -> Result<NativePublicationProof, OrbitError> {
-        let PublicationReads {
-            explicit,
-            held_retry_lineage,
-            history,
-            observational,
-        } = reads;
         let source_id = source.run_id.as_str();
         let owner_id = held_retry_lineage
             .and_then(|lineage| lineage.first())
@@ -282,15 +242,14 @@ impl OrbitRuntime {
             .as_ref()
             .is_some_and(|input| input.get(SOURCE_REPAIR_KEY).is_some())
         {
-            Some(self.source_repair_adopted_binding_with(
+            Some(self.source_repair_adopted_binding(
                 source,
                 task,
                 worktree,
                 checkpoint("resume_candidate", "candidate_resume")?,
-                history,
             )?)
         } else {
-            self.read_owner_publication_binding_with(owner_id, false, observational, history)?
+            self.read_owner_publication_binding(owner_id, false)?
         };
         // Setup precedes adoption and keeps its per-run branch. Only the
         // authenticated operator continuation may replace that branch identity.
@@ -300,24 +259,16 @@ impl OrbitRuntime {
         };
         let pushed = field(push, "local_sha")?;
         let synced = field(sync, "head_sha")?;
-        let base_sha = field(sync, "base_sha")?;
-        let implementation = publication::ValidationEvidence {
-            runtime: self,
-            run_id: owner_id,
-            task_id,
-            base: base_sha,
-            branch,
-        }
-        .implementation_head(job, state, &checkpoint, (synced, pushed))?;
         let head = publication::published_head(
             job,
             state,
             &checkpoint,
             source.state,
-            (implementation, base_sha, push),
+            (sync, push),
             branch,
             &self.paths().repo_root,
         )?;
+        let base_sha = field(sync, "base_sha")?;
         let base_branch = field(sync, "base")?;
         let number = match pr {
             Some(pr) => field(pr, "pr_number")?,
@@ -332,15 +283,8 @@ impl OrbitRuntime {
         // recorded; any other move of the branch is still refused below.
         let single_source = [source_id.to_string()];
         let push_lineage = held_retry_lineage.unwrap_or(&single_source);
-        let loaded_history;
-        let history = match history {
-            Some(history) => history,
-            None => {
-                loaded_history = self.get_task_history(task_id)?;
-                &loaded_history
-            }
-        };
-        let advanced = auto_fix_advanced_head(history, push_lineage, number, head);
+        let advanced =
+            auto_fix_advanced_head(&self.get_task_history(task_id)?, push_lineage, number, head);
         let head = advanced.as_str();
         // An incomplete before-landing review's failure handoff may have
         // pushed the reviewer's commit onto that head [ORB-25671]. Follow

@@ -1,99 +1,16 @@
 //! Mutation provenance that disqualifies read-only completion continuation.
-
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
 use crate::task::TaskHistoryEntry;
 
 /// Written before a completion merge, auto-merge or local rebase is attempted.
-/// Only a matching local refusal before dispatch can disprove a merge attempt.
+/// A refused or unknown reply does not erase the attempt.
 pub const PR_COMPLETION_MUTATION_STARTED_EVENT: &str = "pr_completion_mutation_started";
-
-/// Written when the local quota guard proves a particular merge was unsent.
-pub const PR_COMPLETION_MUTATION_UNSENT_EVENT: &str = "pr_completion_mutation_unsent";
-
-/// Quota evidence that discharges one write-ahead merge attempt.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrCompletionMutationUnsent {
-    /// The unique attempt identifier written before invoking the operation.
-    pub attempt_id: String,
-    /// The batch that owns the reviewed publication.
-    pub run_id: String,
-    /// The pull request selector passed to the operation.
-    pub pr_number: String,
-    /// The exhausted GitHub quota bucket.
-    pub resource: String,
-    /// Unix seconds at which the exhausted window ends.
-    pub reset_epoch_seconds: u64,
-}
-
-/// Write-ahead records paired with any later system proof that the exact
-/// merge attempt was never sent. Legacy or malformed starts stay unmatched.
-pub fn pr_completion_mutation_attempts(
-    history: &[TaskHistoryEntry],
-) -> impl Iterator<Item = (&TaskHistoryEntry, Option<PrCompletionMutationUnsent>)> {
-    let proofs: BTreeMap<_, _> = history
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| {
-            entry.event == PR_COMPLETION_MUTATION_UNSENT_EVENT && entry.by == "system"
-        })
-        .filter_map(|(index, entry)| {
-            let proof: PrCompletionMutationUnsent =
-                serde_json::from_str(entry.note.as_deref()?).ok()?;
-            if proof.attempt_id.is_empty()
-                || proof.run_id.is_empty()
-                || proof.pr_number.is_empty()
-                || !matches!(proof.resource.as_str(), "core" | "graphql")
-                || proof.reset_epoch_seconds == 0
-            {
-                return None;
-            }
-            Some((proof.attempt_id.clone(), (index, proof)))
-        })
-        .collect();
-    history
-        .iter()
-        .enumerate()
-        .filter(|(_, entry)| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT)
-        .map(move |(index, entry)| {
-            let proof = (|| {
-                let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-                if entry.by != "system"
-                    || !matches!(note["operation"].as_str(), Some("merge" | "auto_merge"))
-                {
-                    return None;
-                }
-                let (proof_index, proof) = proofs.get(note["attempt_id"].as_str()?)?;
-                (*proof_index > index
-                    && note["run_id"] == proof.run_id
-                    && note["pr_number"] == proof.pr_number)
-                    .then(|| proof.clone())
-            })();
-            (entry, proof)
-        })
-}
-
-/// Whether a merge or auto-merge may have been sent. Unknown operations are
-/// treated as merges so an unreadable write-ahead record stays fail-closed.
-pub fn pr_completion_has_merge_provenance(history: &[TaskHistoryEntry]) -> bool {
-    pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
-        unsent.is_none()
-            && !entry
-                .note
-                .as_deref()
-                .and_then(|note| serde_json::from_str::<Value>(note).ok())
-                .is_some_and(|note| note["operation"] == "rebase")
-    })
-}
 
 /// Whether this task has ever admitted a repair or attempted a completion mutation.
 ///
-/// Unreadable reservations cannot prove absence of a mutation. Prior task
-/// repairs retain their governed recovery route even when they produced the
-/// same commit/tree.
+/// Deliberately inspect event presence, including malformed or incomplete notes:
+/// an unreadable reservation cannot prove absence of a mutation. This narrow
+/// continuation supports original publications only; prior task repairs retain
+/// their governed recovery route even when they produced the same commit/tree.
 pub fn pr_completion_has_mutation_provenance(history: &[TaskHistoryEntry]) -> bool {
     history.iter().any(|entry| {
         matches!(
@@ -104,6 +21,7 @@ pub fn pr_completion_has_mutation_provenance(history: &[TaskHistoryEntry]) -> bo
                 | super::PR_INFRASTRUCTURE_RESERVED_EVENT
                 | crate::workflow::SOURCE_REPAIR_RESERVED
                 | crate::workflow::SOURCE_REPAIR_LINKED
+                | PR_COMPLETION_MUTATION_STARTED_EVENT
         )
-    }) || pr_completion_mutation_attempts(history).any(|(_, unsent)| unsent.is_none())
+    })
 }

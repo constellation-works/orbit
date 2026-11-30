@@ -3,8 +3,7 @@
 //! the host's size and admit thresholds.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use orbit_common::OrbitError;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -25,7 +24,7 @@ fn resource_profiles_disclose_the_all_selection_limit_with_more_retained_deliver
             // age retention. Seed them in one transaction, without live workers.
             runtime.sqlite_store().unwrap().with_transaction(|tx| {
                 let db = tx.connection();
-                let store = |error: rusqlite::Error| OrbitError::Store(error.to_string());
+                let store = |error: rusqlite::Error| orbit_core::OrbitError::Store(error.to_string());
                 let mut run = db.prepare(
                     "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, \
                          scheduled_at, created_at, finished_at) \
@@ -126,7 +125,7 @@ fn delivery(
         .unwrap()
         .with_transaction(|tx| {
             let db = tx.connection();
-            let store = |error: rusqlite::Error| OrbitError::Store(error.to_string());
+            let store = |error: rusqlite::Error| orbit_core::OrbitError::Store(error.to_string());
             db.execute(
                 "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, \
                      scheduled_at, created_at, finished_at) \
@@ -165,12 +164,8 @@ fn delivery(
 /// raw appended table header would be a duplicate.
 fn set_global_config(fixture: &Fixture, values: &[(&str, &str)]) {
     let path = fixture.global.join("config.toml");
-    let mut store = orbit_config::ConfigStore::open(
-        &orbit_common::Env::capture(),
-        orbit_config::ConfigScope::Global,
-        &path,
-    )
-    .unwrap();
+    let mut store =
+        orbit_config::ConfigStore::open(orbit_config::ConfigScope::Global, &path).unwrap();
     for (key, value) in values {
         store.set_value(key, value).unwrap();
     }
@@ -184,12 +179,11 @@ fn admitting_runtime(fixture: &Fixture) -> OrbitRuntime {
         &orbit_registry::workspace_registry::registry_path_for(&fixture.global),
     )
     .unwrap();
-    orbit_cmd::test_support::open_registered_checkout(
+    orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
         &fixture.global,
         &registry.workspaces[0],
         &registry.checkouts[0],
     )
-    .map(orbit_core::composition::Opening::into_runtime)
     .unwrap()
 }
 

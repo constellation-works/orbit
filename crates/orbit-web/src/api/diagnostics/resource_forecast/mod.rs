@@ -12,15 +12,47 @@
 
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::HostCapacity;
-use orbit_core::app::run::{
+use orbit_core::runtime::host_resource::accuracy::{
     AccuracySelection, DrainLimiters, DrainShadowDecisions, OffsetAccuracy,
 };
+use orbit_core::runtime::host_resource::forecast::HostCapacity;
 use serde::Serialize;
 
 use crate::state::Ws;
-use crate::state::run_read;
+
+pub(in crate::api) async fn diagnostics_resource_forecast(Ws(runtime): Ws) -> Response {
+    match super::super::blocking("resource forecast", move || {
+        let workspace_id = runtime.workspace_id()?;
+        let settings = runtime.auto_concurrency_settings();
+        let report = runtime.forecast_accuracy_selected(AccuracySelection::latest(), Utc::now())?;
+        serde_json::to_value(ResourceForecastBody {
+            workspace_id: &workspace_id,
+            configured_mode: &settings.mode,
+            host: runtime.host_capacity(),
+            admit_cpu_percent: settings.admit_cpu_percent,
+            admit_memory_percent: orbit_config::AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT,
+            min_profile_deliveries: settings.min_profile_deliveries,
+            horizon_cap_minutes: orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
+            accuracy: AccuracyBody {
+                since: report.since,
+                report_at: report.report_at,
+                selection: &report.selection,
+                forecasts: report.forecasts,
+                offsets: &report.offsets,
+                drains: &report.drains,
+                limiters: &report.limiters,
+            },
+        })
+        .map_err(|error| {
+            orbit_core::OrbitError::Execution(format!("encode resource forecast: {error}"))
+        })
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
+    }
+}
 
 #[derive(Serialize)]
 struct ResourceForecastBody<'a> {
@@ -46,41 +78,4 @@ struct AccuracyBody<'a> {
     offsets: &'a [OffsetAccuracy],
     drains: &'a [DrainShadowDecisions],
     limiters: &'a [DrainLimiters],
-}
-
-pub(in crate::api) async fn diagnostics_resource_forecast(Ws(runtime): Ws) -> Response {
-    match super::super::blocking("resource forecast", move || {
-        let workspace_id = run_read(&runtime, RunCommand::workspace_id())?;
-        let settings = run_read(&runtime, RunCommand::auto_concurrency_settings())?;
-        let report = run_read(
-            &runtime,
-            RunCommand::forecast_accuracy(AccuracySelection::latest(), Utc::now()),
-        )?;
-        serde_json::to_value(ResourceForecastBody {
-            workspace_id: &workspace_id,
-            configured_mode: &settings.mode,
-            host: run_read(&runtime, RunCommand::host_capacity())?,
-            admit_cpu_percent: settings.admit_cpu_percent,
-            admit_memory_percent: orbit_config::AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT,
-            min_profile_deliveries: settings.min_profile_deliveries,
-            horizon_cap_minutes: orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-            accuracy: AccuracyBody {
-                since: report.since,
-                report_at: report.report_at,
-                selection: &report.selection,
-                forecasts: report.forecasts,
-                offsets: &report.offsets,
-                drains: &report.drains,
-                limiters: &report.limiters,
-            },
-        })
-        .map_err(|error| {
-            orbit_common::OrbitError::Execution(format!("encode resource forecast: {error}"))
-        })
-    })
-    .await
-    {
-        Ok(value) => Json(value).into_response(),
-        Err(response) => *response,
-    }
 }

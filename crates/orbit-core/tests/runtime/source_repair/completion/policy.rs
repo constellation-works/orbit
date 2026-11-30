@@ -1,9 +1,8 @@
 //! Config drift cannot turn a read-only forge outage into an operator repair.
 use super::*;
-use orbit_engine::ReviewGate;
 
 fn reload(f: &mut Fixture) {
-    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+    f.runtime = orbit_core::OrbitRuntime::from_roots(
         &f._root.path().join("global"),
         &f.repo.join(".orbit"),
     )
@@ -223,7 +222,8 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
                 answer["baseRefName"] = json!("other-base");
                 std::fs::write(&f.answer, answer.to_string()).unwrap();
             }
-            "receipt" => orbit_core::test_support::EngineHost::new(&f.runtime)
+            "receipt" => f
+                .runtime
                 .attach_task_validation_log(
                     &f.task,
                     &f.source.run_id,

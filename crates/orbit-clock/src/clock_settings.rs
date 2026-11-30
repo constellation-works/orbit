@@ -5,11 +5,12 @@
 //! [ORB-22688]. The file is the only state here: no runtime access, and the
 //! caller names the global root.
 
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::{Path, PathBuf};
 
 const CLOCK_SETTINGS_FILE: &str = "clock.toml";
 

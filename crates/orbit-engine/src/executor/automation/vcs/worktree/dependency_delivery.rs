@@ -19,14 +19,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use orbit_common::{DependencyNotDelivered, Env, OrbitError};
+use orbit_common::{DependencyNotDelivered, OrbitError};
 use orbit_types::task::{TaskStatus, archived_task_completed_before_archive};
 use serde_json::Value;
 
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 
-use crate::executor::automation::vcs::delivery_marker::commits_matching;
-use crate::executor::automation::vcs::git::{BaseSyncMode, git_output, normalize_base_branch};
+use super::super::delivery_marker::commits_matching;
 
 /// How many delivery commits to name per undelivered dependency. Enough to
 /// identify the branch to land; the message stays readable.
@@ -43,15 +42,6 @@ const MAX_EVIDENCE_COMMITS: usize = 3;
 pub(in crate::executor::automation) enum DependencyDeliveryMode {
     Enforce,
     Ignore,
-}
-
-/// One dependency that lifecycle-completed but whose delivery commits are not
-/// reachable from the base.
-#[derive(Debug)]
-struct UndeliveredDependency {
-    task_id: String,
-    dependency_id: String,
-    commits: Vec<String>,
 }
 
 pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
@@ -72,6 +62,15 @@ pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
     }
 }
 
+/// One dependency that lifecycle-completed but whose delivery commits are not
+/// reachable from the base.
+#[derive(Debug)]
+struct UndeliveredDependency {
+    task_id: String,
+    dependency_id: String,
+    commits: Vec<String>,
+}
+
 /// Refuse the run when any done dependency of `task_ids` is undelivered into
 /// `base_sha`.
 ///
@@ -84,7 +83,7 @@ pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
 /// different from the one the worktree is created at. `base_ref` is carried
 /// only to name the base in the diagnostic.
 pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    H: RuntimeHost + ?Sized,
 >(
     host: &H,
     repo_root: &Path,
@@ -127,9 +126,7 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
             if !completed {
                 continue;
             }
-            if let Some(commits) =
-                undelivered_commits(&host.process_env(), repo_root, &dependency_id, base_sha)?
-            {
+            if let Some(commits) = undelivered_commits(repo_root, &dependency_id, base_sha)? {
                 undelivered.push(UndeliveredDependency {
                     task_id: task_id.clone(),
                     dependency_id,
@@ -155,51 +152,6 @@ pub(in crate::executor::automation) fn ensure_dependencies_delivered_into_base<
     }
 }
 
-/// The read-only form of `ensure_dependencies_delivered_into_base` for backlog
-/// selection: the first done dependency of `task_id` whose commits exist only
-/// on other refs than `base`, or `None` when every dependency is delivered.
-///
-/// `base` is a branch name, read as the local branch for [`BaseSyncMode::Local`]
-/// and as the remote-tracking ref otherwise. Nothing is fetched here: the
-/// caller decides whether to refresh a stale tracking ref and ask again. A base
-/// that does not resolve yields `None`, because selection must not guess and
-/// `worktree_setup` stays the gate that refuses.
-pub fn undelivered_dependency_for_admission<
-    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
->(
-    host: &H,
-    process_env: &Env,
-    repo_root: &Path,
-    task_id: &str,
-    base: &str,
-    sync_mode: BaseSyncMode,
-) -> Result<Option<DependencyNotDelivered>, OrbitError> {
-    let Ok(branch) = normalize_base_branch(base) else {
-        return Ok(None);
-    };
-    let base_ref = match sync_mode {
-        BaseSyncMode::Local => format!("refs/heads/{branch}"),
-        BaseSyncMode::Remote => format!("refs/remotes/origin/{branch}"),
-    };
-    let Ok(base_sha) = git_output(
-        process_env,
-        repo_root,
-        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
-    ) else {
-        return Ok(None);
-    };
-    match ensure_dependencies_delivered_into_base(
-        host,
-        repo_root,
-        &[task_id.to_string()],
-        &base_ref,
-        &base_sha,
-    ) {
-        Err(OrbitError::DependencyNotDelivered(detail)) => Ok(Some(*detail)),
-        result => result.map(|()| None),
-    }
-}
-
 /// `Some(commits)` when the repository holds delivery commits for
 /// `dependency_id` and none of them reached `base_sha`; `None` when the
 /// dependency is delivered, or when the repository holds no commit for it at
@@ -217,23 +169,16 @@ pub fn undelivered_dependency_for_admission<
 /// work delivered from another workspace) is indistinguishable from one that
 /// never needed a commit, and blocking on that would be a guess.
 fn undelivered_commits(
-    process_env: &orbit_common::Env,
     repo_root: &Path,
     dependency_id: &str,
     base_sha: &str,
 ) -> Result<Option<Vec<String>>, OrbitError> {
     let marker = format!("[{dependency_id}]");
-    if !commits_matching(process_env, repo_root, &marker, &[base_sha], Some(1))?.is_empty() {
+    if !commits_matching(repo_root, &marker, &[base_sha], Some(1))?.is_empty() {
         return Ok(None);
     }
 
-    let elsewhere = commits_matching(
-        process_env,
-        repo_root,
-        &marker,
-        &["--all"],
-        Some(MAX_EVIDENCE_COMMITS),
-    )?;
+    let elsewhere = commits_matching(repo_root, &marker, &["--all"], Some(MAX_EVIDENCE_COMMITS))?;
     Ok((!elsewhere.is_empty()).then_some(elsewhere))
 }
 

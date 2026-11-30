@@ -3,6 +3,7 @@
 //! `skip`; on `deliveries_landed` and `state` triggers it dispatches nothing
 //! and keeps the owed deliveries and due members until it opens.
 
+use super::{at, isolated};
 use chrono::{DateTime, Utc};
 use orbit_automation::auto_tasks::scheduler::{
     AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe, SchedulerOptions,
@@ -21,7 +22,16 @@ use orbit_types::workflow::{AutoTaskDefinition, JobRunState};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
-use super::{at, isolated};
+fn verdict(open: bool) -> GuardVerdict {
+    if open {
+        GuardVerdict::Open
+    } else {
+        GuardVerdict::Closed {
+            reason: GUARD_FALSE,
+            detail: "`board.eligible.empty` is false".into(),
+        }
+    }
+}
 
 struct GuardedAutoHost {
     root: PathBuf,
@@ -33,15 +43,12 @@ impl AutoTaskDispatch for GuardedAutoHost {
     fn evaluate_guard(&self, _: &AutoTaskDefinition, _: DateTime<Utc>) -> GuardVerdict {
         verdict(self.open.get())
     }
-
     fn definition_root(&self) -> PathBuf {
         self.root.clone()
     }
-
     fn state_dir(&self) -> PathBuf {
         self.root.join("state")
     }
-
     fn evaluate_delivery(
         &self,
         _: &AutoTaskDefinition,
@@ -50,16 +57,13 @@ impl AutoTaskDispatch for GuardedAutoHost {
     ) -> Result<orbit_types::workflow::automation::AutomationDiagnostic, OrbitError> {
         panic!("guard fixture has no delivery trigger")
     }
-
     fn has_open_instance(&self, _: &AutoTaskDefinition) -> Result<Option<String>, OrbitError> {
         Ok(None)
     }
-
     fn mint_task(&self, _: &AutoTaskDefinition) -> Result<String, OrbitError> {
         self.minted.set(self.minted.get() + 1);
         Ok(format!("fixture-task-{}", self.minted.get()))
     }
-
     fn probe_change_since_last_sweep(
         &self,
         _: &AutoTaskDefinition,
@@ -67,50 +71,12 @@ impl AutoTaskDispatch for GuardedAutoHost {
     ) -> Result<ChangeProbe, OrbitError> {
         panic!("guard fixture has no change precondition")
     }
-
     fn probe_blocked_candidates(
         &self,
         _: &AutoTaskDefinition,
         _: DateTime<Utc>,
     ) -> Result<BlockedCandidateProbe, OrbitError> {
         panic!("guard fixture has no blocked-candidate precondition")
-    }
-}
-
-#[derive(Default)]
-struct GuardedRoutineHost {
-    submitted: RefCell<Vec<String>>,
-    open: Cell<bool>,
-}
-
-impl RoutineDispatch for GuardedRoutineHost {
-    fn evaluate_guard(&self, _: &LoadedRoutine, _: DateTime<Utc>) -> GuardVerdict {
-        verdict(self.open.get())
-    }
-
-    fn submit(&self, _: &Path, _: &str, _: &str, slot: &str) -> Result<String, OrbitError> {
-        let mut submitted = self.submitted.borrow_mut();
-        submitted.push(slot.into());
-        Ok(format!("fixture-run-{}", submitted.len()))
-    }
-
-    fn run_state(&self, _: &Path, _: &str) -> Option<JobRunState> {
-        Some(JobRunState::Success)
-    }
-
-    fn run_owner_liveness(&self, _: &Path, _: &str) -> RunOwnerLiveness {
-        RunOwnerLiveness::Alive
-    }
-}
-
-fn verdict(open: bool) -> GuardVerdict {
-    if open {
-        GuardVerdict::Open
-    } else {
-        GuardVerdict::Closed {
-            reason: GUARD_FALSE,
-            detail: "`board.eligible.empty` is false".into(),
-        }
     }
 }
 
@@ -160,6 +126,29 @@ fn a_closed_auto_task_guard_holds_the_slot_under_wait_and_consumes_it_under_skip
         );
         tick("2026-10-30T02:05:00Z");
         assert_eq!(host.minted.get(), minted_next_slot, "{miss}");
+    }
+}
+
+#[derive(Default)]
+struct GuardedRoutineHost {
+    submitted: RefCell<Vec<String>>,
+    open: Cell<bool>,
+}
+
+impl RoutineDispatch for GuardedRoutineHost {
+    fn evaluate_guard(&self, _: &LoadedRoutine, _: DateTime<Utc>) -> GuardVerdict {
+        verdict(self.open.get())
+    }
+    fn submit(&self, _: &Path, _: &str, _: &str, slot: &str) -> Result<String, OrbitError> {
+        let mut submitted = self.submitted.borrow_mut();
+        submitted.push(slot.into());
+        Ok(format!("fixture-run-{}", submitted.len()))
+    }
+    fn run_state(&self, _: &Path, _: &str) -> Option<JobRunState> {
+        Some(JobRunState::Success)
+    }
+    fn run_owner_liveness(&self, _: &Path, _: &str) -> RunOwnerLiveness {
+        RunOwnerLiveness::Alive
     }
 }
 
@@ -247,12 +236,12 @@ fn a_closed_deliveries_landed_guard_keeps_the_owed_deliveries_until_it_opens() {
 
     // Due by count, then past max_wait: the guard still dispatches nothing.
     for minutes in [0, 61] {
-        let held = super::delivery::evaluate_at(&store, &host, &trigger, true, minutes).unwrap();
+        let held =
+            super::delivery::evaluate_at(store.as_ref(), &host, &trigger, true, minutes).unwrap();
         assert!(held.reason.starts_with(GUARD_FALSE), "{held:?}");
         assert!(host.actions.lock().unwrap().is_empty(), "{held:?}");
         let state = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(super::delivery::CONSUMER))
+            .automation_state(super::delivery::CONSUMER)
             .unwrap()
             .unwrap();
         assert_eq!(state.pending.len(), 2, "the deliveries stay owed");
@@ -266,7 +255,7 @@ fn a_closed_deliveries_landed_guard_keeps_the_owed_deliveries_until_it_opens() {
     }
 
     *host.deferral.lock().unwrap() = None;
-    super::delivery::evaluate_at(&store, &host, &trigger, true, 62).unwrap();
+    super::delivery::evaluate_at(store.as_ref(), &host, &trigger, true, 62).unwrap();
     assert_eq!(
         host.actions.lock().unwrap().len(),
         1,
@@ -276,22 +265,17 @@ fn a_closed_deliveries_landed_guard_keeps_the_owed_deliveries_until_it_opens() {
 
 #[test]
 fn a_closed_state_guard_withholds_due_members_until_it_opens() {
-    let store = Store::open_in_memory().unwrap();
+    let store = orbit_store::compose::automation_store(Store::open_in_memory().unwrap()).unwrap();
     let host = super::member_consumers::Host::new();
     *host.withhold.borrow_mut() = Some(closed_guard());
-    let tick = |minute| super::member_consumers::tick(&store, &host, minute);
+    let tick = |minute| super::member_consumers::tick(store.as_ref(), &host, minute);
 
     for minute in [0, 2, 11] {
         tick(minute);
         assert!(host.actions.borrow().is_empty(), "minute {minute}");
     }
     let state = store
-        .read()
-        .and_then(|snapshot| {
-            snapshot
-                .automation()
-                .state(super::member_consumers::CONSUMER)
-        })
+        .automation_state(super::member_consumers::CONSUMER)
         .unwrap()
         .unwrap();
     let members = state.members.unwrap();

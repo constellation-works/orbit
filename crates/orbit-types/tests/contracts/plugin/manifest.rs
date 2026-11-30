@@ -1,32 +1,8 @@
 use orbit_types::plugin::{
-    MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES, PluginBackend, PluginBackendType, PluginCliShape,
-    PluginExecutionKind, PluginManifest, PluginMcpScope, PluginMetadata, PluginPanelGroup,
-    PluginPanelRender, PluginPermissions, PluginRequires, PluginSandbox, PluginSpec,
-    PluginToolSpec, PluginWebLink, PluginWebPage, PluginWebPanel, PluginWebSection,
+    PluginBackend, PluginBackendType, PluginExecutionKind, PluginManifest, PluginMcpScope,
+    PluginMetadata, PluginPanelGroup, PluginPanelRender, PluginPermissions, PluginRequires,
+    PluginSandbox, PluginSpec, PluginToolSpec, PluginWebLink, PluginWebPanel, PluginWebSection,
 };
-
-const BUILD_MANIFEST: &str = r#"
-schemaVersion: 2
-kind: Plugin
-metadata:
-  name: graph
-  version: 0.4.1
-spec:
-  backend:
-    type: exec
-    command: bin/orbit-graph
-  tools:
-    - name: query
-      execution_kind: read_only
-  build:
-    programs: [cargo]
-    fetch: [cargo, fetch, --locked]
-    command: [cargo, build, --release, --offline, --locked, --target-dir, "{{build_dir}}/target"]
-    outputs:
-      - from: target/release/orbit-graph
-        to: bin/orbit-graph
-    timeout_ms: 1200000
-"#;
 
 fn minimal() -> PluginManifest {
     PluginManifest {
@@ -125,7 +101,6 @@ fn a_panel_over_a_mutating_tool_is_refused_by_name() {
     manifest.spec.web = Some(PluginWebSection {
         panels: vec![panel("index", "tool:hello")],
         links: vec![],
-        pages: vec![],
     });
     manifest
         .validate_structure()
@@ -134,7 +109,6 @@ fn a_panel_over_a_mutating_tool_is_refused_by_name() {
     manifest.spec.web = Some(PluginWebSection {
         panels: vec![panel("index", "tool:maintain")],
         links: vec![],
-        pages: vec![],
     });
     let error = manifest.validate_structure().unwrap_err();
     assert_eq!(error.field, "spec.web.panels[0].source");
@@ -160,7 +134,6 @@ fn a_link_url_must_be_http_or_https() {
                 title: "Explorer".into(),
                 url: url.into(),
             }],
-            pages: vec![],
         });
         let error = manifest.validate_structure().unwrap_err();
         assert_eq!(error.field, "spec.web.links[0].url", "{url}");
@@ -176,12 +149,34 @@ fn a_link_url_must_be_http_or_https() {
             title: "Explorer".into(),
             url: "HTTPS://example.test/{{config.path}}".into(),
         }],
-        pages: vec![],
     });
     manifest
         .validate_structure()
         .expect("the scheme check is case-insensitive");
 }
+
+const BUILD_MANIFEST: &str = r#"
+schemaVersion: 2
+kind: Plugin
+metadata:
+  name: graph
+  version: 0.4.1
+spec:
+  backend:
+    type: exec
+    command: bin/orbit-graph
+  tools:
+    - name: query
+      execution_kind: read_only
+  build:
+    programs: [cargo]
+    fetch: [cargo, fetch, --locked]
+    command: [cargo, build, --release, --offline, --locked, --target-dir, "{{build_dir}}/target"]
+    outputs:
+      - from: target/release/orbit-graph
+        to: bin/orbit-graph
+    timeout_ms: 1200000
+"#;
 
 /// The design's own example parses and validates, and a key the schema does
 /// not know is refused rather than ignored: a typo'd `comand` must not leave
@@ -323,130 +318,5 @@ fn exact_file_writes_are_explicit_and_legacy_permissions_stay_unchanged() {
     assert_eq!(
         manifest.validate_structure().unwrap_err().field,
         "spec.permissions.fs.write_files[0]"
-    );
-}
-
-/// An underscore in `metadata.name` is refused, and the diagnostic must not
-/// offer `_` as an allowed character: `is_valid_segment` rejects it so the
-/// MCP flattening `<ns>_<verb>` cannot collide.
-#[test]
-fn namespace_with_underscore_is_refused_without_offering_underscore() {
-    let mut manifest = minimal();
-    manifest.metadata.name = "my_plug".into();
-    let error = manifest.validate_structure().unwrap_err();
-    assert_eq!(error.field, "metadata.name");
-    assert!(
-        error.message.contains("my_plug"),
-        "diagnostic must name the value: {}",
-        error.message
-    );
-    assert!(
-        !error.message.contains("'_'"),
-        "diagnostic must not offer '_' as allowed: {}",
-        error.message
-    );
-}
-
-/// A digit-leading tool name, CLI override or panel id already meets the
-/// character list, so its refusal must state the initial-letter rule
-/// [ORB-28536].
-#[test]
-fn digit_leading_names_are_refused_with_the_initial_letter_rule() {
-    const RULE: &str = "start with a lowercase letter";
-
-    let mut manifest = minimal();
-    manifest.spec.tools[0].name = "1hello".into();
-    let error = manifest.validate_structure().unwrap_err();
-    assert_eq!(error.field, "spec.tools[0].name");
-    assert!(
-        error.message.contains(RULE),
-        "a digit-leading tool name must state the initial-letter rule [ORB-28536]: {}",
-        error.message
-    );
-
-    let mut manifest = minimal();
-    manifest.spec.tools[0].cli = Some(PluginCliShape {
-        verb: Some("1run".into()),
-        positional: vec![],
-    });
-    let error = manifest.validate_structure().unwrap_err();
-    assert_eq!(error.field, "spec.tools[0].cli.verb");
-    assert!(
-        error.message.contains(RULE),
-        "a digit-leading CLI override must state the initial-letter rule [ORB-28536]: {}",
-        error.message
-    );
-
-    let mut manifest = minimal();
-    manifest.spec.web = Some(PluginWebSection {
-        panels: vec![panel("1index", "tool:hello")],
-        links: vec![],
-        pages: vec![],
-    });
-    let error = manifest.validate_structure().unwrap_err();
-    assert_eq!(error.field, "spec.web.panels[0].id");
-    assert!(
-        error.message.contains(RULE),
-        "a digit-leading panel id must state the initial-letter rule [ORB-28536]: {}",
-        error.message
-    );
-}
-
-#[test]
-fn page_manifest_enforces_file_count_and_name_byte_bounds() {
-    let page_with_styles = |styles: Vec<String>| -> PluginManifest {
-        let mut manifest = minimal();
-        manifest.spec.web = Some(PluginWebSection {
-            panels: vec![],
-            links: vec![],
-            pages: vec![PluginWebPage {
-                id: "overview".into(),
-                title: "Overview".into(),
-                root: "web/overview".into(),
-                scripts: vec![],
-                styles,
-                kit: None,
-                tools: vec![],
-                actions: vec![],
-            }],
-        });
-        manifest
-    };
-
-    let within_bounds: Vec<String> = (0..2_000)
-        .map(|index| format!("styles/{index:0188}.css"))
-        .collect();
-    page_with_styles(within_bounds)
-        .validate_structure()
-        .expect("2,000 199-byte style names stay within file-count and name-byte bounds");
-
-    let too_many_files: Vec<String> = (0..=MAX_PAGE_FILES)
-        .map(|index| format!("s{index}.css"))
-        .collect();
-    let error = page_with_styles(too_many_files)
-        .validate_structure()
-        .unwrap_err();
-    assert_eq!(error.field, "spec.web.pages[0]");
-    assert!(
-        error
-            .message
-            .contains(&format!("at most {MAX_PAGE_FILES} files")),
-        "{error:?}"
-    );
-
-    let name_len = 2_625;
-    let count = MAX_PAGE_NAME_BYTES / name_len + 1;
-    let names_too_large: Vec<String> = (0..count)
-        .map(|index| format!("styles/{index:0width$}.css", width = name_len - 11))
-        .collect();
-    let error = page_with_styles(names_too_large)
-        .validate_structure()
-        .unwrap_err();
-    assert!(error.field.starts_with("spec.web.pages[0].styles["));
-    assert!(
-        error
-            .message
-            .contains(&format!("at most {MAX_PAGE_NAME_BYTES} bytes")),
-        "{error:?}"
     );
 }

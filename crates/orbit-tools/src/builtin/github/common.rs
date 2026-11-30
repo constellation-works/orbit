@@ -1,12 +1,6 @@
-#![expect(
-    clippy::arbitrary_source_item_ordering,
-    reason = "the `gh_tool` re-export must follow the `macro_rules!` that defines it, because textual macro scope reaches only later items"
-)]
-
 use super::*;
 
 pub use crate::gh_request::gh_exec_request;
-pub(super) use crate::tool::tool_param;
 
 /// The checkout a repository-scoped `gh` call made through a registered tool
 /// runs in: the caller's selected workspace, else its cwd.
@@ -46,7 +40,7 @@ pub(crate) fn quota_admission(
     ctx: &ToolContext,
 ) -> impl Fn(&ExecRequest) -> Result<ExecRequest, OrbitError> {
     let caller = quota_caller(ctx);
-    move |request| crate::github_quota::admit_gh_request_within_budget(&ctx.env, caller, request)
+    move |request| crate::github_quota::admit_gh_request_within_budget(caller, request)
 }
 
 pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam>) -> ToolSchema {
@@ -57,6 +51,8 @@ pub(super) fn gh_schema(name: &str, description: &str, parameters: Vec<ToolParam
         builtin: true,
     }
 }
+
+pub(super) use crate::tool::tool_param;
 
 macro_rules! gh_tool {
     (
@@ -94,7 +90,7 @@ macro_rules! gh_tool {
             ) -> Result<serde_json::Value, orbit_common::OrbitError> {
                 let req = self.exec_request(ctx, &input)?;
                 let exec_result = crate::github_quota::run_gh_request(
-                    &ctx.env, crate::builtin::github::quota_caller(ctx),
+                    crate::builtin::github::quota_caller(ctx),
                     &req,
                 )?;
                 let $response_ctx = ctx;

@@ -1,21 +1,16 @@
 //! Public readouts preserve sample ratios and distinguish missing evidence
 //! from a measured comparison after the experiment's horizon.
 
-mod delivery;
-mod per_line;
-mod shadow_memory;
-
 use chrono::{Duration, Utc};
-use orbit_core::app::experiment::{
-    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
+use orbit_core::application::experiment::{
+    ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentReadout,
 };
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::{
-    ExperimentAssignment, ExperimentEventRow, ExperimentWrite, ExperimentWriteOutcome,
-    InvocationInsertParams,
+use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
+use orbit_store::contracts::{
+    ExperimentAssignment, ExperimentEventRow, ExperimentStoreBackend, ExperimentWrite,
+    ExperimentWriteOutcome, InvocationInsertParams,
 };
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage, ToolCallTrace};
 use serde_json::json;
 
@@ -43,24 +38,24 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "sample-ratio-overflow",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true, "weight": 3_000_000_000_u64 },
-                { "name": "treatment", "weight": 3_000_000_000_u64 }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
+    let experiment = runtime
+        .create_experiment(
+            "sample-ratio-overflow",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true, "weight": 3_000_000_000_u64 },
+                    { "name": "treatment", "weight": 3_000_000_000_u64 }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
     let experiment_id = experiment.id;
-    let started =
-        experiment::change_experiment(&runtime, &experiment_id, ExperimentChange::Start, actor)
-            .unwrap();
+    let started = runtime
+        .change_experiment(&experiment_id, ExperimentChange::Start, actor)
+        .unwrap();
     assert_eq!(started.segment, 1);
 
     let workspace_id = runtime.workspace_id().unwrap();
@@ -78,41 +73,32 @@ fn large_valid_arm_weights_produce_the_expected_sample_ratio() {
         let task_id = task.id.to_string();
         let arm_name = if index < 100 { "control" } else { "treatment" };
         let assignments = store
-            .write(|tx| {
-                orbit_core::app::experiment::assign_experiments(
-                    tx,
-                    &workspace_id,
-                    &task_id,
-                    true,
-                    true,
-                    &|records, _, _| {
-                        let record = records
-                            .iter()
-                            .find(|record| record.experiment.id == experiment_id)
-                            .expect("started experiment is in the store");
-                        let arm = record
-                            .arms
-                            .iter()
-                            .find(|arm| arm.name == arm_name)
-                            .expect("assigned arm is in the experiment");
-                        Ok(vec![ExperimentAssignment {
-                            experiment: experiment_id.clone(),
-                            task_id: task_id.clone(),
-                            arm: Some(arm_name.into()),
-                            segment: Some(1),
-                            digest: Some(arm.overlay_digest.clone()),
-                            assigned_at: Utc::now(),
-                            forced: false,
-                            exclusion_reason: None,
-                        }])
-                    },
-                )
+            .assign_experiments(&workspace_id, &task_id, true, true, &|records, _, _| {
+                let record = records
+                    .iter()
+                    .find(|record| record.experiment.id == experiment_id)
+                    .expect("started experiment is in the store");
+                let arm = record
+                    .arms
+                    .iter()
+                    .find(|arm| arm.name == arm_name)
+                    .expect("assigned arm is in the experiment");
+                Ok(vec![ExperimentAssignment {
+                    experiment: experiment_id.clone(),
+                    task_id: task_id.clone(),
+                    arm: Some(arm_name.into()),
+                    segment: Some(1),
+                    digest: Some(arm.overlay_digest.clone()),
+                    assigned_at: Utc::now(),
+                    forced: false,
+                    exclusion_reason: None,
+                }])
             })
             .unwrap();
         assert_eq!(assignments.len(), 1);
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment_id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment_id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 200);
     let sample_ratio = &readout.sample_ratio;
     let segment = sample_ratio.segments.first().unwrap();
@@ -208,29 +194,26 @@ fn expired_readout_requires_a_primary_comparison_interval() {
             actor: "readout-test".into(),
             reason: None,
         };
-        let experiment = experiment::create_experiment(
-            &runtime,
-            case.name,
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment" }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                min_sample: Some(100),
-                max_days: Some(1),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
+        let experiment = runtime
+            .create_experiment(
+                case.name,
+                ExperimentDefinitionInput {
+                    arms: Some(json!([
+                        { "name": "control", "control": true },
+                        { "name": "treatment" }
+                    ])),
+                    primary_metric: Some("total_tokens".into()),
+                    min_sample: Some(100),
+                    max_days: Some(1),
+                    ..ExperimentDefinitionInput::default()
+                },
+                actor.clone(),
+            )
+            .unwrap();
         let workspace_id = runtime.workspace_id().unwrap();
         let store = runtime.sqlite_store().unwrap();
         let mut record = store
-            .read()
-            .unwrap()
-            .experiment()
-            .get(&workspace_id, &experiment.id)
+            .experiment_record(&workspace_id, &experiment.id)
             .unwrap()
             .unwrap();
         let revision = record.experiment.revision;
@@ -242,28 +225,25 @@ fn expired_readout_requires_a_primary_comparison_interval() {
         // exercising expiry without sleeping or replacing the readout's clock.
         assert_eq!(
             store
-                .write(|tx| orbit_core::app::experiment::write_experiment(
-                    tx,
-                    &ExperimentWrite {
-                        event: ExperimentEventRow {
-                            seq: record.experiment.revision,
-                            kind: "started".into(),
-                            from_status: Some("draft".into()),
-                            to_status: Some("running".into()),
-                            segment: 1,
-                            actor: actor.actor,
-                            at: started_at,
-                            reason: None,
-                            detail_json:
-                                json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
-                                    .to_string(),
-                        },
-                        experiment: record.experiment,
-                        arms: None,
-                        expected_revision: Some(revision),
-                        running_limit: None,
-                    }
-                ))
+                .write_experiment(&ExperimentWrite {
+                    event: ExperimentEventRow {
+                        seq: record.experiment.revision,
+                        kind: "started".into(),
+                        from_status: Some("draft".into()),
+                        to_status: Some("running".into()),
+                        segment: 1,
+                        actor: actor.actor,
+                        at: started_at,
+                        reason: None,
+                        detail_json:
+                            json!({"segment": 1, "weights": {"control": 1, "treatment": 1}})
+                                .to_string(),
+                    },
+                    experiment: record.experiment,
+                    arms: None,
+                    expected_revision: Some(revision),
+                    running_limit: None,
+                })
                 .unwrap(),
             ExperimentWriteOutcome::Written
         );
@@ -287,7 +267,7 @@ fn expired_readout_requires_a_primary_comparison_interval() {
                 }
             }
         }
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
         assert!(readout.verdict.horizon_reached, "{}", case.name);
         assert!(!readout.sample_ratio.mismatch, "{}", case.name);
         let primary = readout
@@ -361,18 +341,19 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "interactive-excluded",
-        ExperimentDefinitionInput {
-            arms: Some(json!([{"name":"control","control":true},{"name":"treatment"}])),
-            primary_metric: Some("first_pass_acceptance".into()),
-            ..Default::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "interactive-excluded",
+            ExperimentDefinitionInput {
+                arms: Some(json!([{"name":"control","control":true},{"name":"treatment"}])),
+                primary_metric: Some("first_pass_acceptance".into()),
+                ..Default::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
     for arm in ["control", "treatment"] {
         enroll_arm_task(&runtime, &experiment.id, arm, TaskComplexity::Low);
@@ -392,7 +373,7 @@ fn readout_leaves_interactive_assignments_out_of_the_treated_population() {
             .unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(
         readout.enrollment.analysed, 2,
         "unrun assignments stay analysed"
@@ -423,31 +404,22 @@ fn enroll_arm_task(
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     store
-        .write(|tx| {
-            orbit_core::app::experiment::assign_experiments(
-                tx,
-                &workspace_id,
-                &task.id,
-                true,
-                true,
-                &|records, _, _| {
-                    let record = records
-                        .iter()
-                        .find(|r| r.experiment.id == experiment_id)
-                        .unwrap();
-                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
-                    Ok(vec![ExperimentAssignment {
-                        experiment: experiment_id.into(),
-                        task_id: task.id.to_string(),
-                        arm: Some(arm_name.into()),
-                        segment: Some(1),
-                        digest: Some(arm.overlay_digest.clone()),
-                        assigned_at: Utc::now(),
-                        forced: false,
-                        exclusion_reason: None,
-                    }])
-                },
-            )
+        .assign_experiments(&workspace_id, &task.id, true, true, &|records, _, _| {
+            let record = records
+                .iter()
+                .find(|r| r.experiment.id == experiment_id)
+                .unwrap();
+            let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+            Ok(vec![ExperimentAssignment {
+                experiment: experiment_id.into(),
+                task_id: task.id.to_string(),
+                arm: Some(arm_name.into()),
+                segment: Some(1),
+                digest: Some(arm.overlay_digest.clone()),
+                assigned_at: Utc::now(),
+                forced: false,
+                exclusion_reason: None,
+            }])
         })
         .unwrap();
     task.id.to_string()
@@ -675,21 +647,22 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             actor: "readout-test".into(),
             reason: None,
         };
-        let experiment = experiment::create_experiment(
-            &runtime,
-            case.name,
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment" }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
-        experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+        let experiment = runtime
+            .create_experiment(
+                case.name,
+                ExperimentDefinitionInput {
+                    arms: Some(json!([
+                        { "name": "control", "control": true },
+                        { "name": "treatment" }
+                    ])),
+                    primary_metric: Some("total_tokens".into()),
+                    ..ExperimentDefinitionInput::default()
+                },
+                actor.clone(),
+            )
+            .unwrap();
+        runtime
+            .change_experiment(&experiment.id, ExperimentChange::Start, actor)
             .unwrap();
         runtime
             .sqlite_store()
@@ -710,7 +683,7 @@ fn first_edit_readout_scores_the_first_implement_invocation() {
             case.terminal,
         );
 
-        let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+        let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
         // (n, mean, unmeasured, open) of the treatment arm for one metric.
         let treatment = |metric_name: &str| {
             let metric = readout
@@ -787,21 +760,22 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "explorer-uptake",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "explorer-uptake",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     let seed = |arm: &str, activity: &str, calls: &[(&str, u64)], suffix: &str| {
@@ -908,7 +882,7 @@ fn readout_counts_tasks_with_a_recorded_explorer_call() {
     );
     seed("control", "agent_implement", &[], "control-no");
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let arm = |name: &str| {
         readout
             .arms
@@ -971,21 +945,22 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "truncated-tool-trace",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "truncated-tool-trace",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     let seed = |arm: &str, calls: &[&str], tool_calls_incomplete: bool| {
@@ -1005,7 +980,7 @@ fn readout_does_not_measure_or_rule_out_calls_from_a_truncated_tool_trace() {
     seed("treatment", &["orbit.agent.invoke", "hashline_edit"], true);
     seed("control", &["read_file", "hashline_edit"], false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(arm("treatment").tasks_with_explorer_call, 1);
     assert_eq!(
@@ -1068,21 +1043,22 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "complete-first-then-truncated-retry",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "complete-first-then-truncated-retry",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     let first_edit = |readout: &ExperimentReadout, arm_name: &str| {
@@ -1117,7 +1093,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
     );
     runtime.archive_task_as_operator(&control, false).unwrap();
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let arm = |name: &str| readout.arms.iter().find(|arm| arm.name == name).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
@@ -1159,7 +1135,7 @@ fn readout_keeps_a_complete_first_edit_when_a_later_invocation_is_truncated() {
         true,
     );
     runtime.archive_task_as_operator(&truncated, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(
         first_edit(&readout, "treatment"),
         (1, Some(1.0), 1),
@@ -1200,21 +1176,22 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "explorer-uptake-beyond-scan-limit",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "explorer-uptake-beyond-scan-limit",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     let seed = |activity: &str, tool_name: &str, suffix: &str| {
@@ -1318,7 +1295,7 @@ fn readout_counts_explorer_call_beyond_workspace_invocation_scan_limit() {
         tx.commit().unwrap();
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(readout.enrollment.analysed, 4);
     let treatment = readout
         .arms
@@ -1356,23 +1333,24 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "first-edit-incomplete",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("total_tokens".into()),
-            guardrails: Some(json!({ "result_bytes_before_first_edit": "+0" })),
-            min_sample: Some(1),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "first-edit-incomplete",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("total_tokens".into()),
+                guardrails: Some(json!({ "result_bytes_before_first_edit": "+0" })),
+                min_sample: Some(1),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
     runtime
         .sqlite_store()
@@ -1409,7 +1387,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
         .execute("UPDATE invocations SET ts = ?1", [older.to_rfc3339()])
         .unwrap();
 
-    let complete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let complete = runtime.experiment_readout(&experiment.id, None).unwrap();
     for (name, means) in [
         ("turns_before_first_edit", [2.0, 1.0]),
         ("result_bytes_before_first_edit", [200.0, 100.0]),
@@ -1478,7 +1456,7 @@ fn first_edit_readout_excludes_a_retry_when_same_timestamp_paging_stalls() {
     );
     assert_eq!(collected.by_task[&task_id].score, Some((0, 0)));
 
-    let incomplete = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let incomplete = runtime.experiment_readout(&experiment.id, None).unwrap();
     for name in ["turns_before_first_edit", "result_bytes_before_first_edit"] {
         let metric = incomplete
             .metrics
@@ -1538,21 +1516,22 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "cost-coverage",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("cost_usd".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
+    let experiment = runtime
+        .create_experiment(
+            "cost-coverage",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("cost_usd".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
         .unwrap();
 
     // Below the 272K prompt tier, so the totals alone fix the derived cost.
@@ -1587,23 +1566,21 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
                     runtime
                         .sqlite_store()
                         .unwrap()
-                        .write(|tx| {
-                            tx.invocation().insert_agent_execution(
-                                runtime.stores().jobs().workspace_id(),
-                                &run_id,
-                                activity,
-                                "codex",
-                                *model,
-                                &orbit_types::telemetry::AgentExecutionIdentity {
-                                    crew: Some("fixture".into()),
-                                    reasoning_effort: match case_index % 4 {
-                                        0 => Some(orbit_types::identity::ReasoningEffort::High),
-                                        1 => Some(orbit_types::identity::ReasoningEffort::Xhigh),
-                                        _ => None,
-                                    },
+                        .begin_agent_execution(
+                            runtime.stores().jobs().workspace_id(),
+                            &run_id,
+                            activity,
+                            "codex",
+                            *model,
+                            &orbit_types::telemetry::AgentExecutionIdentity {
+                                crew: Some("fixture".into()),
+                                reasoning_effort: match case_index % 4 {
+                                    0 => Some(orbit_types::identity::ReasoningEffort::High),
+                                    1 => Some(orbit_types::identity::ReasoningEffort::Xhigh),
+                                    _ => None,
                                 },
-                            )
-                        })
+                            },
+                        )
                         .unwrap()
                 });
                 runtime
@@ -1639,7 +1616,7 @@ fn cost_readout_excludes_partial_sums_and_identifies_estimated_tasks() {
         }
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     for arm in &readout.arms {
         let efforts: std::collections::BTreeSet<_> = arm
             .effort_breakdown
@@ -1717,23 +1694,23 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         actor: "readout-test".into(),
         reason: None,
     };
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "primary-all-unmeasured",
-        ExperimentDefinitionInput {
-            arms: Some(json!([
-                { "name": "control", "control": true },
-                { "name": "treatment" }
-            ])),
-            primary_metric: Some("first_pass_acceptance".into()),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor.clone(),
-    )
-    .unwrap();
-    let started =
-        experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
-            .unwrap();
+    let experiment = runtime
+        .create_experiment(
+            "primary-all-unmeasured",
+            ExperimentDefinitionInput {
+                arms: Some(json!([
+                    { "name": "control", "control": true },
+                    { "name": "treatment" }
+                ])),
+                primary_metric: Some("first_pass_acceptance".into()),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+    let started = runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
+        .unwrap();
     assert_eq!(started.status, "running");
     let start_event = started
         .events
@@ -1759,7 +1736,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     // A still-open task must not suppress the warning.
     enroll_arm_task(&runtime, &experiment.id, "control", TaskComplexity::Low);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let warning = readout
         .warnings
         .iter()
@@ -1812,7 +1789,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
         )
         .unwrap();
     runtime.archive_task_as_operator(&settled, false).unwrap();
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert!(
         !readout
             .warnings
@@ -1834,3 +1811,7 @@ fn readout_warns_when_primary_is_unmeasured_on_every_settled_task() {
     assert_eq!(control.estimate.mean, Some(0.0));
     assert_eq!(control.unmeasured, 2);
 }
+
+mod delivery;
+mod per_line;
+mod shadow_memory;

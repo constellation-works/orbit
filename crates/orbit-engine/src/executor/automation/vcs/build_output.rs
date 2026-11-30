@@ -11,11 +11,6 @@ use std::path::{Path, PathBuf};
 pub(super) const HOST_VALIDATION_TARGETS_DIR: [&str; 3] =
     [".orbit", "state", "host-validation-targets"];
 
-/// Name of Cargo's incremental-compilation switch. Set on the child only
-/// when a host target is bound, so a Makefile or `.cargo/config.toml` is
-/// not what turns the cache off.
-const CARGO_INCREMENTAL: &str = "CARGO_INCREMENTAL";
-
 /// The directory name of the host validation target for a canonical source
 /// checkout. Worktree GC re-derives it from run records with this same rule.
 pub(super) fn host_validation_target_key(source: &Path) -> String {
@@ -24,12 +19,9 @@ pub(super) fn host_validation_target_key(source: &Path) -> String {
 
 /// The primary checkout holding `checkout`'s host validation target, and the
 /// canonical source path that keys it.
-pub(super) fn host_validation_source(
-    process_env: &orbit_common::Env,
-    checkout: &Path,
-) -> Result<(PathBuf, PathBuf), OrbitError> {
+pub(super) fn host_validation_source(checkout: &Path) -> Result<(PathBuf, PathBuf), OrbitError> {
     let source = checkout.canonicalize()?;
-    let common = orbit_common::fs::git::git_common_dir(process_env, &source)?;
+    let common = orbit_common::fs::git::git_common_dir(&source)?;
     let primary = common
         .parent()
         .filter(|_| common.file_name().is_some_and(|name| name == ".git"))
@@ -85,6 +77,11 @@ fn host_validation_target(primary: PathBuf, source: &Path) -> Result<PathBuf, Or
     Ok(target)
 }
 
+/// Name of Cargo's incremental-compilation switch. Set on the child only
+/// when a host target is bound, so a Makefile or `.cargo/config.toml` is
+/// not what turns the cache off.
+const CARGO_INCREMENTAL: &str = "CARGO_INCREMENTAL";
+
 /// Apply the workspace mapping after ordinary environment resolution.
 /// No configured binding means no allocation and no environment mutation.
 ///
@@ -95,7 +92,6 @@ fn host_validation_target(primary: PathBuf, source: &Path) -> Result<PathBuf, Or
 /// [`ValidationEnvironment::cargo_incremental`] is set, the child receives
 /// `CARGO_INCREMENTAL=0`, replacing any inherited value.
 pub(super) fn bind_host_output(
-    process_env: &orbit_common::Env,
     environment: &mut ValidationEnvironment,
     checkout: &Path,
 ) -> Result<(), OrbitError> {
@@ -104,7 +100,7 @@ pub(super) fn bind_host_output(
     if environment.build_output_env.is_empty() {
         return Ok(());
     }
-    let (primary, source) = host_validation_source(process_env, checkout)?;
+    let (primary, source) = host_validation_source(checkout)?;
     let directory = host_validation_target(primary, &source)?;
     let value = directory.to_string_lossy().into_owned();
     environment

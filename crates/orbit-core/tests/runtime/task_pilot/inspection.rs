@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
-use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use orbit_core::app::routine::{
+use orbit_core::application::routines::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use orbit_core::application::routines::{
     RoutineMachineIdentity, SweepOptions, routine_statuses_with_providers,
 };
 use orbit_types::workspace::{Workspace as WorkspaceRecord, WorkspaceStatus};
@@ -17,7 +17,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(
         &self,
         _: &Path,
-    ) -> Result<DiscoveredWorkspaces, orbit_common::OrbitError> {
+    ) -> Result<DiscoveredWorkspaces, orbit_core::OrbitError> {
         Ok(DiscoveredWorkspaces {
             entries: vec![(
                 WorkspaceRecord {
@@ -47,7 +47,6 @@ fn machine() -> RoutineMachineIdentity {
 
 fn automation(workspace: &Workspace, now: chrono::DateTime<Utc>) -> Value {
     let report = routine_statuses_with_providers(
-        orbit_core::composition::store_opener(),
         &workspace.runtime.global_root(),
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),
@@ -186,7 +185,8 @@ fn inspection_uses_cached_origin_and_preserves_unfetched_source_reasons() {
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
+        orbit_core::application::automation::inspect_routine(&workspace.runtime, definition, now)
+            .unwrap()
     };
     let source = |diagnostic: orbit_types::workflow::automation::AutomationDiagnostic| {
         diagnostic.state.unwrap().members.unwrap().pending[&task.id]
@@ -236,7 +236,8 @@ fn inspection_of_a_repository_libgit2_cannot_open_matches_the_in_process_read() 
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
+        orbit_core::application::automation::inspect_routine(&workspace.runtime, definition, now)
+            .unwrap()
     };
     let delivery = |branch: &str| -> RoutineDefinition {
         serde_json::from_value(json!({
@@ -420,7 +421,6 @@ fn status_reports_the_duplicate_skip_the_sweep_records_for_a_state_routine() {
     }
 
     let report = routine_statuses_with_providers(
-        orbit_core::composition::store_opener(),
         &workspace.runtime.global_root(),
         machine(),
         &SingleWorkspace(workspace.runtime.clone()),

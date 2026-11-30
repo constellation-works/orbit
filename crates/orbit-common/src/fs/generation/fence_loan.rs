@@ -22,6 +22,45 @@
 //! candidate again before releasing admission, so the authority is never left
 //! unprotected between the pin, the migration and the rest of convergence.
 
+use std::path::Path;
+use std::process::Command;
+
+use super::update::GenerationUpdate;
+use crate::OrbitError;
+
+/// Environment variable naming the generation fences a parent lent to this
+/// process: one line per authority, `<admission fd>:<generation fd>:<root>`.
+pub const LENT_FENCE_ENV: &str = "ORBIT_LENT_GENERATION_FENCE";
+
+impl GenerationUpdate {
+    /// Take exclusive admission on `root` for a fence, as [`Self::acquire`]
+    /// does, unless this process inherited exactly that fence from the
+    /// process that started it (see the module docs). A pending switch still
+    /// refuses an adopted fence.
+    pub fn acquire_fence(root: &Path) -> Result<Self, OrbitError> {
+        match lent::adopt(root) {
+            Some(update) => {
+                update.refuse_pending_switch()?;
+                Ok(update)
+            }
+            None => Self::acquire(root),
+        }
+    }
+
+    /// Let the child `command` starts inherit `fences`, for
+    /// [`Self::acquire_fence`] to adopt. Descriptor inheritance is a Unix
+    /// contract; elsewhere nothing is lent and returns `false`, so the caller
+    /// keeps its pins instead of fencing.
+    pub fn lend_fences(command: &mut Command, fences: &[&GenerationUpdate]) -> bool {
+        lent::lend(command, fences)
+    }
+
+    /// Whether fences can be lent to a child on this platform.
+    pub fn can_lend_fences() -> bool {
+        cfg!(unix)
+    }
+}
+
 #[cfg(unix)]
 mod lent {
     use std::fmt::Write as _;
@@ -77,8 +116,8 @@ mod lent {
         true
     }
 
-    pub(super) fn adopt(env: &crate::Env, root: &Path) -> Option<GenerationUpdate> {
-        let lent = env.orbit_lent_generation_fence()?.to_str()?;
+    pub(super) fn adopt(root: &Path) -> Option<GenerationUpdate> {
+        let lent = std::env::var(LENT_FENCE_ENV).ok()?;
         let validated = validated_generation_root(root).ok()?;
         lent.lines().find_map(|line| {
             let mut parts = line.splitn(3, ':');
@@ -90,10 +129,9 @@ mod lent {
             let admission = borrow(admission, &validated, ADMISSION_LOCK)?;
             let generation = borrow(generation, &validated, GENERATION_LOCK)?;
             Some(GenerationUpdate {
-                bound: super::super::quiesce_bound(env),
                 root: validated.clone(),
-                generation,
                 admission,
+                generation,
             })
         })
     }
@@ -128,14 +166,13 @@ mod lent {
         }
         // A description that already holds the lock exclusively takes it
         // again at once; any other succeeds only when nobody holds it.
-        let writable = {
-            // SAFETY: `dup` is open and owned by `file`; this reads flags.
-            let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
-            flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDWR
-        };
         let record = Record {
+            writable: {
+                // SAFETY: `dup` is open and owned by `file`; this reads flags.
+                let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+                flags >= 0 && flags & libc::O_ACCMODE == libc::O_RDWR
+            },
             file,
-            writable,
             borrowed: true,
         };
         FileExt::try_lock_exclusive(&record.file).ok()?;
@@ -154,46 +191,7 @@ mod lent {
         false
     }
 
-    pub(super) fn adopt(_env: &crate::Env, _root: &Path) -> Option<GenerationUpdate> {
+    pub(super) fn adopt(_root: &Path) -> Option<GenerationUpdate> {
         None
-    }
-}
-
-use std::path::Path;
-use std::process::Command;
-
-use super::update::GenerationUpdate;
-use crate::OrbitError;
-
-/// Environment variable naming the generation fences a parent lent to this
-/// process: one line per authority, `<admission fd>:<generation fd>:<root>`.
-pub use crate::env_vars::ORBIT_LENT_GENERATION_FENCE as LENT_FENCE_ENV;
-
-impl GenerationUpdate {
-    /// Take exclusive admission on `root` for a fence, as [`Self::acquire`]
-    /// does, unless this process inherited exactly that fence from the
-    /// process that started it (see the module docs). A pending switch still
-    /// refuses an adopted fence.
-    pub fn acquire_fence(env: &crate::Env, root: &Path) -> Result<Self, OrbitError> {
-        match lent::adopt(env, root) {
-            Some(update) => {
-                update.refuse_pending_switch()?;
-                Ok(update)
-            }
-            None => Self::acquire(env, root),
-        }
-    }
-
-    /// Let the child `command` starts inherit `fences`, for
-    /// [`Self::acquire_fence`] to adopt. Descriptor inheritance is a Unix
-    /// contract; elsewhere nothing is lent and returns `false`, so the caller
-    /// keeps its pins instead of fencing.
-    pub fn lend_fences(command: &mut Command, fences: &[&GenerationUpdate]) -> bool {
-        lent::lend(command, fences)
-    }
-
-    /// Whether fences can be lent to a child on this platform.
-    pub fn can_lend_fences() -> bool {
-        cfg!(unix)
     }
 }

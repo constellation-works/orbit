@@ -241,43 +241,7 @@ config:
 
 Step input can choose the checkout with `workspace_path`, but it never reaches the argument list.
 
-A step that returns command output has `{ success, exit_code, stdout, stderr,
-log_tail, log_tail_truncated, duration_ms, timed_out, timeout_ms, argv, cwd,
-sandbox }`. `sandbox` names the backend the step ran under, or `none` when the
-executor declares no sandbox. When a command failure fails the step, Orbit
-keeps only a bounded diagnostic, `{ success, exit_code, duration_ms,
-timed_out, log_tail, log_tail_truncated }`. It has no `stdout`, `stderr`,
-`argv`, `cwd`, `timeout_ms` or `sandbox`. With `allow_nonzero_exit: true`, a
-nonzero exit returns the full command output, including `success: false`.
-The shipped `local-shell` executor declares no OS sandbox. To wrap shell steps
-in the host's OS backend, set `sandbox` on the executor definition; it applies
-to every activity that uses that executor. An activity's `fsProfile` is
-optional; when omitted, the `unrestricted` profile applies. On macOS, Seatbelt
-permits reads broadly by default; positive profile `read` entries do not
-restrict reads. It enforces `denyRead` and negated (`!`) exclusions in the
-profile's `read` list, along with default credential denies and any configured
-agent-sandbox masks. Providers may re-allow credential paths they need. Linux
-Bubblewrap enforces modify rules but does not enforce profile read rules,
-including `denyRead`. It replaces host `/tmp`, `/dev` and `/proc` with sandbox
-views and may selectively mount host paths into the sandbox at their planned
-destinations (such as paths named by modify rules and Git metadata). It masks
-fixed credential and runtime directories and any explicit caller-provided
-masks. Host files under `/tmp` stay hidden unless a mount restores them; other
-host paths remain readable. Do not rely on `denyRead` to protect secrets on
-Linux.
-
-A backend that does not match the host OS fails closed, even with
-`allow_fallback: true`. When the matching backend's native primitive is
-unavailable (`bwrap` absent or failing its probe on Linux,
-`/usr/bin/sandbox-exec` missing on macOS), the step fails unless the executor
-sets `allow_fallback: true`. That permits bare execution without the backend's
-filesystem policy or masks, subject to inherited restrictions. Other sandbox
-setup or spawn errors do not trigger fallback. A step that continues after a
-permitted bare fallback reports `sandbox: bare-fallback` in its command
-output. A nonzero exit with `allow_nonzero_exit: true` still returns that full
-output, including the fallback name. When a command failure fails the step,
-the bounded diagnostic does not name the backend. Orbit logs a warning when it
-falls back.
+The step's output is `{ success, exit_code, stdout, stderr, log_tail, log_tail_truncated, duration_ms, timed_out, timeout_ms, argv, cwd, sandbox }`. The shipped `local-shell` executor declares no OS sandbox. To confine shell steps, add a `sandbox` to the executor definition and an `fsProfile` to the activity.
 
 ## Job envelope
 
@@ -478,7 +442,6 @@ Until a condition holds:
 - id: drain
   loop:
     max_iterations: 6000
-    fail_when_exhausted: true
     break_when: "{{ steps.refill.output.done }} == true"
     steps:
       - id: window
@@ -495,9 +458,8 @@ Until a condition holds:
 | `break_when` | A [`when`](#when-conditional-steps) expression, checked after each full pass. |
 | `timeout_seconds` | A template that renders to a non-negative number of seconds. It caps the loop's elapsed time without interrupting a running pass. |
 | `interval_seconds` | The wait between passes that did not break, capped by the remaining timeout. |
-| `fail_when_exhausted` | `false` by default. When `break_when` is set but does not hold before the planned iterations finish, fail the loop with `loop_exhausted`. A timeout does not trigger this failure. |
 
-A failed body step ends the loop and fails the step. A loop records `{ iterations, broke, timed_out, last_output }` under its step id. When `break_when` is set but never holds, finishing the planned iterations succeeds with `broke: false` by default; set `fail_when_exhausted: true` to fail with `loop_exhausted`. A timeout still succeeds, even when failure on exhaustion is enabled. The shipped pull drain opts in, so reaching its 6000-iteration ceiling without `break_when` holding fails the run.
+A failed body step ends the loop and fails the step. A loop records `{ iterations, broke, timed_out, last_output }` under its step id. Reaching `max_iterations` without breaking is not a failure: the step succeeds with `broke: false`.
 
 ## Input and output wiring
 

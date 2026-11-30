@@ -4,7 +4,7 @@ use orbit_types::plugin::PluginStatus;
 use orbit_types::telemetry::AuditEventStatus;
 
 use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
-use orbit_core::app::plugin::{
+use orbit_core::application::plugin::{
     PluginAddOptions, PluginUpgradeOptions, install_plugin, upgrade_plugin,
 };
 
@@ -111,15 +111,9 @@ fn an_ungranted_plugin_call_is_audited_as_denied_with_plugin_provenance() {
     fixture
         .call(&runtime, "demo.hello")
         .expect_err("the grant is missing");
-    let events = orbit_core::app::audit::list_audit_events(
-        &runtime,
-        None,
-        Some("demo.hello".to_string()),
-        None,
-        None,
-        10,
-    )
-    .expect("audit events");
+    let events = runtime
+        .list_audit_events(None, Some("demo.hello".to_string()), None, None, 10)
+        .expect("audit events");
     let event = events.first().expect("the refusal was audited");
     assert_eq!(event.status, AuditEventStatus::Denied);
     assert_eq!(
@@ -236,8 +230,7 @@ fn upgrade_broadens_a_templated_fs_default_only_when_the_resolved_root_grows() {
         "the widening report names the broader root: {diagnostic}"
     );
     let row = crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .read()
-        .and_then(|snapshot| snapshot.plugin().get("demo"))
+        .get_plugin("demo")
         .expect("read row")
         .expect("installed");
     assert!(!row.enabled);
@@ -294,7 +287,7 @@ fn upgrade_enabled(
     version: &str,
     dir: &str,
     root: &Path,
-) -> orbit_core::app::plugin::PluginUpgradeResult {
+) -> orbit_core::application::plugin::PluginUpgradeResult {
     let block = templated_write_block(root);
     let mut spec = PluginSpecFixture::new(dir, name);
     spec.version = version;
@@ -392,10 +385,10 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
             .contains(&second.display().to_string())
     );
 
-    orbit_core::app::plugin::enable_plugin(
+    orbit_core::application::plugin::enable_plugin(
         &fixture.runtime,
         "exact",
-        &orbit_core::app::plugin::PluginEnableOptions {
+        &orbit_core::application::plugin::PluginEnableOptions {
             grants: vec!["fs".into()],
             ..Default::default()
         },
@@ -408,7 +401,7 @@ fn exact_file_upgrade_requires_reconsent_for_a_new_destination_and_binds_the_dig
     let body = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, body.replace("write_files:", "read:")).unwrap();
     let runtime = fixture.reopen();
-    let shown = orbit_core::app::plugin::show_plugin(&runtime, "exact").unwrap();
+    let shown = orbit_core::application::plugin::show_plugin(&runtime, "exact").unwrap();
     assert_eq!(shown.status, PluginStatus::Inactive);
     assert!(
         shown

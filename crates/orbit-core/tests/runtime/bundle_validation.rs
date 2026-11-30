@@ -3,9 +3,8 @@
 //! An explicit empty `known_task_ids` allows no task, so only an empty plan
 //! passes. A nonempty set admits its members and refuses every other ID.
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::DispatchError;
+use orbit_core::OrbitRuntime;
+use orbit_engine::{DispatchError, RuntimeHost};
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 
@@ -25,7 +24,7 @@ fn validate(
     bundles: Value,
     known_task_ids: Value,
 ) -> Result<Value, DispatchError> {
-    orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
+    runtime.run_deterministic(
         "validate_bundles",
         &json!({}),
         &json!({
@@ -79,7 +78,7 @@ fn nonempty_allowed_set_admits_only_its_members() {
 #[test]
 fn named_omissions_report_the_hold_after_eligible_bundles() {
     let (_root, runtime) = runtime();
-    let result = orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
+    let result = runtime.run_deterministic(
         "validate_bundles",
         &json!({}),
         &json!({

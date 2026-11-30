@@ -1,13 +1,12 @@
 //! Settle minted work against Core's outcome and retire proven-covered prefixes.
 
-use chrono::{DateTime, Utc};
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::*;
-
 use super::{ActionOutcome, DeliveryHost, evidence, observe};
 use crate::AutomationError;
 use crate::checkpoint::commit;
+use chrono::{DateTime, Utc};
+use orbit_store::contracts::AutomationStoreBackend;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::*;
 
 /// Host-proven liveness and settlement facts for a claimed or admitted action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,7 +18,7 @@ pub struct ActionLiveness {
 }
 
 pub(super) fn retire_covered_prefix(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     state: AutomationState,
     dry_run: bool,
 ) -> Result<AutomationState, AutomationError> {
@@ -34,7 +33,7 @@ pub(super) fn retire_covered_prefix(
 }
 
 pub(super) fn reconcile(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn DeliveryHost,
     state: AutomationState,
     now: DateTime<Utc>,

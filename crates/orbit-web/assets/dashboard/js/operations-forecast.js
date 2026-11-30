@@ -1,5 +1,5 @@
 import { backlogForecastFailureSummary, backlogForecastSummary, drainBacklogForecastLink, fetchBacklogForecast } from './forecast.js';
-import { getHost, getServingHost, getWindow, getWorkspaceRevision, isAggregateView, el, scopedHashHref } from './common.js';
+import { getWindow, getWorkspaceRevision, isAggregateView, el, scopedHashHref } from './common.js';
 import { sparkline, svg } from './sparkline.js';
 import { $, autoDrainNumber, operationsState, registerOperationsReset, selectedWorkspace, taskLink, time } from './operations-shared.js';
 
@@ -8,20 +8,6 @@ import { $, autoDrainNumber, operationsState, registerOperationsReset, selectedW
 // the node; a settled miss is one muted line.
 let backlogForecastCache = { revision: null, status: "pending", summary: null };
 let backlogForecastFlight = null;
-
-// Only restore the compact link when the focused node and replacement belong
-// to the same workspace visit and navigate to the same destination.
-export function captureBacklogForecastFocus(container) {
-  const link = container?.querySelector('a.drain-backlog-forecast');
-  if (link !== document.activeElement || link.dataset.workspaceRevision !== String(getWorkspaceRevision())) return null;
-  return { href: link.href, revision: getWorkspaceRevision() };
-}
-
-export function restoreBacklogForecastFocus(container, focus) {
-  if (!focus || focus.revision !== getWorkspaceRevision()) return;
-  const link = container?.querySelector('a.drain-backlog-forecast');
-  if (link?.href === focus.href && link.dataset.workspaceRevision === String(focus.revision)) link.focus();
-}
 
 function asForecast(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -309,27 +295,11 @@ function clearBacklogForecastCache() {
 // does not shift while the read is in flight.
 function placeBacklogForecast(section) {
   if (!section) return;
-  const focus = captureBacklogForecastFocus(section);
   section.querySelector(":scope > .drain-backlog-forecast")?.remove();
   if (backlogForecastCache.revision !== getWorkspaceRevision() || backlogForecastCache.status === "pending") return;
   const summary = backlogForecastCache.status === "failed" ? backlogForecastFailureSummary()
     : backlogForecastCache.status === "ready" || backlogForecastCache.status === "unavailable" ? backlogForecastCache.summary : null;
-  const link = drainBacklogForecastLink(summary);
-  // The backlog forecast is always the rail selection's: it was read there, and
-  // it links there whichever order it and the card's readiness arrive in. On a
-  // card showing a follower host, the line names that owner scope, so the
-  // owner's backlog is not read as the follower's.
-  link.dataset.drainScope = "rail";
-  link.dataset.workspaceRevision = String(getWorkspaceRevision());
-  const follower = section.closest("[data-drain-follower]")?.dataset.drainFollower;
-  const owner = getHost() || getServingHost()?.name;
-  if (follower) {
-    const note = `Backlog of ${owner || "this host"}, not ${follower}`;
-    link.prepend(el("span", { class: "drain-forecast-meta drain-backlog-forecast-owner", text: note }));
-    link.title = `${note}\n${link.title}`;
-  }
-  section.append(link);
-  restoreBacklogForecastFocus(section, focus);
+  section.append(drainBacklogForecastLink(summary));
 }
 
 function paintBacklogForecast() {

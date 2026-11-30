@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: attention fingerprints and the stateless --since cursor: format, delta semantics, validity, expiry and the caller polling protocol"
-last_validated: 2026-11-27
+last_validated: 2026-11-04
 title: Spec — Attention fingerprint and cursor
 owner: claude
 status: Draft
@@ -39,11 +39,9 @@ sorted keys and no insignificant whitespace.
 | `blocked` | `blocked_at`, `basis`, the escalation comment's time, the folded decision request id |
 | `decision_open` | request id (a re-raised request is a new item) |
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
-| `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `run_failed` | run id and state |
 | `run_stuck` | run id and whether the cause is a dead owner or the wall-clock bound |
 | `claim_stale` | claim id, phase and the set of diagnostics that hold |
-| `delivery_stale_base` | the detail object: base, ahead/behind counts, owner and origin commit ids, owner-only commits, and tracked changes |
 | `ci_red` | the failing run's id, per workflow |
 | `friction_untriaged` | friction id |
 | `host_unhealthy` | the sorted failing check ids and reachability state |
@@ -86,7 +84,7 @@ Given a cursor with seen-set `S` and the call's filtered, ordered matching items
    returned)}`. Unchanged items stay; items that resolved drop out; items cut by `--limit` stay
    unseen, so the next call returns them. An item that resolves and later returns with the same
    fingerprint is new again.
-4. When `degraded` or `acknowledged` is non-empty, the next cursor also carries forward every hash of the cursor
+4. When `degraded` is non-empty, the next cursor also carries forward every hash of the cursor
    supplied, so a flapping host or a skipped source does not make its items re-surface as new
    each time it recovers. Carried hashes age out with the cursor's TTL or when a clean pass
    follows.

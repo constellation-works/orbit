@@ -3,8 +3,7 @@ summary: "MCP Session Context — Overview"
 type: design
 title: "MCP Session Context — Overview"
 owner: codex
-created_date: 2026-05-21
-updated_date: 2026-11-20
+last_updated: 2026-11-20
 last_validated: 2026-11-20
 status: Implemented
 stage: shipped

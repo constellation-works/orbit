@@ -1,14 +1,24 @@
 //! The shared lexical search operation. Reindex is local maintenance and has no tool.
-
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType, RetiredField,
     ToolOnlyRegistration, UnknownFields, aliased, both, defaulted, operation_registry,
     preserve_empty,
 };
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
-const ABOUT: &str = "Search tasks, frictions and decision requests";
+operation_registry! {
+    noun: SEARCH;
+    /// The shared search verbs.
+    pub enum SearchVerb;
+    /// Search operations in declaration order.
+    pub const SEARCH_OPERATIONS;
+    {
+        /// Lexical task and friction query (including tool-only friction listings).
+        Query => QUERY,
+    }
+}
+
+const ABOUT: &str = "Search tasks and frictions";
 
 /// Search's shared declaration; its CLI binds the query at the noun root.
 pub const SEARCH: NounSpec<SearchVerb> = NounSpec {
@@ -24,7 +34,6 @@ pub const SEARCH: NounSpec<SearchVerb> = NounSpec {
 const KINDS: &[EnumValue] = &[
     EnumValue::plain("task"),
     EnumValue::plain("friction"),
-    EnumValue::plain("decision"),
     EnumValue::plain("all"),
 ];
 
@@ -32,10 +41,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
     verb: SearchVerb::Query,
     cli_path: &["query"],
     tool_name: "orbit.search",
-    tool_description: concat!(
-        "Search tasks, frictions and decisions using lexical matching. ",
-        "Listings and filters: the orbit skill's search.md reference.",
-    ),
+    tool_description: "Search tasks and frictions using lexical matching. With `kind: friction` and no `query`, list friction records instead: every status unless a `friction:` status narrows it, filtered by `tag`, ordered by creation time then ID, each hit carrying the full `record`; a note reports a listing cut at `limit`.",
     cli_about: ABOUT,
     cli_help: CliHelp {
         long_about: None,
@@ -56,7 +62,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             both(
                 "kind",
                 ParamType::Enum(KINDS),
-                "Corpus kind (default: all).",
+                "task, friction, or all (default: all).",
                 flag("kind"),
                 "Restrict results to one corpus kind",
             ),
@@ -78,7 +84,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::StringList,
                 "AND-filter by tag.",
                 list_flag("tag", Some("TAGS")),
-                "Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags",
+                "Filter by tag (AND semantics). Applies to task and friction results",
             ),
             &["tags"],
         ),
@@ -87,7 +93,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
             ParamType::Switch,
             "Include all statuses.",
             flag("all"),
-            "Include every status for the queried kind. Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired",
+            "Include every status for the queried kind. Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved",
         ),
         aliased(
             both(
@@ -95,7 +101,7 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
                 ParamType::StringList,
                 "Per-kind status tokens (e.g. `task:open`).",
                 list_flag("status", None),
-                "Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
+                "Explicit per-kind status override, e.g. task:open,friction:open. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind",
             ),
             &["statuses"],
         ),
@@ -179,18 +185,6 @@ const QUERY: OperationSpec<SearchVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
-
-operation_registry! {
-    noun: SEARCH;
-    /// The shared search verbs.
-    pub enum SearchVerb;
-    /// Search operations in declaration order.
-    pub const SEARCH_OPERATIONS;
-    {
-        /// Lexical task, friction and decision query (including tool-only friction listings).
-        Query => QUERY,
-    }
-}
 
 const fn flag(long: &'static str) -> CliArgKind {
     CliArgKind::flag(long)

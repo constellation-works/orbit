@@ -54,9 +54,6 @@ mod embedded;
 mod events;
 #[path = "http_api/experiments.rs"]
 mod experiments;
-
-#[path = "http_api/friction_refresh.rs"]
-mod friction_refresh;
 #[path = "http_api/friction_writes.rs"]
 mod friction_writes;
 #[path = "http_api/guards.rs"]
@@ -98,18 +95,6 @@ mod metrics_trends;
 mod notices;
 #[path = "http_api/pagination.rs"]
 mod pagination;
-
-#[path = "http_api/permalink.rs"]
-mod permalink;
-
-#[path = "http_api/plugin_page.rs"]
-#[cfg(unix)]
-mod plugin_page;
-
-#[path = "http_api/plugin_page_action.rs"]
-#[cfg(unix)]
-mod plugin_page_action;
-
 #[path = "http_api/plugins.rs"]
 #[cfg(unix)]
 mod plugins;
@@ -119,9 +104,6 @@ mod projections;
 mod provider_auth;
 #[path = "http_api/reliability.rs"]
 mod reliability;
-#[path = "http_api/remote_access.rs"]
-#[cfg(unix)]
-mod remote_access;
 #[path = "http_api/residents.rs"]
 mod residents;
 #[path = "http_api/resource_profiles.rs"]
@@ -136,8 +118,6 @@ mod scripts;
 mod support;
 #[path = "http_api/task_auto_fix.rs"]
 mod task_auto_fix;
-#[path = "http_api/task_candidate_discard.rs"]
-mod task_candidate_discard;
 #[path = "http_api/task_contracts.rs"]
 mod task_contracts;
 #[path = "http_api/task_create.rs"]

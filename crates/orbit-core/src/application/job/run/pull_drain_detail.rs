@@ -1,7 +1,7 @@
 //! Pull-drain evidence shared by full run-detail surfaces.
 
 use orbit_common::OrbitError;
-use orbit_store::contract::DrainLeafOccupancy;
+use orbit_store::contracts::DrainLeafOccupancy;
 use orbit_types::workflow::{PipelineState, PullBreaker};
 use serde_json::{Value, json};
 
@@ -72,27 +72,27 @@ pub fn read_run_pull_drain_evidence(
     };
     if let RunPullDrainSource::Registered(runtime) = source {
         evidence.pull_claim = pull_section_or_empty(
-            crate::app::port::JobDrain(runtime).run_pull_claim(run_id),
+            runtime.run_pull_claim(run_id),
             "pull claim",
             &mut evidence.warnings,
         );
         evidence.claimed_leaves = pull_section_or_empty(
-            crate::app::port::JobDrain(runtime).drain_claimed_leaves(run_id),
+            runtime.drain_claimed_leaves(run_id),
             "claimed leaves",
             &mut evidence.warnings,
         );
         evidence.refused_settlements = pull_section_or_empty(
-            crate::app::port::JobDrain(runtime).drain_refused_settlements(run_id),
+            runtime.drain_refused_settlements(run_id),
             "refused settlements",
             &mut evidence.warnings,
         );
         evidence.crew_window = pull_section_or_empty(
-            crate::app::port::JobDrain(runtime).drain_crew_window(run_id),
+            runtime.drain_crew_window(run_id),
             "crew window",
             &mut evidence.warnings,
         );
         evidence.pull_occupancy = pull_section_or_empty(
-            crate::app::port::JobDrain(runtime).drain_pull_occupancy(run_id),
+            runtime.drain_pull_occupancy(run_id),
             "pull occupancy",
             &mut evidence.warnings,
         );

@@ -1,11 +1,12 @@
 //! Bounded child-process output capture.
 
+use std::process::Command;
+use std::time::Duration;
+
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_common::process::{
     run_bounded, run_bounded_capped, run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
-use std::process::Command;
-use std::time::Duration;
 
 #[test]
 fn bounded_run_drains_output_past_pipe_capacity_with_capped_retention() {

@@ -10,7 +10,6 @@ use super::super::input::required_string;
 use super::super::process::execute;
 
 pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
-    process_env: &orbit_common::Env,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let pr = required_string(input, "pr")?;
@@ -21,7 +20,6 @@ pub(in crate::executor::automation::vcs::operations) fn edit_pr_body(
         ));
     }
     let result = execute(
-        process_env,
         "gh",
         vec![
             "pr".into(),

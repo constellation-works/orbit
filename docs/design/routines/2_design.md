@@ -1,16 +1,15 @@
 ---
 title: Routines — Design
 owner: claude
-created_date: 2026-07-03
-updated_date: 2026-11-25
-last_validated: 2026-11-25
-status: Implemented
+last_updated: 2026-11-22
+last_validated: 2026-10-19
+status: Accepted
 feature: routines
 doc_role: design
 type: design
 summary: Contract for routine definitions, clock-tick dispatch, host-local state, and OS clock integration.
 tags: [routines, scheduler]
-paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-core/src/app/routine/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/repository/routine.rs", "crates/orbit-store/src/repository/routine/**"]
+paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-core/src/application/routines/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/driver/sqlite/routine_store/**"]
 related_features: [routines, auto-tasks, activity-job, host-registry]
 related_artifacts: [ORB-10001, ORB-10021, ORB-10207, ORB-10270, ORB-10319, ORB-10800, ORB-10986, ORB-11082, ORB-11315, ORB-12236, ORB-12237, ORB-12745]
 ---
@@ -107,7 +106,7 @@ Job runs (the fire record of state-, delivery- and condition-triggered routines,
 sampled over the newest 256 rows) and the task registry database plus its WAL
 are a churn stamp, not part of the key: a live drain moves them with every run
 it starts or finishes, so keying on them made most polls wait out a 0.8-1.9 s
-recompute (p95 1788 ms on the live dashboard) ([ORB-24220]). A fresh payload computed under a
+recompute (p95 1788 ms on the live dashboard). A fresh payload computed under a
 different churn stamp is served as it stands while one background recompute
 replaces it, so a run's state reaches `last_fire` within the five-second
 freshness bound (the next poll after the recompute lands) and the `Age` header
@@ -224,7 +223,7 @@ first) and `failure_streak` (`count`, `since`, `truncated`).
 
 A routine is one YAML file under the registered checkout's gitignored
 `.orbit/routines/`. Choose exactly one of `trigger.cron`,
-`trigger.deliveries_landed`, `trigger.state` or `trigger.condition`. A `condition` fires once per subject edge on the workspace owner and submits one run with the subject and fire in its input; `cron`, `state` and `deliveries_landed` take an optional `when` guard ([condition triggers](../condition-triggers/1_overview.md)). Routines use `schemaVersion: 1`;
+`trigger.deliveries_landed`, `trigger.state` or `trigger.condition`. A `condition` fires once per subject edge on the workspace owner and submits one run with the subject and fire in its input; `cron`, `state` and `deliveries_landed` take an optional `when` guard ([condition triggers](../condition-triggers/1_scope.md)). Routines use `schemaVersion: 1`;
 interval (`every_minutes`) scheduling belongs to auto-tasks, not routines.
 The cron form is:
 
@@ -246,13 +245,7 @@ policy:
 
 Field semantics:
 
-- **`name`** — unique across all routine sources on a host; collision is a load-time error, including for a `--workspace`-scoped sweep or status read, which also inspects the other registered workspaces observationally ([ORB-27908], [ORB-28162], [ORB-28185]).
-- **`orbit_default`** — true when the definition is a seeded file (`is_seeded_routine_file`):
-  directly under `routines/` and named after one of `orbit_config::SHIPPED_DEFAULT_ROUTINES`, on each
-  `GET /api/routines` row and each `owner_only` row. The identity is the file stem, not `name`:
-  seeding qualifies a default's `name` with its workspace (`ci-failure-sweep-<workspace>`), so an
-  operator's edit to the file keeps the flag. The dashboard shows it as the "Orbit default" badge
-  that auto-tasks use ([auto-tasks](../auto-tasks/2_design.md)) ([ORB-27817]).
+- **`name`** — unique across all routine sources on a host; collision is a load-time error.
 - **`enabled`** — the definition toggle. Every registered owner checkout with an
   enabled clock evaluates its cron definitions against its own store;
   delivery/state consumers additionally require their resolved owner machine (§1.1–1.2)
@@ -420,10 +413,10 @@ under `schedule.deliveries_landed`, creating tasks instead of submitting jobs.
 ### Seeded defaults and ownership
 
 `orbit workspace init` seeds `ci_failure_sweep.yaml`, `dependabot_alert_sweep.yaml`,
-`task_pilot.yaml`, `resident_cycle.yaml`, `worktree_gc.yaml`, `store_gc.yaml`
-and `task_publication.yaml` with workspace-unique names. Two ship
-`enabled: true`: `task_pilot.yaml` and `worktree_gc.yaml` [ORB-22802].
-The others ship `enabled: false`.
+`task_pilot.yaml`, `resident_cycle.yaml`, `worktree_gc.yaml`, `store_gc.yaml`,
+`task_publication.yaml` and `crew_memory_dream.yaml` with workspace-unique names. Three ship
+`enabled: true`: `task_pilot.yaml` and `worktree_gc.yaml` [ORB-22802], and `crew_memory_dream.yaml`
+[ORB-23115]. The others ship `enabled: false`.
 [ORB-22844] retired `finding_verification.yaml`, `pilot_warning_triage.yaml`,
 `evolution_pass.yaml` and `ux-rules.yaml` (templates under `routines/retired/`).
 [ORB-17816] added `crew_performance_refresh.yaml`, seeded
@@ -431,9 +424,8 @@ enabled hourly; [ORB-22804] retired it (template under `routines/retired/`, its
 `crew_performance_refresh_pipeline` job in `RETIRED_ROUTINE_JOBS`) with crew-performance
 weighting.
 [ORB-23115] added `crew_memory_dream.yaml`, seeded enabled: Monday 02:00 host-local,
-`missed_run: skip`, `overlap: forbid`, targeting `job:crew_memory_dream_pipeline`; [ORB-27813] retired it
-as a shipped default (template under `routines/retired/`, its `crew_memory_dream_pipeline` job still ships).
-Its action is its own gate and mints nothing while no memory experiment runs ([crew memory](../crew-memory/2_design.md) §6.1).
+`missed_run: skip`, `overlap: forbid`, targeting `job:crew_memory_dream_pipeline`. Its action
+is its own gate and mints nothing while no memory experiment runs ([crew memory](../crew-memory/2_design.md) §6.1).
 [ORB-18378] added the disabled publication default: Sunday 04:47 host-local,
 `missed_run: skip`, `overlap: forbid`, owner-only, and a successful
 `publication_unbound` skip when no publication target is configured.
@@ -581,15 +573,11 @@ sweep. A retry of the same workflow run counts once. The pipeline
 dedupes against still-open owners by failure key, and pilots each candidate through the
 existing task-pilot job. CI sweep tasks retain their failure key, complete compiler-cause
 and coordinate-free diagnostic-set digests, concrete normalized signature (absent for a
-step fallback), retained-excerpt signature and completeness, tested commit,
-and every supplying run/job/checkout in the
+step fallback), tested commit and every supplying run/job/checkout in the
 `TaskDecision::CiFailureIdentity` decision on their creation history. Filing reads each
-task's creation identity once. The concrete signature takes precedence over the
-excerpt signature, which can establish an archive match only with complete evidence.
-Older identities that lack the excerpt field still read the retained excerpt from the
-description when they lack a concrete signature. Tasks without a creation decision
-also recover compiler and source identity from the description. A different creation
-decision never falls back to prose.
+task's creation identity once; description edits do not replace it. Only tasks without
+a creation decision use the single legacy description reader, including its completeness
+check for older compiler excerpts. A different creation decision never falls back to prose.
 The human-readable description and existing failure-key tags retain their formats. The all-join lets independently valid pilots apply even when a
 sibling is stale or fails. Within a returned partition, deterministic apply also commits
 valid tasks independently, then sends only invalid assessments through one targeted repair
@@ -627,8 +615,8 @@ the base branch by construction. A target with no recorded delivery names no com
 delivery definition that cannot be read or parsed, and a recorded landing that merged without a
 commit that resolves in this repository, are not that case: the proof is refused and the
 finding stays proposed, so a citation of the culprit itself or of an older same-path change
-cannot close it ([ORB-25729]). A local fast-forward records the commit the base is at after the merge,
-including a fast-forward that follows a rebase ([ORB-26939]). An older local checkpoint that omits that
+cannot close it. A local fast-forward records the commit the base is at after the merge,
+including a fast-forward that follows a rebase. An older local checkpoint that omits that
 commit is a merged landing without a resolvable commit. When one is known,
 a covering commit must descend from all of them, and when the task declared path selectors it
 must touch one of those paths. Human- and orchestrator-filed findings are never archived this
@@ -778,7 +766,7 @@ owner's prefix uses the owner route from the claim or registered workspace.
 An unregistered foreign prefix is retained as
 `skipped:task_prefix_unroutable` without a remote call. These lookups write
 nothing to the remote task store. The implementation is
-`crates/orbit-core/src/app/gc/worktree.rs::worktree_gc_task_lookup`.
+`crates/orbit-core/src/application/gc/worktrees.rs::worktree_gc_task_lookup`.
 
 `job:store_gc_pipeline` prunes this host's own store [ORB-16354]. The activity
 opens the local sqlite store and this workspace's audit directory. It deletes
@@ -831,7 +819,7 @@ The implementation boundary is vertical: `crates/orbit-cmd/src/registry/routines
 the `[machine]` identity from `config.toml` and `workspaces.json` through `orbit-registry`,
 validates local checkout paths, and constructs registered runtimes through `registry_runtime`.
 It projects those inputs through `RoutineWorkspaceProvider` into
-`crates/orbit-core/src/app/routine/`. Core supplies task facts and dispatch to the registry-neutral kernels in
+`crates/orbit-core/src/application/routines/`. Core supplies task facts and dispatch to the registry-neutral kernels in
 `crates/orbit-automation/src/routines/` and does not read either registry file directly. There is no hub snapshot, satellite cache, fleet
 health, or remote placement service in the v1 path.
 
@@ -926,12 +914,8 @@ Per pass:
     write no routine fire, auto-task cursor, task, or run state.
 
 The global `--workspace <selector>` narrows one pass to a single registered
-workspace: discovery opens that workspace for scheduling and inspects active peer
-definitions observationally to detect host-wide name collisions. Unselected
-checkouts are not migrated, repaired, refreshed or settled by peer inspection;
-their routines are not evaluated, fired or recorded in either dry-run or live
-passes. Host registry validation and host scheduler state remain separate from
-those peer checkout effects. The selector is
+workspace: discovery visits only that workspace, so nothing outside it is
+evaluated, fired, or recorded, in dry-run and live passes alike. The selector is
 resolved against the local registry before the pass touches scheduler state, and
 an unknown, unregistered, or inactive selector fails the invocation rather than
 silently sweeping the host [ORB-12108].
@@ -1013,7 +997,7 @@ diagnostics without persisting state or dispatching work.
 
 All scheduler state lives host-locally in the existing host SQLite database
 `~/.orbit/orbit.db`, gitignored and never synced. Cron scheduling and common
-pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routine.rs`):
+pause controls use `routine_*` tables (`orbit-store/src/driver/sqlite/routine_store/`):
 
 - **routine_cursors** — per routine: first-observation baseline + last slot consumed.
 - **routine_fires** — one row per fire attempt: `(name, slot, attempt)` idempotency key,
@@ -1072,7 +1056,7 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   Other trigger kinds are evaluated at once. The dashboard routine details offer the
   same two actions through the governed `routine.breaker` operation. Both are
   recorded as breaker events; the dashboard action is also audited.
-  Both select the routine through the selection every routine edit uses ([ORB-25827]), so a
+  Both select the routine through the selection every routine edit uses, so a
   routine a replica lists as owner-only is refused naming its owner, and the
   dashboard refuses a routine of another source workspace (`workspace_mismatch`).
 - **Status.** `orbit routine list`, `orbit routine show` and the dashboard show a
@@ -1091,7 +1075,7 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   scheduled admission, or current time for a bypass — and `null` when
   `trial_phase` is not `armed` or the routine waits for an event). The
   dashboard Next hour timeline renders breaker trials solely from
-  `trial_phase` and `trial_expected_at` ([ORB-26124]).
+  `trial_phase` and `trial_expected_at`.
 
 ---
 
@@ -1210,6 +1194,11 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [DANI-10502] refined retirement advice for seeded and operator-authored routine definitions.
 - [ORB-00374] removed the shell activity variant and run_shell dispatch.
 - [ORB-00422] made synchronous routine dispatch failures retryable under the fire policy.
+- [ORB-10001] authored the routines design proposal (historical citation).
+- [ORB-10021] implemented routines v1 and its OS clock integration.
+- [ORB-10207] seeded disabled defaults and the workspace-local shipment wrapper.
+- [ORB-10270] implemented historical fleet-aware routine pin diagnostics and reassignment baselines.
+- [ORB-10319] extracted historical registry/MCP composition boundaries, later replaced by the local registry composition.
 - [ORB-10395] retired the v1 executor stack and External Executor Protocol.
 - [ORB-10800] added managed-artifact diagnostics and stale-artifact repair.
 - [ORB-10875] added dashboard routine and clock status and controls.
@@ -1217,6 +1206,7 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-11082] made clock enable repair stale installed Linux timer units.
 - [ORB-11107] added host-owned CI evidence collection and failure filing.
 - [ORB-11154] corrected routine reconciliation without a prior managed manifest.
+- [ORB-11315] specified shared state and delivery triggers with durable coverage.
 - [ORB-11330] implemented shared delivery evaluation, frozen batches and receipt-based coverage.
 - [ORB-11331] implemented state-driven preparation and failure triage.
 - [ORB-12108] made the workspace selector constrain the scheduler pass.
@@ -1224,6 +1214,7 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-12237] combined routine and auto-task evaluation under orbit clock and retired the scheduler wrapper.
 - [ORB-12255] recorded actual run provenance and consistent workflow outcomes.
 - [ORB-12491] retired epic execution while retaining task hierarchy and historical GC discovery.
+- [ORB-12725] moved local machine identity into global config and removed owner display-name projections.
 - [ORB-12745] replaced task-pilot cron scheduling with owner-bound preparation eligibility.
 - [ORB-13016] corrected dashboard and state-triggered run provenance.
 - [ORB-13638] made task-pilot material freshness inputs configurable.
@@ -1238,17 +1229,6 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-22804] retired that routine and its job with crew-performance weighting.
 - [ORB-17918] allowed distinct state-trigger kinds to share a job while retaining duplicate-ownership guards.
 - [ORB-18378] seeded disabled weekly task publication and shared owner-bound publishing.
-- [ORB-22802] seeded `task_pilot` and `worktree_gc` enabled in newly initialized workspaces.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, targeting the crew-memory dream job.
-- [ORB-24220] served `GET /api/routines` from the memo using a routine-store change token while job-run and task-registry churn refreshes in the background.
-- [ORB-25729] kept a verified-no-diff finding held when its culprit delivery definition is unreadable or unparseable.
-- [ORB-25827] routed routine breaker reset and bypass through the shared routine-edit selection across CLI and dashboard.
-- [ORB-26124] served routine breaker `trial_phase` and `trial_expected_at` from the status payload instead of deriving them in the dashboard.
-- [ORB-26939] recorded `landed_commit` on local fast-forward merges so relation-only findings can verify covering commits.
-- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
-- [ORB-27817] computed `orbit_default` from seeded filenames on `GET /api/routines` and `owner_only` rows and marked default routines on the dashboard.
-- [ORB-27908] kept Residents routine rows in sync with host-wide routine name collisions.
-- [ORB-28162] rejected host routine name collisions during workspace-scoped clock ticks.
-- [ORB-28185] kept workspace-scoped tick peer collision discovery observational and write-free.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

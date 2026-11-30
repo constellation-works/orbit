@@ -13,12 +13,6 @@ function openDecisions(task) {
   return Array.isArray(task.open_decisions) ? task.open_decisions : [];
 }
 
-// Open revision-bound requests already reflect supersession on the server.
-export function approvalDecision(task) {
-  if (task.status !== "proposed" && task.status !== "review") return null;
-  return openDecisions(task).find(request => request.binding?.kind === "task_revision") || null;
-}
-
 // The open block decision on a blocked task: final recovery's decision card,
 // shown by the block callout.
 export function blockDecision(task) {
@@ -29,13 +23,13 @@ export function blockDecision(task) {
 // The open decision card on a proposed task a pilot warning holds: the pilot
 // warning triage's summary and options, shown by the pilot-hold callout.
 export function pilotHoldDecision(task) {
-  if (task.status !== "proposed" || approvalDecision(task)) return null;
+  if (task.status !== "proposed") return null;
   return openDecisions(task).find((request) => request.gate === "proposed_approval" && request.summary) || null;
 }
 
 // The open requests no callout card shows: they list under "Decision needed".
 export function disclosedDecisions(task) {
-  const card = [blockDecision(task), pilotHoldDecision(task), approvalDecision(task)];
+  const card = [blockDecision(task), pilotHoldDecision(task)];
   return openDecisions(task).filter((request) => !card.includes(request));
 }
 
@@ -137,49 +131,25 @@ export function retireClosedDecisionCards(container, task) {
   }
 }
 
-// A plugin request's apply outcome beside its answer: the derived state,
-// the plugin's own code and its one-line summary; null for other gates.
-function applyLine(request) {
-  const apply = request.resolution?.apply;
-  const state = request.apply_state || apply?.state;
-  if (!state) return null;
-  const code = request.apply_code || apply?.code;
-  const summary = request.apply_summary || apply?.summary;
-  const text = `Apply: ${state}${code ? ` (${code})` : ""}${summary ? ` · ${summary}` : ""}`;
-  return el("span", { class: `decision-answered-apply decision-apply-${state}`, text });
-}
-
-// Answered decisions for a task, read in bounded pages:
+// Answered decisions for a task, read from the closed-inclusive list:
 // the picked option label, who answered and when. Only a successful empty
 // read removes the enclosing block; failures keep an unavailable note and
 // Retry. Works in the federated view via taskWorkspacePath.
 export function buildAnsweredDecisions(task) {
   const wrap = el("div", { class: "decision-answered-list" });
   const visit = captureWorkspaceVisit();
-  const path = taskShared.taskWorkspacePath(task, `/api/decisions?task_id=${encodeURIComponent(task.id)}&state=answered`);
-  let offset = 0;
-  let hasAnswers = false;
-  const shown = new Set();
+  const path = taskShared.taskWorkspacePath(task, `/api/decisions?task_id=${encodeURIComponent(task.id)}&include_closed=true`);
   const load = () => {
-    const pendingBlock = wrap.closest(".field-block"); if (pendingBlock && !hasAnswers) pendingBlock.hidden = true;
-    wrap.querySelector(".decision-history-control")?.remove();
-    const status = el("p", { class: "field-empty decision-history-control", text: "Loading decision history…", role: "status" });
-    wrap.appendChild(status);
-    return fetchJson(`${path}&offset=${offset}`).then((payload) => {
+    const pendingBlock = wrap.closest(".field-block"); if (pendingBlock) pendingBlock.hidden = true;
+    wrap.replaceChildren(el("p", { class: "field-empty", text: "Loading decision history…", role: "status" }));
+    return fetchJson(path).then((payload) => {
       if (!visit.isCurrent()) return;
-      status.remove();
+      wrap.replaceChildren();
       const items = Array.isArray(payload?.items) ? payload.items : [];
       const answered = items.filter((r) => r && r.resolution && (r.state === "answered" || r.resolution.answer_id));
-      if (payload.truncated && !items.length) throw new Error("The decision history page did not advance.");
-      offset += items.length;
-      hasAnswers ||= answered.length > 0;
-      if (!hasAnswers && !payload.truncated) { const block = wrap.closest(".field-block"); const container = block?.parentElement; if (block) block.remove(); if (container && !container.children.length) container.remove(); return; }
+      if (!answered.length) { const block = wrap.closest(".field-block"); const container = block?.parentElement; if (block) block.remove(); if (container && !container.children.length) container.remove(); return; }
       const shownBlock = wrap.closest(".field-block"); if (shownBlock) shownBlock.hidden = false;
       for (const request of answered) {
-        // New answers can shift an already-read row into this offset page.
-        // Advance by the raw page length above, but render each request once.
-        if (shown.has(request.id)) continue;
-        shown.add(request.id);
         const res = request.resolution;
         const picked = (Array.isArray(request.answers) ? request.answers : []).find((a) => String(a.id) === String(res.answer_id));
         const label = picked ? picked.label : res.answer_id;
@@ -188,24 +158,17 @@ export function buildAnsweredDecisions(task) {
           el("span", { class: "decision-answered-option", text: `Answered: ${label}` }),
           el("span", { class: "decision-answered-meta", text: `by ${res.answered_by || "unknown"}${when ? ` · ${when}` : ""}` }),
           res.note ? el("span", { class: "decision-answered-note", text: res.note }) : null,
-          applyLine(request),
         ]));
-      }
-      if (payload.truncated) {
-        const more = el("button", { class: "action decision-history-control", type: "button", text: "Load older decisions" });
-        more.addEventListener("click", (event) => { event.stopPropagation(); load(); });
-        wrap.appendChild(more);
       }
     }).catch((error) => {
       if (!visit.isCurrent()) return;
-      status.remove();
       const errorBlock = wrap.closest(".field-block"); if (errorBlock) errorBlock.hidden = false;
       const retry = el("button", { class: "action", type: "button", text: "Retry" });
       retry.addEventListener("click", (event) => { event.stopPropagation(); load(); });
-      wrap.appendChild(el("div", { class: "decision-history-control" }, [
+      wrap.replaceChildren(
         el("p", { class: "action-error", role: "alert", text: `Decision history unavailable: ${error.message || String(error)}` }),
         retry,
-      ]));
+      );
     });
   };
   load();

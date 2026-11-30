@@ -12,18 +12,6 @@ use super::paths::{
     reject_unsafe_branch_prefix, resolve_worktree_path_from_prefix, sanitize_worktree_component,
 };
 
-/// Every top-level input key worktree identity derivation
-/// (`WorktreeIdentity::from_input`) reads, so a run inventory for worktree GC
-/// can hydrate only these (`JobRunQuery::input_keys`). Keep it in step with
-/// that derivation.
-pub const WORKTREE_IDENTITY_INPUT_KEYS: &[&str] = &[
-    "task_ids",
-    "task_id",
-    "epic_task_id",
-    "run_id",
-    "branch_prefix",
-];
-
 /// What a run's worktree is: the tasks it serves, the branch prefix that
 /// names it, and the run token that makes its directory unique.
 ///
@@ -45,6 +33,18 @@ pub(in crate::executor::automation) struct WorktreeIdentity {
     /// The token that names the directory alongside the prefix.
     pub(in crate::executor::automation) run_id: String,
 }
+
+/// Every top-level input key worktree identity derivation
+/// (`WorktreeIdentity::from_input`) reads, so a run inventory for worktree GC
+/// can hydrate only these (`JobRunQuery::input_keys`). Keep it in step with
+/// that derivation.
+pub const WORKTREE_IDENTITY_INPUT_KEYS: &[&str] = &[
+    "task_ids",
+    "task_id",
+    "epic_task_id",
+    "run_id",
+    "branch_prefix",
+];
 
 impl WorktreeIdentity {
     /// Derive the identity from a `setup_worktree`-shaped input.
@@ -96,10 +96,9 @@ impl WorktreeIdentity {
     /// The worktree directory this identity resolves to.
     pub(in crate::executor::automation) fn path(
         &self,
-        process_env: &orbit_common::Env,
         repo_root: &Path,
     ) -> Result<std::path::PathBuf, OrbitError> {
-        resolve_worktree_path_from_prefix(process_env, repo_root, &self.branch_prefix, &self.run_id)
+        resolve_worktree_path_from_prefix(repo_root, &self.branch_prefix, &self.run_id)
     }
 
     /// The directory setup would have chosen had no `run_id` reached it, when
@@ -111,15 +110,13 @@ impl WorktreeIdentity {
     /// cannot tell after the fact which branch setup took.
     pub(in crate::executor::automation) fn fallback_path(
         &self,
-        process_env: &orbit_common::Env,
         repo_root: &Path,
     ) -> Result<Option<std::path::PathBuf>, OrbitError> {
         let fallback = fallback_run_id_for_tasks(&self.task_ids);
         if fallback == self.run_id {
             return Ok(None);
         }
-        resolve_worktree_path_from_prefix(process_env, repo_root, &self.branch_prefix, &fallback)
-            .map(Some)
+        resolve_worktree_path_from_prefix(repo_root, &self.branch_prefix, &fallback).map(Some)
     }
 }
 

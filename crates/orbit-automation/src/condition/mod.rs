@@ -1,7 +1,7 @@
 //! Condition triggers: the CEL environment for `task` and `workspace` scopes,
 //! the load-time checker, the pure evaluation behind `orbit automation
 //! explain`, the edge rules, and the protocol that fires each edge once
-//! (`docs/design/condition-triggers/2_design.md`); and the typed wait
+//! (`docs/design/condition-triggers/1_scope.md`); and the typed wait
 //! environment, load-time checks and pass evaluation of a job's auto-task
 //! steps [ORB-20157, ORB-20158].
 
@@ -13,7 +13,6 @@ mod guard;
 mod job_wait;
 mod protocol;
 mod schema;
-mod state;
 mod typing;
 
 pub use check::{
@@ -39,4 +38,3 @@ pub use protocol::{
     ConditionAction, ConditionDiagnostic, ConditionEvaluation, ConditionHost, evaluate_condition,
 };
 pub use schema::{AUTO_TASK_STEP_STATUSES, ConditionCarrier};
-pub use state::{commit_audited_state, commit_state, initialize_state};

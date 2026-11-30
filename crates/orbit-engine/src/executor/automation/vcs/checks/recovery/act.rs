@@ -9,9 +9,7 @@ use serde_json::json;
 
 use orbit_types::workflow::{CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification};
 
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{HandoffLandingContext, RuntimeHost};
 
 use super::super::super::operations;
 use super::super::super::pr_answers::PullRequestStatus;
@@ -20,7 +18,7 @@ use super::super::base_update::contains;
 use super::super::head::onto_passing_tip;
 use super::super::jobs::describe;
 use super::super::suspect::green_base_proof;
-use super::classify::{ClassifiedFailures, LandingChecks, classify_failed_checks, task_history};
+use super::classify::{ClassifiedFailures, classify_failed_checks, task_history};
 use super::{CheckFailureClass, CheckRecovery, CheckRecoveryStep, FailedJob, unreadable_job_text};
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
@@ -35,9 +33,7 @@ const CANDIDATE_OUTCOME: &str = "the owner ends the claim and returns the task t
 ///
 /// `reason` is the failure as the landing words it. `landing_tip` is the
 /// landing branch's current commit in the owner checkout.
-pub(in crate::executor::automation::vcs) fn recover_failed_checks<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation::vcs) fn recover_failed_checks<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     status: &PullRequestStatus,
@@ -67,14 +63,12 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
         has_aggregates,
     } = match classify_failed_checks(
         host,
-        LandingChecks {
-            context,
-            failed,
-            landing_tip,
-            head,
-            pr,
-        },
+        context,
+        failed,
+        landing_tip,
         recovery,
+        head,
+        pr,
         &unclassified,
         &history_cell,
     )? {
@@ -87,19 +81,16 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
     } else {
         super::super::rerun::plan_ci_rerun(
             host,
-            crate::executor::automation::vcs::checks::rerun::CiRerunPlanInputs {
-                workspace,
-                tasks: std::slice::from_ref(&context.task_id),
-                handoff: Some(&context.handoff_id),
-                status,
-                failed,
-                base: &context.candidate.base.commit,
-                tip: landing_tip.unwrap_or(&context.candidate.base.commit),
-                base_branch: &context.candidate.base_branch,
-                deadline_ms: recovery.deadline_ms,
-                classified: Some(&jobs),
-                allow_unreadable_log_rerun: false,
-            },
+            workspace,
+            std::slice::from_ref(&context.task_id),
+            Some(&context.handoff_id),
+            status,
+            failed,
+            &context.candidate.base.commit,
+            landing_tip.unwrap_or(&context.candidate.base.commit),
+            &context.candidate.base_branch,
+            recovery.deadline_ms,
+            Some(&jobs),
             &context.handoff_id,
             &mut recovery.rerun_diagnostic,
         )
@@ -222,15 +213,13 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
     {
         match super::super::rerun::request_classification_rerun(
             host,
-            crate::executor::automation::vcs::checks::rerun::RerunLanding {
-                workspace,
-                tasks: std::slice::from_ref(&context.task_id),
-                status,
-                base: &context.candidate.base.commit,
-                base_branch: &context.candidate.base_branch,
-                deadline_ms: recovery.deadline_ms,
-            },
+            workspace,
+            std::slice::from_ref(&context.task_id),
             Some(&context.handoff_id),
+            status,
+            &context.candidate.base.commit,
+            &context.candidate.base_branch,
+            recovery.deadline_ms,
             &jobs,
         ) {
             Ok(Some(plan)) => {
@@ -296,8 +285,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
         CheckFailureClass::Inherited
             if (recovery.updated || head != context.candidate.candidate.commit)
                 && onto_passing_tip(&jobs)
-                && landing_tip
-                    .is_some_and(|tip| contains(&host.process_env(), workspace, tip, head)) =>
+                && landing_tip.is_some_and(|tip| contains(workspace, tip, head)) =>
         {
             // An update already landed the candidate on a base tip where
             // the same job passes, so the failure that remains is the
@@ -313,9 +301,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             }
         }
         CheckFailureClass::Inherited => {
-            let Some(tip) =
-                moved_tip.filter(|tip| !contains(&host.process_env(), workspace, tip, head))
-            else {
+            let Some(tip) = moved_tip.filter(|tip| !contains(workspace, tip, head)) else {
                 return Ok(CheckRecoveryStep::WaitForBase(evidence(
                     "waiting for a newer passing base commit within the landing deadline; the base is still red",
                 )));
@@ -402,7 +388,7 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
 /// commit and check that proved the base green. Any unproven job (no such
 /// pass, a red base, or an unreadable base) changes nothing, so the landing
 /// keeps its base hold.
-fn reclassify_proven_candidates<H: ReviewGate + HostEnvironment + ?Sized>(
+fn reclassify_proven_candidates<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     head: &str,

@@ -4,8 +4,9 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use super::errors::sqlite_path_error;
 use crate::OrbitError;
+
+use super::errors::sqlite_path_error;
 
 /// Resolve a SQLite file path through its existing parent and reject traversal
 /// and final-component symlinks before any SQLite or database-file permission

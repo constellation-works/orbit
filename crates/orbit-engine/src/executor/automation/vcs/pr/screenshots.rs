@@ -16,7 +16,7 @@ use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, Task, TaskArtifact};
 use orbit_types::workflow::{EVIDENCE_REF_PREFIX, SCREENSHOT_ARTIFACT_PREFIX};
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::context::{PrConfig, RuntimeHost};
 
 use super::super::git::git_run_bytes;
 use super::super::operations;
@@ -24,9 +24,7 @@ use super::super::operations;
 /// Image width for a capture at most this many pixels wide: a phone-sized
 /// viewport renders narrower than a desktop one.
 const NARROW_VIEWPORT_MAX: u32 = 480;
-
 const NARROW_IMAGE_WIDTH: u32 = 200;
-
 const WIDE_IMAGE_WIDTH: u32 = 420;
 
 /// What the body renders under the screenshots heading.
@@ -41,32 +39,10 @@ pub(super) enum Screenshots {
     Table(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Phase {
-    Before,
-    After,
-}
-
-/// One publishable screenshot artifact.
-struct Shot {
-    /// The name under `screenshots/`, which is also its path in the commit.
-    file: String,
-    view: String,
-    theme: String,
-    width: u32,
-    phase: Phase,
-    content: Vec<u8>,
-}
-
-/// A table row's view, viewport width (wider first) and theme.
-type RowKey<'a> = (&'a str, Reverse<u32>, &'a str);
-
 /// Publish the task's screenshots when the section applies to this delivery,
 /// and return what the body renders. Only a single-task delivery has the
 /// section; with it off, nothing is read or pushed.
-pub(super) fn publish_screenshots<
-    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn publish_screenshots<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     tasks: &[Task],
@@ -86,7 +62,7 @@ pub(super) fn publish_screenshots<
 }
 
 /// Push the evidence tree and render the section around it.
-fn publish<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn publish<H: RuntimeHost + ?Sized>(
     host: &H,
     workspace_path: &Path,
     task: &Task,
@@ -101,7 +77,7 @@ fn publish<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
             )
         })
         .collect::<Vec<_>>();
-    let tree_sha = write_tree(&host.process_env(), workspace_path, &files)?;
+    let tree_sha = write_tree(workspace_path, &files)?;
     let published = host.run_private_vcs_operation(
         operations::EVIDENCE_REF_PUSH,
         json!({
@@ -137,6 +113,23 @@ fn publish<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
         commit_sha,
         shots,
     )))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Before,
+    After,
+}
+
+/// One publishable screenshot artifact.
+struct Shot {
+    /// The name under `screenshots/`, which is also its path in the commit.
+    file: String,
+    view: String,
+    theme: String,
+    width: u32,
+    phase: Phase,
+    content: Vec<u8>,
 }
 
 /// The task's publishable screenshots, in artifact path order. Anything that
@@ -233,11 +226,7 @@ fn parse_name(file: &str) -> Option<(&str, &str, u32, Phase)> {
 
 /// Write `files` as blobs and return the tree holding exactly each at its
 /// relative path (`screenshots/<file>`).
-fn write_tree(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-    files: &[(String, &[u8])],
-) -> Result<String, OrbitError> {
+fn write_tree(workspace_path: &Path, files: &[(String, &[u8])]) -> Result<String, OrbitError> {
     let mut entries: BTreeMap<String, Vec<(String, &[u8])>> = BTreeMap::new();
     let mut blobs = String::new();
     for (path, content) in files {
@@ -247,31 +236,21 @@ fn write_tree(
                 .or_default()
                 .push((rest.to_string(), content)),
             None => {
-                let blob = git_stdin(
-                    process_env,
-                    workspace_path,
-                    &["hash-object", "-w", "--stdin"],
-                    content,
-                )?;
+                let blob = git_stdin(workspace_path, &["hash-object", "-w", "--stdin"], content)?;
                 blobs.push_str(&format!("100644 blob {blob}\t{path}\n"));
             }
         }
     }
     for (directory, children) in entries {
-        let tree = write_tree(process_env, workspace_path, &children)?;
+        let tree = write_tree(workspace_path, &children)?;
         blobs.push_str(&format!("040000 tree {tree}\t{directory}\n"));
     }
-    git_stdin(process_env, workspace_path, &["mktree"], blobs.as_bytes())
+    git_stdin(workspace_path, &["mktree"], blobs.as_bytes())
 }
 
 /// Run a local object-writing Git command over `stdin`; its trimmed output.
-fn git_stdin(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-    args: &[&str],
-    stdin: &[u8],
-) -> Result<String, OrbitError> {
-    let outcome = git_run_bytes(process_env, workspace_path, args, Some(stdin))?;
+fn git_stdin(workspace_path: &Path, args: &[&str], stdin: &[u8]) -> Result<String, OrbitError> {
+    let outcome = git_run_bytes(workspace_path, args, Some(stdin))?;
     if !outcome.success || outcome.timed_out {
         return Err(OrbitError::Execution(format!(
             "pr_open: git {} failed writing the screenshot evidence tree: {}",
@@ -281,6 +260,9 @@ fn git_stdin(
     }
     Ok(String::from_utf8_lossy(&outcome.stdout).trim().to_string())
 }
+
+/// A table row's view, viewport width (wider first) and theme.
+type RowKey<'a> = (&'a str, Reverse<u32>, &'a str);
 
 /// One row per view, width and theme, views in name order and wider
 /// viewports first, with a Before and an After column. The row names the

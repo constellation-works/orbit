@@ -16,14 +16,15 @@
 //! whether an effective definition differs from a body only in settings
 //! fields, and names the body fields otherwise.
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_types::task::{TaskComplexity, TaskPriority};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, DedupePolicy};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// File name of the settings table inside the auto-task directory. It is not
 /// YAML, so definition discovery never mistakes it for a definition.
@@ -124,17 +125,6 @@ pub struct AutoTaskOverrides {
     /// the effective definition is the body plus `settings`.
     pub body_fields: Vec<&'static str>,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct AutoTaskSettingsDocument {
-    schema_version: u32,
-    #[serde(default)]
-    definitions: BTreeMap<String, AutoTaskSettings>,
-}
-
-/// Every definition's settings, keyed by definition name.
-pub type AutoTaskSettingsTable = BTreeMap<String, AutoTaskSettings>;
 
 /// Split the differences between `body` and `effective` into settings and
 /// body edits. Creation and update stamps are ignored.
@@ -251,6 +241,17 @@ pub fn split_overrides(
         body_fields,
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AutoTaskSettingsDocument {
+    schema_version: u32,
+    #[serde(default)]
+    definitions: BTreeMap<String, AutoTaskSettings>,
+}
+
+/// Every definition's settings, keyed by definition name.
+pub type AutoTaskSettingsTable = BTreeMap<String, AutoTaskSettings>;
 
 /// Path of the settings table for an auto-task directory.
 pub fn settings_path(auto_tasks_dir: &Path) -> PathBuf {

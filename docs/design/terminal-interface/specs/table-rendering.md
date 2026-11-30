@@ -1,8 +1,8 @@
 ---
 type: design
 summary: "Spec: Table Rendering"
-last_validated: 2026-11-27
-last_updated: 2026-11-27
+last_validated: 2026-11-21
+last_updated: 2026-11-21
 ---
 
 # Spec: Table Rendering
@@ -19,7 +19,7 @@ Before [ORB-10567], `build_table` paired `UTF8_BORDERS_ONLY` with `ContentArrang
 - **Body.** One line per record. No leading indent, no outer border, no column separators.
 - **Gutter.** Exactly two spaces between columns. Padding is spaces only; never tabs in `table` mode.
 - **Plain field encoding.** The plain form separates fields with a tab and records with a line feed, so a value may contain neither. Each plain field is escaped: a backslash becomes `\\`, a tab `\t`, a line feed `\n`, and a carriage return `\r`. A title stored as `first line`⏎`second`⇥`field` is piped as the single field `first line\nsecond\tfield`. A value without those four characters renders unchanged, and the escape is reversible. Only the plain form is encoded: `json` and `ndjson` carry the stored value, and the `table` rendering keeps its one-line truncation (§4).
-- **No table footer.** Counts, totals, and pagination hints are presented separately from table rows, never as records in the table body. `orbit doctor` writes its failure and warning count to stderr before rendering; it is not a plain stdout record, and the JSON stdout array is unchanged. Doctor rows are ordered by severity: errors, warnings, ok, info, then skipped. `--problems` limits human output to errors and warnings. In terminal table mode, doctor appends a separate findings section for every check that is neither ok nor info, with errors before warnings and then skipped; finding messages and `Fix:` actions wrap to the sink width. Whenever a table shortens cells or hides columns, the full-output hint names `--format plain` and `--json` and appears once on stderr after the table and any findings section. The hint is advisory: when stderr is closed it is dropped, and the command's exit status is unchanged [ORB-26711]. An all-ok table has no findings section, but still gets the hint if its cells or columns were shortened.
+- **No table footer.** Counts, totals, and pagination hints are presented separately from table rows, never as records in the table body. `orbit doctor` writes its failure and warning count to stderr before rendering; it is not a plain stdout record, and the JSON stdout array is unchanged. Doctor rows are ordered by severity: errors, warnings, ok, info, then skipped. `--problems` limits human output to errors and warnings. In terminal table mode, doctor appends a separate findings section for every check that is neither ok nor info, with errors before warnings and then skipped; finding messages and `Fix:` actions wrap to the sink width. Whenever a table shortens cells or hides columns, the full-output hint names `--format plain` and `--json` and appears once on stderr after the table and any findings section. The hint is advisory: when stderr is closed it is dropped, and the command's exit status is unchanged. An all-ok table has no findings section, but still gets the hint if its cells or columns were shortened.
 
 ## 2. Column Widths
 
@@ -29,8 +29,7 @@ Widths are computed from the result set, never declared as literals.
 2. If the sum of natural widths plus gutters fits the sink width, use natural widths and stop.
 3. Otherwise, shrink only columns marked *flexible*, largest first, until the total fits. Columns marked *fixed* (IDs, statuses, timestamps, durations) never shrink.
 4. A flexible column has a floor of 8 display columns. If the total still does not fit with every flexible column at its floor, drop flexible columns from the right until it does, and note the dropped columns on stderr.
-5. If the remaining columns still do not fit, drop columns explicitly marked optional from the right until they fit, naming each on stderr. Optional fixed cells remain whole when shown. Plain and JSON output retain all fields.
-6. If the remaining columns still do not fit — an all-fixed layout wider than the sink, say — render every cell whole and note on stderr that the table is wider than the terminal and that `--format plain` or `--json` carries the full row. Fixed cells are never cut silently.
+5. If the remaining columns still do not fit — an all-fixed layout wider than the sink, say — render every cell whole and note on stderr that the table is wider than the terminal and that `--format plain` or `--json` carries the full row. Fixed cells are never cut silently.
 
 **Invariant:** the same result set rendered at two terminal widths differs only in truncation and column presence — never in row count, row order, or the value of a fixed column.
 
@@ -68,8 +67,8 @@ Widths are computed from the result set, never declared as literals.
 
 The path from current behavior:
 
-1. ~~Change the preset in `crates/orbit-cli/src/output/common/table.rs` to a borderless one and switch `ContentArrangement` off full-width wrapping.~~ Done [ORB-10567].
-2. ~~Make `add_single_line_row` (now `Table::add_row`) the only exported row constructor; convert the 19 call sites that use `Table::add_row` directly.~~ Done [ORB-10567] — `output::common::table::Table` wraps `comfy_table`, and its `add_row` is the only constructor reachable from a command module.
+1. ~~Change the preset in `crates/orbit-cli/src/output/table.rs` to a borderless one and switch `ContentArrangement` off full-width wrapping.~~ Done [ORB-10567].
+2. ~~Make `add_single_line_row` (now `Table::add_row`) the only exported row constructor; convert the 19 call sites that use `Table::add_row` directly.~~ Done [ORB-10567] — `output::table::Table` wraps `comfy_table`, and its `add_row` is the only constructor reachable from a command module.
 3. ~~Move width computation behind the sink (see [./output-modes.md](./output-modes.md) §1) so it is not resolved from a terminal that may not exist.~~ Done [ORB-10570] — `OutputSink` prefers `COLUMNS`, falls back to a terminal query, and resolves a zero width for non-terminal sinks; `Table::emit` consumes that resolved width when sizing columns.
 4. ~~Convert `print_audit_event_line` and the `orbit audit list` view from hand-padded format strings to the table path.~~ Done [ORB-10570] — `audit_event_table` uses per-column sizing. Health/status text blocks no longer reach stdout in human modes (`orbit migrate`, `orbit doctor`, `orbit tool doctor`, `orbit skill doctor`); those non-record trailers go to stderr in every mode [ORB-21576]. Doctor repair counts are already fixed [ORB-11597]. The terminal findings section is the full-detail view added by [ORB-14829].
 5. ~~Add per-column *fixed*/*flexible* and alignment metadata at each call site.~~ Done [ORB-10567] for the 21 table call sites, via `Column::fixed` / `Column::number` / `Column::path` / `Column::filtered`.
@@ -91,6 +90,5 @@ The single-record commands for truncatable columns, including diagnostic and par
 - [ORB-14829] — Show full workspace-doctor findings and remediation below its terminal table.
 - [ORB-21575] — Add full detail recovery for audited truncated views.
 - [ORB-21576] — Move non-record health/status trailers off stdout to stderr in every mode.
-- [ORB-26711] — Drop the advisory terminal-table shortening hint instead of panicking when stderr is closed.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -7,8 +7,9 @@
 #![allow(clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::ExecutorDef;
@@ -20,6 +21,35 @@ const PROMPT_SECRET: &str = "tenant-42-authorization-bearer-zzz";
 
 const SUCCESS_ENVELOPE: &str =
     r#"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"edited\":true},\"error\":null}"#;
+
+/// Install a fake `copilot` on disk and return its path.
+///
+/// `body` runs after the harness has recorded argv and stdin, so every
+/// scenario shares one recording contract and differs only in what the agent
+/// then does. The recording paths are baked into the script rather than passed
+/// through the environment, so cases stay independent under a parallel test
+/// runner.
+fn fake_copilot(dir: &Path, body: &str, argv_path: &Path, stdin_path: &Path) -> PathBuf {
+    let program = dir.join("copilot");
+    let script = format!(
+        r#"#!/bin/sh
+: > '{argv}'
+for arg in "$@"; do printf '%s\n' "$arg" >> '{argv}'; done
+cat > '{stdin}'
+{body}
+"#,
+        argv = argv_path.display(),
+        stdin = stdin_path.display(),
+    );
+    std::fs::write(&program, script).expect("write fake copilot");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake copilot");
+    }
+    program
+}
 
 struct Harness {
     _dir: tempfile::TempDir,
@@ -62,35 +92,6 @@ impl Harness {
     fn stdin(&self) -> String {
         std::fs::read_to_string(&self.stdin_path).expect("fake agent must have recorded stdin")
     }
-}
-
-/// Install a fake `copilot` on disk and return its path.
-///
-/// `body` runs after the harness has recorded argv and stdin, so every
-/// scenario shares one recording contract and differs only in what the agent
-/// then does. The recording paths are baked into the script rather than passed
-/// through the environment, so cases stay independent under a parallel test
-/// runner.
-fn fake_copilot(dir: &Path, body: &str, argv_path: &Path, stdin_path: &Path) -> PathBuf {
-    let program = dir.join("copilot");
-    let script = format!(
-        r#"#!/bin/sh
-: > '{argv}'
-for arg in "$@"; do printf '%s\n' "$arg" >> '{argv}'; done
-cat > '{stdin}'
-{body}
-"#,
-        argv = argv_path.display(),
-        stdin = stdin_path.display(),
-    );
-    std::fs::write(&program, script).expect("write fake copilot");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake copilot");
-    }
-    program
 }
 
 /// Seed the *shipped* copilot executor definition, retargeted at the fake
@@ -138,7 +139,7 @@ fn dispatch(harness: &Harness, spec: AgentLoopSpec) -> DispatchOutcome {
     let audit_dir = tempfile::tempdir().expect("audit tempdir");
     let audit = V2AuditWriter::with_disk_sinks(
         audit_dir.path(),
-        orbit_store::Store::open_in_memory().expect("audit store"),
+        Arc::new(orbit_store::Store::open_in_memory().expect("audit store")),
         "ws_test",
         "copilot-fake",
         "copilot:claude-sonnet-4.5".to_string(),
@@ -155,7 +156,7 @@ fn dispatch(harness: &Harness, spec: AgentLoopSpec) -> DispatchOutcome {
         }),
         audit,
         run_id: "copilot-fake",
-        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
+        host: Some(&harness.runtime),
     })
     .expect("dispatch copilot cli backend")
 }

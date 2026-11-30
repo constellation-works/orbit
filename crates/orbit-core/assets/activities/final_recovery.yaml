@@ -499,14 +499,11 @@ spec:
        - The task is wrong, contradictory, or should not be done as written:
          `reject` with the evidence.
        - The task is obsolete or superseded by other landed work: `archive`.
-       - Environmental failure (for example, the agent lane sandbox refuses
-         nested Bubblewrap, or GitHub/provider access, rate limits or policy
-         prevent a required check): `requeue` only with
+       - Environmental failure (missing sandbox such as Bubblewrap, GitHub or
+         provider permission, rate limit, policy denial): `requeue` only with
          evidence the environment changed since the failure (for example the
          missing tool now resolves). Otherwise `escalate` naming the exact
          environmental fix.
-         When Bubblewrap host tests were deferred for this reason, the Linux
-         owner runs each test natively at the candidate tree.
        - The only unmet criterion is a post-deploy one: see Post-deploy
          criteria.
        - A mechanical fix is enough, and you have verified it applies:
@@ -533,17 +530,11 @@ spec:
        even when your repair is complete.
 
     4. When you repaired a diff and will `resume`, first run the pre-handoff
-       checks the workspace guide requires for a diff, including any command
-       also listed in `task.final_validation_commands`, and fix what they
-       report. Respect the workspace guide's applicable no-diff, light-delivery
-       and platform exceptions. That list comes only from the injected execution
-       envelope, is absent when empty, and is not an `orbit.task.show` field.
-       In the repair `execution_summary`, record each actual pre-handoff command
-       and outcome separately from each listed command as `not_run` (pipeline
-       final validation), even when they are the same command. The later pipeline
-       run is on the exact
-       committed candidate; neither this local result nor existing review or
-       pipeline evidence substitutes for it.
+       checks the workspace guide names for a diff (static guards, formatter,
+       linters for what you changed) and fix what they report. They do not
+       replace `task.final_validation_commands`, which comes only from the
+       injected execution envelope, is absent when empty, and is not an
+       `orbit.task.show` field.
 
     Fault:
     Every decision also names whose fault the failure was, as `fault`, with

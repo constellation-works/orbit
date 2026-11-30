@@ -1,9 +1,10 @@
 //! In-process delivery and selection between local and remote probes.
 
+use std::sync::Arc;
+
 use orbit_common::OrbitError;
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};
@@ -39,6 +40,11 @@ impl InProcessDestinationProbe {
         )?;
         snapshot_from_discovery_content(destination, &content)
     }
+}
+
+/// Private discovery arguments that ask a destination for crews.
+pub(super) fn crews_arguments() -> Value {
+    json!({ "include": [crate::WORKSPACE_LIST_INCLUDE_CREWS] })
 }
 
 impl DestinationProbe for InProcessDestinationProbe {
@@ -172,19 +178,9 @@ impl RoutedSession for InProcessRoutedSession {
         }
         destination_context.trace_id = call_context.trace_id;
         destination_context.self_reported_actor = call_context.self_reported_actor;
-        // In-process hops carry the client name and session identity a remote
-        // hop announces at initialize, so local destinations preserve caller
-        // provenance and candidate-read gates.
+        // In-process hops carry the client name a remote hop would announce
+        // at initialize, so the local destination answers a candidate read.
         destination_context.mcp_client_name = call_context.mcp_client_name;
-        if call_context.origin_session_id.is_some() {
-            destination_context.origin_session_id = call_context.origin_session_id;
-        }
-        if call_context.write_surface.is_some() {
-            destination_context.write_surface = call_context.write_surface;
-        }
-        if call_context.write_caller.is_some() {
-            destination_context.write_caller = call_context.write_caller;
-        }
         self.inner.call_tool(name, arguments, destination_context)
     }
 }
@@ -210,10 +206,6 @@ impl CompositeDestinationProbe {
 }
 
 impl DestinationProbe for CompositeDestinationProbe {
-    fn serves_local(&self) -> bool {
-        self.local.serves_local()
-    }
-
     fn open_internal_drain_route(
         &self,
         destination: &Destination,
@@ -253,9 +245,4 @@ impl DestinationProbe for CompositeDestinationProbe {
     fn open_route(&self, destination: &Destination) -> Result<Box<dyn RoutedSession>, OrbitError> {
         self.probe_for(destination).open_route(destination)
     }
-}
-
-/// Private discovery arguments that ask a destination for crews.
-pub(super) fn crews_arguments() -> Value {
-    json!({ "include": [crate::WORKSPACE_LIST_INCLUDE_CREWS] })
 }

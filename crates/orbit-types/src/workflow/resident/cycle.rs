@@ -1,9 +1,14 @@
 //! The deterministic observer's durable live-cycle fence.
 
-use crate::task::TaskHistoryEntry;
-
-/// History event recording a change to the live resident cycle.
-pub const RESIDENT_CYCLE_CHANGED_EVENT: &str = "resident_cycle_changed";
+/// A live cycle published by the deterministic observer after taking its lease.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentLiveCycle {
+    pub cycle: String,
+    pub run_id: String,
+    /// The cycle lease's expiry; an expired writer is never live.
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
 
 /// History event recording the authority one cycle was granted.
 pub const RESIDENT_CYCLE_GRANTED_EVENT: &str = "resident_cycle_granted";
@@ -17,53 +22,6 @@ pub const RESIDENT_CYCLE_JOB: &str = "resident_cycle_pipeline";
 /// Maximum checkpoint history entries in a cycle's brief: the latest in full,
 /// followed by summaries of earlier checkpoints, newest first.
 pub const RESIDENT_BRIEF_CHECKPOINTS: usize = 5;
-
-/// History event finalize appends with the state of the tasks a finished
-/// cycle acted on ([`ResidentWakeSettled`]).
-pub const RESIDENT_WAKE_SETTLED_EVENT: &str = "resident_wake_settled";
-
-/// A live cycle published by the deterministic observer after taking its lease.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ResidentLiveCycle {
-    pub cycle: String,
-    pub run_id: String,
-    /// The cycle lease's expiry; an expired writer is never live.
-    pub expires_at: chrono::DateTime<chrono::Utc>,
-}
-
-/// One change to a mandate's live cycle, as its [`RESIDENT_CYCLE_CHANGED_EVENT`]
-/// history rows record it: a start stores the lease object and a clear stores
-/// the literal JSON `null`. [`Self::from_entry`] and [`Self::to_note`] are the
-/// only encode and decode of those rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ResidentCycleChange {
-    /// A cycle took the live lease.
-    Started(ResidentLiveCycle),
-    /// The live cycle was released.
-    Cleared,
-}
-
-impl ResidentCycleChange {
-    /// The history note this change is stored as.
-    pub fn to_note(&self) -> Result<String, serde_json::Error> {
-        match self {
-            Self::Started(live) => serde_json::to_string(live),
-            Self::Cleared => Ok("null".into()),
-        }
-    }
-
-    /// The change `entry` records: `None` for any other event, and
-    /// `Some(Err(_))` for a cycle change whose note is unreadable.
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Result<Self, serde_json::Error>> {
-        (entry.event == RESIDENT_CYCLE_CHANGED_EVENT).then(|| {
-            serde_json::from_str::<Option<ResidentLiveCycle>>(
-                entry.note.as_deref().unwrap_or_default(),
-            )
-            .map(|live| live.map_or(Self::Cleared, Self::Started))
-        })
-    }
-}
 
 /// What the observer granted one cycle: the effective authority, narrowed to
 /// observe-only while a maintenance notice is open in scope or the mandate's
@@ -100,6 +58,10 @@ pub struct ResidentCycleGrant {
 /// `assignment`, `watch`, `comments`, `task:<id>` for a task a cycle acted
 /// on, `notice:<id>` for an open incident or maintenance notice) per state.
 pub type ResidentWakeItems = std::collections::BTreeMap<String, String>;
+
+/// History event finalize appends with the state of the tasks a finished
+/// cycle acted on ([`ResidentWakeSettled`]).
+pub const RESIDENT_WAKE_SETTLED_EVENT: &str = "resident_wake_settled";
 
 /// The wake items of the tasks one finished cycle acted on, as finalize saw
 /// them: they replace the observed items in the next due check's baseline,

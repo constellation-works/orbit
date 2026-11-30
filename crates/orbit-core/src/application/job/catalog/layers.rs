@@ -1,7 +1,7 @@
 //! Which catalog layer answered for each `job:` / `activity:` reference.
 //!
 //! Layering is the part of the plugin standard an operator is most likely to
-//! be surprised by (design `docs/design/plugins/2_design.md` §8): a workspace
+//! be surprised by (design `docs/design/plugins/1_scope.md` §8): a workspace
 //! file silently shadows a plugin's activity of the same name. `orbit run
 //! show` therefore names the layer that resolved every reference in a run's
 //! job, and names the layers it shadowed.
@@ -78,13 +78,11 @@ impl OrbitRuntime {
         };
 
         let job_layer = self.catalog_layer_of(&job_path);
-        let reference = format!("job:{job_id}");
-        let shadows = shadowed_by(plugin_names.jobs.get(job_id), &job_layer);
         let mut rows = vec![CatalogReferenceLayer {
-            reference,
+            reference: format!("job:{job_id}"),
+            shadows: shadowed_by(plugin_names.jobs.get(job_id), &job_layer),
             layer: job_layer,
             path: Some(job_path),
-            shadows,
         }];
 
         let catalog = self.v2_activity_catalog().ok();
@@ -97,13 +95,11 @@ impl OrbitRuntime {
                 .as_ref()
                 .map(|path| self.catalog_layer_of(path))
                 .unwrap_or_else(|| "unresolved".to_string());
-            let reference = format!("activity:{name}");
-            let shadows = shadowed_by(plugin_names.activities.get(&name), &layer);
             rows.push(CatalogReferenceLayer {
-                reference,
+                reference: format!("activity:{name}"),
+                shadows: shadowed_by(plugin_names.activities.get(&name), &layer),
                 layer,
                 path,
-                shadows,
             });
         }
         Ok(rows)

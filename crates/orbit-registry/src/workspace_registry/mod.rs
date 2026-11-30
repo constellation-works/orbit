@@ -12,8 +12,6 @@ pub use catalog::{
     register_checkout, register_workspace, remove_workspace, resolve_logical_workspace,
     validate_workspace_registry, validate_workspaces,
 };
-#[cfg(test)]
-pub(crate) use io::load_registry_from_with_context_and_writer;
 pub use io::{
     ReadOnlyRegistryLoad, WorkspaceValidationMode, global_orbit_dir, load_registry,
     load_registry_from, load_registry_from_read_only, load_registry_from_with_machine,
@@ -25,3 +23,6 @@ pub use publication::{
     bind_publication, bind_publication_by_id, find_publication_binding_by_id,
     rebind_publication_by_id, record_publication_success_by_id, unbind_publication_by_id,
 };
+
+#[cfg(test)]
+pub(crate) use io::load_registry_from_with_context_and_writer;

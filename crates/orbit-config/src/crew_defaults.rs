@@ -6,6 +6,8 @@
 //! `scripts/check-dependency-direction.sh` rejects any import of a higher
 //! config module here.
 
+use std::collections::BTreeMap;
+
 use orbit_common::model_defaults::{
     ANTIGRAVITY_ARGON_MODEL, ANTIGRAVITY_CARBON_MODEL, ANTIGRAVITY_DEFAULT_MODEL,
     ANTIGRAVITY_HYDROGEN_MODEL, ANTIGRAVITY_NEON_MODEL, CLAUDE_DEFAULT_STRONG, CLAUDE_DEFAULT_WEAK,
@@ -14,7 +16,6 @@ use orbit_common::model_defaults::{
     MUSE_WONDER_FULL_MODEL, MUSE_WONDER_MODEL,
 };
 use orbit_types::identity::{Crew, CrewAssignment};
-use std::collections::BTreeMap;
 
 pub(crate) fn builtin_default_crews() -> BTreeMap<String, Crew> {
     let mut crews = BTreeMap::new();

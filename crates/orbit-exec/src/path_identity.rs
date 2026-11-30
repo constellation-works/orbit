@@ -17,10 +17,10 @@
 //! link into anywhere else, and refuses when what it created does not resolve
 //! to the identity that was validated.
 
-use orbit_common::OrbitError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use orbit_common::OrbitError;
 // Sibling modules still reach it through this path.
 pub(crate) use orbit_common::fs::physical::physical_with_missing_tail;
 

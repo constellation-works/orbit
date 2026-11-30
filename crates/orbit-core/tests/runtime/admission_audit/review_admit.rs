@@ -5,9 +5,8 @@ use std::fs;
 
 use chrono::{Duration, Utc};
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
-use orbit_engine::DispatchError;
-use orbit_engine::RunLifecycle;
-use orbit_store::contract::{ReviewInvocationRecord, ReviewReserveRequest};
+use orbit_engine::{DispatchError, RuntimeHost};
+use orbit_store::contracts::{ReviewInvocationRecord, ReviewReserveRequest};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     JobRunState, ReviewAttemptState, ReviewBudget, ReviewReservation, ReviewVerdict,
@@ -25,20 +24,17 @@ fn each_candidate_gets_one_review_while_a_fresh_delivery_run_starts_over() {
     gated.reviewer_ran(&gated.run_id, &first, 30);
     let runtime = &gated.fixture.runtime;
     runtime
-        .sqlite_store()
+        .review_store()
         .expect("store")
-        .write(|tx| {
-            orbit_core::test_support::review_ledger::settle(
-                tx,
-                &runtime.workspace_id().expect("workspace"),
-                &orbit_store::contract::ReviewSettlement {
-                    lineage_key: first["lineage_key"].as_str().expect("lineage"),
-                    attempt_id: first["attempt_id"].as_str().expect("attempt"),
-                    verdict: ReviewVerdict::Accept,
-                    now: Utc::now(),
-                },
-            )
-        })
+        .review_settle(
+            &runtime.workspace_id().expect("workspace"),
+            &orbit_store::contracts::ReviewSettlement {
+                lineage_key: first["lineage_key"].as_str().expect("lineage"),
+                attempt_id: first["attempt_id"].as_str().expect("attempt"),
+                verdict: ReviewVerdict::Accept,
+                now: Utc::now(),
+            },
+        )
         .expect("settle with a verdict");
 
     let resumed = gated.resume(&gated.run_id);
@@ -91,23 +87,20 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
         commit: gated.implementation_sha.clone(),
         tree: git(&gated.fixture.repo, &["rev-parse", "HEAD^{tree}"]),
     };
-    let store = runtime.sqlite_store().expect("store");
+    let store = runtime.review_store().expect("store");
     let ReviewReservation::Reserved { attempt } = store
-        .write(|tx| {
-            orbit_core::test_support::review_ledger::reserve(
-                tx,
-                &workspace_id,
-                &ReviewReserveRequest {
-                    lineage_key: &lineage,
-                    task_ids: std::slice::from_ref(&gated.task_id),
-                    run_id: &gated.run_id,
-                    task_meaning_digest: &combined,
-                    candidate: &candidate,
-                    budget: ReviewBudget::default(),
-                    now: started,
-                },
-            )
-        })
+        .review_reserve(
+            &workspace_id,
+            &ReviewReserveRequest {
+                lineage_key: &lineage,
+                task_ids: std::slice::from_ref(&gated.task_id),
+                run_id: &gated.run_id,
+                task_meaning_digest: &combined,
+                candidate: &candidate,
+                budget: ReviewBudget::default(),
+                now: started,
+            },
+        )
         .expect("reserve in the first run")
         .0
     else {
@@ -116,22 +109,19 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
     // The reviewer started a minute in under the budget's thirty-minute bound; its process
     // died with the run, which was found dead and finalized hours later.
     store
-        .write(|tx| {
-            orbit_core::test_support::review_ledger::record_invocation(
-                tx,
-                &workspace_id,
-                &ReviewInvocationRecord {
-                    lineage_key: &lineage,
-                    attempt_id: &attempt.attempt_id,
-                    run_id: &gated.run_id,
-                    event: ReviewerInvocationEvent::Started,
-                    now: started + Duration::minutes(1),
-                },
-            )
-        })
+        .review_record_invocation(
+            &workspace_id,
+            &ReviewInvocationRecord {
+                lineage_key: &lineage,
+                attempt_id: &attempt.attempt_id,
+                run_id: &gated.run_id,
+                event: ReviewerInvocationEvent::Started,
+                now: started + Duration::minutes(1),
+            },
+        )
         .expect("record the reviewer start");
-    RunLifecycle::finalize_job_run(
-        &orbit_core::test_support::EngineHost::new(runtime),
+    RuntimeHost::finalize_job_run(
+        runtime,
         &gated.run_id,
         JobRunState::Interrupted,
         started + Duration::hours(3),
@@ -140,8 +130,7 @@ fn a_run_that_dies_mid_review_releases_its_attempt_when_it_terminates() {
     .expect("finalize the dead run");
 
     let ledger = store
-        .read()
-        .and_then(|snapshot| snapshot.review().ledger(&workspace_id, &lineage))
+        .review_ledger(&workspace_id, &lineage)
         .expect("read")
         .expect("ledger");
     assert!(
@@ -211,13 +200,13 @@ fn a_re_review_applies_only_after_completion_recorded_a_rebase_and_pins_its_base
 }
 
 fn reset_retires_an_exhausted_attempt_and_preserves_the_history_for_a_fresh_start() {
-    use orbit_store::contract::{ReviewResetRequest, ReviewSettlement};
+    use orbit_store::contracts::{ReviewResetRequest, ReviewSettlement};
     let gated = gated_fixture(BEFORE_PR);
     let first = gated.admit().expect("admit the candidate's review");
     gated.reviewer_ran(&gated.run_id, &first, 8000);
     let runtime = &gated.fixture.runtime;
     let workspace = runtime.workspace_id().unwrap();
-    let store = runtime.sqlite_store().unwrap();
+    let store = runtime.review_store().unwrap();
     let lineage = first["lineage_key"].as_str().unwrap();
     let attempt = first["attempt_id"].as_str().unwrap();
     let preflight_input = json!({
@@ -244,20 +233,17 @@ fn reset_retires_an_exhausted_attempt_and_preserves_the_history_for_a_fresh_star
         "{error}"
     );
     let reset = store
-        .write(|tx| {
-            orbit_core::test_support::review_ledger::review_reset(
-                tx,
-                &workspace,
-                &ReviewResetRequest {
-                    lineage_key: lineage,
-                    task_id: &gated.task_id,
-                    reason: "Repair obsolete timeout accounting",
-                    actor: "human:operator",
-                    budget: None,
-                    now: Utc::now(),
-                },
-            )
-        })
+        .review_reset(
+            &workspace,
+            &ReviewResetRequest {
+                lineage_key: lineage,
+                task_id: &gated.task_id,
+                reason: "Repair obsolete timeout accounting",
+                actor: "human:operator",
+                budget: None,
+                now: Utc::now(),
+            },
+        )
         .expect("reset with the open attempt still present");
     assert_eq!(reset.attempts.len(), 1);
     assert!(reset.open_attempt().is_none());
@@ -273,8 +259,7 @@ fn reset_retires_an_exhausted_attempt_and_preserves_the_history_for_a_fresh_star
     assert!(historical.decisions.is_empty());
     assert!(
         store
-            .write(|tx| orbit_core::test_support::review_ledger::settle(
-                tx,
+            .review_settle(
                 &workspace,
                 &ReviewSettlement {
                     lineage_key: lineage,
@@ -282,17 +267,13 @@ fn reset_retires_an_exhausted_attempt_and_preserves_the_history_for_a_fresh_star
                     verdict: ReviewVerdict::Accept,
                     now: Utc::now(),
                 }
-            ))
+            )
             .is_err(),
         "late settlement cannot resurrect the retired attempt"
     );
     assert_eq!(preflight().unwrap()["decision"], "preflight_passed");
     assert_eq!(
-        store
-            .read()
-            .and_then(|snapshot| snapshot.review().ledger(&workspace, lineage))
-            .unwrap()
-            .unwrap(),
+        store.review_ledger(&workspace, lineage).unwrap().unwrap(),
         reset,
         "preflight reserves no attempt"
     );

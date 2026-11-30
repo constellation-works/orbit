@@ -5,15 +5,14 @@
 //! on a red base holds its task in the backlog instead.
 
 use chrono::Utc;
-use orbit_engine::{Dispatch, RunLifecycle};
-use orbit_engine::{TaskAutomationUpdate, WORKFLOW_RUN_FAILED_EVENT};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate, WORKFLOW_RUN_FAILED_EVENT};
 use orbit_store::{JobRunStepParams, TaskCreateParams};
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use tempfile::tempdir_in;
 
 use crate::task_params_test_support::task_create_params;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 
 const PIPELINE_JOB: &str = "task_pr_pipeline";
 const FAILING_STEP_MESSAGE: &str = "step `implement_one` completed with success=false";
@@ -58,7 +57,7 @@ fn create_task(
 /// Mirror `worktree_setup`'s coupling-in: stamp the run's `job_run_id` and move
 /// the task to `status`.
 fn couple_task(runtime: &OrbitRuntime, task_id: &str, run_id: &str, status: TaskStatus) {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -110,7 +109,7 @@ fn record_failing_step_with_message(runtime: &OrbitRuntime, run_id: &str, messag
 }
 
 fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .finalize_job_run(run_id, JobRunState::Failed, Utc::now(), Some(1))
         .expect("finalize failed run")
 }
@@ -283,7 +282,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     assert_eq!(recorded.base_sha, hold.base_sha);
 
     let backlog = |runtime: &OrbitRuntime| {
-        orbit_core::test_support::EngineHost::new(runtime)
+        runtime
             .run_deterministic(
                 "list_backlog_tasks",
                 &serde_json::json!({}),

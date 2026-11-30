@@ -4,16 +4,16 @@
 use std::path::Path;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use orbit_core::app::experiment::{
-    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+use orbit_core::application::experiment::{
+    ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::{
-    DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats, ReviewableLines,
+use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
+use orbit_store::contracts::{
+    DiffClassCounts, ExperimentAssignment, ExperimentStoreBackend, LandedDiffSource,
+    LandedDiffStats, LandedDiffStoreBackend, ReviewableLines,
 };
 use orbit_types::task::TaskHistoryEntry;
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
 
@@ -63,31 +63,22 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     store
-        .write(|tx| {
-            orbit_core::app::experiment::assign_experiments(
-                tx,
-                &workspace_id,
-                &task.id,
-                true,
-                true,
-                &|records, _, _| {
-                    let record = records
-                        .iter()
-                        .find(|record| record.experiment.id == experiment_id)
-                        .unwrap();
-                    let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
-                    Ok(vec![ExperimentAssignment {
-                        experiment: experiment_id.into(),
-                        task_id: task.id.to_string(),
-                        arm: Some(arm_name.into()),
-                        segment: Some(1),
-                        digest: Some(arm.overlay_digest.clone()),
-                        assigned_at: Utc::now(),
-                        forced: false,
-                        exclusion_reason: None,
-                    }])
-                },
-            )
+        .assign_experiments(&workspace_id, &task.id, true, true, &|records, _, _| {
+            let record = records
+                .iter()
+                .find(|record| record.experiment.id == experiment_id)
+                .unwrap();
+            let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+            Ok(vec![ExperimentAssignment {
+                experiment: experiment_id.into(),
+                task_id: task.id.to_string(),
+                arm: Some(arm_name.into()),
+                segment: Some(1),
+                digest: Some(arm.overlay_digest.clone()),
+                assigned_at: Utc::now(),
+                forced: false,
+                exclusion_reason: None,
+            }])
         })
         .unwrap();
     // A done task with no implementation run is interactive and left out of
@@ -165,7 +156,7 @@ fn backdate_created_at(global: &Path, task_id: &str, done_at: DateTime<Utc>, hou
 
 fn cost(runtime: &OrbitRuntime, task_id: &str, usd: f64) {
     runtime
-        .insert_invocation_trace_record(&orbit_store::contract::InvocationInsertParams {
+        .insert_invocation_trace_record(&orbit_store::contracts::InvocationInsertParams {
             agent_execution_id: None,
             job_run_id: format!("fixture-{task_id}"),
             account: None,
@@ -193,29 +184,27 @@ fn lines(
     runtime
         .sqlite_store()
         .unwrap()
-        .write(|tx| {
-            tx.landed_diff().put(&LandedDiffStats {
-                workspace_id: runtime.workspace_id().unwrap(),
-                task_id: task_id.to_string(),
-                base_commit: format!("{:040x}", seq * 2),
-                landed_commit: format!("{:040x}", seq * 2 + 1),
-                landed_at: Utc::now(),
-                recorded_at: Utc::now(),
-                job_run_id: None,
-                source: LandedDiffSource::Landing,
-                crew: None,
-                model: None,
-                complexity: None,
-                task_type: None,
-                code: DiffClassCounts {
-                    added: class_added,
-                    deleted: 0,
-                    files: 1,
-                },
-                tests: DiffClassCounts::default(),
-                other: DiffClassCounts::default(),
-                reviewable,
-            })
+        .record_landed_diff_stats(&LandedDiffStats {
+            workspace_id: runtime.workspace_id().unwrap(),
+            task_id: task_id.to_string(),
+            base_commit: format!("{:040x}", seq * 2),
+            landed_commit: format!("{:040x}", seq * 2 + 1),
+            landed_at: Utc::now(),
+            recorded_at: Utc::now(),
+            job_run_id: None,
+            source: LandedDiffSource::Landing,
+            crew: None,
+            model: None,
+            complexity: None,
+            task_type: None,
+            code: DiffClassCounts {
+                added: class_added,
+                deleted: 0,
+                files: 1,
+            },
+            tests: DiffClassCounts::default(),
+            other: DiffClassCounts::default(),
+            reviewable,
         })
         .unwrap();
 }
@@ -266,20 +255,21 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     }
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "per-line-ratio",
-        ExperimentDefinitionInput {
-            arms: Some(arms()),
-            primary_metric: Some("cost_per_line".into()),
-            guardrails: Some(json!({"lines_changed": "+0"})),
-            min_sample: Some(2),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+    let experiment = runtime
+        .create_experiment(
+            "per-line-ratio",
+            ExperimentDefinitionInput {
+                arms: Some(arms()),
+                primary_metric: Some("cost_per_line".into()),
+                guardrails: Some(json!({"lines_changed": "+0"})),
+                min_sample: Some(2),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor())
         .unwrap();
 
     // Control: 10/100 and 30/50. Ratio of sums is 40/150, mean of ratios is 0.35.
@@ -347,7 +337,7 @@ fn ratio_of_sums_excludes_zero_and_unavailable_lines() {
     lines(&runtime, &historical, 6, 5, None);
     let _open = enroll(&runtime, &experiment.id, "control", false);
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let metric = |name: &str| {
         readout
             .metrics
@@ -446,20 +436,21 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
     }
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "per-line-lead-primary",
-        ExperimentDefinitionInput {
-            arms: Some(arms()),
-            primary_metric: Some("lead_time_per_line".into()),
-            guardrails: Some(json!({"lines_changed": "+0"})),
-            min_sample: Some(2),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+    let experiment = runtime
+        .create_experiment(
+            "per-line-lead-primary",
+            ExperimentDefinitionInput {
+                arms: Some(arms()),
+                primary_metric: Some("lead_time_per_line".into()),
+                guardrails: Some(json!({"lines_changed": "+0"})),
+                min_sample: Some(2),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor())
         .unwrap();
     // Control leads 10h/100 and 20h/50 (ratio of sums 0.2); treatment
     // 4h/10 and 6h/30 (ratio of sums 0.25, mean of ratios 0.3).
@@ -523,7 +514,7 @@ fn lead_time_per_line_primary_observations_carry_the_pair() {
         }),
     );
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     assert_eq!(readout.primary_observations.len(), 4);
     let ratio = |arm: &str| {
         let pairs: Vec<(f64, u64)> = readout
@@ -554,36 +545,37 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         return;
     }
     let (_root, runtime) = open_runtime();
-    let refused = experiment::create_experiment(
-        &runtime,
-        "per-line-unguarded",
-        ExperimentDefinitionInput {
-            arms: Some(arms()),
-            primary_metric: Some("cost_per_line".into()),
-            min_sample: Some(2),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor(),
-    )
-    .expect_err("a per-line primary needs lines_changed");
+    let refused = runtime
+        .create_experiment(
+            "per-line-unguarded",
+            ExperimentDefinitionInput {
+                arms: Some(arms()),
+                primary_metric: Some("cost_per_line".into()),
+                min_sample: Some(2),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor(),
+        )
+        .expect_err("a per-line primary needs lines_changed");
     assert!(refused.to_string().contains("lines_changed"), "{refused}");
 
     let (root, runtime) = open_runtime();
     let global = root.path().join("home/.orbit");
-    let experiment = experiment::create_experiment(
-        &runtime,
-        "per-line-guarded",
-        ExperimentDefinitionInput {
-            arms: Some(arms()),
-            primary_metric: Some("cost_per_line".into()),
-            guardrails: Some(json!({"lines_changed": "+0"})),
-            min_sample: Some(2),
-            ..ExperimentDefinitionInput::default()
-        },
-        actor(),
-    )
-    .unwrap();
-    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor())
+    let experiment = runtime
+        .create_experiment(
+            "per-line-guarded",
+            ExperimentDefinitionInput {
+                arms: Some(arms()),
+                primary_metric: Some("cost_per_line".into()),
+                guardrails: Some(json!({"lines_changed": "+0"})),
+                min_sample: Some(2),
+                ..ExperimentDefinitionInput::default()
+            },
+            actor(),
+        )
+        .unwrap();
+    runtime
+        .change_experiment(&experiment.id, ExperimentChange::Start, actor())
         .unwrap();
     // Identical pairs so the ratio interval is the point estimate and excludes zero.
     // Control cost ratio 1, mean lines 10. Treatment cost ratio 0.2, mean lines 100.
@@ -618,7 +610,7 @@ fn per_line_primary_without_guardrail_is_refused_and_a_breach_is_not_a_winner() 
         );
     }
 
-    let readout = experiment::experiment_readout(&runtime, &experiment.id, None).unwrap();
+    let readout = runtime.experiment_readout(&experiment.id, None).unwrap();
     let metric = readout
         .metrics
         .iter()

@@ -6,11 +6,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
-use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
+use orbit_core::{ActorIdentity, OrbitRuntime};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate, blocked_workflow_failure_update};
 use serde_json::Value;
 
 use crate::isolated_cli_fixture;
@@ -75,7 +72,7 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
             "step `implement_one` completed with success=false".to_string(),
         ),
     ] {
-        orbit_core::test_support::EngineHost::new(&runtime)
+        runtime
             .apply_task_automation_update(
                 id,
                 TaskAutomationUpdate {

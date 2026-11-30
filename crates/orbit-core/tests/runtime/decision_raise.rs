@@ -3,24 +3,19 @@
 //! operator answers; the answer lands in the task's history, completes the
 //! task and unblocks its `blocked_by` dependents.
 
-mod history;
-
-mod listing;
-
 use std::path::PathBuf;
 
-use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::{ActorIdentity, OrbitError, OrbitRuntime, TaskComplexity, TaskStatus};
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DecisionRequestState, TaskRelation, TaskRelationType,
 };
-use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::git_test_support;
+
+mod listing;
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
@@ -124,8 +119,7 @@ fn raise_input(task: &str, question: &str) -> Value {
 
 #[cfg(target_os = "linux")]
 fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
-    use orbit_engine::Dispatch;
-
+    use orbit_engine::RuntimeHost;
     use orbit_exec::{LinuxBwrapMountAuthority, LinuxBwrapSpawnRequest};
     use std::process::Stdio;
 
@@ -195,7 +189,8 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             updated_at: None,
         })
         .unwrap();
-    let resolved = orbit_core::test_support::EngineHost::new(&fx.runtime)
+    let resolved = fx
+        .runtime
         .resolve_executor_sandbox("codex", Some("implementer"), Some(&worktree))
         .unwrap()
         .expect("shipped Codex sandbox");
@@ -212,18 +207,15 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         })
         .collect();
     let mut plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
-        &orbit_common::Env::capture(),
         &resolved.fs_profile,
-        &orbit_exec::LinuxBwrapCommand {
-            program: binary.to_str().unwrap(),
-            args: &[
-                "--exact".into(),
-                "decision_raise::managed_scenarios".into(),
-                "--nocapture".into(),
-            ],
-            cwd: Some(&worktree),
-            managed_worktree: true,
-        },
+        binary.to_str().unwrap(),
+        &[
+            "--exact".into(),
+            "decision_raise::managed_scenarios".into(),
+            "--nocapture".into(),
+        ],
+        Some(&worktree),
+        true,
         authority,
         None,
     )
@@ -267,7 +259,6 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             ..Default::default()
         };
         orbit_exec::spawn_under_linux_landlock_boundary(
-            &orbit_common::Env::capture(),
             &orbit_exec::ExecRequest {
                 program: binary.display().to_string(),
                 args: vec![
@@ -286,9 +277,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         )
         .expect("Landlock must enforce the resolved runtime write roots")
     };
-    let outcome =
-        orbit_exec::supervise_child(&orbit_common::Env::capture(), child, Some(60_000), None)
-            .unwrap();
+    let outcome = orbit_exec::supervise_child(child, Some(60_000), None).unwrap();
     assert!(!outcome.timed_out, "sandboxed raise timed out");
     assert_eq!(outcome.result.exit_code, Some(0), "{:?}", outcome.result);
     if let Some(guard) = guard {
@@ -810,251 +799,8 @@ fn raising_is_refused_for_bad_input_agent_crews_and_past_the_caps() {
         .unwrap();
 }
 
-fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
-    use orbit_common::DecisionRefusalCode;
-    use orbit_common::governance::decision::DecisionVerb;
-    use orbit_core::app::task::{self, Command, Input};
-    use orbit_core::composition::core_for_command;
-    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
-    use orbit_engine::RunLifecycle;
-    use orbit_types::task::{
-        DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
-    };
-
-    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
-    let fx = Fixture::new();
-    let task_id = fx.task("Replica plugin decision", "dk");
-    let request = DecisionRequest::new(
-        task_id.clone(),
-        DecisionGate::PluginRequest,
-        vec![DecisionAnswer::plain("accept", "Accept", "Apply it")],
-        DecisionBinding::PluginObject {
-            plugin: "fixture".into(),
-            subject: "item".into(),
-            revision: "rev".into(),
-            manifest_digest: "digest".into(),
-        },
-        "plugin:fixture".into(),
-        chrono::Utc::now(),
-    )
-    .with_plugin_apply(PluginApply {
-        plugin: "fixture".into(),
-        subject: "item".into(),
-        tool: "fixture.apply".into(),
-        manifest_digest: "digest".into(),
-        input: json!({}),
-        revision: "rev".into(),
-        requested_by: None,
-    });
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
-        .apply_task_automation_update(
-            &task_id,
-            TaskAutomationUpdate {
-                append_history: vec![request.history_entry("plugin:fixture")],
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let before = fx.runtime.get_task_history(&task_id).unwrap();
-    let replica = fx
-        .operator()
-        .with_coordination_write_owner(Some("owner-machine".into()));
-    assert!(
-        replica
-            .list_decision_requests(None, None, false)
-            .unwrap()
-            .is_empty()
-    );
-    let fields = json!({"id": request.id, "answer": "accept"})
-        .as_object()
-        .unwrap()
-        .clone();
-    let error = match task::exec(
-        &core_for_command(replica),
-        Command::Decision(DecisionVerb::Answer, Input::new(fields)),
-    ) {
-        Ok(_) => panic!("replica must refuse the answer"),
-        Err(error) => error,
-    };
-    assert!(
-        matches!(
-            error,
-            OrbitError::DecisionRefused {
-                code: DecisionRefusalCode::HostNotOwner,
-                ..
-            }
-        ),
-        "{error:?}"
-    );
-    assert_eq!(fx.runtime.get_task_history(&task_id).unwrap(), before);
-    assert_eq!(
-        fx.runtime.get_task_decision_requests(&task_id).unwrap()[0].state,
-        DecisionRequestState::Open
-    );
-}
-
-/// Answered plugin request whose apply still reads pending, written by
-/// `writer_pid`, answered `answered_ago` ago with a one-second timeout.
-fn seed_pending_apply(
-    fx: &Fixture,
-    writer_pid: u32,
-    answered_ago: chrono::Duration,
-    outcome: Option<orbit_types::task::DecisionApplyOutcome>,
-) -> String {
-    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
-    use orbit_engine::RunLifecycle;
-    use orbit_types::task::{
-        DECISION_APPLIED_EVENT, DecisionAnswer, DecisionApplied, DecisionApplyRecord,
-        DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest, DecisionResolution,
-        PluginApply, TaskHistoryEntry,
-    };
-
-    let task_id = fx.task("Pending plugin apply", "dk");
-    let answered_at = chrono::Utc::now() - answered_ago;
-    let request = DecisionRequest::new(
-        task_id.clone(),
-        DecisionGate::PluginRequest,
-        vec![DecisionAnswer::plain("accept", "Accept", "Apply it")],
-        DecisionBinding::PluginObject {
-            plugin: "fixture".into(),
-            subject: "item".into(),
-            revision: "rev".into(),
-            manifest_digest: "digest".into(),
-        },
-        "plugin:fixture".into(),
-        answered_at - chrono::Duration::seconds(1),
-    )
-    .with_plugin_apply(PluginApply {
-        plugin: "fixture".into(),
-        subject: "item".into(),
-        tool: "fixture.apply".into(),
-        manifest_digest: "digest".into(),
-        input: json!({}),
-        revision: "rev".into(),
-        requested_by: None,
-    });
-    let resolution = DecisionResolution {
-        request_id: request.id.clone(),
-        answer_id: "accept".into(),
-        answered_by: "human:operator".into(),
-        provenance: None,
-        note: None,
-        answered_at,
-        precedent: None,
-        model: None,
-        confirmation: None,
-        apply: Some(DecisionApplyRecord {
-            tool: "fixture.apply".into(),
-            input_sha256: "0".repeat(64),
-            revision: "rev".into(),
-            state: DecisionApplyState::Pending,
-            timeout_ms: Some(1_000),
-            writer_pid: Some(writer_pid),
-            code: None,
-            summary: None,
-            finished_at: None,
-        }),
-    };
-    let mut history = vec![
-        request.history_entry("plugin:fixture"),
-        TaskHistoryEntry::new(answered_at, "human:operator", DECISION_ANSWERED_EVENT)
-            .with_note(serde_json::to_string(&resolution).ok())
-            .with_operation_id(Some(request.id.clone())),
-    ];
-    if let Some(outcome) = outcome {
-        history.push(
-            TaskHistoryEntry::new(chrono::Utc::now(), "plugin:fixture", DECISION_APPLIED_EVENT)
-                .with_note(
-                    serde_json::to_string(&DecisionApplied {
-                        request_id: request.id.clone(),
-                        outcome,
-                        code: None,
-                        summary: None,
-                        finished_at: chrono::Utc::now(),
-                    })
-                    .ok(),
-                ),
-        );
-    }
-    orbit_core::test_support::EngineHost::new(&fx.runtime)
-        .apply_task_automation_update(
-            &task_id,
-            TaskAutomationUpdate {
-                append_history: history,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    task_id
-}
-
-/// A PID that belonged to a process that has exited.
-fn dead_pid() -> u32 {
-    let mut child = git_test_support::command()
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    child.wait().unwrap();
-    pid
-}
-
-fn apply_state(runtime: &OrbitRuntime, task_id: &str) -> orbit_types::task::DecisionApplyState {
-    runtime.get_task_decision_requests(task_id).unwrap()[0]
-        .apply()
-        .unwrap()
-        .state
-}
-
-fn pending_apply_reads_by_host_and_outcome() {
-    use orbit_types::task::{DecisionApplyOutcome, DecisionApplyState};
-
-    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
-    let fx = Fixture::new();
-    let writer = fx.operator();
-    let other_host = || {
-        fx.operator()
-            .with_coordination_write_owner(Some("owner-machine".into()))
-    };
-    let pid = dead_pid();
-    let recent = chrono::Duration::seconds(1);
-
-    // The writer's host sees its own dead writer as unknown, even though the
-    // recorded deadline is still ahead.
-    let dead_writer = seed_pending_apply(&fx, pid, recent, None);
-    assert_eq!(
-        apply_state(&writer, &dead_writer),
-        DecisionApplyState::Unknown
-    );
-    // Another machine cannot probe that PID, so the apply stays pending
-    // until the recorded deadline.
-    assert_eq!(
-        apply_state(&other_host(), &dead_writer),
-        DecisionApplyState::Pending
-    );
-
-    // Past the deadline, both hosts read unknown.
-    let expired = seed_pending_apply(&fx, pid, chrono::Duration::seconds(600), None);
-    assert_eq!(apply_state(&writer, &expired), DecisionApplyState::Unknown);
-    assert_eq!(
-        apply_state(&other_host(), &expired),
-        DecisionApplyState::Unknown
-    );
-
-    // A recorded outcome wins on both hosts.
-    let applied = seed_pending_apply(&fx, pid, recent, Some(DecisionApplyOutcome::Applied));
-    assert_eq!(apply_state(&writer, &applied), DecisionApplyState::Applied);
-    assert_eq!(
-        apply_state(&other_host(), &applied),
-        DecisionApplyState::Applied
-    );
-}
-
 crate::scenario_table!(
     mutable_scenarios,
-    pending_apply_reads_by_host_and_outcome,
-    replica_answer_refuses_at_public_surface_without_reading_or_applying,
     raised_decision_risk_and_category_are_stored_and_exposed,
     equivalent_questions_are_deduplicated_only_within_their_task,
     an_agent_raises_a_decision_and_only_the_operator_answers_it,

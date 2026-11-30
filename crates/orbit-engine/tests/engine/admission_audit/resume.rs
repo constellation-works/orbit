@@ -1,11 +1,10 @@
 #![allow(missing_docs)]
 
 //! [ORB-10002] Checkpoint/resume behavior of the v2 DAG executor:
-//! per-step checkpoints flow through `Recovery::checkpoint_step`, and
+//! per-step checkpoints flow through `RuntimeHost::checkpoint_step`, and
 //! `execute_job_with_resume` skips checkpointed steps while feeding their
 //! recorded outputs into the pipeline for later steps.
 
-use orbit_engine::test_support::impl_test_host;
 use std::collections::BTreeMap;
 use std::sync::Mutex as StdMutex;
 
@@ -16,10 +15,9 @@ use orbit_types::workflow::{
 };
 
 use super::job_support::*;
-use orbit_engine::Dispatch;
 use orbit_engine::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest, DispatchError,
-    JobOutcome, execute_job_with_resume,
+    JobOutcome, RuntimeHost, execute_job_with_resume,
 };
 use orbit_types::workflow::activity_job::{
     FanInSpec, FanOutBlock, JobV2, JobV2Step, JobV2StepBody, JoinMode, LoopBlock, ParallelBlock,
@@ -63,376 +61,40 @@ impl CheckpointHost {
     }
 }
 
-impl_test_host! {
-    impl Dispatch for CheckpointHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            config: &Value,
-            input: &Value,
-            tool_context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            self.inputs
-                .lock()
-                .expect("inputs")
-                .push((action.to_string(), input.clone()));
-            Dispatch::run_deterministic(&self.inner, action, config, input, tool_context)
-        }
-    }
-}
-
-impl_test_host! { impl HostEnvironment for CheckpointHost {} }
-
-impl_test_host! { impl RuntimeHostRunSettings for CheckpointHost {} }
-
-impl_test_host! { impl RunLifecycle for CheckpointHost {} }
-
-impl_test_host! {
-    impl Recovery for CheckpointHost {
-        fn checkpoint_step(
-            &self,
-            _run_id: &str,
-            step_index: u32,
-            step_id: &str,
-            output: &Value,
-            _compound_outputs: &BTreeMap<String, Value>,
-            _: &std::collections::BTreeMap<
-                String,
-                orbit_types::workflow::activity_job::ScriptOutputSet,
-            >,
-        ) -> Result<(), DispatchError> {
-            self.checkpoints.lock().expect("checkpoints").push((
-                step_index,
-                step_id.to_string(),
-                output.clone(),
-            ));
-            Ok(())
-        }
-    }
-}
-
-impl_test_host! { impl ReviewGate for CheckpointHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CheckpointHost {}
-}
-
-/// How the waiting auto-task branch answers on the next parked replay.
-#[derive(Clone, Copy)]
-enum CompoundReplayPhase {
-    /// Readiness is still false. The branch parks before admission.
-    Waiting,
-    /// Readiness holds. The branch reserves, admits, and parks on the binding.
-    Admit,
-    /// The bound task has an accepted receipt. The branch settles.
-    Receipt,
-}
-
-/// Host that parks an auto-task step and keeps succeeded parallel-branch
-/// checkpoints, so a later `execute_job_with_resume` can restore them.
-struct CompoundReplayHost {
-    inner: ScriptedHost,
-    phase: StdMutex<CompoundReplayPhase>,
-    branches: StdMutex<BTreeMap<String, BTreeMap<String, Value>>>,
-    records: StdMutex<BTreeMap<String, AutoTaskStepRecord>>,
-    observes: StdMutex<u32>,
-    inputs: StdMutex<Vec<(String, Value)>>,
-}
-
-impl CompoundReplayHost {
-    fn new(inner: ScriptedHost) -> Self {
-        Self {
-            inner,
-            phase: StdMutex::new(CompoundReplayPhase::Waiting),
-            branches: StdMutex::new(BTreeMap::new()),
-            records: StdMutex::new(BTreeMap::new()),
-            observes: StdMutex::new(0),
-            inputs: StdMutex::new(Vec::new()),
-        }
-    }
-
-    fn set_phase(&self, phase: CompoundReplayPhase) {
-        *self.phase.lock().expect("phase") = phase;
-    }
-
-    fn observe_count(&self) -> u32 {
-        *self.observes.lock().expect("observes")
-    }
-
-    fn branches(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
-        self.branches.lock().expect("branches").clone()
-    }
-
-    fn inputs_for(&self, action: &str) -> Vec<Value> {
+impl orbit_engine::test_support::NullRuntimeHost for CheckpointHost {
+    fn run_deterministic(
+        &self,
+        action: &str,
+        config: &Value,
+        input: &Value,
+        tool_context: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
         self.inputs
             .lock()
             .expect("inputs")
-            .iter()
-            .filter_map(|(recorded, input)| (recorded == action).then_some(input.clone()))
-            .collect()
+            .push((action.to_string(), input.clone()));
+        RuntimeHost::run_deterministic(&self.inner, action, config, input, tool_context)
     }
 
-    fn resume_state(&self, run_id: &str) -> PipelineState {
-        let now = Utc::now();
-        let mut state =
-            PipelineState::new(run_id.to_string(), "parked-compound".to_string(), json!({}));
-        state.auto_task = Some(AutoTaskRunCheckpoint {
-            version: AUTO_TASK_CHECKPOINT_VERSION,
-            frozen_job: String::new(),
-            frozen_targets: BTreeMap::new(),
-            started_at: now,
-            source_revision: None,
-            expires_at: now + Duration::hours(24),
-            steps: self.records.lock().expect("records").clone(),
-            branches: self.branches(),
-            parked: None,
-        });
-        state
+    fn checkpoint_step(
+        &self,
+        _run_id: &str,
+        step_index: u32,
+        step_id: &str,
+        output: &Value,
+        _compound_outputs: &BTreeMap<String, Value>,
+        _: &std::collections::BTreeMap<
+            String,
+            orbit_types::workflow::activity_job::ScriptOutputSet,
+        >,
+    ) -> Result<(), DispatchError> {
+        self.checkpoints.lock().expect("checkpoints").push((
+            step_index,
+            step_id.to_string(),
+            output.clone(),
+        ));
+        Ok(())
     }
-}
-
-impl_test_host! {
-    impl Dispatch for CompoundReplayHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            config: &Value,
-            input: &Value,
-            tool_context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            self.inputs
-                .lock()
-                .expect("inputs")
-                .push((action.to_string(), input.clone()));
-            Dispatch::run_deterministic(&self.inner, action, config, input, tool_context)
-        }
-    }
-}
-
-impl_test_host! { impl HostEnvironment for CompoundReplayHost {} }
-
-impl_test_host! { impl RuntimeHostRunSettings for CompoundReplayHost {} }
-
-impl_test_host! { impl RunLifecycle for CompoundReplayHost {} }
-
-impl_test_host! {
-    impl Recovery for CompoundReplayHost {
-        fn observe_auto_task_step(
-            &self,
-            _run_id: &str,
-            request: &AutoTaskStepRequest,
-        ) -> Result<AutoTaskObservation, DispatchError> {
-            *self.observes.lock().expect("observes") += 1;
-            let record = self
-                .records
-                .lock()
-                .expect("records")
-                .get(&request.step_id)
-                .cloned();
-            let now = Utc::now();
-            let phase = *self.phase.lock().expect("phase");
-            let (readiness, receipt) = match phase {
-                CompoundReplayPhase::Waiting => {
-                    (AutoTaskReadiness::Waiting("board.empty".to_string()), None)
-                }
-                CompoundReplayPhase::Admit => (AutoTaskReadiness::Ready, None),
-                CompoundReplayPhase::Receipt => {
-                    let task_id = record
-                        .as_ref()
-                        .and_then(|record| record.task_id.clone())
-                        .unwrap_or_else(|| "T-HOLD".to_string());
-                    (
-                        AutoTaskReadiness::Ready,
-                        Some(AutoTaskReceipt {
-                            task_id,
-                            task_status: "done".to_string(),
-                            accepted: true,
-                            settled_at: now,
-                            observed_at: now,
-                            result: None,
-                        }),
-                    )
-                }
-            };
-            Ok(AutoTaskObservation {
-                now,
-                record,
-                action_key: format!("run:{}", request.step_id),
-                input_digest: "digest".to_string(),
-                definition_hold: None,
-                receipt,
-                result_hold: None,
-                bound_status: None,
-                deadline: Some(now + Duration::hours(24)),
-                dynamic_expiry: false,
-                expired: None,
-                readiness,
-                recheck_at: now + Duration::seconds(30),
-            })
-        }
-
-        fn checkpoint_auto_task_step(
-            &self,
-            _run_id: &str,
-            step_id: &str,
-            record: &AutoTaskStepRecord,
-        ) -> Result<(), DispatchError> {
-            self.records
-                .lock()
-                .expect("records")
-                .insert(step_id.to_string(), record.clone());
-            Ok(())
-        }
-
-        fn admit_auto_task_step(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-        ) -> Result<AutoTaskAdmission, DispatchError> {
-            Ok(AutoTaskAdmission::Bound {
-                task_id: "T-HOLD".to_string(),
-                minted: true,
-            })
-        }
-
-        fn checkpoint_parallel_branch(
-            &self,
-            _run_id: &str,
-            step_id: &str,
-            branch_id: &str,
-            output: &Value,
-        ) -> Result<(), DispatchError> {
-            self.branches
-                .lock()
-                .expect("branches")
-                .entry(step_id.to_string())
-                .or_default()
-                .insert(branch_id.to_string(), output.clone());
-            Ok(())
-        }
-
-        fn park_job_run(
-            &self,
-            _run_id: &str,
-            _park: &orbit_types::workflow::ParkedWait,
-        ) -> Result<(), DispatchError> {
-            Ok(())
-        }
-    }
-}
-
-impl_test_host! { impl ReviewGate for CompoundReplayHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for CompoundReplayHost {}
-}
-
-/// Host that keeps the run's `PipelineState` the way the production host
-/// writes it (an executed step's output, or a `when:`-skipped step's null and
-/// skip marker), and snapshots it after every checkpoint, so a test can
-/// resume from any point the run reached.
-struct StateHost {
-    inner: ScriptedHost,
-    state: StdMutex<PipelineState>,
-    snapshots: StdMutex<Vec<PipelineState>>,
-    inputs: StdMutex<Vec<(String, Value)>>,
-}
-
-impl StateHost {
-    fn new(inner: ScriptedHost) -> Self {
-        Self {
-            inner,
-            state: StdMutex::new(PipelineState::new(
-                "jrun-source".to_string(),
-                "qa_resume".to_string(),
-                Value::Object(Default::default()),
-            )),
-            snapshots: StdMutex::new(Vec::new()),
-            inputs: StdMutex::new(Vec::new()),
-        }
-    }
-
-    fn record(&self, step_index: u32, step_id: &str, output: &Value, skipped: bool) {
-        let mut state = self.state.lock().expect("state");
-        state.record_step(step_index, JobRunState::Success, Some(output.clone()), None);
-        state.record_step_skipped(step_index, skipped);
-        state.record_pipeline_output(step_id, output.clone());
-        self.snapshots
-            .lock()
-            .expect("snapshots")
-            .push(state.clone());
-    }
-
-    fn snapshot_after(&self, checkpoints: usize) -> PipelineState {
-        self.snapshots.lock().expect("snapshots")[checkpoints - 1].clone()
-    }
-
-    fn inputs_for(&self, action: &str) -> Vec<Value> {
-        self.inputs
-            .lock()
-            .expect("inputs")
-            .iter()
-            .filter(|(recorded, _)| recorded == action)
-            .map(|(_, input)| input.clone())
-            .collect()
-    }
-}
-
-impl_test_host! {
-    impl Dispatch for StateHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            config: &Value,
-            input: &Value,
-            tool_context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            self.inputs
-                .lock()
-                .expect("inputs")
-                .push((action.to_string(), input.clone()));
-            Dispatch::run_deterministic(&self.inner, action, config, input, tool_context)
-        }
-    }
-}
-
-impl_test_host! { impl HostEnvironment for StateHost {} }
-
-impl_test_host! { impl RuntimeHostRunSettings for StateHost {} }
-
-impl_test_host! { impl RunLifecycle for StateHost {} }
-
-impl_test_host! {
-    impl Recovery for StateHost {
-        fn checkpoint_step(
-            &self,
-            _run_id: &str,
-            step_index: u32,
-            step_id: &str,
-            output: &Value,
-            _compound_outputs: &BTreeMap<String, Value>,
-            _: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
-        ) -> Result<(), DispatchError> {
-            self.record(step_index, step_id, output, false);
-            Ok(())
-        }
-
-        fn checkpoint_skipped_step(
-            &self,
-            _run_id: &str,
-            step_index: u32,
-            step_id: &str,
-        ) -> Result<(), DispatchError> {
-            self.record(step_index, step_id, &Value::Null, true);
-            Ok(())
-        }
-    }
-}
-
-impl_test_host! { impl ReviewGate for StateHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for StateHost {}
 }
 
 fn resume_state_with_completed_steps(steps: &[(u32, &str, Value)]) -> PipelineState {
@@ -539,6 +201,198 @@ fn resume_reexecuted_pr_output_reaches_promotion_and_checkpoint() {
     assert_eq!(resume.step_states.get(&1), Some(&JobRunState::Failed));
 }
 
+/// How the waiting auto-task branch answers on the next parked replay.
+#[derive(Clone, Copy)]
+enum CompoundReplayPhase {
+    /// Readiness is still false. The branch parks before admission.
+    Waiting,
+    /// Readiness holds. The branch reserves, admits, and parks on the binding.
+    Admit,
+    /// The bound task has an accepted receipt. The branch settles.
+    Receipt,
+}
+
+/// Host that parks an auto-task step and keeps succeeded parallel-branch
+/// checkpoints, so a later `execute_job_with_resume` can restore them.
+struct CompoundReplayHost {
+    inner: ScriptedHost,
+    phase: StdMutex<CompoundReplayPhase>,
+    branches: StdMutex<BTreeMap<String, BTreeMap<String, Value>>>,
+    records: StdMutex<BTreeMap<String, AutoTaskStepRecord>>,
+    observes: StdMutex<u32>,
+    inputs: StdMutex<Vec<(String, Value)>>,
+}
+
+impl CompoundReplayHost {
+    fn new(inner: ScriptedHost) -> Self {
+        Self {
+            inner,
+            phase: StdMutex::new(CompoundReplayPhase::Waiting),
+            branches: StdMutex::new(BTreeMap::new()),
+            records: StdMutex::new(BTreeMap::new()),
+            observes: StdMutex::new(0),
+            inputs: StdMutex::new(Vec::new()),
+        }
+    }
+
+    fn set_phase(&self, phase: CompoundReplayPhase) {
+        *self.phase.lock().expect("phase") = phase;
+    }
+
+    fn observe_count(&self) -> u32 {
+        *self.observes.lock().expect("observes")
+    }
+
+    fn branches(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        self.branches.lock().expect("branches").clone()
+    }
+
+    fn inputs_for(&self, action: &str) -> Vec<Value> {
+        self.inputs
+            .lock()
+            .expect("inputs")
+            .iter()
+            .filter_map(|(recorded, input)| (recorded == action).then_some(input.clone()))
+            .collect()
+    }
+
+    fn resume_state(&self, run_id: &str) -> PipelineState {
+        let now = Utc::now();
+        let mut state =
+            PipelineState::new(run_id.to_string(), "parked-compound".to_string(), json!({}));
+        state.auto_task = Some(AutoTaskRunCheckpoint {
+            version: AUTO_TASK_CHECKPOINT_VERSION,
+            frozen_job: String::new(),
+            frozen_targets: BTreeMap::new(),
+            started_at: now,
+            source_revision: None,
+            expires_at: now + Duration::hours(24),
+            steps: self.records.lock().expect("records").clone(),
+            branches: self.branches(),
+            parked: None,
+        });
+        state
+    }
+}
+
+impl orbit_engine::test_support::NullRuntimeHost for CompoundReplayHost {
+    fn run_deterministic(
+        &self,
+        action: &str,
+        config: &Value,
+        input: &Value,
+        tool_context: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        self.inputs
+            .lock()
+            .expect("inputs")
+            .push((action.to_string(), input.clone()));
+        RuntimeHost::run_deterministic(&self.inner, action, config, input, tool_context)
+    }
+
+    fn observe_auto_task_step(
+        &self,
+        _run_id: &str,
+        request: &AutoTaskStepRequest,
+    ) -> Result<AutoTaskObservation, DispatchError> {
+        *self.observes.lock().expect("observes") += 1;
+        let record = self
+            .records
+            .lock()
+            .expect("records")
+            .get(&request.step_id)
+            .cloned();
+        let now = Utc::now();
+        let phase = *self.phase.lock().expect("phase");
+        let (readiness, receipt) = match phase {
+            CompoundReplayPhase::Waiting => {
+                (AutoTaskReadiness::Waiting("board.empty".to_string()), None)
+            }
+            CompoundReplayPhase::Admit => (AutoTaskReadiness::Ready, None),
+            CompoundReplayPhase::Receipt => {
+                let task_id = record
+                    .as_ref()
+                    .and_then(|record| record.task_id.clone())
+                    .unwrap_or_else(|| "T-HOLD".to_string());
+                (
+                    AutoTaskReadiness::Ready,
+                    Some(AutoTaskReceipt {
+                        task_id,
+                        task_status: "done".to_string(),
+                        accepted: true,
+                        settled_at: now,
+                        observed_at: now,
+                        result: None,
+                    }),
+                )
+            }
+        };
+        Ok(AutoTaskObservation {
+            now,
+            record,
+            action_key: format!("run:{}", request.step_id),
+            input_digest: "digest".to_string(),
+            definition_hold: None,
+            receipt,
+            result_hold: None,
+            bound_status: None,
+            deadline: Some(now + Duration::hours(24)),
+            dynamic_expiry: false,
+            expired: None,
+            readiness,
+            recheck_at: now + Duration::seconds(30),
+        })
+    }
+
+    fn checkpoint_auto_task_step(
+        &self,
+        _run_id: &str,
+        step_id: &str,
+        record: &AutoTaskStepRecord,
+    ) -> Result<(), DispatchError> {
+        self.records
+            .lock()
+            .expect("records")
+            .insert(step_id.to_string(), record.clone());
+        Ok(())
+    }
+
+    fn admit_auto_task_step(
+        &self,
+        _run_id: &str,
+        _step_id: &str,
+    ) -> Result<AutoTaskAdmission, DispatchError> {
+        Ok(AutoTaskAdmission::Bound {
+            task_id: "T-HOLD".to_string(),
+            minted: true,
+        })
+    }
+
+    fn checkpoint_parallel_branch(
+        &self,
+        _run_id: &str,
+        step_id: &str,
+        branch_id: &str,
+        output: &Value,
+    ) -> Result<(), DispatchError> {
+        self.branches
+            .lock()
+            .expect("branches")
+            .entry(step_id.to_string())
+            .or_default()
+            .insert(branch_id.to_string(), output.clone());
+        Ok(())
+    }
+
+    fn park_job_run(
+        &self,
+        _run_id: &str,
+        _park: &orbit_types::workflow::ParkedWait,
+    ) -> Result<(), DispatchError> {
+        Ok(())
+    }
+}
+
 fn compound_replay_job() -> JobV2 {
     let wait = JobV2Step {
         id: "wait".to_string(),
@@ -575,7 +429,6 @@ fn compound_replay_job() -> JobV2 {
                 timeout_seconds: None,
                 interval_seconds: None,
                 break_when: None,
-                fail_when_exhausted: false,
                 steps: vec![target_step("tick", "counter")],
             },
         },
@@ -1014,6 +867,96 @@ fn parked_alias_equal_to_sibling_worker_id_keeps_the_producer_collection() {
     assert_eq!(read_back["b_results"], json!([]));
     assert_eq!(read_back["kept"], json!([{"tag": "kept"}]));
     assert_eq!(read_back["step_id"], json!("read_back"));
+}
+
+/// Host that keeps the run's `PipelineState` the way the production host
+/// writes it (an executed step's output, or a `when:`-skipped step's null and
+/// skip marker), and snapshots it after every checkpoint, so a test can
+/// resume from any point the run reached.
+struct StateHost {
+    inner: ScriptedHost,
+    state: StdMutex<PipelineState>,
+    snapshots: StdMutex<Vec<PipelineState>>,
+    inputs: StdMutex<Vec<(String, Value)>>,
+}
+
+impl StateHost {
+    fn new(inner: ScriptedHost) -> Self {
+        Self {
+            inner,
+            state: StdMutex::new(PipelineState::new(
+                "jrun-source".to_string(),
+                "qa_resume".to_string(),
+                Value::Object(Default::default()),
+            )),
+            snapshots: StdMutex::new(Vec::new()),
+            inputs: StdMutex::new(Vec::new()),
+        }
+    }
+
+    fn record(&self, step_index: u32, step_id: &str, output: &Value, skipped: bool) {
+        let mut state = self.state.lock().expect("state");
+        state.record_step(step_index, JobRunState::Success, Some(output.clone()), None);
+        state.record_step_skipped(step_index, skipped);
+        state.record_pipeline_output(step_id, output.clone());
+        self.snapshots
+            .lock()
+            .expect("snapshots")
+            .push(state.clone());
+    }
+
+    fn snapshot_after(&self, checkpoints: usize) -> PipelineState {
+        self.snapshots.lock().expect("snapshots")[checkpoints - 1].clone()
+    }
+
+    fn inputs_for(&self, action: &str) -> Vec<Value> {
+        self.inputs
+            .lock()
+            .expect("inputs")
+            .iter()
+            .filter(|(recorded, _)| recorded == action)
+            .map(|(_, input)| input.clone())
+            .collect()
+    }
+}
+
+impl orbit_engine::test_support::NullRuntimeHost for StateHost {
+    fn run_deterministic(
+        &self,
+        action: &str,
+        config: &Value,
+        input: &Value,
+        tool_context: orbit_tools::ToolContext,
+    ) -> Result<Value, DispatchError> {
+        self.inputs
+            .lock()
+            .expect("inputs")
+            .push((action.to_string(), input.clone()));
+        RuntimeHost::run_deterministic(&self.inner, action, config, input, tool_context)
+    }
+
+    fn checkpoint_step(
+        &self,
+        _run_id: &str,
+        step_index: u32,
+        step_id: &str,
+        output: &Value,
+        _compound_outputs: &BTreeMap<String, Value>,
+        _: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
+    ) -> Result<(), DispatchError> {
+        self.record(step_index, step_id, output, false);
+        Ok(())
+    }
+
+    fn checkpoint_skipped_step(
+        &self,
+        _run_id: &str,
+        step_index: u32,
+        step_id: &str,
+    ) -> Result<(), DispatchError> {
+        self.record(step_index, step_id, &Value::Null, true);
+        Ok(())
+    }
 }
 
 /// The job behind the skipped-output resume regression: a `when:`-skipped

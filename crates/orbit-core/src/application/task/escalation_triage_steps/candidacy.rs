@@ -2,13 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry};
 use serde_json::Value;
 
 use super::super::helpers::{SYSTEM_ACTOR_LABEL, is_automation_actor};
 use super::super::pilot::{HeldPilotWarnings, held_pilot_warnings};
 use crate::OrbitRuntime;
-use crate::application::task::TaskRow;
 
 use super::PILOT_WARNING_TRIAGED_EVENT;
 
@@ -68,38 +67,6 @@ impl PilotWarningCandidacy {
     }
 }
 
-impl OrbitRuntime {
-    /// `task`'s pilot-warning candidacy, from its current comments and history.
-    pub(crate) fn pilot_warning_candidacy_of(
-        &self,
-        task: &Task,
-    ) -> Result<PilotWarningCandidacy, OrbitError> {
-        let comments = self.get_task_pilot_comments(&task.id)?;
-        let history = self.get_task_history(&task.id)?;
-        let dependencies = if task.status == TaskStatus::Proposed {
-            self.pilot_dependency_closure(task)?
-        } else {
-            Vec::new()
-        };
-        Ok(pilot_warning_candidacy(
-            task,
-            &comments,
-            &history,
-            &dependencies,
-            &|id| self.warning_prerequisite_is_done(id),
-        ))
-    }
-
-    pub(crate) fn observe_pilot_warning_candidacy(
-        &self,
-        row: &TaskRow,
-    ) -> Result<PilotWarningCandidacy, OrbitError> {
-        let comments = self.observe_task_pilot_comments(&row.task.id, &row.comments)?;
-        let held = self.observe_held_pilot_warnings(&row.task, &comments)?;
-        Ok(classify_pilot_warning_candidacy(held, &row.history))
-    }
-}
-
 /// Classify `task`'s latest pilot assessment for triage. It qualifies while
 /// [`held_pilot_warnings`] reports holding findings, no trusted operator
 /// decision answers that assessment, and no marker records it triaged.
@@ -107,20 +74,10 @@ pub(crate) fn pilot_warning_candidacy(
     task: &Task,
     comments: &[TaskComment],
     history: &[TaskHistoryEntry],
-    dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> PilotWarningCandidacy {
-    classify_pilot_warning_candidacy(
-        held_pilot_warnings(task.status, comments, dependencies, is_done),
-        history,
-    )
-}
-
-fn classify_pilot_warning_candidacy(
-    held: Option<HeldPilotWarnings>,
-    history: &[TaskHistoryEntry],
-) -> PilotWarningCandidacy {
-    let Some(held) = held else {
+    let Some(held) = held_pilot_warnings(task.status, comments, &task.dependencies(), is_done)
+    else {
         return PilotWarningCandidacy::NotHeld;
     };
     if let Some(at) = triaged_at(history, &held.operation_id) {
@@ -161,4 +118,25 @@ pub(crate) fn triaged_at(
                     .is_some_and(|note| note["operation_id"] == operation_id)
         })
         .map(|entry| entry.at)
+}
+
+impl OrbitRuntime {
+    /// `task`'s pilot-warning candidacy, from its current comments and history.
+    pub(crate) fn pilot_warning_candidacy_of(
+        &self,
+        task: &Task,
+    ) -> Result<PilotWarningCandidacy, OrbitError> {
+        let comments = self.get_task_pilot_comments(&task.id)?;
+        let history = self.get_task_history(&task.id)?;
+        Ok(pilot_warning_candidacy(
+            task,
+            &comments,
+            &history,
+            &|id: &str| self.task_is_done(id),
+        ))
+    }
+
+    fn task_is_done(&self, id: &str) -> bool {
+        self.warning_prerequisite_is_done(id)
+    }
 }

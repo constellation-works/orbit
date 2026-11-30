@@ -226,7 +226,7 @@ Disable without uninstalling: chmod a-w "$dir" (chmod u+w to re-enable)
 For an environment opt-out, workers need ORBIT_COMPILER_CACHE in execution.env.pass
 and ORBIT_COMPILER_CACHE=0 in the launching Orbit process environment.
 Bounded retention: SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-$DEFAULT_SIZE} (sccache LRU)
-Worker size overrides need SCCACHE_CACHE_SIZE in execution.env.pass; see docs/runbooks/RB-05-compiler-cache.md.
+Worker size overrides need SCCACHE_CACHE_SIZE in execution.env.pass; see docs/runbooks/compiler-cache.md.
 Remove: scripts/compiler-cache.sh remove --yes
 EOF
 }

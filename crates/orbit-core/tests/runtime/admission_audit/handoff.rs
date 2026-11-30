@@ -3,7 +3,7 @@
 
 use orbit_common::{ClaimRefusalKind, OrbitError};
 
-use orbit_core::app::review::HandoffConsoleRefusal;
+use orbit_core::application::review::HandoffConsoleRefusal;
 
 /// Each refusal kind and the console code its operator response depends on.
 /// The match in the test fails to compile when a kind is added without a row

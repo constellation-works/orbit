@@ -1,9 +1,10 @@
 //! Provider and crew-account targets shared by thresholds and budgets.
 
+use std::collections::BTreeMap;
+
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::Provider;
-use std::collections::BTreeMap;
 
 /// Separates an override's provider from its percent or `off`, as a pool
 /// entry's name is separated from its weight.

@@ -9,8 +9,8 @@
 
 use super::run_support::{insert_pending_run, test_runtime};
 use chrono::{DateTime, Utc};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::RunLifecycle;
+use orbit_core::OrbitRuntime;
+use orbit_engine::RuntimeHost;
 use orbit_types::workflow::{JobRun, JobRunState};
 
 use chrono::Duration;
@@ -24,7 +24,7 @@ fn finalize(
     state: JobRunState,
     finished_at: DateTime<Utc>,
 ) -> bool {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .finalize_job_run(&run.run_id, state, finished_at, Some(1_000))
         .expect("finalize run")
 }

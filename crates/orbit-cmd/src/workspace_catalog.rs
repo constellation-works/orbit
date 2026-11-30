@@ -8,17 +8,15 @@
 //!
 //! It adds no dependency edge — `orbit-cmd` already joins Core to Registry.
 
-use orbit_common::{Env, OrbitError};
-use orbit_core::app::workspace::Opening;
-use orbit_registry::workspace_registry;
-use orbit_runtime::RuntimeKernel;
-use orbit_runtime::workspace::catalog::{
-    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
-};
-use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use orbit_common::OrbitError;
+use orbit_core::runtime::RuntimeKernel;
+use orbit_core::{FederatedWorkspaceTarget, OrbitRuntime, WorkspaceCatalog, WorkspaceScope};
+use orbit_registry::workspace_registry;
+use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 
@@ -40,7 +38,6 @@ use crate::registry_runtime::RegisteredRuntimeFactory;
 #[derive(Debug, Clone)]
 pub struct RegistryWorkspaceCatalog {
     global_root: PathBuf,
-    env: Env,
     resolved: Arc<Mutex<BTreeMap<String, RegisteredCheckout>>>,
 }
 
@@ -64,9 +61,6 @@ impl RegistryWorkspaceCatalog {
     pub fn new(global_root: impl Into<PathBuf>) -> Self {
         Self {
             global_root: global_root.into(),
-            env: orbit_core::app::host::captured_env()
-                .cloned()
-                .unwrap_or_default(),
             resolved: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -132,30 +126,28 @@ impl RegistryWorkspaceCatalog {
 impl WorkspaceCatalog for RegistryWorkspaceCatalog {
     fn attention_registered_hosts(
         &self,
-    ) -> Result<Vec<orbit_runtime::workspace::catalog::RegisteredAttentionHost>, OrbitError> {
-        use orbit_runtime::workspace::catalog::RegisteredAttentionHost;
+    ) -> Result<Vec<orbit_types::tool::AttentionHost>, OrbitError> {
         let registry = orbit_registry::hosts::load_host_registry(&self.global_root)?;
         Ok(registry
             .hosts()
             .entries()
             .iter()
-            .map(|host| RegisteredAttentionHost {
-                host: orbit_types::tool::AttentionHost {
-                    machine_id: host.machine_id.clone(),
-                    name: host.name.clone(),
-                },
-                offline: host.offline.clone(),
+            .map(|host| orbit_types::tool::AttentionHost {
+                machine_id: host.machine_id.clone(),
+                name: host.name.clone(),
             })
             .collect())
     }
 
     fn attention_doctor_checks(
         &self,
-        runtime: &orbit_runtime::RuntimeKernel,
+        runtime: &orbit_core::runtime::RuntimeKernel,
     ) -> Result<Option<Vec<orbit_types::tool::AttentionHealthCheck>>, OrbitError> {
-        use orbit_core::app::doctor::{WorkspaceDoctorStatus, kernel_workspace_doctor};
+        use crate::doctor::{DoctorCommands, WorkspaceDoctorStatus};
+        let runtime = OrbitRuntime::from_kernel_ref(runtime);
         Ok(Some(
-            kernel_workspace_doctor(runtime, &self.env, false, &crate::doctor_host::DoctorHost)?
+            runtime
+                .doctor_workspace_with_depth(false)?
                 .into_iter()
                 .filter_map(|row| {
                     let status = match row.status {
@@ -232,7 +224,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             &resolved.workspace,
             &resolved.checkout,
         )
-        .map(Opening::into_kernel)
+        .map(OrbitRuntime::into_kernel)
     }
 
     fn open(&self, target: &FederatedWorkspaceTarget) -> Result<RuntimeKernel, OrbitError> {
@@ -242,7 +234,7 @@ impl WorkspaceCatalog for RegistryWorkspaceCatalog {
             &resolved.workspace,
             &resolved.checkout,
         )
-        .map(Opening::into_kernel)
+        .map(OrbitRuntime::into_kernel)
     }
 }
 
@@ -266,7 +258,7 @@ fn dedupe_by_workspace_id(selected: Vec<RegisteredCheckout>) -> Vec<RegisteredCh
 }
 
 /// Attach registry-backed federated search to a runtime this crate opened.
-pub(crate) fn attach(runtime: Opening, global_root: &Path) -> Opening {
+pub(crate) fn attach(runtime: OrbitRuntime, global_root: &Path) -> OrbitRuntime {
     runtime.with_workspace_catalog(std::sync::Arc::new(RegistryWorkspaceCatalog::new(
         global_root,
     )))

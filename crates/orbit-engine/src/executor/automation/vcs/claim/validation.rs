@@ -13,9 +13,7 @@ use orbit_types::workflow::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use crate::context::{ClaimExecutionContext, RuntimeHost};
 use crate::executor::automation::input::input_string_field;
 
 use super::super::baseline::{
@@ -30,53 +28,6 @@ use super::super::validation_log::{FailureLog, rerun_log};
 use super::input::{refused, required_workspace};
 use super::observe::{claimed_base_sync, observe, observe_with, require_clean_candidate};
 use super::{already_resolved, no_diff};
-
-/// The decision a validation step records when the workspace requires no
-/// command, on the owner's delivery path and a claimed leaf alike.
-pub(in crate::executor::automation::vcs) const SKIPPED_NO_REQUIRED_COMMANDS: &str =
-    "skipped_no_required_commands";
-
-/// The decision a validation step records when every delivered task carries
-/// `skip-validation` and the candidate changes only
-/// `workflow.light_delivery_paths` [ORB-16855].
-pub(in crate::executor::automation::vcs) const SKIPPED_LIGHT_DELIVERY: &str =
-    "skipped_light_delivery";
-
-/// Why that decision ran nothing, in the step's own output.
-pub(in crate::executor::automation::vcs) const NO_REQUIRED_COMMANDS_NOTE: &str = "no required validation commands configured \
-     (`workflow.required_validation_commands` is empty); no check ran";
-
-/// One required command's result on a claimed candidate: it passed, or it
-/// passed an isolated flaky-test replay, or failed only with tests its base
-/// fails too, as `known_red` reports
-/// [ORB-15427]. A pre-publication output carries these as `results`, and the
-/// pin attaches them as they were.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct ClaimedResult {
-    command: String,
-    output: String,
-    /// Absent from outputs recorded before known red applied to claims,
-    /// which carried only passed commands.
-    #[serde(default)]
-    exit_code: i32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    known_red: Option<HandoffKnownRed>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    flaky: Option<FlakyValidation>,
-}
-
-impl ClaimedResult {
-    /// A command that passed outright with `output`.
-    pub(super) fn passed(command: String, output: String) -> Self {
-        Self {
-            command,
-            output,
-            exit_code: 0,
-            known_red: None,
-            flaky: None,
-        }
-    }
-}
 
 /// Run the owner's required commands on the exact candidate and attach one
 /// captured log per command to the owner's copy of the task.
@@ -139,9 +90,7 @@ impl ClaimedResult {
 /// [ORB-15764] A `no-diff-expected` skip checkpoint on that route runs no
 /// command or replay at all and records `skipped_no_diff_expected` with no
 /// validation references ([`super::no_diff`]).
-pub(in crate::executor::automation) fn claim_validate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(in crate::executor::automation) fn claim_validate<H: RuntimeHost + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -176,16 +125,15 @@ pub(in crate::executor::automation) fn claim_validate<
         // Observed for its commit and base only; the delivery is pinned by
         // the `prevalidated` step once the pull request exists.
         observe_with(
-            &host.process_env(),
             &workspace_path,
             &context,
             input,
             HandoffDelivery::LocalCandidate,
         )?
     } else {
-        observe(&host.process_env(), &workspace_path, &context, input)?
+        observe(&workspace_path, &context, input)?
     };
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(&workspace_path, &candidate)?;
 
     let light = light_validation(host, &context, &workspace_path, &candidate)?;
     let (replays, commands) = if light.is_some() {
@@ -207,7 +155,7 @@ pub(in crate::executor::automation) fn claim_validate<
 
     // A later required command must not invalidate logs from an earlier one.
     // Publish them only after the whole suite has kept the candidate intact.
-    require_clean_candidate(&host.process_env(), &workspace_path, &candidate)?;
+    require_clean_candidate(&workspace_path, &candidate)?;
     if pending {
         let known_red = known_red_records(&context, &candidate, &results);
         let mut output = json!({
@@ -242,7 +190,7 @@ pub(in crate::executor::automation) fn claim_validate<
 /// covers every path the candidate changes on its base, so no required
 /// command or deferral replay runs. The owner re-judges the candidate, and
 /// records the decision in history, when it accepts the handoff.
-fn light_validation<H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn light_validation<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
@@ -267,6 +215,38 @@ fn mark_light(output: &mut Value, light: Option<&LightDeliveryDecision>) {
     }
 }
 
+/// One required command's result on a claimed candidate: it passed, or it
+/// passed an isolated flaky-test replay, or failed only with tests its base
+/// fails too, as `known_red` reports
+/// [ORB-15427]. A pre-publication output carries these as `results`, and the
+/// pin attaches them as they were.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct ClaimedResult {
+    command: String,
+    output: String,
+    /// Absent from outputs recorded before known red applied to claims,
+    /// which carried only passed commands.
+    #[serde(default)]
+    exit_code: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    known_red: Option<HandoffKnownRed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    flaky: Option<FlakyValidation>,
+}
+
+impl ClaimedResult {
+    /// A command that passed outright with `output`.
+    pub(super) fn passed(command: String, output: String) -> Self {
+        Self {
+            command,
+            output,
+            exit_code: 0,
+            known_red: None,
+            flaky: None,
+        }
+    }
+}
+
 /// Run `commands` on the observed candidate, in order, and return each
 /// command's result with the last run's validation environment. A failing
 /// command is judged by [`claim_failure`], which refuses it unless its
@@ -276,9 +256,7 @@ fn mark_light(output: &mut Value, light: Option<&LightDeliveryDecision>) {
 /// command in `replays` must report executed tests before either continuation.
 /// Shared by the ordinary route and clean-base NoDiff
 /// validation so neither can attach a passing log the other would refuse.
-pub(super) fn run_claimed_commands<
-    H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub(super) fn run_claimed_commands<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
@@ -299,7 +277,7 @@ pub(super) fn run_claimed_commands<
         } else {
             claim_failure(host, context, input, candidate, index, &run, replay)?
         };
-        require_clean_candidate(&host.process_env(), workspace_path, candidate)?;
+        require_clean_candidate(workspace_path, candidate)?;
         results.push(ClaimedResult {
             command: run.command,
             output: flaky
@@ -316,17 +294,15 @@ pub(super) fn run_claimed_commands<
 /// Pin a pre-publication validation onto the published candidate: the
 /// commands already passed on this exact commit and base, so the logs are
 /// built from those results with the pull request as their delivery.
-fn pin_prevalidated<
-    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+fn pin_prevalidated<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace_path: &Path,
     input: &Value,
     prevalidated: &Value,
 ) -> Result<Value, OrbitError> {
-    let candidate = observe(&host.process_env(), workspace_path, context, input)?;
-    require_clean_candidate(&host.process_env(), workspace_path, &candidate)?;
+    let candidate = observe(workspace_path, context, input)?;
+    require_clean_candidate(workspace_path, &candidate)?;
     if input_string_field(prevalidated, "publication").as_deref() != Some("pending") {
         return Err(OrbitError::InvalidInput(
             "prevalidated must be the output of a pre-publication claim_validate step".to_string(),
@@ -437,7 +413,7 @@ fn pin_prevalidated<
 
 /// Attach one typed log per command to the owner's task: a passed command's,
 /// or a known-red command's with its exit status and report [ORB-15427].
-pub(super) fn attach_handoff_logs<H: ReviewGate + ?Sized>(
+pub(super) fn attach_handoff_logs<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     candidate: &HandoffCandidate,
@@ -552,7 +528,7 @@ fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'st
 /// and both logs are attached to the owner's task before the step fails; a
 /// failure the base shares is typed `baseline_red`, and one that still could
 /// not reach the network after its retries is typed `transient`.
-fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn claim_failure<H: RuntimeHost + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     input: &Value,
@@ -644,7 +620,7 @@ fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment
         return Ok((Some(known_red), None));
     }
     if let Some(record) = rerun.as_ref().and_then(|rerun| rerun.flaky.as_ref()) {
-        require_clean_candidate(&host.process_env(), &workspace_path, candidate)?;
+        require_clean_candidate(&workspace_path, candidate)?;
         return Ok((None, Some(record.clone())));
     }
     let evidence = format!(
@@ -679,13 +655,12 @@ fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment
     // Still unable to reach the network after its retries, the command said
     // nothing about the candidate [ORB-14257].
     if let Some(network) = &run.network_evidence {
-        let network = orbit_types::workflow::neutralize_control_plane_markers(network);
         return Err(OrbitError::Execution(format!(
             "{TRANSIENT_FAILURE_MARKER} {} Could not reach the network after {} retries ({}); \
              the candidate was not judged.",
             run.failure_summary(commit, verdict, &evidence),
             run.network_retries,
-            bounded_validation_text(&network, 1024)
+            bounded_validation_text(network, 1024)
         )));
     }
     Err(candidate_failure(run, commit, check.as_ref(), &evidence))
@@ -712,3 +687,18 @@ pub(super) fn claimed_base_ref_for_tests(
 ) -> Result<String, OrbitError> {
     claimed_base_ref(context, input)
 }
+
+/// The decision a validation step records when the workspace requires no
+/// command, on the owner's delivery path and a claimed leaf alike.
+pub(in crate::executor::automation::vcs) const SKIPPED_NO_REQUIRED_COMMANDS: &str =
+    "skipped_no_required_commands";
+
+/// The decision a validation step records when every delivered task carries
+/// `skip-validation` and the candidate changes only
+/// `workflow.light_delivery_paths` [ORB-16855].
+pub(in crate::executor::automation::vcs) const SKIPPED_LIGHT_DELIVERY: &str =
+    "skipped_light_delivery";
+
+/// Why that decision ran nothing, in the step's own output.
+pub(in crate::executor::automation::vcs) const NO_REQUIRED_COMMANDS_NOTE: &str = "no required validation commands configured \
+     (`workflow.required_validation_commands` is empty); no check ran";

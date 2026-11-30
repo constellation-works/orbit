@@ -1,18 +1,17 @@
-use orbit_common::OrbitError;
-use orbit_types::task::{
-    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskOrigin, TaskRelation, TaskStatus,
-    TaskType, media_type_for_artifact_path,
-};
-use serde_json::Value;
 use std::str::FromStr;
 
-pub(crate) use crate::app::tool_fields::parse_task_priority;
+use orbit_common::OrbitError;
+use orbit_types::task::{
+    DEFAULT_TASK_LIST_LIMIT, TaskArtifact, TaskComplexity, TaskOrigin, TaskPriority, TaskRelation,
+    TaskStatus, TaskType, media_type_for_artifact_path,
+};
+use serde_json::Value;
 
 /// Resolve the `limit` for a task listing: the caller-supplied value when
 /// present (accepting a JSON number or numeric string), otherwise the
 /// status-neutral default. A zero limit is rejected with a clear input error
 /// (ORB-10310).
-pub(crate) fn task_list_limit(input: &Value) -> Result<usize, OrbitError> {
+pub(super) fn task_list_limit(input: &Value) -> Result<usize, OrbitError> {
     let Some(value) = input.get("limit") else {
         return Ok(DEFAULT_TASK_LIST_LIMIT);
     };
@@ -44,7 +43,7 @@ pub(crate) fn task_list_limit(input: &Value) -> Result<usize, OrbitError> {
     Ok(limit)
 }
 
-pub(crate) fn parse_artifacts(input: &Value) -> Result<Vec<TaskArtifact>, OrbitError> {
+pub(super) fn parse_artifacts(input: &Value) -> Result<Vec<TaskArtifact>, OrbitError> {
     let Some(value) = input.get("artifacts").or_else(|| input.get("artifact")) else {
         return Ok(Vec::new());
     };
@@ -131,7 +130,7 @@ fn parse_artifact_content(value: &Value) -> Result<Vec<u8>, OrbitError> {
     }
 }
 
-pub(crate) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>, OrbitError> {
+pub(super) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>, OrbitError> {
     let Some(value) = input.get("relations").or_else(|| input.get("relation")) else {
         return Ok(None);
     };
@@ -150,7 +149,7 @@ pub(crate) fn parse_relations(input: &Value) -> Result<Option<Vec<TaskRelation>>
     }
 }
 
-pub(crate) fn empty_string_to_none(raw: String) -> Option<String> {
+pub(super) fn empty_string_to_none(raw: String) -> Option<String> {
     if raw.trim().is_empty() {
         None
     } else {
@@ -158,7 +157,7 @@ pub(crate) fn empty_string_to_none(raw: String) -> Option<String> {
     }
 }
 
-pub(crate) fn optional_bool_alias(
+pub(super) fn optional_bool_alias(
     input: &Value,
     names: &[&str],
 ) -> Result<Option<bool>, OrbitError> {
@@ -183,8 +182,13 @@ pub(crate) fn optional_bool_alias(
     Ok(None)
 }
 
-pub(crate) fn parse_task_status(field: &str, raw: &str) -> Result<TaskStatus, OrbitError> {
+pub(super) fn parse_task_status(field: &str, raw: &str) -> Result<TaskStatus, OrbitError> {
     TaskStatus::from_str(raw)
+        .map_err(|error| OrbitError::InvalidInput(format!("`{field}` {error}")))
+}
+
+pub(super) fn parse_task_priority(field: &str, raw: &str) -> Result<TaskPriority, OrbitError> {
+    TaskPriority::from_str(raw)
         .map_err(|error| OrbitError::InvalidInput(format!("`{field}` {error}")))
 }
 
@@ -202,14 +206,14 @@ fn parse_task_complexity(field: &str, raw: &str) -> Result<TaskComplexity, Orbit
 ///
 /// [`TaskComplexity::Unassessed`] is reserved for automated mint/import, so an
 /// agent cannot pass the create assessment and then clear it one update later.
-pub(crate) fn parse_assessed_task_complexity(
+pub(super) fn parse_assessed_task_complexity(
     field: &str,
     raw: &str,
 ) -> Result<TaskComplexity, OrbitError> {
     Ok(parse_task_complexity(field, raw)?.require_assessed()?)
 }
 
-pub(crate) fn parse_task_type(field: &str, raw: &str) -> Result<TaskType, OrbitError> {
+pub(super) fn parse_task_type(field: &str, raw: &str) -> Result<TaskType, OrbitError> {
     TaskType::from_str(raw).map_err(|error| {
         if raw.trim().eq_ignore_ascii_case("fix") {
             OrbitError::invalid_input_with_suggestions(
@@ -224,7 +228,7 @@ pub(crate) fn parse_task_type(field: &str, raw: &str) -> Result<TaskType, OrbitE
 
 /// An optional `origin` from the closed enum; an unknown value is refused
 /// with the allowed list and directed to `description` (ORB-24229).
-pub(crate) fn parse_optional_task_origin(
+pub(super) fn parse_optional_task_origin(
     input: &Value,
     field: &str,
 ) -> Result<Option<TaskOrigin>, OrbitError> {
@@ -250,7 +254,7 @@ pub(crate) fn parse_optional_task_origin(
 /// wire reads an explicit null as an omitted field), an empty string clears
 /// it (`Some(None)`), and an RFC 3339 instant with an offset sets it.
 /// Anything else is refused naming the input.
-pub(crate) fn parse_optional_not_before(
+pub(super) fn parse_optional_not_before(
     input: &Value,
 ) -> Result<Option<Option<chrono::DateTime<chrono::Utc>>>, OrbitError> {
     let field = orbit_types::task::NOT_BEFORE_FIELD;
@@ -263,4 +267,111 @@ pub(crate) fn parse_optional_not_before(
             "`{field}` must be an RFC 3339 string, or an empty string to clear it; got `{other}`"
         ))),
     }
+}
+
+pub(super) fn require_object_field<'a>(
+    input: &'a Value,
+    field: &str,
+) -> Result<&'a Value, OrbitError> {
+    let value = input
+        .get(field)
+        .ok_or_else(|| OrbitError::InvalidInput(format!("missing `{field}`")))?;
+    if !value.is_object() {
+        return Err(OrbitError::InvalidInput(format!(
+            "`{field}` must be a JSON object"
+        )));
+    }
+    Ok(value)
+}
+
+pub(super) fn parse_string_array_field(
+    input: &Value,
+    field: &str,
+) -> Result<Vec<String>, OrbitError> {
+    let value = input
+        .get(field)
+        .ok_or_else(|| OrbitError::InvalidInput(format!("missing `{field}`")))?;
+    let values = match value {
+        Value::String(raw) => vec![raw.as_str()],
+        Value::Array(items) => {
+            if items.is_empty() {
+                return Err(OrbitError::InvalidInput(format!(
+                    "`{field}` must contain at least one value"
+                )));
+            }
+            items
+                .iter()
+                .map(|item| {
+                    item.as_str().ok_or_else(|| {
+                        OrbitError::InvalidInput(format!("`{field}` entries must be strings"))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        _ => {
+            return Err(OrbitError::InvalidInput(format!(
+                "`{field}` must be a string or array of strings"
+            )));
+        }
+    };
+    values
+        .into_iter()
+        .map(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(OrbitError::InvalidInput(format!(
+                    "`{field}` entries must not be empty"
+                )));
+            }
+            Ok(trimmed.to_string())
+        })
+        .collect()
+}
+
+pub(super) fn parse_optional_string_array_field(
+    input: &Value,
+    field: &str,
+) -> Result<Vec<String>, OrbitError> {
+    match input.get(field) {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) if items.is_empty() => Ok(Vec::new()),
+        Some(_) => parse_string_array_field(input, field),
+    }
+}
+
+pub(super) fn parse_optional_poll_interval_seconds(
+    input: &Value,
+) -> Result<Option<u64>, OrbitError> {
+    let Some(value) = input.get("poll_interval_seconds") else {
+        return Ok(None);
+    };
+    let seconds = match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(raw) => raw.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        OrbitError::InvalidInput("`poll_interval_seconds` must be a positive number".to_string())
+    })?;
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(OrbitError::InvalidInput(
+            "`poll_interval_seconds` must be a positive number".to_string(),
+        ));
+    }
+    Ok(Some(seconds.floor().max(1.0) as u64))
+}
+
+pub(super) fn parse_optional_timeout_seconds(input: &Value) -> Result<Option<u64>, OrbitError> {
+    let Some(value) = input.get("timeout_seconds") else {
+        return Ok(None);
+    };
+    let seconds = match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(raw) => raw.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+    .ok_or_else(|| {
+        OrbitError::InvalidInput("`timeout_seconds` must be an unsigned integer".to_string())
+    })?;
+    Ok(Some(seconds))
 }

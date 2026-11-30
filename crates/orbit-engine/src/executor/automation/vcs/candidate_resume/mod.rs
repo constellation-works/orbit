@@ -113,12 +113,9 @@ mod adopt;
 mod apply;
 mod lookup;
 
-mod retained_patch;
-pub(super) mod source_repair;
-
 pub(in crate::executor::automation) use lookup::candidate_resume;
 
-use orbit_store::contract::InterruptedReview;
+use orbit_store::contracts::InterruptedReview;
 use serde_json::Value;
 
 /// The settlement step whose failure is the review's verdict on the
@@ -273,3 +270,5 @@ enum Outcome {
     Held,
     Repair(Value),
 }
+
+pub(super) mod source_repair;

@@ -8,7 +8,7 @@
 //! process-signal precedence rules themselves are exercised as pure data in
 //! `orbit_common::governance::authorization`.
 
-use orbit_engine::HostEnvironment;
+use orbit_engine::RuntimeHost;
 
 use std::collections::BTreeSet;
 
@@ -19,7 +19,7 @@ use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::json;
 
 use crate::task_params_test_support::task_create_params;
-use orbit_core::runtime::OrbitRuntime;
+use orbit_core::OrbitRuntime;
 
 fn context_with(capabilities: [McpCapability; 1]) -> ToolContext {
     ToolContext {
@@ -54,7 +54,7 @@ fn an_agent_session_cannot_delete_a_task_through_any_tool_path() {
     let runtime = OrbitRuntime::in_memory().expect("build runtime");
     let task_id = seed_task(&runtime);
 
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
+    let error = runtime
         .run_tool_with_context(
             "orbit.task.delete",
             json!({ "id": task_id, "force": true }),
@@ -90,19 +90,20 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
             ..Default::default()
         })
         .unwrap();
-    orbit_core::test_support::EngineHost::new(&runtime)
+    runtime
         .run_tool_with_context(
             "orbit.task.update",
             json!({"id": task.id, "granted_tools": ["orbit.auto_task:update"]}),
             context_with([McpCapability::Operator]),
         )
         .unwrap();
-    let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+    let events = runtime
+        .list_audit_events(None, None, None, None, 200)
+        .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.task.grant_tools")
-            && event.status == orbit_types::telemetry::AuditEventStatus::Success),
+            && event.status == orbit_core::AuditEventStatus::Success),
         "{events:#?}"
     );
     let mut context = context_with([McpCapability::Agent]);
@@ -110,7 +111,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         activity: "agent_implement".into(),
         disallow_list: vec!["orbit.auto_task:update".into()],
     });
-    let error = orbit_core::test_support::EngineHost::new(&runtime)
+    let error = runtime
         .run_tool_with_context(
             "orbit.auto_task.update",
             json!({"name": "never-applied"}),
@@ -118,15 +119,16 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         )
         .expect_err("a mutating grant must remain denied live");
     assert!(error.to_string().contains("disallow list"), "{error}");
-    let events =
-        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200).unwrap();
+    let events = runtime
+        .list_audit_events(None, None, None, None, 200)
+        .unwrap();
     assert!(
         events.iter().any(|event| event.command == "authorization"
             && event.target_id.as_deref() == Some("orbit.auto_task.update")
-            && event.status == orbit_types::telemetry::AuditEventStatus::Denied),
+            && event.status == orbit_core::AuditEventStatus::Denied),
         "{events:#?}"
     );
-    let denials = orbit_core::app::audit::audit_denials_by_operation(&runtime, None).unwrap();
+    let denials = runtime.audit_denials_by_operation(None).unwrap();
     assert_eq!(denials, vec![("orbit.auto_task.update".to_string(), 1)]);
     assert_eq!(
         runtime.get_task(&task.id).unwrap().granted_tools,

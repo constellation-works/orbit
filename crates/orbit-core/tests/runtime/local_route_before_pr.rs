@@ -5,16 +5,13 @@
 //! ship mode automatic delivery uses. Submitting `task_local_pipeline` still
 //! fails closed with the same refusal, on a local workspace and on a PR one.
 
-use orbit_common::OrbitError;
-use orbit_core::app::plugin::{PluginAddOptions, install_plugin};
-use orbit_core::app::review::review_switches;
-use orbit_core::app::run::ShipMode;
+use orbit_core::application::plugin::{PluginAddOptions, install_plugin};
+use orbit_core::application::review::review_switches;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_engine::Dispatch;
+use orbit_core::{OrbitError, OrbitRuntime, ShipMode, TaskComplexity, TaskStatus};
+use orbit_engine::RuntimeHost;
 use orbit_tools::ToolContext;
-use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -63,7 +60,7 @@ fn seed_with_tags(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String 
             tags: tags.iter().map(ToString::to_string).collect(),
             complexity: TaskComplexity::Medium,
             context_files: vec!["dir:.".into()],
-            task_type: Some(orbit_types::task::TaskType::Chore),
+            task_type: Some(orbit_core::TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         })
@@ -133,7 +130,7 @@ fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {
 }
 
 fn backlog(runtime: &OrbitRuntime, input: Value) -> Value {
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -162,9 +159,9 @@ fn excluded<'a>(output: &'a Value, task: &str) -> &'a Value {
 }
 
 fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
-    let readiness =
-        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
-            .unwrap();
+    let readiness = runtime
+        .workspace_auto_readiness(&[], None, 50, &[])
+        .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -175,7 +172,7 @@ fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
 }
 
 fn running_drain(runtime: &OrbitRuntime) -> String {
-    let jobs = orbit_core::runtime::JobRuns::shared(
+    let jobs = orbit_store::compose::workspace_job_run_store(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -225,7 +222,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
     assert_eq!(admitted(&as_pr), vec![task.to_string()], "{as_pr}");
 
     let drain = running_drain(runtime);
-    let wave = orbit_core::test_support::EngineHost::new(runtime)
+    let wave = runtime
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -434,7 +431,7 @@ fn local_ship_review_holds_local_delivery_but_allows_plugin_route() {
     let plugin_task = seed_with_tags(&local, "plugin delivery", &["delivery:routeproof_delivery"]);
     let local_task = seed(&local, "default local delivery");
 
-    let route = orbit_core::test_support::EngineHost::new(&local)
+    let route = local
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -443,7 +440,7 @@ fn local_ship_review_holds_local_delivery_but_allows_plugin_route() {
         )
         .expect("resolve plugin delivery route");
     assert_eq!(route["job_name"], "routeproof_delivery", "{route}");
-    let local_route = orbit_core::test_support::EngineHost::new(&local)
+    let local_route = local
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),

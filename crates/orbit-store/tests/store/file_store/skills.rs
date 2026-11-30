@@ -1,11 +1,11 @@
 // Migrated from file/skill_store.rs per ORB-00231
-
-use orbit_common::OrbitError;
-use orbit_store::FileStore;
-use orbit_store::skill_store::SkillDirs;
 use std::fs;
 use std::path::Path;
+
+use orbit_common::OrbitError;
 use tempfile::tempdir;
+
+use orbit_store::skill_store::SkillCatalog;
 
 #[test]
 fn load_rejects_traversal_and_absolute_skill_ids_without_leaving_catalog() {
@@ -19,12 +19,10 @@ fn load_rejects_traversal_and_absolute_skill_ids_without_leaving_catalog() {
     fs::create_dir(&catalog_root).expect("create catalog root");
     write_skill(parent.path(), "escape", "escaped purpose");
 
-    let catalog = FileStore::new(SkillDirs::single(catalog_root));
+    let catalog = SkillCatalog::new(catalog_root);
 
     let traversal = catalog
-        .read()
-        .skill()
-        .get("../escape")
+        .load("../escape")
         .expect_err("relative traversal must fail");
     assert!(
         matches!(traversal, OrbitError::InvalidInput(_)),
@@ -32,21 +30,17 @@ fn load_rejects_traversal_and_absolute_skill_ids_without_leaving_catalog() {
     );
 
     let absolute = catalog
-        .read()
-        .skill()
-        .get("/etc")
+        .load("/etc")
         .expect_err("absolute skill id must fail");
     assert!(
         matches!(absolute, OrbitError::InvalidInput(_)),
         "expected InvalidInput for /etc, got {absolute:?}"
     );
 
-    let decoy = FileStore::new(SkillDirs::single(parent.path().to_path_buf()));
+    let decoy = SkillCatalog::new(parent.path().to_path_buf());
     assert_eq!(
         decoy
-            .read()
-            .skill()
-            .get("escape")
+            .load("escape")
             .expect("decoy skill must be loadable from its own root")
             .sections
             .purpose,

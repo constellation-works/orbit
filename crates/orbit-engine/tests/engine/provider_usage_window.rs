@@ -15,7 +15,6 @@
 //!   envelope set to Orbit's, and the window utilizations set to 0.91 and
 //!   0.42.
 
-use orbit_engine::test_support::impl_test_host;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -23,10 +22,11 @@ use std::path::Path;
 
 use chrono::{DateTime, Local, Utc};
 use orbit_common::model::pricing::derive_cost_usd;
-use orbit_engine::{Dispatch, HostEnvironment};
 use orbit_engine::{
-    DispatchError, DispatchOutcome, ResolvedCliExecutor, V2DispatchInput, dispatch_v2_activity,
+    DispatchError, DispatchOutcome, ResolvedCliExecutor, RuntimeHost, V2DispatchInput,
+    dispatch_v2_activity,
 };
+use orbit_store::contracts::ProviderLimitStoreBackend;
 use orbit_types::telemetry::{
     InvocationTrace, ProviderLimitObservation, ProviderLimitSource, TokenUsage,
 };
@@ -50,67 +50,35 @@ struct UsageHost {
     cli_args: Vec<String>,
 }
 
-impl_test_host! {
-    impl Dispatch for UsageHost {
-        fn resolve_cli_executor(
-            &self,
-            provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            let mut executor = Dispatch::resolve_cli_executor(&self.provider, provider)?;
-            if let Some(command) = &self.cli_command {
-                executor.command = command.clone();
-            }
-            if !self.cli_args.is_empty() {
-                executor.args = self.cli_args.clone();
-            }
-            Ok(executor)
-        }
+impl orbit_engine::test_support::NullRuntimeHost for UsageHost {
+    fn agent_subprocess_environment(&self, names: &[&str]) -> Vec<(String, String)> {
+        RuntimeHost::agent_subprocess_environment(&self.provider, names)
     }
-}
 
-impl_test_host! {
-    impl HostEnvironment for UsageHost {
-        fn agent_subprocess_environment(&self, names: &[&str]) -> Vec<(String, String)> {
-            HostEnvironment::agent_subprocess_environment(&self.provider, names)
+    fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
+        let mut executor = RuntimeHost::resolve_cli_executor(&self.provider, provider)?;
+        if let Some(command) = &self.cli_command {
+            executor.command = command.clone();
         }
-
-        fn record_provider_limit(
-            &self,
-            reading: &ProviderLimitObservation,
-        ) -> Result<(), orbit_common::OrbitError> {
-            self.store
-                .write(|tx| tx.provider_limit().put(reading))
-                .map(|_| ())
+        if !self.cli_args.is_empty() {
+            executor.args = self.cli_args.clone();
         }
-
-        fn record_provider_usage_reading(
-            &self,
-            readings: &[ProviderLimitObservation],
-        ) -> Result<(), orbit_common::OrbitError> {
-            self.store
-                .write(|tx| tx.provider_limit().put_reading(readings))
-        }
+        Ok(executor)
     }
-}
 
-impl_test_host! { impl RuntimeHostRunSettings for UsageHost {} }
+    fn record_provider_limit(
+        &self,
+        reading: &ProviderLimitObservation,
+    ) -> Result<(), orbit_common::OrbitError> {
+        self.store.record_provider_limit(reading).map(|_| ())
+    }
 
-impl_test_host! { impl RunLifecycle for UsageHost {} }
-
-impl_test_host! { impl Recovery for UsageHost {} }
-
-impl_test_host! { impl ReviewGate for UsageHost {} }
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for UsageHost {}
-}
-
-struct DispatchOptions<'a> {
-    stderr: &'a str,
-    exit_code: i32,
-    prelude: &'a str,
-    launcher: Option<(&'a str, &'a [String])>,
-    conversation_ref: Option<&'a str>,
+    fn record_provider_usage_reading(
+        &self,
+        readings: &[ProviderLimitObservation],
+    ) -> Result<(), orbit_common::OrbitError> {
+        self.store.record_provider_usage_reading(readings)
+    }
 }
 
 /// Dispatch a fake `binary` that prints `stdout`, with `agent_env` in the
@@ -156,6 +124,14 @@ fn dispatch_with_prelude_and_launcher(
             conversation_ref,
         },
     )
+}
+
+struct DispatchOptions<'a> {
+    stderr: &'a str,
+    exit_code: i32,
+    prelude: &'a str,
+    launcher: Option<(&'a str, &'a [String])>,
+    conversation_ref: Option<&'a str>,
 }
 
 fn dispatch_with_streams(
@@ -245,7 +221,7 @@ fn dispatch_into_store(
         host: Some(&host),
     })
     .unwrap();
-    let limits = host.store.read().unwrap().provider_limit().list().unwrap();
+    let limits = host.store.provider_limits().unwrap();
     (outcome, limits)
 }
 
@@ -428,7 +404,7 @@ fi
         window_minutes: None,
         ..split[0].clone()
     };
-    store.write(|tx| tx.provider_limit().put(&error)).unwrap();
+    store.record_provider_limit(&error).unwrap();
 
     let latest = run(&without_argon);
     assert_eq!(

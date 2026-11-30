@@ -1,7 +1,8 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use orbit_tools::ToolContext;
-use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
+use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider, V2AuditEventKind};
 use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
 use serde_json::Value;
 
@@ -9,9 +10,10 @@ use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_i
 use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::dispatcher::ResolvedCliExecutor;
 use crate::activity_job::workspace::DeclaredWorktreePair;
-use crate::context::ResolvedActivityTools;
+use crate::context::{ResolvedActivityTools, RuntimeHost};
 use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
 
+use super::super::super::super::audit_writer::V2AuditWriter;
 use super::super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 use super::super::super::super::workspace::validate_declared_worktree_pair;
 use super::super::super::envelope::{task_id_from_input, task_ids_from_input};
@@ -24,17 +26,6 @@ use super::super::prepare::{
     reject_removed_trusted_host_execution, require_conflict_recovery_target,
 };
 use super::CliDispatchContext;
-use crate::context::Dispatch;
-
-/// The built-in untrusted-data handling an activity with `fleet_notices: read` or
-/// `post` receives when it declares no `notice_instruction` of its own.
-const BUILT_IN_NOTICE_INSTRUCTION: &str =
-    include_str!("../../../../../assets/fleet_notices/untrusted_data.txt");
-
-/// The built-in posting guidance an activity with `fleet_notices: post`
-/// receives when it declares no `notice_posting_instruction` of its own.
-const BUILT_IN_NOTICE_POSTING_INSTRUCTION: &str =
-    include_str!("../../../../../assets/fleet_notices/posting.txt");
 
 pub(super) struct PreparedCliDispatch<'a> {
     pub(super) provider: String,
@@ -54,7 +45,6 @@ pub(super) struct PreparedCliDispatch<'a> {
     pub(super) notice_posting_instruction: Option<&'a str>,
     pub(super) tool_ctx: ToolContext,
     pub(super) declared_worktree_pair: Option<DeclaredWorktreePair>,
-    pub(super) bound_claim: bool,
     pub(super) source_checkout: SourceCheckout,
     pub(super) experiment_overlays: Vec<ExperimentActivityOverlay>,
     pub(super) experiment_records: Vec<ExperimentOverlayRecord>,
@@ -67,6 +57,16 @@ pub(super) struct FleetNoticeInstructions<'a> {
     pub(super) notice_instruction: Option<&'a str>,
     pub(super) notice_posting_instruction: Option<&'a str>,
 }
+
+/// The built-in untrusted-data handling an activity with `fleet_notices: read` or
+/// `post` receives when it declares no `notice_instruction` of its own.
+const BUILT_IN_NOTICE_INSTRUCTION: &str =
+    include_str!("../../../../../assets/fleet_notices/untrusted_data.txt");
+
+/// The built-in posting guidance an activity with `fleet_notices: post`
+/// receives when it declares no `notice_posting_instruction` of its own.
+const BUILT_IN_NOTICE_POSTING_INSTRUCTION: &str =
+    include_str!("../../../../../assets/fleet_notices/posting.txt");
 
 /// The activity's own non-empty instruction, else the built-in text when the
 /// activity opts into the matching `fleet_notices` level.
@@ -88,21 +88,21 @@ fn fleet_notice_text<'a>(
 /// carries the block; the posting instruction is independent of the brief
 /// and rides whenever the resolved callable set carries
 /// `orbit.notice.post`, so an empty board never suppresses it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "notice delivery needs the step identity, the mutable task context and the audit writer together"
+)]
 fn attach_fleet_notices<'a>(
-    context: CliDispatchContext<'a, impl Dispatch + ?Sized>,
+    host: &dyn RuntimeHost,
+    spec: &'a AgentLoopSpec,
+    run_id: &str,
+    step_id: &str,
+    activity_name: &str,
+    input: &Value,
     task_ctx: &mut Option<Value>,
     effective_tools: &[String],
+    audit: &V2AuditWriter,
 ) -> FleetNoticeInstructions<'a> {
-    let CliDispatchContext {
-        host,
-        spec,
-        step_id,
-        activity_name,
-        run_id,
-        audit,
-        input,
-        ..
-    } = context;
     let notice_posting_instruction = fleet_notice_text(
         spec.notice_posting_instruction.as_deref(),
         spec.fleet_notices.posts(),
@@ -159,19 +159,20 @@ fn attach_fleet_notices<'a>(
 /// subprocess and its completion projection. The step entry
 /// (`continuation::run_cli_backend_for_step`) may call it again for a
 /// bounded implementation continuation [ORB-21837].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "policy authorizes the activity name while audit and the worktree boundary report the step id"
+)]
 pub(crate) fn dispatch_cli_invocation(
-    context: CliDispatchContext<'_>,
+    host: &dyn RuntimeHost,
+    spec: &AgentLoopSpec,
+    step_id: &str,
+    activity_name: &str,
+    run_id: &str,
+    audit: Arc<V2AuditWriter>,
+    input: &Value,
+    fs_profile: Option<&str>,
 ) -> Result<DispatchOutcome, DispatchError> {
-    let CliDispatchContext {
-        host,
-        spec,
-        step_id,
-        activity_name,
-        run_id,
-        audit,
-        input,
-        fs_profile,
-    } = context;
     let budget = GitTimeoutBudget::from_input(input)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let _git_timeout_budget = GitTimeoutBudgetGuard::install(budget);
@@ -195,18 +196,12 @@ pub(crate) fn dispatch_cli_invocation(
     let image_input = admit_image_input(&provider, spec, input, cli_executor.image_input.as_ref())?;
     let timeout_seconds = invocation_timeout_seconds(spec);
     let wall_clock_timeout = Duration::from_secs(timeout_seconds);
-    let stall_window = host.run_settings().agent_stall_window;
+    let stall_window = host.agent_stall_window();
 
     let task_ids = task_ids_from_input(input);
     let task_id = task_id_from_input(input);
     require_conflict_recovery_target(activity_name, &task_ids, input, run_id)?;
-    // A worker binding constrains every agent step, including recovery hooks.
-    // An input claim flag can also narrow the tools a step receives.
-    let worker = host.worker_invocation();
-    let claimed = worker.is_some() || input.get("claimed").and_then(Value::as_bool) == Some(true);
-    let bound_claim = worker.is_some_and(|worker| worker.bound_run_id == run_id);
-    let mut grant =
-        resolve_activity_tool_grant(host, spec, run_id, activity_name, claimed, &task_ids)?;
+    let mut grant = resolve_activity_tool_grant(host, spec, activity_name, input, &task_ids)?;
     // A live experiment arm's tool delta applies after the grant, so the
     // audit row below and the child's policy envelope carry the treatment.
     let experiment_overlays =
@@ -216,7 +211,7 @@ pub(crate) fn dispatch_cli_invocation(
         &mut grant,
         &experiment_overlays,
         activity_name,
-        claimed,
+        input,
         &task_ids,
     )?;
     let ActivityToolGrant {
@@ -243,14 +238,22 @@ pub(crate) fn dispatch_cli_invocation(
     let FleetNoticeInstructions {
         notice_instruction,
         notice_posting_instruction,
-    } = attach_fleet_notices(context, &mut task_ctx, &activity_tools.effective_tools);
+    } = attach_fleet_notices(
+        host,
+        spec,
+        run_id,
+        step_id,
+        activity_name,
+        input,
+        &mut task_ctx,
+        &activity_tools.effective_tools,
+        &audit,
+    );
     let tool_ctx = activity_tool_context(host, spec, run_id, fs_profile, &provider);
     // A shipment pipeline renders the assigned checkout twice: once as the
     // child cwd and once inside the agent contract. Validate that pair against
     // the registered primary before sandbox construction or provider spawn.
-    let process_env = host.process_env();
     let declared_worktree_pair = validate_declared_worktree_pair(
-        &process_env,
         input,
         task_ctx.as_ref(),
         run_id,
@@ -258,15 +261,22 @@ pub(crate) fn dispatch_cli_invocation(
         tool_ctx.workspace_root.as_deref(),
     )?;
     let source_checkout = prepare_source_checkout(
-        &process_env,
         input,
         task_ctx.as_ref(),
         tool_ctx.workspace_root.as_deref(),
         fs_profile,
     )?;
     super::provider::dispatch_prepared_provider(
-        &process_env,
-        context,
+        CliDispatchContext {
+            host,
+            spec,
+            step_id,
+            activity_name,
+            run_id,
+            audit: &audit,
+            input,
+            fs_profile,
+        },
         PreparedCliDispatch {
             provider,
             provider_enum,
@@ -285,7 +295,6 @@ pub(crate) fn dispatch_cli_invocation(
             notice_posting_instruction,
             tool_ctx,
             declared_worktree_pair,
-            bound_claim,
             source_checkout,
             experiment_overlays,
             experiment_records,

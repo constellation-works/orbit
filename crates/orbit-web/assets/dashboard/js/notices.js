@@ -15,7 +15,7 @@
 // and Close asks for its reason only once chosen. Posting is a modal dialog
 // with title, severity and body up front. `#notices` opens this tab.
 
-import { bindTaskLink, captureWorkspaceVisit, el, enableRovingRows, fetchJson, formatDateTime, getHostRevision, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange, pinnedInfoHint, requestJson, requestPanel, setBadgeDescription, syncNodes } from './common.js';
+import { bindTaskLink, captureWorkspaceVisit, el, enableRovingRows, fetchJson, formatDateTime, getHostRevision, getWorkspaceRevision, isAggregateView, makeRowDisclosure, onWorkspaceChange, pinnedInfoHint, relativeTime, requestJson, requestPanel, setBadgeDescription, syncNodes } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const text = (value) => (typeof value === "string" ? value : "");
@@ -34,32 +34,6 @@ function noticesPath() {
 const NOTICES_READ_SHARE_MS = 15_000;
 let noticesRead = null;
 
-// One fence for every banner and dock-count paint, whichever caller (the
-// banner poll, the Notices panel or the combined chrome read) brought the
-// payload. Each read is numbered when it starts. A paint never goes back to an
-// older read than the last one painted, and a post or close retires every read
-// started before it, so a response captured before the write cannot restore
-// what the write changed even when it arrives last.
-let noticeReadSeq = 0;
-let paintedNoticeSeq = 0;
-let noticeWriteFloor = 0;
-const noticeReadSeqs = new WeakMap();
-
-function retireNoticeReads() {
-  noticesRead = null;
-  noticeWriteFloor = noticeReadSeq + 1;
-}
-
-// Whether a payload may paint the banner and count; records it when it may.
-// A payload this module did not read (none today) is not fenced.
-function admitBannerPaint(payload) {
-  const seq = payload && typeof payload === "object" ? noticeReadSeqs.get(payload) : undefined;
-  if (seq === undefined) return true;
-  if (seq < noticeWriteFloor || seq < paintedNoticeSeq) return false;
-  paintedNoticeSeq = seq;
-  return true;
-}
-
 function fetchNotices({ shareRecent = false, read: request = null } = {}) {
   const key = `${getHostRevision()}:${getWorkspaceRevision()}:${noticesPath()}`;
   if (!request && noticesRead?.key === key
@@ -67,12 +41,10 @@ function fetchNotices({ shareRecent = false, read: request = null } = {}) {
     return noticesRead.promise;
   }
   const read = { key, pending: true, at: 0, promise: null };
-  const seq = ++noticeReadSeq;
   read.promise = (request || fetchJson(noticesPath())).then(
     (payload) => {
       read.pending = false;
       read.at = Date.now();
-      if (payload && typeof payload === "object" && !noticeReadSeqs.has(payload)) noticeReadSeqs.set(payload, seq);
       return payload;
     },
     (error) => {
@@ -161,7 +133,6 @@ onWorkspaceChange(() => {
 export function renderNoticeBanner(payload) {
   const banner = $("notice-banner");
   if (!banner) return;
-  if (!admitBannerPaint(payload)) return;
   const reasons = degradedReasons(payload);
   const openCount = Array.isArray(payload?.open) ? payload.open.length : 0;
   setDockNoticeCount(openCount, reasons);
@@ -278,30 +249,19 @@ function bySeverity(notices) {
   return [...notices].sort((a, b) => severityRank(a) - severityRank(b));
 }
 
-// Compact age since an ended notice ended, mirroring ageLabel's single-unit
-// buckets so the dock matches the banner ("5m ago", "5h ago", "2d ago").
-function endedAgo(value, now) {
-  const at = Date.parse(text(value));
-  if (!Number.isFinite(at)) return "";
-  const seconds = Math.max(0, Math.floor((now - at) / 1000));
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
-}
-
 // The row's one time: how soon an open notice lapses when that is within a day,
-// otherwise how old it is; for an ended notice, when it ended. Open rows reuse
-// the banner's compact labels so both read the same.
+// otherwise how old it is; for an ended notice, when it ended.
 function rowTime(notice, now) {
   if (notice?.status !== "open") {
-    const ago = endedAgo(notice?.ended_at, now);
-    return `${notice?.status === "expired" ? "expired" : "closed"}${ago ? ` ${ago}` : ""}`;
+    const ended = relativeTime(text(notice?.ended_at), now);
+    return `${notice?.status === "expired" ? "expired" : "closed"}${ended ? ` ${ended}` : ""}`;
   }
   const expires = Date.parse(text(notice?.expires_at));
   if (Number.isFinite(expires) && expires - now < 86_400_000) {
-    return expiryLabel(notice, now) || ageLabel(notice, now) || "";
+    const lapse = relativeTime(text(notice.expires_at), now);
+    if (lapse) return `expires ${lapse}`;
   }
-  return ageLabel(notice, now) || "";
+  return relativeTime(text(notice?.opened_at), now) || "";
 }
 
 function endedText(notice) {
@@ -392,7 +352,7 @@ async function closeChosenNotice(session) {
   // The write stands whichever session asked, so the shared read is dropped. A
   // reply for a session that has been replaced or left leaves the page alone: the
   // newer session owns the draft, the open rows and the focus.
-  retireNoticeReads();
+  noticesRead = null;
   if (!isCurrentSession()) {
     if (session.visit.isCurrent()) await refreshNoticesAfterWrite();
     return;
@@ -649,7 +609,7 @@ function wirePostDialog() {
       if (session) syncSubmit();
     }
     // The post stands whichever session sent it, so the shared read is dropped.
-    retireNoticeReads();
+    noticesRead = null;
     if (isCurrentSession()) {
       resetDraft();
       dialog.close();

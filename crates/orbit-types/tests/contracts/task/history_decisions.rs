@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_types::task::{
-    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, HostOs, TaskDecision,
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, TaskDecision,
     TaskHistoryEntry,
 };
 use orbit_types::workflow::{
@@ -16,52 +16,6 @@ use orbit_types::workflow::{
     TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
 };
 use serde_json::{Value, json};
-
-/// One record's history shapes, read through its `from_entry`.
-struct Shapes<T> {
-    event: &'static str,
-    kind: &'static str,
-    record: T,
-    note: String,
-    decision: TaskDecision,
-    read: fn(&TaskHistoryEntry) -> Option<T>,
-}
-
-impl<T: PartialEq + std::fmt::Debug> Shapes<T> {
-    fn check(self) {
-        let kind = self.kind;
-        let typed = entry(self.event, self.note.clone(), Some(self.decision.clone()));
-        assert_eq!((self.read)(&typed).as_ref(), Some(&self.record), "{kind}");
-
-        // The persisted shape: the decision under its `kind`, beside the
-        // unchanged note, read back whole.
-        let stored = serde_json::to_value(&typed).unwrap();
-        assert_eq!(stored["decision"]["kind"], kind, "{stored}");
-        assert_eq!(stored["note"], Value::String(self.note.clone()), "{kind}");
-        let restored: TaskHistoryEntry = serde_json::from_value(stored).unwrap();
-        assert_eq!(restored, typed, "{kind}");
-
-        let legacy = entry(self.event, self.note.clone(), None);
-        assert_eq!(
-            (self.read)(&legacy).as_ref(),
-            Some(&self.record),
-            "{kind}: an entry written before typed decisions is read from its note"
-        );
-
-        let other = entry(
-            self.event,
-            self.note,
-            Some(TaskDecision::DrainApprovalHeld {
-                classification: "other".into(),
-            }),
-        );
-        assert_eq!(
-            (self.read)(&other),
-            None,
-            "{kind}: a decision of another kind is not read through the note"
-        );
-    }
-}
 
 fn entry(event: &str, note: String, decision: Option<TaskDecision>) -> TaskHistoryEntry {
     TaskHistoryEntry {
@@ -73,8 +27,6 @@ fn entry(event: &str, note: String, decision: Option<TaskDecision>) -> TaskHisto
         to_status: None,
         operation_id: None,
         decision,
-        surface: None,
-        caller: None,
     }
 }
 
@@ -132,56 +84,94 @@ fn flaky() -> FlakyValidation {
     record
 }
 
+/// One record's history shapes, read through its `from_entry`.
+struct Shapes<T> {
+    event: &'static str,
+    kind: &'static str,
+    record: T,
+    note: String,
+    decision: TaskDecision,
+    read: fn(&TaskHistoryEntry) -> Option<T>,
+}
+
+impl<T: PartialEq + std::fmt::Debug> Shapes<T> {
+    fn check(self) {
+        let kind = self.kind;
+        let typed = entry(self.event, self.note.clone(), Some(self.decision.clone()));
+        assert_eq!((self.read)(&typed).as_ref(), Some(&self.record), "{kind}");
+
+        // The persisted shape: the decision under its `kind`, beside the
+        // unchanged note, read back whole.
+        let stored = serde_json::to_value(&typed).unwrap();
+        assert_eq!(stored["decision"]["kind"], kind, "{stored}");
+        assert_eq!(stored["note"], Value::String(self.note.clone()), "{kind}");
+        let restored: TaskHistoryEntry = serde_json::from_value(stored).unwrap();
+        assert_eq!(restored, typed, "{kind}");
+
+        let legacy = entry(self.event, self.note.clone(), None);
+        assert_eq!(
+            (self.read)(&legacy).as_ref(),
+            Some(&self.record),
+            "{kind}: an entry written before typed decisions is read from its note"
+        );
+
+        let other = entry(
+            self.event,
+            self.note,
+            Some(TaskDecision::DrainApprovalHeld {
+                classification: "other".into(),
+            }),
+        );
+        assert_eq!(
+            (self.read)(&other),
+            None,
+            "{kind}: a decision of another kind is not read through the note"
+        );
+    }
+}
+
 #[test]
 fn each_history_record_is_read_from_its_decision_or_a_legacy_note() {
     let record = held();
-    let note = record.text();
-    let decision = TaskDecision::CandidateHeld(record.clone());
     Shapes {
         event: CANDIDATE_HELD_EVENT,
         kind: "candidate_held",
+        note: record.text(),
+        decision: TaskDecision::CandidateHeld(record.clone()),
         record,
-        note,
-        decision,
         read: HeldCandidate::from_entry,
     }
     .check();
 
     let record = widening();
-    let note = serde_json::to_string(&record).unwrap();
-    let decision = TaskDecision::ContextFilesWidened(record.clone());
     Shapes {
         event: CONTEXT_FILES_WIDENED_EVENT,
         kind: "context_files_widened",
+        note: serde_json::to_string(&record).unwrap(),
+        decision: TaskDecision::ContextFilesWidened(record.clone()),
         record,
-        note,
-        decision,
         read: ContextFilesWidening::from_entry,
     }
     .check();
 
     let record = known_red();
-    let note = record.text("Required validation fails only with tests the base fails too.");
-    let decision = TaskDecision::KnownRedValidation(record.clone());
     Shapes {
         event: KNOWN_RED_VALIDATION_EVENT,
         kind: "known_red_validation",
+        note: record.text("Required validation fails only with tests the base fails too."),
+        decision: TaskDecision::KnownRedValidation(record.clone()),
         record,
-        note,
-        decision,
         read: KnownRedValidation::from_entry,
     }
     .check();
 
     let record = flaky();
-    let note = record.text();
-    let decision = TaskDecision::FlakyValidation(record.clone());
     Shapes {
         event: FLAKY_VALIDATION_EVENT,
         kind: "flaky_validation",
+        note: record.text(),
+        decision: TaskDecision::FlakyValidation(record.clone()),
         record,
-        note,
-        decision,
         read: FlakyValidation::from_entry,
     }
     .check();
@@ -195,7 +185,6 @@ fn an_agent_blocker_kind_is_read_from_its_decision_or_a_legacy_note() {
     let blocker = AgentBlocker {
         kind: "missing_acceptance_criteria".into(),
         evidence: "criterion 2 names no command".into(),
-        requires_os: None,
     };
     let note = format!(
         "{TASK_BLOCKED_BY_AGENT_MARKER} kind={} an agent declared a blocker: run=jrun-a, \
@@ -260,56 +249,6 @@ fn an_agent_blocker_kind_is_read_from_its_decision_or_a_legacy_note() {
         AgentBlocker::from_step_failure_message(&blocker.step_failure_message()),
         Some(blocker),
         "the step failure text carries the blocker whole"
-    );
-}
-
-/// A blocker names the OS a required check needs as a typed field; it
-/// survives the step failure text, persists under its own key, and an OS
-/// outside the `os:` namespace leaves it unset.
-#[test]
-fn an_agent_blocker_carries_a_required_os_typed() {
-    let declared = |requires_os: &str| {
-        orbit_types::workflow::agent_blocker_from_output(&json!({"blocker": {
-            "kind": "validation_unavailable",
-            "evidence": "the regression is Linux-gated",
-            "requires_os": requires_os,
-        }}))
-        .expect("a well-formed blocker")
-    };
-    let blocker = declared(" Linux ");
-    assert_eq!(blocker.requires_os, Some(HostOs::Linux));
-    let message = blocker.step_failure_message();
-    assert!(
-        message
-            .starts_with("[task_blocked_by_agent] kind=validation_unavailable requires_os=linux\n"),
-        "{message}"
-    );
-    assert_eq!(
-        AgentBlocker::from_step_failure_message(&message),
-        Some(blocker.clone())
-    );
-    assert_eq!(
-        serde_json::to_value(&blocker).unwrap()["requires_os"],
-        "linux"
-    );
-    assert_eq!(
-        blocker.foreign_os_requirement(Some(HostOs::Macos)),
-        Some(HostOs::Linux)
-    );
-    assert_eq!(blocker.foreign_os_requirement(None), Some(HostOs::Linux));
-    assert_eq!(blocker.foreign_os_requirement(Some(HostOs::Linux)), None);
-
-    let unknown = declared("solaris");
-    assert_eq!(
-        unknown.requires_os, None,
-        "an unknown OS is not a requirement"
-    );
-    assert_eq!(unknown.foreign_os_requirement(Some(HostOs::Macos)), None);
-    assert!(
-        serde_json::to_value(&unknown)
-            .unwrap()
-            .get("requires_os")
-            .is_none()
     );
 }
 
@@ -385,7 +324,6 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         precedent: None,
         model: None,
         confirmation: None,
-        apply: None,
     };
     history.push(entry(
         DECISION_ANSWERED_EVENT,
@@ -485,214 +423,4 @@ fn a_task_revision_request_stays_superseded_after_the_task_is_restored() {
         state(&[raise, moves[0].clone(), moves[1].clone()]),
         DecisionRequestState::Superseded
     );
-}
-
-/// Pre-change `TaskHistoryEntry` and `TaskEventRowV2` JSON without `surface`
-/// or `caller` still deserialize and validate, and human provenance stamps
-/// only human-attributed non-auto-drain events.
-#[test]
-fn legacy_history_and_event_rows_without_surface_or_caller_load_and_omit_unset_fields() {
-    use orbit_types::task::{
-        TASK_ARTIFACT_SCHEMA_VERSION, TaskEventRowV2, TaskStatus, TaskWriteProvenance,
-        TaskWriteSurface,
-    };
-
-    let legacy_history: TaskHistoryEntry = serde_json::from_value(json!({
-        "at": "2026-11-01T12:00:00Z",
-        "by": "human:daniel",
-        "event": "status_changed",
-        "note": null,
-        "from_status": "proposed",
-        "to_status": "backlog"
-    }))
-    .expect("legacy history entry deserializes");
-    assert_eq!(legacy_history.surface, None);
-    assert_eq!(legacy_history.caller, None);
-    let roundtrip_history = serde_json::to_value(&legacy_history).expect("serialize legacy entry");
-    assert!(roundtrip_history.get("surface").is_none());
-    assert!(roundtrip_history.get("caller").is_none());
-
-    let mut legacy_event: TaskEventRowV2 = serde_json::from_value(json!({
-        "schema_version": TASK_ARTIFACT_SCHEMA_VERSION,
-        "event_id": "evt-0001",
-        "at": "2026-11-01T12:00:00Z",
-        "by": "human:daniel",
-        "type": "status_changed",
-        "from_status": "proposed",
-        "to_status": "backlog"
-    }))
-    .expect("legacy event row deserializes");
-    legacy_event.validate().expect("legacy event row validates");
-    assert_eq!(legacy_event.surface, None);
-    assert_eq!(legacy_event.caller, None);
-    let roundtrip_event = serde_json::to_value(&legacy_event).expect("serialize legacy event");
-    assert!(roundtrip_event.get("surface").is_none());
-    assert!(roundtrip_event.get("caller").is_none());
-
-    let mcp_provenance = TaskWriteProvenance::new(
-        Some(TaskWriteSurface::Mcp),
-        Some("claude-code:mcp-session-42".into()),
-    );
-    legacy_event.stamp_human_provenance(Some(&mcp_provenance));
-    legacy_event
-        .validate()
-        .expect("stamped event row validates");
-    assert_eq!(legacy_event.surface, Some(TaskWriteSurface::Mcp));
-    assert_eq!(
-        legacy_event.caller.as_deref(),
-        Some("claude-code:mcp-session-42")
-    );
-
-    let mut agent_event = TaskEventRowV2 {
-        by: "codex".into(),
-        surface: None,
-        caller: None,
-        ..legacy_event.clone()
-    };
-    agent_event.stamp_human_provenance(Some(&mcp_provenance));
-    assert_eq!(agent_event.surface, None);
-    assert_eq!(agent_event.caller, None);
-
-    let mut drain_event = TaskEventRowV2 {
-        by: "human:daniel".into(),
-        from_status: Some(TaskStatus::Proposed),
-        to_status: Some(TaskStatus::Backlog),
-        decision: Some(TaskDecision::DrainApproved {
-            drain_run_id: "jrun-drain-1".into(),
-            operation_id: None,
-        }),
-        surface: None,
-        caller: None,
-        ..legacy_event
-    };
-    drain_event.stamp_human_provenance(Some(&TaskWriteProvenance::new(
-        Some(TaskWriteSurface::Cli),
-        None,
-    )));
-    assert_eq!(
-        drain_event.surface, None,
-        "auto-drain promotion must not stamp operator CLI provenance"
-    );
-    assert_eq!(drain_event.caller, None);
-}
-
-/// An answered plugin request's apply state is derived on read: `pending`
-/// until its `decision_applied` outcome, then `applied` or `failed` with the
-/// plugin's code kept verbatim, and `unknown` once a pending apply outlives
-/// its timeout plus the grace. The first recorded outcome stands.
-#[test]
-fn a_plugin_answer_derives_its_apply_state_from_history() {
-    use orbit_types::task::{
-        DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DecisionApplied, DecisionApplyOutcome,
-        DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest,
-        DecisionRequestState, DecisionResolution, decision_requests_from_history,
-    };
-    let now = chrono::DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    let task: orbit_types::task::Task = serde_json::from_value(json!({
-        "id": "ORB-1", "title": "Holds a plugin decision", "description": "Fixture.",
-        "context_files": [], "status": "backlog", "priority": "medium",
-        "task_type": "chore", "created_at": now, "updated_at": now,
-    }))
-    .unwrap();
-    let request = DecisionRequest::new(
-        "ORB-1".into(),
-        DecisionGate::PluginRequest,
-        vec![],
-        DecisionBinding::PluginObject {
-            plugin: "demo".into(),
-            subject: "result-1".into(),
-            revision: "r1".into(),
-            manifest_digest: "sha256:abc".into(),
-        },
-        "plugin".into(),
-        now,
-    );
-    let resolution = DecisionResolution {
-        request_id: request.id.clone(),
-        answer_id: "accept".into(),
-        answered_by: "daniel".into(),
-        provenance: Some("dashboard".into()),
-        note: None,
-        answered_at: now,
-        precedent: None,
-        model: None,
-        confirmation: None,
-        apply: Some(DecisionApplyRecord {
-            tool: "demo.settle".into(),
-            input_sha256: "0".repeat(64),
-            revision: "r1".into(),
-            state: DecisionApplyState::Pending,
-            timeout_ms: Some(1_000),
-            writer_pid: None,
-            code: None,
-            summary: None,
-            finished_at: None,
-        }),
-    };
-    let answered_history = vec![
-        request.history_entry("plugin:demo"),
-        entry(
-            DECISION_ANSWERED_EVENT,
-            serde_json::to_string(&resolution).unwrap(),
-            None,
-        ),
-    ];
-    let apply_at = |history: &[TaskHistoryEntry], at| {
-        let read = decision_requests_from_history(&task, history, None, at);
-        assert_eq!(read[0].state, DecisionRequestState::Answered);
-        read[0].apply().cloned().unwrap()
-    };
-    assert_eq!(
-        apply_at(&answered_history, now).state,
-        DecisionApplyState::Pending
-    );
-    assert_eq!(
-        apply_at(&answered_history, now + chrono::Duration::seconds(60)).state,
-        DecisionApplyState::Pending,
-        "within timeout plus the grace"
-    );
-    assert_eq!(
-        apply_at(&answered_history, now + chrono::Duration::seconds(62)).state,
-        DecisionApplyState::Unknown
-    );
-
-    let outcome = |outcome, code: Option<&str>| {
-        entry(
-            DECISION_APPLIED_EVENT,
-            serde_json::to_string(&DecisionApplied {
-                request_id: request.id.clone(),
-                outcome,
-                code: code.map(str::to_string),
-                summary: Some("stale revision".into()),
-                finished_at: now,
-            })
-            .unwrap(),
-            None,
-        )
-    };
-    let mut failed = answered_history.clone();
-    failed.push(outcome(
-        DecisionApplyOutcome::Failed,
-        Some("stale_revision"),
-    ));
-    failed.push(outcome(DecisionApplyOutcome::Applied, None));
-    let later = now + chrono::Duration::hours(1);
-    let apply = apply_at(&failed, later);
-    assert_eq!(apply.state, DecisionApplyState::Failed);
-    assert_eq!(apply.code.as_deref(), Some("stale_revision"));
-    assert_eq!(apply.summary.as_deref(), Some("stale revision"));
-
-    // A timed-out call records `unknown` at once, well inside the grace.
-    let mut unknown = answered_history.clone();
-    unknown.push(outcome(DecisionApplyOutcome::Unknown, Some("timeout")));
-    unknown.push(outcome(DecisionApplyOutcome::Applied, None));
-    let apply = apply_at(&unknown, now);
-    assert_eq!(apply.state, DecisionApplyState::Unknown);
-    assert_eq!(apply.code.as_deref(), Some("timeout"));
-
-    let mut applied = answered_history;
-    applied.push(outcome(DecisionApplyOutcome::Applied, None));
-    assert_eq!(apply_at(&applied, later).state, DecisionApplyState::Applied);
 }

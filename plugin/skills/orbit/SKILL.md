@@ -13,9 +13,7 @@ checklist. An injected task snapshot is your starting context.
 
 Start an orchestrator or on-call inspection with `orbit attention --json` or the read-only `orbit.attention` tool.
 
-Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
-Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
-Other kinds cover red base CI, open friction records and unhealthy or unreachable hosts.
+Task-level kinds report pilot warnings and holds, human-waiting blocks, open decisions and settled reviews; runtime kinds report failed or stuck runs and possibly stale claims (Operator capability required, or a live resident cycle for its covered workspaces); `ci_red` reports a red base branch and `friction_untriaged` lists open friction records; `host_unhealthy` reports failing doctor checks and, across registered hosts, hosts that cannot be read.
 
 Read `degraded` before interpreting an empty result. See [Attention](references/attention-reading.md) for filters, local scopes, suggested actions and the delta cursor.
 
@@ -32,10 +30,6 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
   `orbit tool run orbit.task.show --input '{"id":"<task-id>"}'`.
   Provenance comes from the session, not a `model` argument. Use `fields` for
   compact reads. The advertised schema decides which inputs and tools are available.
-- When a single-task or single-run result includes `url`, format the ID in newly
-  authored Markdown prose as `[<id>](<url>)`, leave IDs in commands and code
-  as plain text so they stay copyable, and make no claim about rewriting
-  earlier transcript rows.
 - Update task state through tools, not files under `.orbit/`. Creating a task
   does not authorize dispatch or completion. In a managed activity, implement
   the assigned work; the pipeline owns delivery and lifecycle transitions.
@@ -143,14 +137,10 @@ filed instead of writing a free-text human task: a question, two to four options
 (one-line label and consequence, exactly one `recommended`), and a `topic` when
 a corpus rule should be able to match the request exactly.
 
-The operator can answer directly. Precedent can answer an eligible newly
-raised request only when its topic matches the exact qualified rule
-(`topic/rule`) or a unique bare rule ID, the rule is current and
-operator-approved for auto-answer (`auto`), and its answer chooses one of the
-request's offered options.
-Re-raising an identical open question returns the existing request unchanged.
-A manual operator answer or precedent answer is recorded in task history,
-completes the task and unblocks its `blocked_by` dependents.
+The operator answers,
+or a current corpus rule the operator marked `auto` answers an exact topic or
+rule id and records that answer as precedent. Either way the answer is in the
+task's history, completes the task and unblocks its `blocked_by` dependents.
 Free text stays for open-ended asks. Raw decision history is not authority.
 
 Only a merged `current` rule may be cited, and only while its review date has

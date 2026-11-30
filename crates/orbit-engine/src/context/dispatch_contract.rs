@@ -12,11 +12,6 @@ use orbit_types::workflow::ExecutorSandboxKind;
 use serde_json::Value;
 use thiserror::Error;
 
-/// Orbit-owned step-output key carrying the error message from a declared
-/// `status: "failed"` response envelope between CLI completion projection and
-/// job-executor target handling.
-pub(crate) const DECLARED_FAILURE_EVIDENCE_KEY: &str = "_orbit_declared_failure_evidence";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCliExecutor {
     pub command: String,
@@ -118,6 +113,11 @@ pub struct SandboxMask {
     pub files: Vec<PathBuf>,
 }
 
+/// Orbit-owned step-output key carrying the error message from a declared
+/// `status: "failed"` response envelope between CLI completion projection and
+/// job-executor target handling.
+pub(crate) const DECLARED_FAILURE_EVIDENCE_KEY: &str = "_orbit_declared_failure_evidence";
+
 /// Outcome of a v2 dispatch attempt.
 #[derive(Debug, Clone)]
 pub struct DispatchOutcome {
@@ -160,13 +160,6 @@ pub enum DispatchError {
 
     #[error("deterministic action `{action}` failed: {message}")]
     DeterministicActionFailed { action: String, message: String },
-
-    /// A completion read the host refused locally on exhausted GitHub core quota.
-    #[error("deterministic action `pr_complete` failed: execution failed: {message}")]
-    CompletionCoreQuota {
-        hold: orbit_common::GithubCoreQuotaHold,
-        message: String,
-    },
 
     /// A deterministic action failed because it could not reach the
     /// claimed task's owner. Displays exactly as
@@ -316,11 +309,6 @@ pub enum DispatchError {
         diagnostic: String,
     },
 
-    /// A confined claimed leaf's primary checkout moved disjointly while the
-    /// assigned checkout stayed intact. End the run held for a later admission.
-    #[error("The primary checkout moved during execution. The claimed run is held for retry.")]
-    ClaimedPrimaryCheckoutMoved { diagnostic: String },
-
     /// A deterministic VCS action proved that it stopped on actual unmerged
     /// index entries and supplied the pinned base evidence needed for one
     /// bounded repair. This bypasses ordinary retry: the configured conflict
@@ -408,26 +396,46 @@ pub enum DispatchError {
     AuditFailed(String),
 }
 
+fn worktree_dispatch_message(code: &str, diagnostic: &str) -> String {
+    let value = serde_json::from_str(diagnostic).unwrap_or(Value::Null);
+    let message = orbit_types::workflow::activity_job::worktree_failure_message(code, &value);
+    match stored_output_cite(&value) {
+        Some(cite) => format!("{message} ({cite})"),
+        None => message.to_string(),
+    }
+}
+
+/// The provider output blobs a post-run check cited into the diagnostic. The
+/// step error names them as plain text so the stored output stays reachable
+/// without printing the diagnostic JSON.
+fn stored_output_cite(value: &Value) -> Option<String> {
+    let stdout = value.get("stdout_blob_ref")?.as_str()?;
+    let stderr = value.get("stderr_blob_ref")?.as_str()?;
+    if stdout.is_empty() || stderr.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "stdout_blob_ref={stdout}, stderr_blob_ref={stderr}"
+    ))
+}
+
 impl DispatchError {
     /// Structured failure detail, independently redacted before persistence.
     pub fn error_diagnostic(&self) -> Option<Value> {
-        let (code, diagnostic) = match self {
-            Self::WorktreeIntegrity { code, diagnostic } => (*code, diagnostic),
-            Self::ClaimedPrimaryCheckoutMoved { diagnostic } => (
-                orbit_types::workflow::CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
-                diagnostic,
-            ),
-            _ => return None,
-        };
-        let mut value = serde_json::from_str::<Value>(diagnostic)
-            .unwrap_or_else(|_| serde_json::json!({"reason": diagnostic}));
-        if !value.is_object() {
-            value = serde_json::json!({"reason": value});
+        match self {
+            Self::WorktreeIntegrity { code, diagnostic } => {
+                let mut value = serde_json::from_str::<Value>(diagnostic)
+                    .unwrap_or_else(|_| serde_json::json!({"reason": diagnostic}));
+                if !value.is_object() {
+                    value = serde_json::json!({"reason": value});
+                }
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("code".into(), serde_json::json!(code));
+                }
+                Some(orbit_common::security::redaction::redact_all_json(value))
+            }
+            _ => None,
         }
-        if let Some(object) = value.as_object_mut() {
-            object.insert("code".into(), serde_json::json!(code));
-        }
-        Some(orbit_common::security::redaction::redact_all_json(value))
     }
 
     /// A [`DispatchError::DeterministicActionFailed`] for `action`.
@@ -454,12 +462,10 @@ impl DispatchError {
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
                 | DispatchError::FootprintUnavailable(_)
-                | DispatchError::CompletionCoreQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
                 | DispatchError::ImageInputUnavailable { .. }
                 | DispatchError::GitTimeout { .. }
                 | DispatchError::WorktreeIntegrity { .. }
-                | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
                 | DispatchError::RecoverableVcsConflict(_)
                 | DispatchError::TaskCompletionLiveRun { .. }
                 | DispatchError::DeterministicActionRefused { .. }
@@ -488,9 +494,6 @@ impl DispatchError {
         let text = || self.to_string();
         match self {
             DispatchError::WorktreeIntegrity { code, .. } => code,
-            DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
-                wf::CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE
-            }
             DispatchError::ScriptRefused { code, .. } => code,
             DispatchError::ScriptOutputFiles { code, .. } => code,
             DispatchError::ScriptOutputInvalid { .. } => {
@@ -534,9 +537,6 @@ impl DispatchError {
             DispatchError::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
             }
-            DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
-                Some(orbit_types::workflow::StepFailureCode::ClaimedPrimaryCheckoutMoved)
-            }
             _ => None,
         }
     }
@@ -553,30 +553,6 @@ impl DispatchError {
             DispatchError::WorktreeIntegrity { .. } | DispatchError::RecoverableVcsConflict(_)
         )
     }
-}
-
-fn worktree_dispatch_message(code: &str, diagnostic: &str) -> String {
-    let value = serde_json::from_str(diagnostic).unwrap_or(Value::Null);
-    let message =
-        orbit_types::workflow::activity_job::worktree_failure_display_message(code, &value);
-    match stored_output_cite(&value) {
-        Some(cite) => format!("{message} ({cite})"),
-        None => message,
-    }
-}
-
-/// The provider output blobs a post-run check cited into the diagnostic. The
-/// step error names them as plain text so the stored output stays reachable
-/// without printing the diagnostic JSON.
-fn stored_output_cite(value: &Value) -> Option<String> {
-    let stdout = value.get("stdout_blob_ref")?.as_str()?;
-    let stderr = value.get("stderr_blob_ref")?.as_str()?;
-    if stdout.is_empty() || stderr.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "stdout_blob_ref={stdout}, stderr_blob_ref={stderr}"
-    ))
 }
 
 /// Translate a [`DispatchError`] into the workspace-public [`OrbitError`]

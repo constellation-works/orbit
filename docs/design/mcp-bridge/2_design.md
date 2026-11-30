@@ -1,8 +1,7 @@
 ---
 title: Orbit MCP — Design
 owner: codex
-created_date: 2026-07-16
-updated_date: 2026-11-05
+last_updated: 2026-11-05
 last_validated: 2026-11-05
 status: Implemented
 feature: mcp-bridge

@@ -1,10 +1,10 @@
-use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::migrate::task::{
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use orbit_store::workflow::task::{
     PublicationInspectRequest, PublicationRestoreMode, PublicationRestoreRequest,
     inspect_publication, restore_publication,
 };
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// Bytes that exist only in the host file a publication symlink names.
 const SENTINEL: &str = "ORBIT_PUBLICATION_LINK_TARGET_BYTES";
@@ -136,18 +136,14 @@ fn publication_consume_refuses_symlink_before_reading_the_target() {
     }
     for planted in [PlantedLink::Envelope, PlantedLink::Description] {
         let fixture = Fixture::plant(planted);
-        let inspected = inspect_publication(&orbit_common::Env::capture(), fixture.request())
+        let inspected = inspect_publication(fixture.request())
             .expect_err("inspect must refuse a publication symlink");
         fixture.assert_refusal(&inspected);
         fixture.assert_sentinel_stayed_on_the_host();
 
         let registry = open_registry(&fixture.global);
-        let restored = restore_publication(
-            &orbit_common::Env::capture(),
-            &registry,
-            fixture.restore_request(),
-        )
-        .expect_err("restore must refuse a publication symlink");
+        let restored = restore_publication(&registry, fixture.restore_request())
+            .expect_err("restore must refuse a publication symlink");
         fixture.assert_refusal(&restored);
         fixture.assert_sentinel_stayed_on_the_host();
     }
@@ -266,6 +262,8 @@ fn assert_tree_excludes(root: &Path, sentinel: &str) {
         }
     }
 }
+
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 fn open_registry(global: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(global)).unwrap()
 }

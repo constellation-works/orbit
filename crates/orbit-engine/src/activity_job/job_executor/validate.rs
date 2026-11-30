@@ -1,12 +1,6 @@
 use super::*;
 use std::collections::HashSet;
 
-#[derive(Clone)]
-struct OutputGuards {
-    step_id: String,
-    chain: Vec<String>,
-}
-
 /// Rebase steps with a resolved, later host validator on the same candidate.
 /// This is deliberately conservative: compound continuations and additional
 /// guards cannot prove that validation runs whenever conflict recovery resumes.
@@ -249,6 +243,12 @@ fn validate_step_output_readiness(job: &JobV2) -> Result<(), DispatchError> {
     Ok(())
 }
 
+#[derive(Clone)]
+struct OutputGuards {
+    step_id: String,
+    chain: Vec<String>,
+}
+
 /// Every `when:` whose false branch skips this step — the step's own guard
 /// plus each enclosing step's, outermost first.
 fn guard_chain(step: &JobV2Step, inherited: &[String]) -> Vec<String> {
@@ -442,7 +442,7 @@ fn output_step_refs(expr: &str) -> Vec<String> {
 /// to the structural error the dispatcher already raises.
 pub fn validate_job_deterministic_actions(
     job: &JobV2,
-    host: &(impl Dispatch + ?Sized),
+    host: &dyn RuntimeHost,
 ) -> Result<(), DispatchError> {
     check_activity_action(
         job.resolved_recovery_activity.as_ref().map(|a| &a.spec),
@@ -474,7 +474,7 @@ pub fn validate_job_deterministic_actions(
 
 fn validate_step_deterministic_actions(
     step: &JobV2Step,
-    host: &(impl Dispatch + ?Sized),
+    host: &dyn RuntimeHost,
 ) -> Result<(), DispatchError> {
     check_activity_action(
         step.resolved_recovery_activity.as_ref().map(|a| &a.spec),
@@ -512,7 +512,7 @@ fn validate_step_deterministic_actions(
 fn check_activity_action(
     spec: Option<&ActivityV2Spec>,
     label: impl Fn() -> String,
-    host: &(impl Dispatch + ?Sized),
+    host: &dyn RuntimeHost,
 ) -> Result<(), DispatchError> {
     let Some(ActivityV2Spec::Deterministic(deterministic)) = spec else {
         return Ok(());

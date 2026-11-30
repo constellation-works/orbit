@@ -1,18 +1,12 @@
 //! Real-Git host checkpoint fixture for the public source-repair scenarios.
 use crate::fixture_template::TreeTemplate;
 use chrono::Utc;
-use orbit_core::app::run::ShipMode;
-use orbit_core::application::job::PipelineWaitStatus;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_engine::Dispatch;
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
-use orbit_engine::execute_deterministic_action;
-use orbit_store::contract::JobRunStepParams;
+use orbit_core::{OrbitRuntime, PipelineWaitStatus, ShipMode, TaskComplexity, TaskStatus};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate, execute_deterministic_action};
+use orbit_store::contracts::JobRunStepParams;
 use orbit_types::task::{ExecutionLocation, ExternalRef};
-use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -179,17 +173,6 @@ impl Fixture {
     pub(super) fn new() -> Self {
         Self::with_policy("none")
     }
-
-    pub(super) fn build_with_command(
-        timing: &str,
-        agent: bool,
-        number: &str,
-        refs: Vec<ExternalRef>,
-        command: &str,
-    ) -> Self {
-        Self::build_shaped(timing, agent, number, refs, command, false)
-    }
-
     pub(super) fn with_policy(timing: &str) -> Self {
         Self::build(timing, false, "17", Vec::new())
     }
@@ -234,6 +217,15 @@ impl Fixture {
             Vec::new(),
             "test ! -f qa-inventory.txt || test -f qa-fixed.txt",
         )
+    }
+    fn build_with_command(
+        timing: &str,
+        agent: bool,
+        number: &str,
+        refs: Vec<ExternalRef>,
+        command: &str,
+    ) -> Self {
+        Self::build_shaped(timing, agent, number, refs, command, false)
     }
     fn build_shaped(
         timing: &str,
@@ -353,7 +345,7 @@ impl Fixture {
             head,
             ..
         } = (*checkout).clone();
-        let mut source = orbit_core::test_support::EngineHost::new(&runtime)
+        let mut source = runtime
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -403,7 +395,7 @@ impl Fixture {
         ] {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(id, output);
-            orbit_core::test_support::EngineHost::new(&runtime)
+            runtime
                 .complete_job_run_step(
                     &source.run_id,
                     &JobRunStepParams {
@@ -427,13 +419,10 @@ impl Fixture {
         runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&runtime.workspace_id().unwrap(), &source, None)
-            })
+            .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &source, None)
             .unwrap();
         runtime.write_run_state(&source.run_id, &state).unwrap();
-        orbit_core::test_support::EngineHost::new(&runtime)
+        runtime
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -477,10 +466,7 @@ impl Fixture {
         Self {
             _root: root,
             repo,
-            runtime: orbit_core::test_support::with_runtime_env(
-                runtime,
-                orbit_common::Env::capture(),
-            ),
+            runtime,
             task,
             source,
             state,
@@ -491,22 +477,6 @@ impl Fixture {
             _env: env,
         }
     }
-
-    /// The refusal a deterministic action returns instead of a result.
-    pub(super) fn action_error(&self, name: &str, input: Value) -> String {
-        execute_deterministic_action(
-            &orbit_core::test_support::EngineHost::new(&self.runtime),
-            name,
-            &json!({}),
-            &input,
-            false,
-            &HashMap::new(),
-            None,
-        )
-        .expect_err(name)
-        .to_string()
-    }
-
     /// Admit final recovery on this fixture's runtime: give it a crew pool
     /// and reopen the runtime on that configuration.
     pub(super) fn enable_final_recovery(&mut self) {
@@ -540,7 +510,7 @@ impl Fixture {
         .document
         .update_task_document(
             &self.task,
-            orbit_store::contract::TaskDocumentUpdateParams {
+            orbit_store::contracts::TaskDocumentUpdateParams {
                 actor: "fixture".into(),
                 external_refs: Some(refs),
                 ..Default::default()
@@ -587,15 +557,7 @@ impl Fixture {
         let mut job: Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let steps = job["spec"]["steps"].as_array_mut().unwrap();
-        let offset = if landing {
-            steps
-                .iter()
-                .position(|step| step["id"] == "pr_open")
-                .unwrap()
-                + 1
-        } else {
-            steps.iter().position(|step| step["id"] == "push").unwrap()
-        };
+        let offset = if landing { 6 } else { 4 };
         steps.insert(
             offset,
             json!({"id":settle,"target":"activity:review_gate_settle"}),
@@ -618,7 +580,7 @@ impl Fixture {
             if let Some(output) = self.state.pipeline.get(id).cloned() {
                 self.state
                     .record_step(index as u32, JobRunState::Success, Some(output), None);
-                orbit_core::test_support::EngineHost::new(&self.runtime)
+                self.runtime
                     .complete_job_run_step(
                         &self.source.run_id,
                         &JobRunStepParams {
@@ -697,20 +659,17 @@ impl Fixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .write(|tx| {
-                tx.job_run()
-                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
-            })
+            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), &run, None)
             .unwrap();
     }
     pub(super) fn action(&self, name: &str, input: Value) -> Value {
         if name.starts_with("review_gate_") {
-            orbit_core::test_support::EngineHost::new(&self.runtime)
+            self.runtime
                 .run_deterministic(name, &json!({}), &input, Default::default())
                 .unwrap()
         } else {
             execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                &self.runtime,
                 name,
                 &json!({}),
                 &input,

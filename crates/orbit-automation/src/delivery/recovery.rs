@@ -15,13 +15,12 @@
 //! Nothing here covers, waives or discards debt. Coverage still requires valid
 //! evidence from the assigned executor of an admitted action.
 
+use crate::{AutomationError, DeferredReason};
 use chrono::{DateTime, Utc};
-use orbit_store::Store;
+use orbit_store::contracts::AutomationStoreBackend;
 use orbit_types::workflow::automation;
 use orbit_types::workflow::automation::recovery::*;
 use orbit_types::workflow::automation::*;
-
-use crate::{AutomationError, DeferredReason, checkpoint};
 
 /// How many audited recoveries a preview reports.
 pub(super) const HISTORY_LIMIT: usize = 10;
@@ -74,7 +73,10 @@ pub struct HistoryReplayInput {
 /// `refusals` always reports what would block a recovery of this consumer at
 /// all; the refusals specific to an operation are added only when the request
 /// asks for that operation.
-pub fn preview(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview, AutomationError> {
+pub fn preview(
+    store: &dyn AutomationStoreBackend,
+    request: &Recovery<'_>,
+) -> Result<RecoveryPreview, AutomationError> {
     let state = load_inspected(store, request)?;
     let (projected, replay) = if request.request.replay_history {
         let (next, replay) = replay_plan(&state, request.replay.as_ref())?;
@@ -89,7 +91,10 @@ pub fn preview(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview,
 /// covered, pending, unresolved, waived, excluded and accepted fact.
 ///
 /// Any refusal aborts before the write, so a refused recovery changes nothing.
-pub fn apply(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview, AutomationError> {
+pub fn apply(
+    store: &dyn AutomationStoreBackend,
+    request: &Recovery<'_>,
+) -> Result<RecoveryPreview, AutomationError> {
     let state = load_inspected(store, request)?;
 
     if !request.request.mutates() {
@@ -103,7 +108,7 @@ pub fn apply(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview, A
 
     let (next, record) = plan(request, &state)?;
 
-    if !store.write(|tx| crate::checkpoint::recover(tx, &state, &next, &record))? {
+    if !store.automation_recover(&state, &next, &record)? {
         return Err(AutomationError::Deferred(
             DeferredReason::ConcurrentEvaluation,
         ));
@@ -123,10 +128,10 @@ pub fn apply(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview, A
     // The applied document reports the position the recovery left behind, so
     // its refusals describe the consumer rather than the request just settled.
     let projection = Recovery {
-        resolved_action_id: None,
         action_terminal: request.action_terminal && record.reissued.is_none(),
         action_failed_without_evidence: request.action_failed_without_evidence
             && record.reissued.is_none(),
+        resolved_action_id: None,
         ..request.clone()
     };
     project(
@@ -140,7 +145,7 @@ pub fn apply(store: &Store, request: &Recovery<'_>) -> Result<RecoveryPreview, A
 }
 
 fn load_inspected(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     request: &Recovery<'_>,
 ) -> Result<AutomationState, AutomationError> {
     let state = load(store, request.consumer)?;
@@ -155,10 +160,12 @@ fn load_inspected(
     Ok(state)
 }
 
-pub(super) fn load(store: &Store, consumer: &str) -> Result<AutomationState, AutomationError> {
+pub(super) fn load(
+    store: &dyn AutomationStoreBackend,
+    consumer: &str,
+) -> Result<AutomationState, AutomationError> {
     let state = store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(consumer))?
+        .automation_state(consumer)?
         .ok_or_else(|| AutomationError::Refused(refusal::UNKNOWN_CONSUMER.into()))?;
 
     if state.members.is_some() {
@@ -176,8 +183,10 @@ fn plan(
     state: &AutomationState,
 ) -> Result<(AutomationState, RecoveryRecord), AutomationError> {
     let mut next = state.clone();
-    let generation = checkpoint::next_generation(state)?;
-    next.generation = generation;
+    next.generation = state
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| AutomationError::Deferred(DeferredReason::GenerationExhausted))?;
 
     // Recovery is how a stalled consumer resumes, so the marker never
     // survives it: the reason either no longer applies or has to be re-proven.
@@ -200,7 +209,10 @@ fn plan(
         // The replayed state is derived from the pre-recovery one, so the
         // marker has to be cleared again here.
         next.stall = None;
-        next.generation = generation;
+        next.generation = state
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| AutomationError::Deferred(DeferredReason::GenerationExhausted))?;
         Some(record)
     } else {
         None
@@ -280,7 +292,7 @@ fn reissue(
 /// block any recovery of this consumer are always reported; the ones specific
 /// to an operation only when it was asked for.
 pub(super) fn refusals(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     request: &Recovery<'_>,
     requested: &RecoveryRequest,
     state: &AutomationState,
@@ -342,12 +354,7 @@ pub(super) fn refusals(
         match state.active.as_ref() {
             Some(active) if settled(active, request.action_failed_without_evidence) => {
                 if store
-                    .read()
-                    .and_then(|snapshot| {
-                        snapshot
-                            .automation()
-                            .receipt(&state.consumer, &active.batch.id)
-                    })?
+                    .automation_receipt(&state.consumer, &active.batch.id)?
                     .is_some()
                 {
                     refuse(refusal::ACTION_EVIDENCED);
@@ -379,7 +386,7 @@ pub(super) fn recorded_coverage(state: &AutomationState) -> Option<CoverageClass
 
 /// Everything the consumer owes right now, with its accepted receipts counted.
 pub(super) fn debt(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     state: &AutomationState,
 ) -> Result<CoverageDebt, AutomationError> {
     Ok(CoverageDebt {
@@ -391,9 +398,7 @@ pub(super) fn debt(
         unresolved: state.unresolved.len(),
         waived: state.waived.len(),
         excluded: state.excluded.len(),
-        receipts: store
-            .read()
-            .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?,
+        receipts: store.automation_receipt_count(&state.consumer)?,
     })
 }
 
@@ -421,7 +426,7 @@ fn settled(active: &BatchAttempt, action_failed_without_evidence: bool) -> bool 
 
 /// The frozen action a consumer is holding, and whether it may be reissued.
 pub(super) fn stalled_action(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     state: &AutomationState,
     action_failed_without_evidence: bool,
 ) -> Result<Option<StalledAction>, AutomationError> {
@@ -429,12 +434,7 @@ pub(super) fn stalled_action(
         return Ok(None);
     };
     let evidenced = store
-        .read()
-        .and_then(|snapshot| {
-            snapshot
-                .automation()
-                .receipt(&state.consumer, &active.batch.id)
-        })?
+        .automation_receipt(&state.consumer, &active.batch.id)?
         .is_some();
     Ok(Some(StalledAction {
         batch_id: active.batch.id.clone(),
@@ -454,7 +454,7 @@ pub(super) fn stalled_action(
 }
 
 fn project(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     request: &Recovery<'_>,
     requested: &RecoveryRequest,
     state: &AutomationState,
@@ -488,11 +488,7 @@ fn project(
         history_replay,
         refusals: refusals(store, request, requested, state)?,
         applied,
-        history: store.read().and_then(|snapshot| {
-            snapshot
-                .automation()
-                .recoveries(request.consumer, HISTORY_LIMIT)
-        })?,
+        history: store.automation_recoveries(request.consumer, HISTORY_LIMIT)?,
     })
 }
 

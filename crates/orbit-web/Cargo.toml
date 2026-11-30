@@ -11,7 +11,7 @@ stability = "internal"
 [features]
 # Test-only hooks for HTTP fixture servers. Enable it only from
 # `[dev-dependencies]`, never in a shipped build.
-test-support = ["orbit-common/test-support"]
+test-support = []
 
 [lints]
 workspace = true
@@ -39,8 +39,6 @@ orbit-core = { path = "../orbit-core" }
 orbit-registry = { path = "../orbit-registry" }
 serde.workspace = true
 serde_json.workspace = true
-# Plugin page frame policy: one script-src hash per script written.
-sha2.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 # Framed lease reads, timeouts and the SSH browser-credential transport.
@@ -58,6 +56,9 @@ libc.workspace = true
 orbit-web = { path = ".", features = ["test-support"] }
 # Doctor worker spawn-failure seam for the report regression.
 orbit-cmd = { path = "../orbit-cmd", features = ["test-support"] }
+# Exercise production lock-denial writes through the runner action in HTTP fixtures.
+orbit-engine = { path = "../orbit-engine" }
+orbit-store = { path = "../orbit-store" }
 reqwest.workspace = true
 rcgen.workspace = true
 # Dates completion trends and counts SQLite VM instructions in run-page fixtures.

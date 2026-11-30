@@ -17,13 +17,12 @@
 //! tags, is adopted over its never-minted claim, and the same pass asks the
 //! host again whether the claim can be admitted.
 
-use chrono::{DateTime, Utc};
-use orbit_store::Store;
-use orbit_types::workflow::automation::recovery::{RecoveryRequest, SYSTEM_ACTOR, refusal};
-use orbit_types::workflow::automation::{AutomationState, DeliveryTrigger};
-
 use super::{DeliveryHost, Evaluation, recovery};
 use crate::{AutomationError, DeferredReason};
+use chrono::{DateTime, Utc};
+use orbit_store::contracts::AutomationStoreBackend;
+use orbit_types::workflow::automation::recovery::{RecoveryRequest, SYSTEM_ACTOR, refusal};
+use orbit_types::workflow::automation::{AutomationState, DeliveryTrigger};
 
 /// What the host needs to file one deduped friction about an adoption.
 pub struct AdoptionReport<'a> {
@@ -57,7 +56,7 @@ pub(super) enum Adoption {
 /// Inspection calls this too, so it reports the same position a tick would
 /// reach without writing anything.
 pub fn refusals(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     state: &AutomationState,
     epoch: &str,
     trigger: &DeliveryTrigger,
@@ -123,7 +122,7 @@ pub fn refusals(
 /// generation race changes nothing, then warns and reports exactly once: the
 /// adopted epoch matches on every later tick.
 pub(super) fn adopt(
-    store: &Store,
+    store: &dyn AutomationStoreBackend,
     host: &dyn DeliveryHost,
     request: &Evaluation<'_>,
     state: &AutomationState,
@@ -207,8 +206,7 @@ pub(super) fn adopt(
     }
 
     store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(request.consumer))?
+        .automation_state(request.consumer)?
         .map(|state| Adoption::Adopted(Box::new(state)))
         .ok_or_else(|| AutomationError::Deferred(DeferredReason::StateMissing))
 }

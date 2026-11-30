@@ -4,7 +4,7 @@ use super::cache::{cache_paths, cached_base_check, read_cached};
 use super::compare::{
     BaseCommandResult, BaselineCheck, compare_with_base, hold_failures, not_comparable,
 };
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::context::RuntimeHost;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_bytes;
@@ -34,14 +34,6 @@ pub enum BaselineHoldStatus {
     Lifted(String),
 }
 
-/// A recent failed attempt to judge a hold, keyed by tip and command using
-/// the cache path. It never represents a conclusive validation result.
-#[derive(Serialize, Deserialize)]
-struct InconclusiveHoldAttempt {
-    recorded_at: chrono::DateTime<Utc>,
-    reason: String,
-}
-
 /// Decide whether a [`BaselineRedHold`] still stands in `repo`.
 ///
 /// The hold stands while its base ref still points at the red commit. When
@@ -60,12 +52,12 @@ struct InconclusiveHoldAttempt {
 /// only a background run may ask: the owner's clock tick reads
 /// [`recorded_baseline_hold_status`] and leaves a miss to a detached refresh
 /// run [ORB-14739, ORB-14823].
-pub fn baseline_hold_status<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+pub fn baseline_hold_status<H: RuntimeHost + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> BaselineHoldStatus {
-    match moved_base_tip(&host.process_env(), repo, hold) {
+    match moved_base_tip(repo, hold) {
         Ok(tip) => {
             if let Some(status) = recorded_moved_base_status(host, repo, hold, &tip) {
                 return status;
@@ -97,21 +89,27 @@ pub fn baseline_hold_status<H: HostEnvironment + RuntimeHostProcessEnvironment +
 /// It still reads the base ref, refreshing it from `origin` as
 /// [`baseline_hold_status`] does, so it fits a short caller such as the clock
 /// tick, which holds the host's sweep lock.
-pub fn recorded_baseline_hold_status<
-    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
->(
+pub fn recorded_baseline_hold_status<H: RuntimeHost + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
 ) -> Option<BaselineHoldStatus> {
-    let tip = match moved_base_tip(&host.process_env(), repo, hold) {
+    let tip = match moved_base_tip(repo, hold) {
         Ok(tip) => tip,
         Err(status) => return Some(status),
     };
     recorded_moved_base_status(host, repo, hold, &tip)
 }
 
-fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+/// A recent failed attempt to judge a hold, keyed by tip and command using
+/// the cache path. It never represents a conclusive validation result.
+#[derive(Serialize, Deserialize)]
+struct InconclusiveHoldAttempt {
+    recorded_at: chrono::DateTime<Utc>,
+    reason: String,
+}
+
+fn record_inconclusive_hold<H: RuntimeHost + ?Sized>(
     host: &H,
     repo: &Path,
     tip: &str,
@@ -121,12 +119,11 @@ fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment +
     let command = hold.command.as_str();
     let record = || -> Result<(), OrbitError> {
         let cache = cache_paths(
-            &host.process_env(),
             repo,
             tip,
             command,
             hold.selection.as_ref(),
-            &host.run_settings().validation_build_output_env,
+            &host.validation_build_output_env(),
         )?;
         let bytes = serde_json::to_vec(&InconclusiveHoldAttempt {
             recorded_at: Utc::now(),
@@ -145,19 +142,18 @@ fn record_inconclusive_hold<H: HostEnvironment + RuntimeHostProcessEnvironment +
     }
 }
 
-fn recorded_moved_base_status<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+fn recorded_moved_base_status<H: RuntimeHost + ?Sized>(
     host: &H,
     repo: &Path,
     hold: &BaselineRedHold,
     tip: &str,
 ) -> Option<BaselineHoldStatus> {
     let result = match cache_paths(
-        &host.process_env(),
         repo,
         tip,
         &hold.command,
         hold.selection.as_ref(),
-        &host.run_settings().validation_build_output_env,
+        &host.validation_build_output_env(),
     ) {
         Ok(cache) => match read_cached(&cache.result, hold.selection.as_ref()) {
             Some(result) => Ok(result),
@@ -207,11 +203,7 @@ fn failed_replay_status(
 
 /// The commit the hold's base ref now names, when it moved off the red
 /// commit; otherwise the status that keeps the hold.
-fn moved_base_tip(
-    process_env: &orbit_common::Env,
-    repo: &Path,
-    hold: &BaselineRedHold,
-) -> Result<String, BaselineHoldStatus> {
+fn moved_base_tip(repo: &Path, hold: &BaselineRedHold) -> Result<String, BaselineHoldStatus> {
     let base_ref = hold.base_ref.trim();
     if base_ref.is_empty() {
         return Err(BaselineHoldStatus::Holding(
@@ -220,12 +212,11 @@ fn moved_base_tip(
     }
     if let Some(branch) = base_ref.strip_prefix("origin/")
         && fetch_due(repo, branch)
-        && let Err(error) = fetch_remote_base(process_env, repo, branch)
+        && let Err(error) = fetch_remote_base(repo, branch)
     {
         tracing::debug!(branch, "baseline hold could not refresh its base: {error}");
     }
     let tip = git_output(
-        process_env,
         repo,
         &[
             "rev-parse",

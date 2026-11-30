@@ -5,10 +5,8 @@
 
 use std::path::Path;
 
-use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::context::ActorIdentity;
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+use orbit_core::{ActorIdentity, OrbitRuntime};
+use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
@@ -26,7 +24,7 @@ type Refusal<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 fn claim(runtime: &OrbitRuntime, id: &str) {
     let claim_id = format!("claim-{id}");
     let request_id = format!("request-{id}");
-    orbit_core::test_support::EngineHost::new(runtime)
+    runtime
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {

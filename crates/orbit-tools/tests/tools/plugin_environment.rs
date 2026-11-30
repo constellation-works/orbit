@@ -2,6 +2,9 @@
 //! Guards the supplied-caller credential leak and the legacy authority-name
 //! exclusion (ORB-14256, ORB-12768).
 
+use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+
 use orbit_tools::plugin::{
     McpBackend, McpExpectedTool, PluginBackend, PluginBackendSpec, PluginTool, PluginToolBinding,
 };
@@ -11,8 +14,6 @@ use orbit_types::plugin::{
     PluginSandbox,
 };
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
-use std::sync::Arc;
 
 // The child reports the environment it actually received. The exec and MCP
 // protocols exercise their real launch paths, including callback stamping.

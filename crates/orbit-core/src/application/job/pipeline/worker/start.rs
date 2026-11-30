@@ -3,6 +3,14 @@
 
 use super::*;
 
+pub(super) fn effective_strict_containment(
+    configured: bool,
+    override_for_run: bool,
+    inherited: Option<&std::ffi::OsStr>,
+) -> bool {
+    configured || override_for_run || inherited == Some(std::ffi::OsStr::new("1"))
+}
+
 impl OrbitRuntime {
     /// [ORB-11998] A routine-dispatched run declares the `.orbit` directory of
     /// the workspace that owns it (see [`ROUTINE_DISPATCH_ORBIT_DIR_FIELD`]).
@@ -125,21 +133,21 @@ impl OrbitRuntime {
         // Tests substitute the worker program and must not reach the host's
         // service manager; the live containment test opts in on its own
         // supervisor.
-        let settings = self.settings().worker_containment();
-        let env = self.execution_env_policy().process_env();
-        let inherited = env.orbit_worker_containment_strict();
-        let strict = effective_strict_containment(settings.strict, strict_override, inherited);
+        let settings = self.context.settings().worker_containment();
+        let inherited = std::env::var_os(scope::STRICT_WORKER_CONTAINMENT_ENV);
+        let strict =
+            effective_strict_containment(settings.strict, strict_override, inherited.as_deref());
         let limits = if (cfg!(test) || worker_substituted_process_wide()) && !strict {
             None
         } else {
             scope::WorkerLimits::from_settings(settings)
         };
         PipelineWorkerSupervisor::new(
-            self.stores().job_run.clone(),
-            self.stores().host_store().clone(),
+            Arc::clone(&self.stores().job_run),
+            Arc::clone(&self.stores().audit_event),
             self.paths().clone(),
-            self.event_log().clone(),
-            WorkerCommandConfig::for_paths(self.paths(), self.execution_env_policy().process_env())
+            self.event_log.clone(),
+            WorkerCommandConfig::for_paths(self.paths())
                 .environment(self.execution_env_policy().clone())
                 .contained(limits)
                 .strict_containment(strict),
@@ -154,7 +162,7 @@ impl OrbitRuntime {
     /// `ORBIT_WORKER_CONTEXT_REQUIRED`, so the child refuses to run if it
     /// cannot resolve that binding back out of host authority.
     pub(crate) fn spawn_claimed_leaf_worker(&self, run_id: &str) -> Result<(), WorkerLaunchError> {
-        if !self.role().is_worker() {
+        if self.worker_invocation().is_none() {
             return Err(OrbitError::PolicyDenied(
                 "a claimed leaf worker must be launched from a bound runtime".into(),
             )
@@ -184,12 +192,4 @@ impl OrbitRuntime {
         self.pipeline_worker_supervisor(false)
             .finalize_startup_failure(run, message, error_code, actor)
     }
-}
-
-pub(super) fn effective_strict_containment(
-    configured: bool,
-    override_for_run: bool,
-    inherited: Option<&std::ffi::OsStr>,
-) -> bool {
-    configured || override_for_run || inherited == Some(std::ffi::OsStr::new("1"))
 }

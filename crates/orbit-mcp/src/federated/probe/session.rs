@@ -1,14 +1,15 @@
 //! Bounded MCP session I/O, request deadlines, and lost-answer classification.
 
-use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
-use orbit_types::tool::mcp_advertised_tool_name;
-use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStderr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
+
+use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
+use orbit_types::tool::mcp_advertised_tool_name;
+use serde_json::{Value, json};
 
 use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;
@@ -60,23 +61,6 @@ const STDERR_SETTLE_GRACE: Duration = Duration::from_millis(500);
 /// Orbit's own server answers with, so a probe fails loudly on a real protocol
 /// change rather than silently degrading.
 const PROTOCOL_VERSION: &str = "2025-06-18";
-
-/// ssh's exit status for its own failure — a refused or dropped connection,
-/// an authentication failure — as opposed to the remote command's.
-const SSH_FAILURE_EXIT: i32 = 255;
-
-/// How a failed `orbit` command reports its error on stderr, as its last line.
-const ORBIT_ERROR_PREFIX: &str = "error: ";
-
-/// Upstream client and write provenance carried in `_meta.orbit` on `initialize`.
-#[derive(Clone, Copy, Default)]
-pub(super) struct HandshakeProvenance<'a> {
-    pub(super) origin_session_id: Option<&'a str>,
-    pub(super) origin_client_name: Option<&'a str>,
-    pub(super) self_reported_actor: Option<&'a str>,
-    pub(super) write_surface: Option<orbit_types::task::TaskWriteSurface>,
-    pub(super) write_caller: Option<&'a str>,
-}
 
 /// How to name a request whose answer never arrived, once its bytes are on
 /// the wire.
@@ -293,62 +277,22 @@ impl DestinationSession {
         self.handshake_with_worker(None)
     }
 
-    #[cfg(test)]
     pub(super) fn handshake_with_worker(
         &mut self,
         binding: Option<&orbit_types::tool::WorkerInvocation>,
-    ) -> Result<(), OrbitError> {
-        self.handshake_with_provenance(binding, HandshakeProvenance::default())
-    }
-
-    pub(super) fn handshake_with_provenance(
-        &mut self,
-        binding: Option<&orbit_types::tool::WorkerInvocation>,
-        provenance: HandshakeProvenance<'_>,
     ) -> Result<(), OrbitError> {
         if let Some(binding) = binding {
             binding.validate()?;
         }
         self.worker_invocation = binding.cloned();
-        let mut orbit_meta = serde_json::Map::new();
-        orbit_meta.insert("worker_invocation".to_string(), json!(binding));
-        if let Some(session_id) = provenance
-            .origin_session_id
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            orbit_meta.insert("origin_session_id".to_string(), json!(session_id));
-        }
-        if let Some(actor) = provenance
-            .self_reported_actor
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            orbit_meta.insert("actor".to_string(), json!(actor));
-        }
-        if let Some(surface) = provenance.write_surface {
-            orbit_meta.insert("write_surface".to_string(), json!(surface));
-        }
-        if let Some(caller) = provenance
-            .write_caller
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            orbit_meta.insert("write_caller".to_string(), json!(caller));
-        }
-        let client_name = provenance
-            .origin_client_name
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("orbit-federated-mux");
         let response = self.request_probe(
             "initialize",
             json!({
-                "_meta": {"orbit": Value::Object(orbit_meta)},
+                "_meta": {"orbit": {"worker_invocation": binding}},
                 "protocolVersion": PROTOCOL_VERSION,
                 "capabilities": {},
                 "clientInfo": {
-                    "name": client_name,
+                    "name": "orbit-federated-mux",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
             }),
@@ -783,21 +727,6 @@ impl DestinationSession {
     }
 }
 
-impl Drop for DestinationSession {
-    fn drop(&mut self) {
-        if let Err(error) = self.child.kill() {
-            tracing::debug!(
-                machine_id = %self.destination.machine_id,
-                %error,
-                "federated probe session was already gone"
-            );
-        }
-        // Reap it: an unwaited SSH child would linger as a zombie for the life
-        // of this long-running server process, once per destination per call.
-        let _ = self.child.wait();
-    }
-}
-
 /// The reader refused a line that outgrew the cap of the phase in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LineTooLong {
@@ -817,6 +746,48 @@ pub(super) enum BoundedLine {
     },
     /// The stream ended with nothing pending.
     Eof,
+}
+
+/// Read one line without ever holding more than the current cap.
+///
+/// The cap is re-read on every buffer refill rather than fixed per line, so a
+/// phase change that raises it takes effect for a line the reader is already
+/// blocked on. Invalid UTF-8 is an error, as it was for `read_line`.
+pub(super) fn read_bounded_line(
+    reader: &mut impl BufRead,
+    cap: &AtomicU64,
+) -> std::io::Result<BoundedLine> {
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let limit = cap.load(Ordering::Acquire);
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            if line.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            break;
+        }
+        let (take, complete) = match chunk.iter().position(|byte| *byte == b'\n') {
+            Some(newline) => (newline + 1, true),
+            None => (chunk.len(), false),
+        };
+        if (line.len() + take) as u64 > limit {
+            // Count only the current line bytes already visible in the fixed-size
+            // read buffer. Never consume/drain further to find its end.
+            return Ok(BoundedLine::TooLong {
+                limit,
+                observed_bytes_lower_bound: line.len() as u64 + take as u64,
+            });
+        }
+        line.extend_from_slice(&chunk[..take]);
+        reader.consume(take);
+        if complete {
+            break;
+        }
+    }
+    String::from_utf8(line)
+        .map(BoundedLine::Line)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 /// The end of the session's stderr, drained by a thread so the destination
@@ -885,6 +856,37 @@ impl StderrTail {
     }
 }
 
+/// ssh's exit status for its own failure — a refused or dropped connection,
+/// an authentication failure — as opposed to the remote command's.
+const SSH_FAILURE_EXIT: i32 = 255;
+
+/// How a failed `orbit` command reports its error on stderr, as its last line.
+const ORBIT_ERROR_PREFIX: &str = "error: ";
+
+/// A stderr stream's non-empty lines, trimmed and with control characters
+/// dropped, because the text came from another host and ends up on a
+/// terminal.
+fn stderr_lines(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(|line| {
+            line.chars()
+                .filter(|character| !character.is_control())
+                .collect::<String>()
+                .trim()
+                .to_string()
+        })
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+fn quote_tail(bytes: &[u8]) -> String {
+    let lines = stderr_lines(bytes);
+    let quoted = lines[lines.len().saturating_sub(STDERR_TAIL_LINES)..].join(" | ");
+    let skip = quoted.chars().count().saturating_sub(STDERR_TAIL_CHARS);
+    quoted.chars().skip(skip).collect()
+}
+
 /// The session's stdin, owned by a thread so a write the destination never
 /// drains cannot hold the caller past its deadline.
 ///
@@ -913,68 +915,17 @@ impl RequestWriter {
     }
 }
 
-/// Read one line without ever holding more than the current cap.
-///
-/// The cap is re-read on every buffer refill rather than fixed per line, so a
-/// phase change that raises it takes effect for a line the reader is already
-/// blocked on. Invalid UTF-8 is an error, as it was for `read_line`.
-pub(super) fn read_bounded_line(
-    reader: &mut impl BufRead,
-    cap: &AtomicU64,
-) -> std::io::Result<BoundedLine> {
-    let mut line: Vec<u8> = Vec::new();
-    loop {
-        let limit = cap.load(Ordering::Acquire);
-        let chunk = reader.fill_buf()?;
-        if chunk.is_empty() {
-            if line.is_empty() {
-                return Ok(BoundedLine::Eof);
-            }
-            break;
+impl Drop for DestinationSession {
+    fn drop(&mut self) {
+        if let Err(error) = self.child.kill() {
+            tracing::debug!(
+                machine_id = %self.destination.machine_id,
+                %error,
+                "federated probe session was already gone"
+            );
         }
-        let (take, complete) = match chunk.iter().position(|byte| *byte == b'\n') {
-            Some(newline) => (newline + 1, true),
-            None => (chunk.len(), false),
-        };
-        if (line.len() + take) as u64 > limit {
-            // Count only the current line bytes already visible in the fixed-size
-            // read buffer. Never consume/drain further to find its end.
-            return Ok(BoundedLine::TooLong {
-                limit,
-                observed_bytes_lower_bound: line.len() as u64 + take as u64,
-            });
-        }
-        line.extend_from_slice(&chunk[..take]);
-        reader.consume(take);
-        if complete {
-            break;
-        }
+        // Reap it: an unwaited SSH child would linger as a zombie for the life
+        // of this long-running server process, once per destination per call.
+        let _ = self.child.wait();
     }
-    String::from_utf8(line)
-        .map(BoundedLine::Line)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
-}
-
-/// A stderr stream's non-empty lines, trimmed and with control characters
-/// dropped, because the text came from another host and ends up on a
-/// terminal.
-fn stderr_lines(bytes: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(bytes)
-        .lines()
-        .map(|line| {
-            line.chars()
-                .filter(|character| !character.is_control())
-                .collect::<String>()
-                .trim()
-                .to_string()
-        })
-        .filter(|line| !line.is_empty())
-        .collect()
-}
-
-fn quote_tail(bytes: &[u8]) -> String {
-    let lines = stderr_lines(bytes);
-    let quoted = lines[lines.len().saturating_sub(STDERR_TAIL_LINES)..].join(" | ");
-    let skip = quoted.chars().count().saturating_sub(STDERR_TAIL_CHARS);
-    quoted.chars().skip(skip).collect()
 }

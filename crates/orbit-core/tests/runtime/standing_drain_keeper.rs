@@ -4,10 +4,9 @@
 //! public `orbit.attention` boundary with keeper drains seeded in the store.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::JobRuns;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
+use orbit_store::contracts::{DrainIntentRecord, DrainIntentState, JobRunStoreBackend};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
     JobRunState, JobRunTrigger, PipelineState, WORKSPACE_AUTO_PIPELINE_JOB,
@@ -21,7 +20,7 @@ const KEEPER: &str = "standing-drain-keeper";
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<JobRuns>,
+    jobs: Arc<dyn JobRunStoreBackend>,
 }
 
 impl Fixture {
@@ -37,7 +36,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-        let jobs = orbit_core::runtime::JobRuns::shared(
+        let jobs = orbit_store::compose::workspace_job_run_store(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );

@@ -1,11 +1,12 @@
 //! Live destination snapshots, probe contracts, and request budgets.
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use orbit_common::OrbitError;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workspace::Workspace;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
-use std::time::Duration;
 
 use super::super::config::Destination;
 
@@ -65,17 +66,6 @@ pub trait DestinationProbe: Send + Sync {
         destination: &Destination,
     ) -> Result<DestinationSnapshot, OrbitError> {
         self.probe(destination)
-    }
-
-    /// Whether this probe can open the accepting machine's own destination.
-    ///
-    /// The implicit local destination has no SSH target, so an SSH-only probe
-    /// answers `false`. The fan-out then leaves that destination out before any
-    /// hop, decided by the probe's transport rather than by how a failed open
-    /// was worded [ORB-28043]. Defaults to `true`, so a probe that does serve
-    /// the local destination is never skipped by omission.
-    fn serves_local(&self) -> bool {
-        true
     }
 
     /// The session for a single routed `tools/call`.

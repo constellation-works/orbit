@@ -3,7 +3,6 @@
 //! the assignment was left in.
 
 use super::*;
-use orbit_core::app::resident;
 
 fn status(fx: &Fixture, id: &str) -> TaskStatus {
     fx.runtime.get_task(id).unwrap().status
@@ -108,22 +107,9 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let fx = fixture();
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
-    fx.grant(&mandate, &["dispatch"]);
     let run = fx.cycle_run(&mandate, "handoff-cycle");
-    let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
+    let brief = fx.runtime.begin_resident_cycle(&run, Utc::now()).unwrap();
     assert_eq!(brief["cycle_count"], 1, "{brief}");
-    let status_post = fx
-        .as_cycle_agent(&run, || {
-            fx.agent_call(
-                "orbit.notice.post",
-                json!({
-                    "kind": "info",
-                    "title": "Watching work",
-                    "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
-                }),
-            )
-        })
-        .unwrap();
 
     // The agent cannot make the move itself, and the refusal names the route.
     let refused = fx
@@ -142,7 +128,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     );
 
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
-    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+    let finished = fx.runtime.finish_resident_cycle(&run).unwrap();
     assert_eq!(finished["handoff"], "review", "{finished}");
     fx.stop_run(&run, JobRunState::Success);
     let task = fx.runtime.get_task(&mandate).unwrap();
@@ -153,30 +139,15 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
         task.execution_summary
     );
     assert_eq!(
-        resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["state"],
+        fx.runtime.show_resident_mandate(&mandate).unwrap()["state"],
         "handed_off"
-    );
-    let status_notice = call(
-        &fx.runtime,
-        "orbit.notice.show",
-        json!({"id": status_post["notice"]["id"]}),
-        McpCapability::Operator,
-    )
-    .unwrap();
-    assert_eq!(
-        status_notice["notice"]["status"], "closed",
-        "{status_notice}"
-    );
-    assert_eq!(
-        status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
-        "{status_notice}"
     );
 
     // Nothing is due and no further cycle starts, even past its heartbeat.
     let later = Utc::now() + Duration::hours(3);
     assert!(fx.due_mandates(later).is_empty());
     let next = fx.cycle_run(&mandate, "after-handoff");
-    let skipped = resident::begin_resident_cycle(&fx.runtime, &next, later).unwrap();
+    let skipped = fx.runtime.begin_resident_cycle(&next, later).unwrap();
     assert_eq!(skipped["cycle_count"], 0, "{skipped}");
     assert_eq!(skipped["skip_reason"], "mandate_not_active", "{skipped}");
     fx.stop_run(&next, JobRunState::Success);
@@ -193,7 +164,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
         )
         .unwrap();
     let reopened = fx.cycle_run(&mandate, "after-reopen");
-    let resumed = resident::begin_resident_cycle(&fx.runtime, &reopened, later).unwrap();
+    let resumed = fx.runtime.begin_resident_cycle(&reopened, later).unwrap();
     assert_eq!(resumed["cycle_count"], 1, "{resumed}");
 }
 
@@ -208,18 +179,19 @@ fn a_handoff_whose_finalize_never_ran_settles_instead_of_starting_a_cycle() {
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
     let run = fx.cycle_run(&mandate, "handoff-then-killed");
-    let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
+    let brief = fx.runtime.begin_resident_cycle(&run, Utc::now()).unwrap();
     fx.checkpoint_with_outcome(&brief, &run, "handoff");
     fx.stop_run(&run, JobRunState::Failed);
 
     let recovery = fx.cycle_run(&mandate, "handoff-recovery");
-    let settled =
-        resident::begin_resident_cycle(&fx.runtime, &recovery, Utc::now() + Duration::minutes(11))
-            .unwrap();
+    let settled = fx
+        .runtime
+        .begin_resident_cycle(&recovery, Utc::now() + Duration::minutes(11))
+        .unwrap();
     assert_eq!(settled["cycle_count"], 0, "{settled}");
     assert_eq!(settled["handoff"], "review", "{settled}");
     assert_eq!(status(&fx, &mandate), TaskStatus::Review);
-    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let shown = fx.runtime.show_resident_mandate(&mandate).unwrap();
     assert!(shown["live_cycle"].is_null(), "{shown}");
 }
 
@@ -251,68 +223,4 @@ fn a_stop_settles_an_assignment_from_any_open_status() {
         .unwrap();
     assert_eq!(stop(&fx, &blocked)["handoff"], "review");
     assert_eq!(status(&fx, &blocked), TaskStatus::Review);
-}
-
-#[test]
-fn stopping_a_resident_closes_its_status_notice_and_keeps_task_warnings_open() {
-    if !crate::dispatch_admission::isolated(
-        "resident_cycle::assignment_lifecycle::stopping_a_resident_closes_its_status_notice_and_keeps_task_warnings_open",
-    ) {
-        return;
-    }
-    let fx = fixture();
-    let (watched, mandate) = fx.watched_mandate("Resident stop notices");
-    fx.grant(&mandate, &["dispatch"]);
-    let run = fx.cycle_run(&mandate, "stop-notice-close");
-    let brief = fx.begin_cycle(&run, Utc::now());
-    let status_post = fx
-        .as_cycle_agent(&run, || {
-            fx.agent_call(
-                "orbit.notice.post",
-                json!({
-                    "kind": "info",
-                    "title": "Watching work",
-                    "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
-                }),
-            )
-        })
-        .unwrap();
-    let warning_post = fx
-        .as_cycle_agent(&run, || {
-            fx.agent_call(
-                "orbit.notice.post",
-                json!({
-                    "kind": "warn",
-                    "title": "Waiting on watched task",
-                    "dedupe_key": format!(
-                        "{}watched-task",
-                        orbit_types::record::resident_notice_key_prefix(&mandate)
-                    ),
-                    "linked_task": watched,
-                }),
-            )
-        })
-        .unwrap();
-    fx.checkpoint(&brief, &run);
-    let stopped = stop(&fx, &mandate);
-    assert_eq!(stopped["handoff"], "cycle_live", "{stopped}");
-    assert_eq!(status(&fx, &mandate), TaskStatus::InProgress);
-    for (post, expected) in [(&status_post, "closed"), (&warning_post, "open")] {
-        let shown = call(
-            &fx.runtime,
-            "orbit.notice.show",
-            json!({"id": post["notice"]["id"]}),
-            McpCapability::Operator,
-        )
-        .unwrap();
-        assert_eq!(shown["notice"]["status"], expected, "{shown}");
-        if expected == "closed" {
-            assert_eq!(
-                shown["notice"]["closed"]["cause"], "resident_mandate_ended",
-                "{shown}"
-            );
-        }
-    }
-    fx.finish_cycle(&run);
-    assert_eq!(status(&fx, &mandate), TaskStatus::Review);
 }

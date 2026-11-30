@@ -27,9 +27,6 @@ mod answering;
 mod candidate_disposition;
 mod handoff_landing;
 mod listing;
-
-mod plugin_raise;
-
 mod precedent;
 mod query;
 pub(super) mod raise;
@@ -38,8 +35,5 @@ pub(crate) mod rules;
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;
-pub(crate) use answering::resident_triage_refusal;
-pub(crate) use listing::DecisionHistoryMatches;
+pub use listing::DecisionListProfile;
 pub(crate) use listing::decision_request_json;
-pub use listing::{DecisionListProfile, DecisionListQuery};
-pub(crate) use plugin_raise::is_plugin_decision_holder;

@@ -67,14 +67,6 @@ fn the_recovery_prompt_lists_only_the_steps_admitted_for_this_failure() {
     let ActivityV2Spec::AgentLoop(spec) = &mut activity.spec.spec else {
         panic!("final recovery must dispatch an agent");
     };
-    let instruction = spec
-        .instruction
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(instruction.contains("the agent lane sandbox refuses nested Bubblewrap"));
-    assert!(instruction.contains("the Linux owner runs each test natively at the candidate tree"));
-    assert!(!instruction.contains("missing sandbox such as Bubblewrap"));
     spec.provider = Provider::Claude;
     spec.model = Some("fixture-model".to_string());
     spec.tools = Vec::new();

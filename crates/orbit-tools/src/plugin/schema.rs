@@ -3,15 +3,11 @@
 //! registry, `orbit tool show` and the MCP adapter all speak parameters; a
 //! manifest speaks JSON Schema.
 
+use std::sync::Arc;
+
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::ToolParam;
 use serde_json::{Map, Value};
-use std::sync::Arc;
-
-/// Keywords whose value is instance data rather than a subschema: a `$ref`
-/// key inside one of them is a plain object the tool exchanges, not a
-/// reference this walk may read.
-const SCHEMA_DATA_KEYWORDS: &[&str] = &["const", "enum", "default", "examples"];
 
 /// A tool schema and the validator compiled from it, once, at load.
 ///
@@ -62,21 +58,10 @@ impl CompiledSchema {
     }
 }
 
-impl std::fmt::Debug for CompiledSchema {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CompiledSchema")
-            .field("schema", &self.schema)
-            .finish_non_exhaustive()
-    }
-}
-
-/// The validator is a pure function of the document, so comparing documents
-/// compares what two compiled schemas accept.
-impl PartialEq for CompiledSchema {
-    fn eq(&self, other: &Self) -> bool {
-        self.schema == other.schema
-    }
-}
+/// Keywords whose value is instance data rather than a subschema: a `$ref`
+/// key inside one of them is a plain object the tool exchanges, not a
+/// reference this walk may read.
+const SCHEMA_DATA_KEYWORDS: &[&str] = &["const", "enum", "default", "examples"];
 
 /// Refuse a `$ref` that resolves to nothing, at any depth.
 ///
@@ -117,6 +102,22 @@ fn refuse_unresolvable_refs(root: &Value, node: &Value) -> Result<(), String> {
     }
 }
 
+impl std::fmt::Debug for CompiledSchema {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompiledSchema")
+            .field("schema", &self.schema)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The validator is a pure function of the document, so comparing documents
+/// compares what two compiled schemas accept.
+impl PartialEq for CompiledSchema {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema
+    }
+}
+
 /// Flatten the top-level `properties` of an object schema into parameters.
 /// Nested shapes are kept as their outer type; `orbit tool run --input`
 /// still accepts the full payload.
@@ -146,24 +147,8 @@ pub fn params_from_input_schema(schema: &Value) -> Vec<ToolParam> {
                 .to_string(),
             param_type: param_type_for(property),
             required: required.iter().any(|entry| entry == name),
-            enum_values: enum_values_for(property),
         })
         .collect()
-}
-
-fn enum_values_for(property: &Value) -> Vec<String> {
-    property
-        .get("enum")
-        .or_else(|| property.get("items").and_then(|items| items.get("enum")))
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(ToOwned::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn param_type_for(property: &Value) -> String {

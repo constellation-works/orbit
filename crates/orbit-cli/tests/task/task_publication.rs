@@ -19,13 +19,6 @@ const LOGICAL_WORKSPACE_ID: &str = "ws_orbit";
 const RUNTIME_WORKSPACE_ID: &str = "ws_orbit-5c61b3";
 const RECOVERY_RUNTIME_WORKSPACE_ID: &str = "ws_orbit-recovery";
 
-#[derive(Debug, PartialEq, Eq)]
-struct RepositoryState {
-    head: String,
-    status: String,
-    remotes: String,
-}
-
 #[test]
 fn operator_workflow_is_network_free_labelled_and_fail_closed() {
     let temp = tempdir().expect("tempdir");
@@ -636,11 +629,10 @@ fn set_equivalent_legacy_pairing(home: &Path, partition: &str) {
 #[test]
 fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     use chrono::Utc;
+    use orbit_core::TaskStatus;
     use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-    use orbit_core::test_support::fixture_engine::Dispatch;
-    use orbit_core::test_support::fixture_engine::RunLifecycle;
+    use orbit_engine::RuntimeHost;
     use orbit_types::task::ArtifactWriter;
-    use orbit_types::task::TaskStatus;
     use orbit_types::workflow::{
         REVIEW_CONTRACT_VERSION, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
         REVIEW_REPORT_ARTIFACT, ReviewAdmission, ReviewBudget, ReviewEvidenceHold, ReviewTiming,
@@ -696,7 +688,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         captured_at: Utc::now(),
         host_evidence: Vec::new(),
     };
-    let run = orbit_core::test_support::EngineHost::new(&runtime)
+    let run = runtime
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -721,7 +713,7 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         "workspace_path": fixture.repo.canonicalize().unwrap(),
         "base": "main", "base_sync": "local", "mode": "pr",
     });
-    input["admission"] = orbit_core::test_support::EngineHost::new(&runtime)
+    input["admission"] = runtime
         .run_deterministic("review_gate_admit", &json!({}), &input, Default::default())
         .unwrap();
     let scratch = fixture.repo.join(".orbit/tmp");
@@ -743,13 +735,8 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
         )
         .unwrap();
     assert!(matches!(
-        orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
-            "review_gate_settle",
-            &json!({}),
-            &input,
-            Default::default()
-        ),
-        Err(orbit_core::test_support::fixture_engine::DispatchError::ReviewEvidenceHold(_))
+        runtime.run_deterministic("review_gate_settle", &json!({}), &input, Default::default()),
+        Err(orbit_engine::DispatchError::ReviewEvidenceHold(_))
     ));
     let certificate = runtime
         .get_task_artifact(id, REVIEW_GATE_ARTIFACT)
@@ -1084,6 +1071,13 @@ fn corrupt_current_snapshot(root: &Path, bare: &Path, task_id: &str) {
         &checkout,
         &["push", "--force", "origin", "HEAD:refs/heads/main"],
     );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct RepositoryState {
+    head: String,
+    status: String,
+    remotes: String,
 }
 
 fn repository_state(repo: &Path) -> RepositoryState {
