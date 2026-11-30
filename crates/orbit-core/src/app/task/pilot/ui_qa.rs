@@ -36,10 +36,12 @@ pub(super) fn drop_false_manual_ui_qa_warnings(assessment: &mut Value, task: &Ta
     });
 }
 
-/// Drop the agent's multi-host QA warning for a criterion it typed
-/// `post_deploy`. The criterion is owed after deployment and holds no
-/// admission, so the warning must not hold promotion before it can deploy.
-/// Warnings that name no criterion, or another criterion, stay.
+/// Drop the agent's multi-host QA warning for criteria it typed
+/// `post_deploy`. Those criteria are owed after deployment and hold no
+/// admission, so the warning must not hold promotion before they can deploy.
+/// A warning stays unless every criterion number it names is post-deploy: one
+/// that also names another criterion, or names none, may describe a
+/// pre-delivery criterion too, and must keep holding.
 pub(super) fn drop_post_deploy_multi_host_qa_warnings(
     assessment: &mut Value,
     post_deploy: &[PostDeployRequirement],
@@ -57,13 +59,60 @@ pub(super) fn drop_post_deploy_multi_host_qa_warnings(
         let Some(text) = super::promotion::warning_text(warning) else {
             return true;
         };
-        let owed = criterion_index(text).is_some_and(|index| {
-            post_deploy
-                .iter()
-                .any(|requirement| requirement.criterion == index + 1)
-        });
-        !(owed && names_multi_host_qa(text))
+        let numbers = named_criterion_numbers(text);
+        let owed_only = !numbers.is_empty()
+            && numbers.iter().all(|number| {
+                post_deploy
+                    .iter()
+                    .any(|requirement| requirement.criterion == *number)
+            });
+        !(owed_only && names_multi_host_qa(text))
     });
+}
+
+/// The 1-based criterion numbers `text` names: each `criterion` or `criteria`
+/// word and the numbers of the list after it ("criterion 1 and 2", "criteria
+/// 1, 2 or 3"). A digit outside such a list, such as the 2 in the host name
+/// `dk-server-2`, names no criterion.
+fn named_criterion_numbers(text: &str) -> Vec<usize> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut numbers = Vec::new();
+    for (keyword, word) in words.iter().enumerate() {
+        if !is_criterion_keyword(word) {
+            continue;
+        }
+        let mut next = keyword + 1;
+        while let Some(number) = words.get(next).and_then(|word| parse_word_number(word)) {
+            numbers.push(number);
+            let mut after = next + 1;
+            if !words[next].ends_with(',') {
+                if !words.get(after).is_some_and(|word| is_list_joiner(word)) {
+                    break;
+                }
+                after += 1;
+            }
+            next = after;
+        }
+    }
+    numbers
+}
+
+fn is_criterion_keyword(word: &str) -> bool {
+    let word = trimmed_word(word).to_ascii_lowercase();
+    word == "criterion" || word == "criteria"
+}
+
+fn is_list_joiner(word: &str) -> bool {
+    let word = word.trim_matches(|character: char| character == ',' || character == ';');
+    matches!(word.to_ascii_lowercase().as_str(), "and" | "or" | "&")
+}
+
+fn parse_word_number(word: &str) -> Option<usize> {
+    trimmed_word(word).parse::<usize>().ok()
+}
+
+fn trimmed_word(word: &str) -> &str {
+    word.trim_matches(|character: char| !character.is_ascii_alphanumeric())
 }
 
 fn names_multi_host_qa(text: &str) -> bool {
