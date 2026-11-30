@@ -56,7 +56,13 @@ orbit task show "$TASK_ID" --fields status,context_files
 
 Editing the description or acceptance criteria makes the assessment stale.
 Dispatch holds the task as `pilot_assessment_stale` until a fresh pilot
-completes. The routine and the drain queue that pilot themselves. So does an
+completes, unless the task carries `no-diff-expected` or `no-diff-needed`:
+a no-diff task's result lies outside the repository, so its pilot assessment
+no longer applies and holds nothing, `host_operational` included. An operator
+can also skip pilot admission with the `no-pilot` tag, which bypasses a stale
+assessment and ordinary findings but not a current `host_operational` hold.
+The routine and the drain queue that pilot themselves, but neither pilots a
+no-diff task. So does an
 edit to `context_files` by a person or an agent session on a `proposed` or
 `backlog` task whose latest assessment holds a warning or an admission hold,
 the usual answer to a scope or footprint finding. A comment, a plan or
@@ -70,7 +76,9 @@ orbit task repilot "$TASK_ID" --full   # reassess everything, not only the held 
 ```
 
 The request is refused while a pilot or a delivery holds the task, for a
-human crew, and on a replica checkout.
+human crew, and on a replica checkout. It is also refused for a task tagged
+`no-diff-expected`, `no-diff-needed`, or `no-pilot`: an operator can pilot
+such a task anyway with `orbit task repilot "$TASK_ID" --force`.
 
 ### If the pilot holds a task
 
