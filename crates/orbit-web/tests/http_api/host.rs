@@ -475,6 +475,11 @@ exit 99
             std::fs::rename(&replacement, &path).unwrap();
             let malformed = get_hosts(&server.origin);
             assert_eq!(malformed["hosts"][0]["workspaces"], json!([]));
+            // An unreadable catalog is reported, never passed off as an empty one.
+            assert_eq!(
+                malformed["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
             assert_eq!(malformed["hosts"][1], first["hosts"][1]);
             assert_eq!(get_hosts(&server.origin), malformed);
             assert_eq!(
@@ -488,28 +493,32 @@ exit 99
             // Missing files and invalid machine context must not serve stale
             // rows. Both recover immediately after repair.
             std::fs::rename(&path, &replacement).unwrap();
-            assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
-            );
+            let missing = get_hosts(&server.origin);
+            assert_eq!(missing["hosts"][0]["workspaces"], json!([]));
+            // A catalog that does not exist is an empty one, not a read failure.
+            assert_eq!(missing["hosts"][0]["error"], Value::Null);
             std::fs::rename(&replacement, &path).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
             let config = fixture.global.join("config.toml");
             let valid = std::fs::read_to_string(&config).unwrap();
             let original_machine = fixture.machine_id();
             std::fs::write(&config, "[machine]\nid = 123\n").unwrap();
+            let bad_identity = get_hosts(&server.origin);
+            assert_eq!(bad_identity["hosts"][0]["workspaces"], json!([]));
             assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
+                bad_identity["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
             );
             std::fs::write(
                 &config,
                 valid.replace(&original_machine, "hm_0000000000000088"),
             )
             .unwrap();
+            let other_machine = get_hosts(&server.origin);
+            assert_eq!(other_machine["hosts"][0]["workspaces"], json!([]));
             assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
+                other_machine["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
             );
             std::fs::write(&config, valid).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
@@ -517,9 +526,11 @@ exit 99
             {
                 std::fs::rename(&path, &replacement).unwrap();
                 std::os::unix::fs::symlink(&replacement, &path).unwrap();
+                let linked = get_hosts(&server.origin);
+                assert_eq!(linked["hosts"][0]["workspaces"], json!([]));
                 assert_eq!(
-                    get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                    json!([])
+                    linked["hosts"][0]["error"]["code"],
+                    json!("workspace_catalog_unreadable")
                 );
                 std::fs::remove_file(&path).unwrap();
                 std::fs::rename(&replacement, &path).unwrap();

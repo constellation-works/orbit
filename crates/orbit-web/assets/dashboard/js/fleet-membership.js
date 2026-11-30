@@ -20,10 +20,12 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
 /// How far a host's membership can be read: `local` and `ok` hosts answered;
-/// a `down` host was probed and failed; `offline` is marked offline by the
-/// operator; `pending` is being probed or was never probed.
+/// a `down` host was probed and failed, as is the serving host when its own
+/// workspace catalog could not be read (its empty list is no absence);
+/// `offline` is marked offline by the operator; `pending` is being probed or
+/// was never probed.
 export function hostAvailability(host) {
-  if (host.local) return 'local';
+  if (host.local) return host.error ? 'down' : 'local';
   if (host.offline) return 'offline';
   if (host.checking || host.reachable == null) return 'pending';
   if (host.reachable === false || host.error) return 'down';
@@ -369,7 +371,7 @@ function grid(model, ctx, rows, hosts) {
   const numbers = el('tr', { class: 'num' }, compact ? [] : [el('th', { class: 'corner', scope: 'col', text: 'Workspace' })]);
   hosts.forEach((host, index) => {
     const state = availability(host);
-    const status = state === 'down' ? ', unreachable' : state === 'offline' ? ', marked offline' : state === 'pending' ? ', not yet probed' : host.local ? ', local' : '';
+    const status = state === 'down' ? (host.local ? ', workspace list unreadable' : ', unreachable') : state === 'offline' ? ', marked offline' : state === 'pending' ? ', not yet probed' : host.local ? ', local' : '';
     const label = compact ? shortName(host.name) : host.name;
     // A marked-offline host says so in its header, so the mark is not color alone.
     const mark = state === 'offline' ? el('span', { class: 'fleet-hostoffline', 'aria-hidden': 'true', text: 'offline' }) : el('span', { class: 'fleet-hostdot', 'aria-hidden': 'true' });
@@ -574,7 +576,7 @@ function cellDrawer(model, ctx, row, host) {
   }
   if (mode === 'unknown') {
     const state = model.availability.get(host.machine_id);
-    const text = state === 'offline' ? `${host.name} is marked offline and did not report this workspace.` : state === 'pending' ? `${host.name} has not answered a probe yet.` : `${host.name} could not be reached, so its membership is unknown.`;
+    const text = state === 'offline' ? `${host.name} is marked offline and did not report this workspace.` : state === 'pending' ? `${host.name} has not answered a probe yet.` : `${host.name} ${host.local ? 'could not read its workspace list' : 'could not be reached'}, so its membership is unknown.`;
     return { title, tag: pill('unknown', 'unknown'), sections: [drawerSection('Unknown', [el('p', { text }), fleetButton('Open host', `Open ${host.name}'s probe details`, () => { closeDrawer(false); ctx.openHost(host.machine_id); })])] };
   }
   // An unregistered host: the command and the register form, unless a
