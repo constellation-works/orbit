@@ -277,9 +277,14 @@ Open a task to see its detail and every action its status allows:
 You can also change the crew from the row and the status from the detail.
 Moves the [lifecycle table](/concepts/tasks/#transition-rules) allows still
 ask for the evidence they need, such as a plan or completion summary. Every
-other status sits under **force (off-table)**. Picking one asks for
-confirmation, then applies an operator override, as
-`orbit task update <id> --status <status> --force` does.
+other status sits under **force (off-table)**, except on a task assigned to a
+[human crew](/reference/config/#human-crews). There the status control lists
+every other status directly, with no off-table group and no confirmation, and
+the server records the operator's move as a human-crew bypass. Picking an
+off-table status on any other task asks for confirmation, then applies an
+operator override, as `orbit task update <id> --status <status> --force` does.
+A task that is already **done** or **archived** keeps the table and the
+**force (off-table)** group, human crew or not.
 
 The detail's [**Artifacts**](/concepts/tasks/#task-artifacts) tab lists and
 previews files already stored on the task; it does not attach files.
