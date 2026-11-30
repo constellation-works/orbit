@@ -480,6 +480,13 @@ exit 99
                 malformed["hosts"][0]["error"]["code"],
                 json!("workspace_catalog_unreadable")
             );
+            assert!(
+                malformed["hosts"][0]["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("malformed"),
+                "malformed bytes are diagnosed as a malformed document"
+            );
             assert_eq!(malformed["hosts"][1], first["hosts"][1]);
             assert_eq!(get_hosts(&server.origin), malformed);
             assert_eq!(
@@ -487,6 +494,28 @@ exit 99
                 3,
                 "malformed unchanged bytes also reuse their empty projection"
             );
+            save_registry_to(&registry, &path).unwrap();
+            assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
+
+            // A well-formed catalog from a newer build stays unreadable and says
+            // so, rather than being reported as malformed.
+            let mut newer: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            newer["schema_version"] =
+                json!(u64::from(orbit_types::workspace::WORKSPACE_REGISTRY_SCHEMA_VERSION) + 1);
+            std::fs::write(&path, serde_json::to_string(&newer).unwrap()).unwrap();
+            let ahead = get_hosts(&server.origin);
+            assert_eq!(ahead["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                ahead["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let ahead_message = ahead["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                ahead_message.contains("newer") && ahead_message.contains("Upgrade Orbit"),
+                "{ahead_message}"
+            );
+            assert!(!ahead_message.contains("malformed"), "{ahead_message}");
             save_registry_to(&registry, &path).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
 

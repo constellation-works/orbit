@@ -13,7 +13,7 @@ use orbit_registry::workspace_registry::{
     registry_file_fingerprint, registry_path_for,
 };
 use orbit_registry::{MachineIdentity, inspect_machine_identity};
-use orbit_types::workspace::WorkspaceCheckoutRole;
+use orbit_types::workspace::{WORKSPACE_REGISTRY_SCHEMA_VERSION, WorkspaceCheckoutRole};
 
 use super::dependent::host_dependents;
 use super::{
@@ -212,7 +212,7 @@ fn local_workspaces(global_root: &Path) -> Result<Vec<HostWorkspace>, HostProbeE
     let _parse = tracing::debug_span!(target: "orbit.hosts.workspace_projection", "workspace_registry_parse").entered();
     let workspaces = parse_workspace_registry(&content, &context)
         .map(|(registry, _)| project_local_workspaces(&registry))
-        .map_err(|_| catalog_unreadable("the registry file is malformed"));
+        .map_err(|_| catalog_unreadable(&rejected_catalog_reason(&content)));
     // A malformed document's failure is memoized with its exact bytes/context,
     // so repairs differ in key and are re-read.
     *cached = Some(LocalWorkspaceProjection {
@@ -222,6 +222,27 @@ fn local_workspaces(global_root: &Path) -> Result<Vec<HostWorkspace>, HostProbeE
         workspaces: workspaces.clone(),
     });
     workspaces
+}
+
+/// Why the parser rejected `content`, worded without echoing any of its bytes.
+/// The parser's own messages can quote file content, so the recognized
+/// failures are re-derived from the document instead: bytes that are not JSON
+/// are malformed, a schema version above this build's limit needs a newer
+/// Orbit, and any other rejection is a document that fails validation.
+fn rejected_catalog_reason(content: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct SchemaProbe {
+        schema_version: Option<u64>,
+    }
+    match serde_json::from_str::<SchemaProbe>(content) {
+        Err(error) if !error.is_data() => "the registry file is malformed".to_string(),
+        Ok(SchemaProbe {
+            schema_version: Some(version),
+        }) if version > u64::from(WORKSPACE_REGISTRY_SCHEMA_VERSION) => format!(
+            "the registry file uses schema version {version}, newer than the {WORKSPACE_REGISTRY_SCHEMA_VERSION} this Orbit build supports. Upgrade Orbit on this host; the file is left unchanged"
+        ),
+        _ => "the registry file is not a valid workspace catalog".to_string(),
+    }
 }
 
 fn catalog_unreadable(reason: &str) -> HostProbeError {

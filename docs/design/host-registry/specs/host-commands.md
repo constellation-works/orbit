@@ -181,7 +181,9 @@ when the remote reports it; `--no-probe` uses the stored snapshot.
   `error.message` does not repeat `error.code`.
 - The local row's `workspaces` is this machine's workspace catalog. A catalog file that does
   not exist lists none; one that cannot be read or is malformed also lists none but carries
-  `workspace_catalog_unreadable` as its error, so no consumer reads the empty list as an absence.
+  `workspace_catalog_unreadable` as its error, so no consumer reads the empty list as an absence. The
+  message names the cause: a malformed document, or a schema version newer than this build supports
+  (upgrade Orbit).
 - With or without a probe, an active acknowledgement appears as `offline` in JSON
   and as acknowledged offline with its reason in the table. A probe that confirms
   the registered identity adds a responded indication. An unreachable probe on a
