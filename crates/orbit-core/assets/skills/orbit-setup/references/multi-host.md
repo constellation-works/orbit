@@ -107,13 +107,15 @@ remains.
 
 A registration can also be retired after it succeeds. Once Fleet has seen the
 target carry the workspace as a replica, a later probe that answers without the
-workspace marks the registration as lost. While Fleet is reading the readiness
-report, a later probe that sees the target as a replica clears that mark. When
-the read settles, Fleet retires the registration only if the latest observation
-still marks it as lost. Otherwise, the completed receipt and readiness report
-remain visible. After retirement, the cell returns to fresh registration: the
-command and **Register here** form again, where the row allows them. An offline
-or unreachable target does not count as removal.
+workspace marks the registration as lost while Fleet is reading the readiness
+report. A later probe that sees the target as a replica clears that mark, and
+an inconclusive probe leaves it unchanged. When the read settles, Fleet retires
+the registration while the mark is still set: replica → answering absence →
+unknown retires even when the pending read returns a report, while replica →
+answering absence → replica keeps the completed receipt and readiness report.
+After retirement, the cell returns to fresh registration: the command and
+**Register here** form again, where the row allows them. An offline or
+unreachable probe alone does not mark the registration as lost.
 
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
