@@ -4,7 +4,7 @@
 // writes except the register form and the pull start the drawer opens.
 import { captureFocus, copyWithFeedback, el, escCloseButton, fetchJson } from './common.js';
 import { FLEET_COMPACT_AFTER, fleetButton, fleetFacts, fleetSection } from './fleet-view.js';
-import { registerForm, replicaPanel, shellArg } from './fleet-replica.js';
+import { registerForm, registrationSubmitted, replicaPanel, shellArg } from './fleet-replica.js';
 
 /// A fleet of at most this many hosts suggests every registrable gap.
 export const SUGGEST_SMALL_FLEET = 3;
@@ -161,6 +161,14 @@ export function resetMembershipView() {
   listings.clear();
   reviewChecked.clear();
   closeDrawer(false);
+}
+
+/// Closes the drawer without restoring focus, for when its tab goes away.
+/// Returns whether one was open, so the caller can place focus itself.
+export function closeMembershipDrawer() {
+  const wasOpen = Boolean(drawer);
+  closeDrawer(false);
+  return wasOpen;
 }
 
 /// The Workspaces tab. `ctx` carries `register` (the payload's
@@ -416,8 +424,8 @@ function openDrawer(next, opener) {
     for (const item of latest?.model.suggestions || []) reviewChecked.add(suggestionKey(item));
   }
   if (next.kind === 'cell' && latest) {
-    // The cell's state when opened picks its content, so a registration that
-    // lands while the drawer is open keeps its result on screen.
+    // The cell's state when opened; only a submitted registration keeps it
+    // (see `cellDrawer`), so its result stays on screen once the cell changes.
     drawer.mode = latest.model.byId.get(next.workspaceId)?.cells.get(next.machineId) || null;
   }
   renderDrawer();
@@ -502,7 +510,11 @@ function workspaceDrawer(model, row) {
 }
 
 function cellDrawer(model, ctx, row, host) {
-  const mode = drawer.mode || row.cells.get(host.machine_id);
+  // A submitted registration keeps its form and result while the cell turns
+  // into a replica; any other drawer follows the cell's current state, so an
+  // obsolete command and form are withdrawn.
+  const keepsRegistration = (drawer.mode === 'suggest' || drawer.mode === 'none') && registrationSubmitted(host.machine_id, row.id);
+  const mode = keepsRegistration ? drawer.mode : row.cells.get(host.machine_id);
   const member = row.members.get(host.machine_id);
   const title = `${row.name} · ${host.name}`;
   const ownerNames = row.owners.map(item => item.name).join(' and ');
@@ -534,6 +546,7 @@ function cellDrawer(model, ctx, row, host) {
   // An unregistered host: the command and the register form, unless a
   // conflict or missing owner details withhold both.
   const tag = pill(mode === 'suggest' ? 'suggested' : 'not registered', mode === 'suggest' ? 'accent' : null);
+  if (keepsRegistration && row.owner && row.source) return { title, tag, sections: [drawerSection('Register here', registerForm(host, row.owner, row.source, row.id, ctx.register, drawer.fresh))] };
   if (row.conflict) return { title, tag, sections: [drawerSection('Conflict', el('p', { text: `${ownerNames ? `${ownerNames} claim to own ${row.name}` : `A replica of ${row.name} names an owner that does not report it`}. Resolve the owner claim before registering another host.` }))] };
   if (!row.registrable) return { title, tag, sections: [drawerSection('Not registered', el('p', { text: 'Owner details unavailable.' }))] };
   const command = registerCommand(row);
