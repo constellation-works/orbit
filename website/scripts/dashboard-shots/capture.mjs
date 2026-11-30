@@ -274,25 +274,45 @@ async function tall(height, fn) {
   }
 }
 
-async function hostsShot() {
-  const hostRows = page.locator("#fleet-body .fleet-host-card, #fleet-body .fleet-row");
-  await open("fleet/hosts", "#fleet-body .fleet-host-card, #fleet-body .fleet-row");
-  // Show the Fleet heading and host cards or compact rows, but leave per-host
-  // diagnostics in the dialog, which can contain machine-local details.
+// Show the Fleet heading and host cards or compact rows, but leave per-host
+// diagnostics in the dialog, which can contain machine-local details.
+async function hostTargets() {
   const targets = [
     page.locator("#fleet-controls h1"),
-    ...await hostRows.all(),
+    ...await page.locator("#fleet-body .fleet-host-card, #fleet-body .fleet-row").all(),
   ];
   const add = page.locator("#fleet-controls .host-add-open");
   if (await add.count()) targets.unshift(add);
+  return targets;
+}
+
+// The viewport height that puts every target above the log ticker.
+async function hostsHeight() {
+  const targets = await hostTargets();
   const boxes = (await Promise.all(targets.map((target) => target.boundingBox()))).filter(Boolean);
   const contentBottom = Math.max(...boxes.map((box) => box.y + box.height));
   const viewport = page.viewportSize();
   const logBar = await page.locator("#log-statusbar").boundingBox();
   const logBarHeight = logBar ? viewport.height - logBar.y : 0;
-  const neededHeight = Math.ceil(contentBottom + logBarHeight + 1);
-  await tall(Math.max(HEIGHT, neededHeight), async () => {
-    await shot("dashboard-hosts", targets, 0);
+  return Math.ceil(contentBottom + logBarHeight + 1);
+}
+
+async function hostsShot() {
+  await open("fleet/hosts", "#fleet-body .fleet-host-card, #fleet-body .fleet-row");
+  // The first read lists remote hosts unprobed. Fleet disables Reload while
+  // the live probes run and renders again, with an unreachable-host notice
+  // above the list, when they return. Measure only after that render.
+  await page.locator("#fleet-controls .fleet-reload:not([disabled])").waitFor();
+  await tall(Math.max(HEIGHT, await hostsHeight()), async () => {
+    // Fleet's follow-up reads can still move the last row, so grow the
+    // viewport until the list fits before cropping.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const needed = await hostsHeight();
+      if (needed <= page.viewportSize().height) break;
+      await page.setViewportSize({ width: WIDTH, height: needed });
+      await settle(600);
+    }
+    await shot("dashboard-hosts", await hostTargets(), 0);
   });
 }
 
