@@ -522,10 +522,13 @@ let addressScope = addressScopeKey();
 
 // Mirror host + workspace + window into the query string without a navigation.
 // Hash routes still own view/filter history; this keeps reload-safe scope.
+// With the serving host selected, an address that already carries `host` keeps
+// the empty marker, so a reload does not fall back to a remembered remote. A
+// bare address has no `host` and still takes the remembered choice.
 export function persistScopeToUrl() {
   const url = new URL(window.location.href);
   if (currentHost) url.searchParams.set("host", currentHost);
-  else url.searchParams.delete("host");
+  else if (url.searchParams.has("host")) url.searchParams.set("host", "");
   url.searchParams.delete("workspaces");
   if (!currentWorkspace) for (const id of selectedWorkspaces) url.searchParams.append("workspaces", id);
   if (currentWorkspace) url.searchParams.set("workspace", currentWorkspace);
