@@ -297,12 +297,32 @@ async function hostsHeight() {
   return Math.ceil(contentBottom + logBarHeight + 1);
 }
 
+// When the whole live probe request times out or fails, Fleet keeps the cached
+// registry and shows this notice above the list. Unreachable rows in a
+// completed response are live results and raise no notice.
+const PROBE_FAILED = "Host checks failed:";
+
+// The failure reason from Fleet's notice, or null when the live probe completed.
+async function liveProbeFailure() {
+  const notice = page.locator("#fleet-body .host-notice", { hasText: PROBE_FAILED }).first();
+  if (!(await notice.count())) return null;
+  // The notice reads "Host checks failed: <reason>. Use Reload to try again."
+  // and a Dismiss button follows it.
+  const text = await notice.textContent();
+  return text.match(/Host checks failed: (.+?)\. Use Reload/)?.[1] ?? "the request did not complete";
+}
+
 async function hostsShot() {
   await open("fleet/hosts", "#fleet-body .fleet-host-card, #fleet-body .fleet-row");
   // The first read lists remote hosts unprobed. Fleet disables Reload while
-  // the live probes run and renders again, with an unreachable-host notice
-  // above the list, when they return. Measure only after that render.
-  await page.locator("#fleet-controls .fleet-reload:not([disabled])").waitFor();
+  // the live probes run and enables it again when they finish, whether they
+  // returned or failed. The page aborts a live request after 30 seconds, so
+  // allow longer than that. Measure only after that render.
+  await page.locator("#fleet-controls .fleet-reload:not([disabled])").waitFor({ timeout: 60_000 });
+  const failure = await liveProbeFailure();
+  if (failure) {
+    console.warn(`warning: Fleet's live host probe failed (${failure}); the Hosts image shows the cached registry, not live probe results`);
+  }
   await tall(Math.max(HEIGHT, await hostsHeight()), async () => {
     // Fleet's follow-up reads can still move the last row, so grow the
     // viewport until the list fits before cropping.

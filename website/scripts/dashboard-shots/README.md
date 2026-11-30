@@ -57,7 +57,8 @@ node website/scripts/dashboard-shots/capture.mjs \
 
 `PLAYWRIGHT_MODULE` selects the kit's Playwright module and bundled Chromium.
 `--hosts-only` captures only the Fleet host registry from the selected live
-dashboard's host file.
+dashboard's host file. If the live probe request fails, the image shows cached
+registry data and the terminal says so; see the Fleet paragraph below.
 
 Run the browser regressions with the same Playwright/browser setup:
 
@@ -87,6 +88,15 @@ compact row. Every crop stops above the log ticker along the bottom edge, which
 prints host paths. The Fleet crop includes the
 page heading and the full Hosts list; per-host diagnostics stay in the details
 dialog.
+
+If the live registry request times out or fails (the browser aborts it after
+30 seconds), Fleet keeps the cached registry it listed first, whose remote rows
+read Unprobed, and shows a "Host checks failed" notice above the list. The
+capture still writes the full Hosts crop and exits 0, but prints a `warning:`
+line that the image shows cached registry data, not live probe results. Treat
+that image as cached. A completed response that marks some hosts unreachable is
+a live result and prints no warning.
+
 Before committing, look at
 each image for anything that shouldn't be public, including production task,
 friction or run identifiers, a task title or a user name. Inspect the rendered
