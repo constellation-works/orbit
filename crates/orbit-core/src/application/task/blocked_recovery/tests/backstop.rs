@@ -22,6 +22,7 @@ use tempfile::tempdir;
 use super::super::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use super::super::input::BlockedRecoveryTick;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
 use crate::application::task::tests::task::{assert_isolated_child, enter_isolated_child};
@@ -1188,8 +1189,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // The ask, with the candidate it names, lives in the decision request.
     let comment = format!(
         "{comment}\n{}",
-        runtime
-            .list_decision_requests(None, Some(&task.id), false)
+        task::list_decision_requests(&runtime, None, Some(&task.id), false)
             .expect("decision requests")
             .iter()
             .filter_map(|request| request.human_action.as_deref())

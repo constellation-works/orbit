@@ -138,11 +138,11 @@ pub mod test_support {
     /// Stop a worker's startup observer around reaping and exit recording.
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
-    pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
-    pub use crate::application::task::{
+    pub use crate::app::task::{
         with_decision_answer_checkpoint, with_decision_dkim_resolver,
         with_decision_raise_checkpoint,
     };
+    pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
     /// Fail this thread's next rollback after a plugin digest record fails.

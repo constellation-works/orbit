@@ -7,6 +7,7 @@ mod history;
 
 mod listing;
 
+use orbit_core::app::task;
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
@@ -163,7 +164,7 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
             "{refused:?}"
         );
         assert_eq!(
-            runtime.get_task_decision_requests(&task).unwrap()[0].state,
+            task::get_task_decision_requests(&runtime, &task).unwrap()[0].state,
             DecisionRequestState::Open
         );
         return crate::scenarios::Outcome::Passed;
@@ -295,7 +296,9 @@ fn managed_raise_keeps_shared_root_read_only() -> crate::scenarios::Outcome {
         guard.verify(None).unwrap();
     }
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .len(),
         1
     );
     assert!(!fx.repo.join(".orbit/unlisted-file").exists());
@@ -384,26 +387,27 @@ fn equivalent_questions_are_deduplicated_only_within_their_task() {
     assert_eq!(second_request["deduplicated"], false, "{second_request}");
     assert_ne!(second_request["id"], first_request["id"]);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&first).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &first)
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
-        fx.runtime
-            .get_task_decision_requests(&second)
+        task::get_task_decision_requests(&fx.runtime, &second)
             .unwrap()
             .len(),
         1
     );
 
-    fx.operator()
-        .answer_decision_request_as_human(
-            first_request["id"].as_str().unwrap(),
-            "1",
-            None,
-            "human:operator".into(),
-            None,
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.operator(),
+        first_request["id"].as_str().unwrap(),
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         fx.runtime.get_task(&first).unwrap().status,
         TaskStatus::Done
@@ -413,7 +417,7 @@ fn equivalent_questions_are_deduplicated_only_within_their_task() {
         TaskStatus::Backlog
     );
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&second).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &second).unwrap()[0].state,
         DecisionRequestState::Open
     );
     for (dependent, decision, expected) in [
@@ -468,8 +472,7 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert_eq!(again["deduplicated"], true, "{again}");
     assert_eq!(again["id"], id.as_str());
     assert_eq!(
-        fx.runtime
-            .get_task_decision_requests(&decision)
+        task::get_task_decision_requests(&fx.runtime, &decision)
             .unwrap()
             .len(),
         1
@@ -501,10 +504,9 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
         matches!(&tool, Err(OrbitError::PolicyDenied(message)) if message.contains("operator")),
         "answer is refused to agents as an operator-only verb: {tool:?}"
     );
-    let as_agent = fx
-        .runtime
-        .answer_decision_request_as_human(&id, "1", None, "claude".into(), None)
-        .expect_err("an agent label is refused");
+    let as_agent =
+        task::answer_decision_request_as_human(&fx.runtime, &id, "1", None, "claude".into(), None)
+            .expect_err("an agent label is refused");
     assert!(as_agent.to_string().contains("automation"), "{as_agent}");
     assert_eq!(
         fx.runtime.get_task(&decision).unwrap().status,
@@ -523,16 +525,15 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert_eq!(blocker(&fx), Some(TaskStatus::Backlog));
 
     // The operator answers: recorded, task done, dependent's blocker satisfied.
-    let answered = fx
-        .operator()
-        .answer_decision_request_as_human(
-            &id,
-            "2",
-            Some("Ship it.".into()),
-            "human:operator".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    let answered = task::answer_decision_request_as_human(
+        &fx.operator(),
+        &id,
+        "2",
+        Some("Ship it.".into()),
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     let resolution = answered.resolution.unwrap();
     assert_eq!(resolution.answer_id, "2");
@@ -563,10 +564,15 @@ fn an_agent_raises_a_decision_and_only_the_operator_answers_it() {
     assert!(comment.message.contains("Ship it."), "{}", comment.message);
 
     // A closed request cannot be answered again.
-    let again = fx
-        .operator()
-        .answer_decision_request_as_human(&id, "1", None, "human:operator".into(), None)
-        .expect_err("already answered");
+    let again = task::answer_decision_request_as_human(
+        &fx.operator(),
+        &id,
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .expect_err("already answered");
     assert!(again.to_string().contains("answered"), "{again}");
 }
 
@@ -606,12 +612,13 @@ fn concurrent_raises_for_distinct_tasks_do_not_deadlock_on_bundle_locks() {
     }
     assert_ne!(raised[0]["id"], raised[1]["id"]);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&first).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &first)
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
-        fx.runtime
-            .get_task_decision_requests(&second)
+        task::get_task_decision_requests(&fx.runtime, &second)
             .unwrap()
             .len(),
         1
@@ -654,7 +661,9 @@ fn concurrent_same_question_raises_on_one_task_deduplicate() {
         "{raised:?}"
     );
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -682,8 +691,7 @@ fn string_options_are_refused_as_non_object_entries() {
         "{refused}"
     );
     assert!(
-        fx.runtime
-            .get_task_decision_requests(&human)
+        task::get_task_decision_requests(&fx.runtime, &human)
             .unwrap()
             .is_empty(),
         "nothing was written"
@@ -747,8 +755,7 @@ fn raising_is_refused_for_bad_input_agent_crews_and_past_the_caps() {
         .expect_err("a topic is a token");
     assert!(bad_topic.to_string().contains("topic"), "{bad_topic}");
     assert!(
-        fx.runtime
-            .get_task_decision_requests(&human)
+        task::get_task_decision_requests(&fx.runtime, &human)
             .unwrap()
             .is_empty(),
         "nothing was written"
@@ -768,8 +775,7 @@ fn raising_is_refused_for_bad_input_agent_crews_and_past_the_caps() {
         .expect_err("per-filer cap");
     assert!(capped.to_string().contains("`claude`"), "{capped}");
     assert!(
-        fx.runtime
-            .get_task_decision_requests(&tasks[5])
+        task::get_task_decision_requests(&fx.runtime, &tasks[5])
             .unwrap()
             .is_empty(),
         "a refused raise writes nothing"
@@ -799,13 +805,16 @@ fn raising_is_refused_for_bad_input_agent_crews_and_past_the_caps() {
     assert!(full.to_string().contains("workspace"), "{full}");
 
     // Answering one frees a slot.
-    let open = fx
-        .runtime
-        .list_decision_requests(None, Some(&tasks[0]), false)
-        .unwrap();
-    fx.operator()
-        .answer_decision_request_as_human(&open[0].id, "1", None, "human:operator".into(), None)
-        .unwrap();
+    let open = task::list_decision_requests(&fx.runtime, None, Some(&tasks[0]), false).unwrap();
+    task::answer_decision_request_as_human(
+        &fx.operator(),
+        &open[0].id,
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
     fx.raise("muse", raise_input(&tasks[20], "Question 20?"))
         .unwrap();
 }
@@ -860,8 +869,7 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
         .operator()
         .with_coordination_write_owner(Some("owner-machine".into()));
     assert!(
-        replica
-            .list_decision_requests(None, None, false)
+        task::list_decision_requests(&replica, None, None, false)
             .unwrap()
             .is_empty()
     );
@@ -888,7 +896,7 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
     );
     assert_eq!(fx.runtime.get_task_history(&task_id).unwrap(), before);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task_id).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task_id).unwrap()[0].state,
         DecisionRequestState::Open
     );
 }
@@ -1001,7 +1009,7 @@ fn dead_pid() -> u32 {
 }
 
 fn apply_state(runtime: &OrbitRuntime, task_id: &str) -> orbit_types::task::DecisionApplyState {
-    runtime.get_task_decision_requests(task_id).unwrap()[0]
+    task::get_task_decision_requests(runtime, task_id).unwrap()[0]
         .apply()
         .unwrap()
         .state

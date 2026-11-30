@@ -1,16 +1,17 @@
-use crate::OrbitRuntime;
-use crate::application::task::decision_request_json;
-use crate::application::task::{
-    AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
-    DecisionSubmitParams,
-};
-use crate::runtime::authorization::resolved_caller_capabilities;
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+
+use super::{
+    AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
+    DecisionSubmitParams,
+};
+use super::{decision_request_json, raise_plugin_decision};
+use crate::OrbitRuntime;
+use crate::runtime::authorization::resolved_caller_capabilities;
 
 pub(super) fn dispatch(
     runtime: &OrbitRuntime,
@@ -35,10 +36,10 @@ pub(super) fn dispatch(
                 offset: input.optional_count("offset")?,
                 include_closed: input.optional_bool("include_closed")?.unwrap_or(false),
             };
-            runtime.list_decision_requests_projected(&query, DecisionListProfile::Tool)
+            super::list_decision_requests_projected(runtime, &query, DecisionListProfile::Tool)
         }
         DecisionVerb::Show => {
-            runtime.decision_request_shown(&input.required_string("id")?)
+            super::decision_request_shown(runtime, &input.required_string("id")?)
         }
         DecisionVerb::Raise => {
             let options = input
@@ -53,7 +54,7 @@ pub(super) fn dispatch(
                     ))
                 })?;
             let filer = runtime.actor().resolve_write_label(agent, model)?;
-            let raised = runtime.raise_agent_decision_request(AgentDecisionRaise {
+            let raised = super::raise_agent_decision_request(runtime, AgentDecisionRaise {
                 task_id: input.required_string("task_id")?,
                 question: input.required_string("question")?,
                 options,
@@ -64,13 +65,13 @@ pub(super) fn dispatch(
             value["deduplicated"] = json!(raised.deduplicated);
             Ok(value)
         }
-        DecisionVerb::PluginRaise => runtime.raise_plugin_decision(input.as_value(), |plugin| {
+        DecisionVerb::PluginRaise => raise_plugin_decision(runtime, input.as_value(), |plugin| {
             Ok(crate::app::plugin::workspace_plugin_toggles(runtime)?.get(plugin) != Some(&false))
         }),
         DecisionVerb::Digest => {
             let caller = submit_caller(runtime, session_context, agent, model)?;
             let digest =
-                runtime.decision_digest(&input.required_string("channel")?, caller)?;
+                super::decision_digest(runtime, &input.required_string("channel")?, caller)?;
             let mut value = json!({
                 "requests": digest.requests.iter().map(decision_request_json).collect::<Vec<_>>(),
                 "raised": digest.raised.iter().map(decision_request_json).collect::<Vec<_>>(),
@@ -87,7 +88,7 @@ pub(super) fn dispatch(
         }
         DecisionVerb::Submit => {
             let caller = submit_caller(runtime, session_context, agent, model)?;
-            let request = runtime.submit_decision_via_channel(DecisionSubmitParams {
+            let request = super::submit_decision_via_channel(runtime, DecisionSubmitParams {
                 channel: input.required_string("channel")?,
                 request_id: input.required_string("id")?,
                 answer_id: input.required_string("answer")?,
@@ -118,7 +119,8 @@ pub(super) fn dispatch(
                         "a resident triage answer needs the cycle run's agent identity".into(),
                     )
                 })?;
-            let request = runtime.answer_final_recovery_triage_as_resident(
+            let request = super::answer_final_recovery_triage_as_resident(
+                runtime,
                 &input.required_string("id")?,
                 &input.required_string("answer")?,
                 input.optional_string("note")?,

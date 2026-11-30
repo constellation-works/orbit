@@ -14,7 +14,7 @@
 //! host and refuses a hidden store rather than seeing no channel.
 //! Registration, revocation and rotation are operator-surface writes;
 //! nothing in this module is reachable from a plugin callback or an agent
-//! envelope except [`OrbitRuntime::submit_decision_via_channel`], whose
+//! envelope except [`crate::app::task::submit_decision_via_channel`], whose
 //! caller the tool boundary derives from the callback session or the
 //! operator's resolved capability, never from tool input.
 //!
@@ -46,7 +46,21 @@ pub(super) mod dkim;
 
 pub(crate) use apply_tool::ApplyToolAllowlist;
 pub use apply_tool::{DecisionApplyTool, DecisionApplyToolState};
+pub use digest::decision_digest;
 pub use model::DecisionChannelInfo;
-pub use model::DecisionDigest;
 pub use model::DecisionSubmitCaller;
 pub use model::DecisionSubmitParams;
+pub use registration::{
+    list_decision_channels, register_decision_channel_with_dkim_requirement,
+    revoke_decision_channel, rotate_decision_channel_key,
+};
+pub use submission::submit_decision_via_channel;
+
+#[cfg(feature = "test-support")]
+pub use model::DecisionDigest;
+#[cfg(feature = "test-support")]
+pub use registration::register_decision_channel;
+#[cfg(feature = "test-support")]
+pub use submission::submit_decision_via_channel_with_resolver;
+#[cfg(feature = "test-support")]
+pub use token::mint_decision_token;

@@ -151,7 +151,8 @@ impl TaskListProjection {
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
-            let open = runtime.observe_open_decisions_json_in(
+            let open = super::observe_open_decisions_json_in(
+                runtime,
                 task,
                 &row.history,
                 &row.comments,

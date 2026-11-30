@@ -18,13 +18,14 @@
 //! - A read model or a record the dashboard takes: [`Command::Read`] and
 //!   [`Command::Record`].
 //!
-//! Each arm calls the runtime method the surface called before. The verbs'
-//! tool flows are the private child modules; they moved here from the tool
-//! host and still share its input and JSON helpers.
+//! Decision commands call the flows in `decision` and `decision_channel`.
+//! The tool dispatch shares the tool host's input and JSON helpers.
 
 mod audit;
 
 mod decision;
+mod decision_channel;
+mod decision_dispatch;
 mod lifecycle;
 mod listing;
 mod operation;
@@ -40,11 +41,6 @@ mod web;
 mod why_stuck;
 mod write;
 
-use std::collections::BTreeMap;
-use std::marker::PhantomData;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -58,27 +54,55 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::JobRun;
 use orbit_types::workspace::WorkspacePublicationBinding;
 use serde_json::{Map, Value};
-
-pub use projection::stamp_human_crew;
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
 use crate::app::codebase::TaskRiskinessModel;
 use crate::app::resident::ResidentActionTicket;
-use crate::application::task::{
-    DecisionApplyTool, DecisionChannelInfo, ScreenedTaskWrite, TaskPage, TaskRow,
-};
+use crate::application::task::{ScreenedTaskWrite, TaskPage, TaskRow};
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
+pub use decision::DecisionListQuery;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use decision::raise::AgentDecisionRaise;
+pub(crate) use decision::{
+    DecisionHistoryMatches, decision_request_json, is_plugin_decision_holder,
+    resident_triage_refusal,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use decision::{
+    DecisionListProfile, answer_decision_request_as_human, decision_request_shown,
+    get_decision_request, get_task_decision_requests, list_decision_requests,
+    list_decision_requests_projected, open_decisions_json, raise_agent_decision_request,
+    reverse_decision_answer, set_decision_rule_auto,
+};
+pub(crate) use decision::{
+    answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+    has_open_plugin_decision, list_decision_requests_with_warnings, observe_open_decisions_json_in,
+    open_decisions_json_in, raise_plugin_decision, search_decision_history,
+    task_decision_requests_in,
+};
+pub(crate) use decision_channel::ApplyToolAllowlist;
+pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use decision_channel::{
+    DecisionSubmitCaller, DecisionSubmitParams, decision_digest, list_decision_channels,
+    register_decision_channel_with_dkim_requirement, revoke_decision_channel,
+    rotate_decision_channel_key, submit_decision_via_channel,
+};
+pub use projection::stamp_human_crew;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    CrewUsagePressure, DecisionApplyToolState, DecisionListQuery, ExternalMergeSettlement,
-    ExternalMergeSettlementProfile, InfraBlockedTask, LockContentionReport,
-    PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput, ProviderLimitReading,
-    ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery,
-    TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams,
-    TransientInfraBlockedTask, artifact_put_result,
+    CrewUsagePressure, ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
+    LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
+    ProviderLimitReading, ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter,
+    TaskListQuery, TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority,
+    TaskUpdateParams, TransientInfraBlockedTask, artifact_put_result,
 };
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
@@ -90,6 +114,38 @@ pub use crate::application::task_bundle::publication::{
 };
 pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 
+#[cfg(feature = "test-support")]
+pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+#[cfg(feature = "test-support")]
+pub use decision::raise::AgentDecisionRaise;
+#[cfg(feature = "test-support")]
+pub use decision::raise::raise_checkpoint::with_decision_raise_checkpoint;
+#[cfg(feature = "test-support")]
+pub use decision::rules::{
+    CorpusDecisionDocument, CorpusDecisionRule, CorpusDigest, CorpusRuleStatus,
+    citable_decision_rules, corpus_content_digest, parse_decision_rules,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use decision::{
+    DecisionListProfile, answer_decision_request_as_human, decision_request_shown,
+    get_decision_request, get_task_decision_requests, list_decision_requests,
+    list_decision_requests_projected, open_decisions_json, raise_agent_decision_request,
+    reverse_decision_answer, set_decision_rule_auto,
+};
+#[cfg(feature = "test-support")]
+pub use decision_channel::dkim::DkimTxtResolver;
+#[cfg(feature = "test-support")]
+pub use decision_channel::dkim::test_support::with_decision_dkim_resolver;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use decision_channel::{
+    DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, decision_digest,
+    list_decision_channels, mint_decision_token, register_decision_channel,
+    register_decision_channel_with_dkim_requirement, revoke_decision_channel,
+    rotate_decision_channel_key, submit_decision_via_channel,
+    submit_decision_via_channel_with_resolver,
+};
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -777,7 +833,7 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Decision(verb, input) => match input.request {
-                Request::Tool(fields, call) => decision::dispatch(
+                Request::Tool(fields, call) => decision_dispatch::dispatch(
                     runtime,
                     verb,
                     fields,

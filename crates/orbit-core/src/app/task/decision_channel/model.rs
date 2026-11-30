@@ -29,7 +29,7 @@ pub enum DecisionSubmitCaller {
     Unknown,
 }
 
-/// One submission to [`crate::OrbitRuntime::submit_decision_via_channel`]: the
+/// One submission to [`crate::app::task::submit_decision_via_channel`]: the
 /// answer plus the transport evidence core judges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionSubmitParams {

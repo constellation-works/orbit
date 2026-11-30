@@ -5,6 +5,7 @@
 //! action, records the choice, and closes the request in one operation.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
+use orbit_core::app::task;
 use orbit_types::task::{DecisionGate, DecisionRequestState, TaskRelationType, TaskStatus};
 use orbit_types::workflow::FinalRecoveryDecision;
 use serde_json::{Value, json};
@@ -39,9 +40,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
         _: &std::path::Path,
     ) -> Result<Vec<orbit_core::runtime::task_pr_forge::ForgePullRequest>, OrbitError> {
         let status = self.runtime.get_task(&self.task).unwrap().status;
-        let state = self
-            .runtime
-            .get_decision_request(&self.request)
+        let state = task::get_decision_request(&self.runtime, &self.request)
             .unwrap()
             .unwrap()
             .state;
@@ -82,8 +81,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
             TaskStatus::Rejected
         );
         assert_eq!(
-            self.runtime
-                .get_decision_request(&self.request)
+            task::get_decision_request(&self.runtime, &self.request)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -136,10 +134,15 @@ fn deferred_rejection_respects_reconsideration() {
             reconsider,
             closed: std::sync::Mutex::new(Vec::new()),
         });
-        fx.human()
-            .with_task_pr_forge(forge.clone())
-            .answer_decision_request_as_human(&request, "1", None, "human:operator".into(), None)
-            .unwrap();
+        task::answer_decision_request_as_human(
+            &fx.human().with_task_pr_forge(forge.clone()),
+            &request,
+            "1",
+            None,
+            "human:operator".into(),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             *forge.closed.lock().unwrap(),
             if reconsider { vec![] } else { vec![42] }
@@ -189,9 +192,7 @@ fn blocked_on_decision(fx: &Fixture, decision: Value) -> (String, String) {
     fx.update(json!({"id": task, "status": "in_progress"}));
     fx.final_recovery(&task, decision);
     assert_eq!(fx.status(&task), "blocked");
-    let request = fx
-        .runtime
-        .list_decision_requests(None, Some(&task), false)
+    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("final recovery opened a decision request");
@@ -199,23 +200,21 @@ fn blocked_on_decision(fx: &Fixture, decision: Value) -> (String, String) {
 }
 
 fn answer(fx: &Fixture, request: &str, option: &str, note: &str) {
-    fx.human()
-        .answer_decision_request_as_human(
-            request,
-            option,
-            Some(note.to_string()),
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.human(),
+        request,
+        option,
+        Some(note.to_string()),
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .unwrap();
 }
 
 fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation() {
     let fx = fixture();
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
-    let request = fx
-        .runtime
-        .get_decision_request(&request_id)
+    let request = task::get_decision_request(&fx.runtime, &request_id)
         .unwrap()
         .unwrap();
     assert_eq!(request.gate, DecisionGate::BlockTriage);
@@ -286,9 +285,7 @@ fn a_terminal_recovery_option_makes_the_request_irreversible() {
         .remove("rewrite");
     decision["options"][0]["action"] = json!({"kind": "reject"});
     let (_, request_id) = blocked_on_decision(&fx, decision);
-    let request = fx
-        .runtime
-        .get_decision_request(&request_id)
+    let request = task::get_decision_request(&fx.runtime, &request_id)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -362,16 +359,14 @@ fn a_requeue_option_rewrites_comments_the_choice_and_closes_the_request() {
         comment.message
     );
     assert_eq!(
-        fx.runtime
-            .get_decision_request(&request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
         DecisionRequestState::Answered
     );
     assert!(
-        fx.runtime
-            .list_decision_requests(None, Some(&task), false)
+        task::list_decision_requests(&fx.runtime, None, Some(&task), false)
             .unwrap()
             .is_empty()
     );
@@ -454,17 +449,21 @@ fn an_agent_attributed_answer_is_refused_and_changes_nothing() {
     let fx = fixture();
     let (task, request_id) = blocked_on_decision(&fx, data_semantics_decision());
     for label in ["claude", "system", "task-pilot"] {
-        let error = fx
-            .human()
-            .answer_decision_request_as_human(&request_id, "1", None, label.to_string(), None)
-            .unwrap_err()
-            .to_string();
+        let error = task::answer_decision_request_as_human(
+            &fx.human(),
+            &request_id,
+            "1",
+            None,
+            label.to_string(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("automation"), "{label}: {error}");
     }
     assert_eq!(fx.status(&task), "blocked");
     assert_eq!(
-        fx.runtime
-            .get_decision_request(&request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
@@ -479,15 +478,11 @@ fn an_escalation_without_a_handoff_receipt_offers_no_land_answer() {
     let fx = fixture();
     let task = fx.task(&[]);
     fx.escalate(&task);
-    let listed = fx
-        .runtime
-        .list_decision_requests(None, Some(&task), false)
+    let listed = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("escalation opened a decision request");
-    let fetched = fx
-        .runtime
-        .get_decision_request(&listed.id)
+    let fetched = task::get_decision_request(&fx.runtime, &listed.id)
         .unwrap()
         .unwrap();
     for request in [listed, fetched] {
@@ -537,23 +532,21 @@ fn a_reject_option_settles_the_blocked_task_once() {
         "{history:?}"
     );
     assert_eq!(
-        fx.runtime
-            .get_decision_request(&request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,
         DecisionRequestState::Answered
     );
-    let again = fx
-        .human()
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            None,
-            "human:operator".to_string(),
-            None,
-        )
-        .unwrap_err();
+    let again = task::answer_decision_request_as_human(
+        &fx.human(),
+        &request_id,
+        "1",
+        None,
+        "human:operator".to_string(),
+        None,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             again,
@@ -600,15 +593,15 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
     });
     let human = fx.human().with_task_pr_forge(forge.clone());
 
-    human
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            Some("Superseded by another task.".to_string()),
-            "human:operator".to_string(),
-            None,
-        )
-        .expect("a failed pull-request closure does not fail the answer");
+    task::answer_decision_request_as_human(
+        &human,
+        &request_id,
+        "1",
+        Some("Superseded by another task.".to_string()),
+        "human:operator".to_string(),
+        None,
+    )
+    .expect("a failed pull-request closure does not fail the answer");
 
     assert_eq!(
         *forge.seen.lock().unwrap(),
@@ -662,16 +655,15 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
     jobs.mark_job_run_running(&run.run_id, now, std::process::id())
         .unwrap();
 
-    let refused = fx
-        .human()
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            Some("Superseded by another task.".to_string()),
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .unwrap_err();
+    let refused = task::answer_decision_request_as_human(
+        &fx.human(),
+        &request_id,
+        "1",
+        Some("Superseded by another task.".to_string()),
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .unwrap_err();
     let refusal = refused
         .force_overridable()
         .expect("a live run refuses the reject with a typed refusal");
@@ -685,16 +677,15 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
     );
     // The same answer carried by an application consent refuses with
     // wait-or-ask guidance: a consent scope names no force.
-    let consented = fx
-        .human()
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            Some("Superseded by another task.".to_string()),
-            "application:api-service".to_string(),
-            Some("application consent".to_string()),
-        )
-        .unwrap_err();
+    let consented = task::answer_decision_request_as_human(
+        &fx.human(),
+        &request_id,
+        "1",
+        Some("Superseded by another task.".to_string()),
+        "application:api-service".to_string(),
+        Some("application consent".to_string()),
+    )
+    .unwrap_err();
     let refusal = consented
         .force_overridable()
         .expect("a live run refuses the application reject with a typed refusal");
@@ -713,8 +704,7 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
     );
     assert_eq!(fx.status(&task), "blocked");
     assert_eq!(
-        fx.runtime
-            .get_decision_request(&request_id)
+        task::get_decision_request(&fx.runtime, &request_id)
             .unwrap()
             .unwrap()
             .state,

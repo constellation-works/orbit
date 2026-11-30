@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskAutomationPort;
 use crate::application::task::{TaskExperimentPort, TaskReviewPort};
 
@@ -66,14 +67,15 @@ impl OrbitRuntime {
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
             let open = if observational {
-                self.observe_open_decisions_json_in(
+                task::observe_open_decisions_json_in(
+                    self,
                     &row.task,
                     &row.history,
                     &row.comments,
                     &row.artifacts,
                 )?
             } else {
-                self.open_decisions_json_in(&row.task, &row.history, &row.comments)?
+                task::open_decisions_json_in(self, &row.task, &row.history, &row.comments)?
             };
             if open.as_array().is_some_and(|items| !items.is_empty()) {
                 object.insert("open_decisions".to_string(), open);
@@ -373,7 +375,7 @@ pub(crate) fn task_show_field_json_with_row(
         // decision evidence is unreadable (a dangling pilot artifact), which
         // a list projection must mark unknown rather than answer from the
         // sidecars alone. `task_show_json` uses the `_in` form separately.
-        "open_decisions" => runtime.open_decisions_json(&task.id),
+        "open_decisions" => task::open_decisions_json(runtime, &task.id),
         "final_recovery" => {
             let history_owned;
             let history: &[orbit_types::task::TaskHistoryEntry] = match row {

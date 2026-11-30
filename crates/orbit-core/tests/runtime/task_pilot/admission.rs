@@ -1,9 +1,8 @@
 //! Applied findings hold directly filed backlog tasks across the real drain,
 //! ship-selection and readiness boundaries, with assessment-scoped decisions.
 
-use orbit_core::application::task::{
-    DecisionSubmitCaller, DecisionSubmitParams, TaskAddParams, TaskUpdateParams,
-};
+use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::{
@@ -216,16 +215,15 @@ fn answer_req(
     answer: &str,
     note: Option<String>,
 ) -> DecisionRequest {
-    workspace
-        .runtime
-        .answer_decision_request_as_human(
-            request_id,
-            answer,
-            note,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .unwrap()
+    task::answer_decision_request_as_human(
+        &workspace.runtime,
+        request_id,
+        answer,
+        note,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .unwrap()
 }
 fn assert_answered(request: &DecisionRequest, answer: &str) {
     assert_eq!(request.state, DecisionRequestState::Answered);
@@ -298,17 +296,16 @@ fn answer_req_refused(
     note: Option<String>,
     msg: &'static str,
 ) -> String {
-    workspace
-        .runtime
-        .answer_decision_request_as_human(
-            request_id,
-            answer,
-            note,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .expect_err(msg)
-        .to_string()
+    task::answer_decision_request_as_human(
+        &workspace.runtime,
+        request_id,
+        answer,
+        note,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .expect_err(msg)
+    .to_string()
 }
 fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
     hu(
@@ -389,14 +386,15 @@ fn last_comment_record(workspace: &Workspace, task: &Task) -> serde_json::Value 
     serde_json::from_str(comments.last().unwrap().message.split_once('\n').unwrap().1).unwrap()
 }
 fn channel_token(workspace: &Workspace, request_id: &str) -> String {
-    workspace
-        .runtime
-        .register_decision_channel("email", "human:fixture", "decision-mail", vec![])
-        .unwrap();
-    workspace
-        .runtime
-        .mint_decision_token("email", request_id)
-        .unwrap()
+    task::register_decision_channel(
+        &workspace.runtime,
+        "email",
+        "human:fixture",
+        "decision-mail",
+        vec![],
+    )
+    .unwrap();
+    task::mint_decision_token(&workspace.runtime, "email", request_id).unwrap()
 }
 fn fresh_backlog() -> (Workspace, Task) {
     let workspace = Workspace::new();
@@ -1438,10 +1436,7 @@ pub(super) fn append_history(workspace: &Workspace, task: &Task, entry: TaskHist
 }
 
 fn decision_requests(workspace: &Workspace, task: &Task) -> Vec<DecisionRequest> {
-    workspace
-        .runtime
-        .get_task_decision_requests(&task.id)
-        .unwrap()
+    task::get_task_decision_requests(&workspace.runtime, &task.id).unwrap()
 }
 
 fn decision_channel_workspace() -> Workspace {
@@ -1554,16 +1549,15 @@ fn an_evaluated_answer_still_listed_on_an_older_request_is_refused() {
     );
     let comments_before = task_comments(&workspace, &task);
     let history_before = hist(&workspace, &task);
-    let refused = workspace
-        .runtime
-        .answer_decision_request_as_human(
-            &request_id,
-            "evaluated",
-            None,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .expect_err("evaluated does not resolve a duplicate hold");
+    let refused = task::answer_decision_request_as_human(
+        &workspace.runtime,
+        &request_id,
+        "evaluated",
+        None,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .expect_err("evaluated does not resolve a duplicate hold");
     let message = refused.to_string();
     assert!(
         message.contains("answer_not_applicable") && message.contains("nothing was applied"),
@@ -1824,9 +1818,7 @@ fn submit_pilot_answer(
     token: &str,
     caller: DecisionSubmitCaller,
 ) -> Result<DecisionRequest, orbit_common::OrbitError> {
-    workspace
-        .runtime
-        .submit_decision_via_channel(DecisionSubmitParams {
+    task::submit_decision_via_channel(&workspace.runtime, DecisionSubmitParams {
             channel: "email".into(),
             request_id: request_id.into(),
             answer_id: "approve_anyway".into(),

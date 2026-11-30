@@ -17,6 +17,7 @@ use super::{
     PilotWarningTriageRequest,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::HeldPilotWarnings;
 use crate::application::task::TaskRecords;
 
@@ -156,7 +157,7 @@ impl OrbitRuntime {
                     )));
                 }
             };
-            let plugin_request_open = self.has_open_plugin_decision(&task)?;
+            let plugin_request_open = task::has_open_plugin_decision(self, &task)?;
             let outcome = if plugin_request_open && disposition == "decision" {
                 "decision_pending"
             } else {

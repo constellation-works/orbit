@@ -6,6 +6,7 @@
 //! `recover` right's `resume_delivery` action.
 
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 
@@ -419,7 +420,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
         let error = request_call(&workspace).unwrap_err();
         assert!(error.contains("resident_recovery_limit"), "{error}");
     });
-    let requests = fx.runtime.get_task_decision_requests(&task).unwrap();
+    let requests = task::get_task_decision_requests(&fx.runtime, &task).unwrap();
     let still_open = requests.iter().find(|item| item.id == request.id).unwrap();
     assert_eq!(still_open.state, DecisionRequestState::Open);
     assert!(still_open.resolution.is_none());

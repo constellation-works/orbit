@@ -12,7 +12,7 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
-use orbit_core::application::task::{DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
@@ -952,13 +952,11 @@ esac
     )
     .expect("runtime")
     .with_actor(ActorIdentity::human("fixture-operator"));
-    runtime
-        .register_decision_channel("channel-a", "fixture-operator", "settler", vec![])
+    task::register_decision_channel(&runtime, "channel-a", "fixture-operator", "settler", vec![])
         .unwrap();
-    runtime
-        .register_decision_channel("channel-b", "fixture-operator", "settler", vec![])
+    task::register_decision_channel(&runtime, "channel-b", "fixture-operator", "settler", vec![])
         .unwrap();
-    let token = runtime.mint_decision_token("channel-a", &first).unwrap();
+    let token = task::mint_decision_token(&runtime, "channel-a", &first).unwrap();
     let params = DecisionSubmitParams {
         channel: "channel-a".into(),
         request_id: first.clone(),
@@ -990,8 +988,9 @@ esac
     });
     let submit_runtime = runtime.clone();
     let submit_params = params.clone();
-    let submit =
-        std::thread::spawn(move || submit_runtime.submit_decision_via_channel(submit_params));
+    let submit = std::thread::spawn(move || {
+        task::submit_decision_via_channel(&submit_runtime, submit_params)
+    });
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
         // The reader may open only after this wait. The read shares the same
@@ -1004,13 +1003,13 @@ esac
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let other_runtime = runtime.clone();
     let other = std::thread::spawn(move || {
-        let result = other_runtime.revoke_decision_channel("channel-b");
+        let result = task::revoke_decision_channel(&other_runtime, "channel-b");
         let _ = done_tx.send(result);
     });
     let (replay_tx, replay_rx) = std::sync::mpsc::channel();
     let replay_runtime = runtime.clone();
     let replay = std::thread::spawn(move || {
-        let _ = replay_tx.send(replay_runtime.submit_decision_via_channel(params));
+        let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
     });
     let other_before_release = done_rx.recv_timeout(Duration::from_secs(1));
     let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(1));
@@ -1098,9 +1097,15 @@ esac
         .expect("runtime")
         .with_actor(ActorIdentity::human("fixture-operator"));
         for writer in ["precedent", "system", "claude"] {
-            let refused = runtime
-                .answer_decision_request_as_human(&second, "accept", None, writer.into(), None)
-                .expect_err(writer);
+            let refused = task::answer_decision_request_as_human(
+                &runtime,
+                &second,
+                "accept",
+                None,
+                writer.into(),
+                None,
+            )
+            .expect_err(writer);
             assert!(
                 refused.to_string().contains("caller_not_allowed")
                     || refused.wire_code() == "caller_not_allowed",
@@ -1165,20 +1170,23 @@ esac
             let _ = ready_tx.send(line);
         }
     });
-    let token = runtime.mint_decision_token("channel-a", &fourth).unwrap();
+    let token = task::mint_decision_token(&runtime, "channel-a", &fourth).unwrap();
     let submit_runtime = runtime.clone();
     let submit = std::thread::spawn(move || {
-        submit_runtime.submit_decision_via_channel(DecisionSubmitParams {
-            channel: "channel-a".into(),
-            request_id: fourth,
-            answer_id: "accept".into(),
-            note: None,
-            token,
-            sender: None,
-            auth_results: None,
-            raw_message: None,
-            caller: DecisionSubmitCaller::Operator,
-        })
+        task::submit_decision_via_channel(
+            &submit_runtime,
+            DecisionSubmitParams {
+                channel: "channel-a".into(),
+                request_id: fourth,
+                answer_id: "accept".into(),
+                note: None,
+                token,
+                sender: None,
+                auth_results: None,
+                raw_message: None,
+                caller: DecisionSubmitCaller::Operator,
+            },
+        )
     });
     // The submit join shows the backend has exited before the release writer
     // opens. The readiness join reaps a reader that may open only after this

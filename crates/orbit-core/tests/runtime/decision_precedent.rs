@@ -5,10 +5,10 @@ mod numbered_document;
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
-use orbit_core::application::task::{
-    CorpusDigest, TaskAddParams, citable_decision_rules, corpus_content_digest,
-    parse_decision_rules,
+use orbit_core::app::task::{
+    self, CorpusDigest, citable_decision_rules, corpus_content_digest, parse_decision_rules,
 };
+use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{DecisionRequestState, TaskRelation, TaskRelationType};
@@ -214,15 +214,12 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(open["state"], "open", "{open}");
     assert!(open.get("resolution").is_none(), "{open}");
 
-    let agent_set = fx
-        .runtime
-        .set_decision_rule_auto("pricing/sign-off", true, "claude")
+    let agent_set = task::set_decision_rule_auto(&fx.runtime, "pricing/sign-off", true, "claude")
         .expect_err("an agent cannot set auto");
     assert!(agent_set.to_string().contains("operator"), "{agent_set}");
-    let precedent_set = fx
-        .runtime
-        .set_decision_rule_auto("pricing/sign-off", true, "precedent")
-        .expect_err("precedent cannot set auto");
+    let precedent_set =
+        task::set_decision_rule_auto(&fx.runtime, "pricing/sign-off", true, "precedent")
+            .expect_err("precedent cannot set auto");
     assert!(
         precedent_set.to_string().contains("operator"),
         "{precedent_set}"
@@ -254,8 +251,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(duplicate["deduplicated"], true, "{duplicate}");
     assert_eq!(duplicate["state"], "open", "{duplicate}");
 
-    fx.operator()
-        .set_decision_rule_auto("pricing/sign-off", true, "human:operator")
+    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
         .unwrap();
     let armed = parse_decision_rules(&String::from_utf8(fx.rule_bytes()).unwrap());
     let armed_rule = armed.iter().find(|rule| rule.id == "sign-off").unwrap();
@@ -344,9 +340,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         Some(TaskStatus::Done)
     );
 
-    let agent_reverse = fx
-        .runtime
-        .reverse_decision_answer(request_id, "claude")
+    let agent_reverse = task::reverse_decision_answer(&fx.runtime, request_id, "claude")
         .expect_err("an agent cannot reverse");
     assert!(
         agent_reverse.to_string().contains("operator"),
@@ -364,10 +358,8 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         TaskStatus::Done
     );
 
-    let reopened = fx
-        .operator()
-        .reverse_decision_answer(request_id, "human:operator")
-        .unwrap();
+    let reopened =
+        task::reverse_decision_answer(&fx.operator(), request_id, "human:operator").unwrap();
     assert_eq!(reopened.state, DecisionRequestState::Open);
     assert!(reopened.resolution.is_none());
     assert_eq!(
@@ -393,30 +385,40 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(again["deduplicated"], true, "{again}");
     assert_eq!(again["state"], "open", "{again}");
 
-    let as_precedent = fx
-        .runtime
-        .answer_decision_request_as_human(request_id, "1", None, "precedent".into(), None)
-        .expect_err("precedent is not a human answer");
+    let as_precedent = task::answer_decision_request_as_human(
+        &fx.runtime,
+        request_id,
+        "1",
+        None,
+        "precedent".into(),
+        None,
+    )
+    .expect_err("precedent is not a human answer");
     assert!(
         as_precedent.to_string().contains("precedent"),
         "{as_precedent}"
     );
-    let as_agent = fx
-        .runtime
-        .answer_decision_request_as_human(request_id, "1", None, "claude".into(), None)
-        .expect_err("an agent label is refused");
+    let as_agent = task::answer_decision_request_as_human(
+        &fx.runtime,
+        request_id,
+        "1",
+        None,
+        "claude".into(),
+        None,
+    )
+    .expect_err("an agent label is refused");
     assert!(as_agent.to_string().contains("automation"), "{as_agent}");
 
     let bytes = fx.rule_bytes();
-    fx.operator()
-        .answer_decision_request_as_human(
-            open["id"].as_str().unwrap(),
-            "2",
-            Some("Ship a different price.".into()),
-            "human:operator".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.operator(),
+        open["id"].as_str().unwrap(),
+        "2",
+        Some("Ship a different price.".into()),
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert_eq!(
         fx.rule_bytes(),
         bytes,
@@ -674,16 +676,14 @@ fn rule_edits_preserve_unparsed_content_and_crlf() {
     )
     .replace('\n', "\r\n");
     fx.write_rules(&original);
-    fx.operator()
-        .set_decision_rule_auto("pricing/sign-off", true, "human:operator")
+    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
         .unwrap();
     let expected = original.replace(
         "auto: false\r\n",
         "auto: true\r\nauto_set_by: \"operator\"\r\n",
     );
     assert_eq!(String::from_utf8(fx.rule_bytes()).unwrap(), expected);
-    fx.operator()
-        .set_decision_rule_auto("pricing/sign-off", false, "human:operator")
+    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", false, "human:operator")
         .unwrap();
     assert_eq!(String::from_utf8(fx.rule_bytes()).unwrap(), original);
 }
@@ -701,8 +701,7 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     // Rule-auto agrees with the reader about the EOF-terminated rule.
     let fx = Fixture::new();
     fx.write_rules(&unclosed);
-    fx.operator()
-        .set_decision_rule_auto("pricing/sign-off", true, "human:operator")
+    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
         .unwrap();
     let rewritten = String::from_utf8(fx.rule_bytes()).unwrap();
     let expected = unclosed.replace(
@@ -718,8 +717,7 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     // The CRLF variant inserts the new lines and closing fence with CRLF.
     let unclosed_crlf = unclosed.replace('\n', "\r\n");
     fx.write_rules(&unclosed_crlf);
-    fx.operator()
-        .set_decision_rule_auto("pricing/sign-off", true, "human:operator")
+    task::set_decision_rule_auto(&fx.operator(), "pricing/sign-off", true, "human:operator")
         .unwrap();
     let rewritten_crlf = String::from_utf8(fx.rule_bytes()).unwrap();
     assert_eq!(

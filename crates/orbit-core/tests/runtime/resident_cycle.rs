@@ -26,6 +26,7 @@ mod refresh;
 mod wake_scope;
 
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -1537,15 +1538,15 @@ fn a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle(
         !fx.due_mandates(later).contains(&asking),
         "an open request it already saw does not wake it"
     );
-    fx.runtime
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            None,
-            "human:daniel".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &request_id,
+        "1",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert!(
         fx.due_mandates(later).contains(&asking),
         "the human's answer wakes it"
@@ -2541,15 +2542,15 @@ fn brief_reconstructs_mandate_authority_checkpoints_requests_wake_and_notices_wi
         )
         .unwrap();
     let answered_id = answered_req["id"].as_str().unwrap().to_string();
-    fx.runtime
-        .answer_decision_request_as_human(
-            &answered_id,
-            "1",
-            Some("JSON matches checkpoint records.".into()),
-            "human:daniel".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &answered_id,
+        "1",
+        Some("JSON matches checkpoint records.".into()),
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
 
     let watched_open = fx.add_task(TaskAddParams {
         title: "Decide workspace B widening".into(),

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::app::auto_task::{self, AutoTaskAddParams, AutoTaskUpdateParams};
+use crate::app::task;
 use crate::{OrbitRuntime, application::task::TaskUpdateParams};
 
 impl OrbitRuntime {
@@ -96,16 +97,15 @@ impl OrbitRuntime {
                 ))
             }
             "orbit.decision.answer" => {
-                let request = self.answer_decision_request_as_human(
+                let request = task::answer_decision_request_as_human(
+                    self,
                     &required("id")?,
                     &required("answer")?,
                     string("note")?,
                     actor,
                     Some(provenance),
                 )?;
-                Ok(Some(crate::application::task::decision_request_json(
-                    &request,
-                )))
+                Ok(Some(task::decision_request_json(&request)))
             }
             "orbit.auto_task.add" => {
                 let parsed: ApplicationAutoTaskAdd = parse_application_input(input)?;

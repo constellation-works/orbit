@@ -13,6 +13,7 @@ mod repair_commit;
 mod revision;
 mod terminalization;
 
+use orbit_core::app::task;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -410,10 +411,8 @@ impl Fixture {
     /// The task's comments and the human actions of its decision requests,
     /// where an escalation's ask lives.
     fn comments_text(&self, task: &str) -> String {
-        let requests = self
-            .runtime
-            .list_decision_requests(None, Some(task), false)
-            .unwrap();
+        let requests =
+            task::list_decision_requests(&self.runtime, None, Some(task), false).unwrap();
         self.runtime
             .run_tool("orbit.task.show", json!({ "id": task }))
             .unwrap()["comments"]

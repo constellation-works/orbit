@@ -2,6 +2,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::TaskListFilter;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
@@ -183,7 +184,7 @@ pub(super) fn workspace_search(
             skipped_kinds.push("decision".to_string());
         } else if let Some(query) = query_owned.as_deref() {
             let states = resolve_decision_states(&params, &status_filters);
-            let found = rt.search_decision_history(query, &states, limit)?;
+            let found = task::search_decision_history(rt, query, &states, limit)?;
             let (hits, note) = super::decision::decision_branch(found, query);
             notes.extend(note);
             branches.push(hits);

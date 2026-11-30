@@ -1,5 +1,6 @@
 //! Regression for the reproduced per-process decision bundle scan cost.
 
+use orbit_core::app::task;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -212,8 +213,7 @@ fn fresh_processes_reuse_decision_proofs() {
             );
             assert_eq!(history["requests"][0]["state"], "answered");
             let request = counted(1, "owner lookup", || {
-                runtime
-                    .get_decision_request(spec["closed_request"].as_str().unwrap())
+                task::get_decision_request(&runtime, spec["closed_request"].as_str().unwrap())
                     .unwrap()
             })
             .unwrap();
@@ -222,12 +222,11 @@ fn fresh_processes_reuse_decision_proofs() {
         if phase == "corrupt" {
             assert_eq!(listed["warnings"].as_array().unwrap().len(), 1, "{listed}");
             assert!(
-                runtime.list_decision_requests(None, None, false).is_err(),
+                task::list_decision_requests(&runtime, None, None, false).is_err(),
                 "strict scans still reject corrupt bundles"
             );
             let request = counted(1, "lookup bypasses unrelated corrupt task", || {
-                runtime
-                    .get_decision_request(spec["closed_request"].as_str().unwrap())
+                task::get_decision_request(&runtime, spec["closed_request"].as_str().unwrap())
                     .unwrap()
             });
             assert!(request.is_some());
@@ -262,9 +261,15 @@ fn fresh_processes_reuse_decision_proofs() {
         .raise("codex", raise_input(&closed, "Which closed option?"))
         .unwrap();
     let request_id = raised["id"].as_str().unwrap();
-    fx.operator()
-        .answer_decision_request_as_human(request_id, "1", None, "human:operator".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.operator(),
+        request_id,
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         fx.runtime.get_task(&closed).unwrap().status,
         orbit_types::task::TaskStatus::Done

@@ -20,6 +20,7 @@ use crate::OrbitRuntime;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
 };
+use crate::app::task;
 
 impl SharedOpenTasks {
     pub(in super::super) fn get(&self, runtime: &OrbitRuntime) -> Result<&[Task], OrbitError> {
@@ -370,8 +371,7 @@ pub(in super::super) fn read_attention_sources(
                 &raw_comments,
             )?;
             let requests = if needs_decisions {
-                runtime
-                    .task_decision_requests_in(&task, &row_history, &comments, now)?
+                task::task_decision_requests_in(runtime, &task, &row_history, &comments, now)?
                     .into_iter()
                     .filter(|request| request.state == DecisionRequestState::Open)
                     .collect::<Vec<_>>()
@@ -424,10 +424,7 @@ pub(in super::super) fn read_attention_sources(
                     .find(|request| {
                         request.gate == DecisionGate::PluginRequest
                             && request.plugin_apply.as_ref().is_some_and(|apply| {
-                                !crate::application::task::is_plugin_decision_holder(
-                                    &task,
-                                    &apply.plugin,
-                                )
+                                !task::is_plugin_decision_holder(&task, &apply.plugin)
                             })
                     })
                     .or_else(|| requests.iter().find(|request| request.gate == gate))

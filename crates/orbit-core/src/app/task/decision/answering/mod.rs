@@ -3,7 +3,7 @@
 mod admission;
 #[cfg(feature = "test-support")]
 pub(crate) mod answer_checkpoint;
-mod options;
+mod option;
 mod record;
 
 mod resident;
@@ -11,10 +11,14 @@ mod resident;
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
+use crate::application::task::DeferredApprovalEffects;
 use crate::application::task::TriageTarget;
-use crate::application::task::transitions::DeferredApprovalEffects;
 
-pub(in crate::application::task) use admission::{decision_comment, ensure_request_answerable};
+pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
+pub use record::answer_decision_request_as_human;
+pub(crate) use record::{
+    answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+};
 pub(crate) use resident::resident_triage_refusal;
 
 /// What an answer's comment says when its rewrite discarded the task's

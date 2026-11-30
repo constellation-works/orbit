@@ -41,6 +41,7 @@ use super::wake::{
 };
 use crate::OrbitRuntime;
 use crate::app::notice::{NoticeListFilter, NoticeStatusFilter};
+use crate::app::task;
 
 /// Most watched tasks one digest reads.
 const MAX_WATCHED_TASKS: usize = 200;
@@ -249,7 +250,7 @@ fn resident_task_wake_item(
     task: &Task,
     updated_at: Option<DateTime<Utc>>,
 ) -> Result<ResidentTaskWakeItem, OrbitError> {
-    let requests = rt.get_task_decision_requests(task.id.as_str())?;
+    let requests = task::get_task_decision_requests(rt, task.id.as_str())?;
     Ok(ResidentTaskWakeItem::new(
         task.status,
         task.pr_status.as_deref(),
@@ -394,7 +395,7 @@ pub(crate) fn resident_due(
     );
     wake_observation.insert(
         ResidentWakeItemKey::Assignment,
-        settled_decisions(&rt.get_task_decision_requests(&task.id)?),
+        settled_decisions(&task::get_task_decision_requests(rt, &task.id)?),
     );
     // Tasks `watch` names never leave the set, so one hash keeps the
     // grant small; any change to one of them wakes.

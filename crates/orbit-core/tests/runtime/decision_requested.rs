@@ -4,6 +4,7 @@
 //! superseded. Member state persisted before the variant existed still
 //! loads and runs.
 
+use orbit_core::app::task;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -155,7 +156,7 @@ impl Fixture {
 
     /// The one open decision request `escalate` raised on `task`'s episode.
     fn raise_request(&self, task: &str) -> orbit_types::task::DecisionRequest {
-        let requests = self.runtime.get_task_decision_requests(task).unwrap();
+        let requests = task::get_task_decision_requests(&self.runtime, task).unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert_eq!(
             requests[0].state,
@@ -402,7 +403,7 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
         )
         .unwrap();
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Superseded
     );
     evaluate_routine(
@@ -459,7 +460,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
     )
     .unwrap();
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Answered
     );
 

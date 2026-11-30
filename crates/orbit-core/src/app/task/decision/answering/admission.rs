@@ -6,7 +6,7 @@ use orbit_types::task::{DecisionRequest, DecisionRequestState};
 /// Refuse an answer to `request` as it reads now: one that is not open
 /// (expired, answered or superseded) or whose answer it does not allow.
 /// Nothing is written.
-pub(in crate::application::task) fn ensure_request_answerable(
+pub(in crate::app::task) fn ensure_request_answerable(
     request: &DecisionRequest,
     answer_id: &str,
 ) -> Result<(), OrbitError> {
@@ -64,7 +64,7 @@ pub(in crate::application::task) fn ensure_request_answerable(
 }
 
 /// The human comment an applied answer records beside its own effect.
-pub(in crate::application::task) fn decision_comment(
+pub(in crate::app::task) fn decision_comment(
     request: &DecisionRequest,
     answer_id: &str,
     label: &str,

@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::{DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::{self, ScriptGrantOptions, ScriptGrantState};
 use orbit_engine::Dispatch;
@@ -122,15 +122,15 @@ impl Fixture {
     }
 
     fn answer(&self, request: &DecisionRequest, answer: &str) -> Result<DecisionRequest, String> {
-        self.runtime
-            .answer_decision_request_as_human(
-                &request.id,
-                answer,
-                None,
-                HUMAN.to_string(),
-                Some("cli".to_string()),
-            )
-            .map_err(|error| error.to_string())
+        task::answer_decision_request_as_human(
+            &self.runtime,
+            &request.id,
+            answer,
+            None,
+            HUMAN.to_string(),
+            Some("cli".to_string()),
+        )
+        .map_err(|error| error.to_string())
     }
 
     fn tool(&self, tool: &str, input: serde_json::Value, session: ToolSessionContext) -> String {
@@ -629,17 +629,20 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
 
 fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
     let fx = fixture();
-    fx.runtime
-        .register_decision_channel(CHANNEL, HUMAN, PLUGIN, vec![SENDER.to_string()])
-        .unwrap();
+    task::register_decision_channel(
+        &fx.runtime,
+        CHANNEL,
+        HUMAN,
+        PLUGIN,
+        vec![SENDER.to_string()],
+    )
+    .unwrap();
     fx.run();
     let (request, payload) = fx.only_open();
-    let token = fx
-        .runtime
-        .mint_decision_token(CHANNEL, &request.id)
-        .unwrap();
-    fx.runtime
-        .submit_decision_via_channel(DecisionSubmitParams {
+    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
+    task::submit_decision_via_channel(
+        &fx.runtime,
+        DecisionSubmitParams {
             channel: CHANNEL.to_string(),
             request_id: request.id.clone(),
             answer_id: "grant".to_string(),
@@ -651,8 +654,9 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
             caller: DecisionSubmitCaller::PluginCallback {
                 plugin: PLUGIN.to_string(),
             },
-        })
-        .expect("the bound channel relays the human's answer");
+        },
+    )
+    .expect("the bound channel relays the human's answer");
     let grant = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
     assert_eq!(grant.digest, payload.digest);
     assert_eq!(grant.provenance, format!("decision-channel {CHANNEL}"));
@@ -660,15 +664,17 @@ fn a_registered_channel_answer_writes_the_grant_with_channel_provenance() {
 
 fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
     let fx = fixture();
-    fx.runtime
-        .register_decision_channel(CHANNEL, HUMAN, PLUGIN, vec![SENDER.to_string()])
-        .unwrap();
+    task::register_decision_channel(
+        &fx.runtime,
+        CHANNEL,
+        HUMAN,
+        PLUGIN,
+        vec![SENDER.to_string()],
+    )
+    .unwrap();
     fx.run();
     let (request, _) = fx.only_open();
-    let token = fx
-        .runtime
-        .mint_decision_token(CHANNEL, &request.id)
-        .unwrap();
+    let token = task::mint_decision_token(&fx.runtime, CHANNEL, &request.id).unwrap();
 
     // An agent session answering through the tool surface.
     let answer = fx.tool(
@@ -689,16 +695,15 @@ fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
         "{grant}"
     );
     // An agent-attributed human answer.
-    let attributed = fx
-        .runtime
-        .answer_decision_request_as_human(
-            &request.id,
-            "grant",
-            None,
-            "codex".to_string(),
-            Some("cli".to_string()),
-        )
-        .expect_err("an agent label is not a human");
+    let attributed = task::answer_decision_request_as_human(
+        &fx.runtime,
+        &request.id,
+        "grant",
+        None,
+        "codex".to_string(),
+        Some("cli".to_string()),
+    )
+    .expect_err("an agent label is not a human");
     assert!(
         attributed.to_string().contains("`codex` is automation"),
         "{attributed}"
@@ -717,9 +722,9 @@ fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
             "is not bound to plugin `rogue-plugin`",
         ),
     ] {
-        let error = fx
-            .runtime
-            .submit_decision_via_channel(DecisionSubmitParams {
+        let error = task::submit_decision_via_channel(
+            &fx.runtime,
+            DecisionSubmitParams {
                 channel: CHANNEL.to_string(),
                 request_id: request.id.clone(),
                 answer_id: "grant".to_string(),
@@ -729,8 +734,9 @@ fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
                 auth_results: Some(AUTH_PASS.to_string()),
                 raw_message: None,
                 caller: caller.clone(),
-            })
-            .expect_err("only the bound channel relays a human answer");
+            },
+        )
+        .expect_err("only the bound channel relays a human answer");
         assert!(error.to_string().contains(reason), "{error}");
     }
     assert!(

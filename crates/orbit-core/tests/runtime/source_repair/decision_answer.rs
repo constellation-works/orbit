@@ -92,15 +92,15 @@ pub(super) fn answer(
     request: &DecisionRequest,
     option: &str,
 ) -> Result<(), orbit_common::OrbitError> {
-    f.runtime
-        .answer_decision_request_as_human(
-            &request.id,
-            option,
-            None,
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .map(|_| ())
+    orbit_core::app::task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        option,
+        None,
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .map(|_| ())
 }
 
 /// The incident: the option's rewrite changed the specification the failure
@@ -145,8 +145,7 @@ fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
         "the discarded candidate's pull request is closed"
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -355,8 +354,7 @@ fn a_held_review_decision_split_applies_the_rewrite() {
         follow_up.relations
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -430,8 +428,7 @@ fn a_running_delivery_refuses_the_split_without_filing_it() {
     assert_eq!(task.acceptance_criteria, criteria);
     assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -478,8 +475,7 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
         ["Continue the same PR"]
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -545,8 +541,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(status(&f), TaskStatus::InProgress);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -584,8 +579,7 @@ fn plant_open_low_finding(f: &Fixture) {
 }
 
 fn offered(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
-    f.runtime
-        .get_task_decision_requests(&f.task)
+    orbit_core::app::task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .find(|candidate| candidate.id == request.id)
@@ -783,8 +777,7 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
     assert_eq!(task.description, description);
     assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,

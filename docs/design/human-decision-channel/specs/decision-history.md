@@ -96,7 +96,7 @@ resolution. Three neighbours share the word and are not shown:
 ## 2. The read contract
 
 The shared `decision.list` operation
-(`crates/orbit-core/src/application/task/decision/listing.rs::list_decision_requests_projected`)
+(`crates/orbit-core/src/app/task/decision/listing.rs::list_decision_requests_projected`)
 gains the parameters below. The CLI, the MCP tool and `GET /api/decisions` all take them.
 A call that passes none of them returns exactly what it returns today.
 

@@ -1,6 +1,7 @@
 //! Numbered and legacy decision documents resolve the same rule references.
 
-use orbit_core::application::task::corpus_content_digest;
+use orbit_core::app::task;
+use orbit_core::app::task::corpus_content_digest;
 
 use super::{FUTURE, Fixture, raise_input, rule_doc};
 
@@ -24,15 +25,15 @@ fn numbered_and_plain_decision_paths_accept_the_same_rule_references() {
         };
         fx.write_decision_file_committed(stem, &markdown);
         let operator = fx.operator();
-        operator
-            .set_decision_rule_auto(&format!("{topic}/sign-off"), true, "human:operator")
-            .unwrap();
-        operator
-            .set_decision_rule_auto("sign-off", false, "human:operator")
-            .unwrap();
-        operator
-            .set_decision_rule_auto("sign-off", true, "human:operator")
-            .unwrap();
+        task::set_decision_rule_auto(
+            &operator,
+            &format!("{topic}/sign-off"),
+            true,
+            "human:operator",
+        )
+        .unwrap();
+        task::set_decision_rule_auto(&operator, "sign-off", false, "human:operator").unwrap();
+        task::set_decision_rule_auto(&operator, "sign-off", true, "human:operator").unwrap();
         fx.commit_all("approve the fixture rule");
         for topic in [format!("{topic}/sign-off"), "sign-off".into()] {
             let task = fx.task(&format!("Sign off on {topic}"));

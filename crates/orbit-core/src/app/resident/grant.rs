@@ -39,6 +39,7 @@ use orbit_types::workflow::{
 use super::control::{ResidentControlState, resident_control_from_history};
 use super::{ResidentEffectiveAuthority, resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::WorkspaceScope;
@@ -402,7 +403,8 @@ pub fn grant_resident_authority_as_dashboard_operator(
     }
     let request = match raised.request {
         Some(request) if raised.outcome == "requested" => {
-            Some(rt.answer_decision_request_as_human(
+            Some(task::answer_decision_request_as_human(
+                rt,
                 &request.id,
                 RESIDENT_AUTHORITY_GRANT,
                 Some(RESIDENT_DASHBOARD_GRANT_NOTE.to_string()),
@@ -495,8 +497,7 @@ fn raise_resident_grant_request(
             "`quote` must be at most {RESIDENT_MAX_QUOTE_CHARS} characters"
         )));
     }
-    let existing = rt
-        .get_task_decision_requests(&task.id)?
+    let existing = task::get_task_decision_requests(rt, &task.id)?
         .into_iter()
         .find(|request| {
             request.gate == DecisionGate::ResidentAuthority
@@ -566,8 +567,7 @@ fn raise_resident_grant_request(
             ..Default::default()
         },
     )?;
-    let stored = rt
-        .get_task_decision_requests(&task.id)?
+    let stored = task::get_task_decision_requests(rt, &task.id)?
         .into_iter()
         .find(|candidate| candidate.id == request.id)
         .unwrap_or(request);

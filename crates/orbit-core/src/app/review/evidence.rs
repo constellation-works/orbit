@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use super::cargo_target::CargoOwners;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::TaskRecords;
 use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
@@ -1000,7 +1001,7 @@ pub(crate) fn resume_evidence_hold(
         };
         let mut open = false;
         let mut answered = false;
-        for request in runtime.get_task_decision_requests(task_id)? {
+        for request in task::get_task_decision_requests(runtime, task_id)? {
             if request.gate != DecisionGate::BlockTriage {
                 continue;
             }

@@ -6,6 +6,7 @@ use orbit_types::task::TaskStatus;
 use std::process::Command;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::retained_candidate::CANDIDATE_STATUS_LIMIT_OVERRIDE;
 
@@ -197,8 +198,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                     Some(&decision),
                 )
                 .expect("decision");
-            let requests = runtime
-                .list_decision_requests(None, Some(&task.id), false)
+            let requests = task::list_decision_requests(&runtime, None, Some(&task.id), false)
                 .expect("requests");
             let request = requests.last().expect("decision request");
             assert!(

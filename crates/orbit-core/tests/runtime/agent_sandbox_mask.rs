@@ -12,6 +12,8 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use orbit_core::adapter::engine_host::EngineHost;
+#[cfg(target_os = "linux")]
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
@@ -245,14 +247,14 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                     // Register through the operator path while the agent
                     // runs: the store and its staged write land on the host.
                     registrations += 1;
-                    runtime
-                        .register_decision_channel(
-                            &format!("mask-{registrations}"),
-                            "human:operator",
-                            "decision-mail",
-                            vec!["ops@example.com".to_string()],
-                        )
-                        .expect("register a channel after launch");
+                    task::register_decision_channel(
+                        &runtime,
+                        &format!("mask-{registrations}"),
+                        "human:operator",
+                        "decision-mail",
+                        vec!["ops@example.com".to_string()],
+                    )
+                    .expect("register a channel after launch");
                     assert!(
                         std::fs::read_to_string(decision_store.join("channels.json"))
                             .expect("host store")

@@ -4,6 +4,7 @@
 //! candidate, and an older requeue answer is refused with that resume.
 
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
@@ -104,9 +105,7 @@ fn hold_on_forge_observation(f: &mut Fixture) {
 }
 
 fn open_request(f: &Fixture) -> DecisionRequest {
-    let open: Vec<_> = f
-        .runtime
-        .get_task_decision_requests(&f.task)
+    let open: Vec<_> = task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)
@@ -173,11 +172,16 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     // The answer as attempted: an automation caller is refused, and the
     // human's answer keeps the task blocked with its candidate and hold.
     let before = held_snapshot(&f);
-    let refused = f
-        .runtime
-        .answer_decision_request_as_human(&request.id, "dismiss", None, "system".into(), None)
-        .unwrap_err()
-        .to_string();
+    let refused = task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        "dismiss",
+        None,
+        "system".into(),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(refused.contains("answered by a human"), "{refused}");
     assert_eq!(held_snapshot(&f), before);
 
@@ -229,8 +233,7 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
     );
     assert_eq!(held_snapshot(&f), before);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,

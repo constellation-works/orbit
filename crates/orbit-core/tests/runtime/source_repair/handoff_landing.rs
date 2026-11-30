@@ -5,7 +5,7 @@ use super::decision_answer::raise_block_triage;
 use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
 use super::*;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{DecisionListProfile, DecisionListQuery};
+use orbit_core::app::task::{self, DecisionListProfile, DecisionListQuery};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, HandoffLandingPullRequest, LeasePullRequest, MergedPullRequest,
@@ -164,7 +164,8 @@ impl TaskPrForge for Forge {
 }
 
 fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
-    f.runtime.answer_decision_request_as_human(
+    task::answer_decision_request_as_human(
+        &f.runtime,
         &request.id,
         "land",
         Some("Owner accepts the candidate".into()),
@@ -197,17 +198,16 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         "legacy stored request has only its original options"
     );
     for profile in [DecisionListProfile::Tool, DecisionListProfile::Dashboard] {
-        let listed = f
-            .runtime
-            .list_decision_requests_projected(
-                &DecisionListQuery {
-                    gates: vec!["block_triage".into()],
-                    task_id: Some(f.task.clone()),
-                    ..Default::default()
-                },
-                profile,
-            )
-            .unwrap();
+        let listed = task::list_decision_requests_projected(
+            &f.runtime,
+            &DecisionListQuery {
+                gates: vec!["block_triage".into()],
+                task_id: Some(f.task.clone()),
+                ..Default::default()
+            },
+            profile,
+        )
+        .unwrap();
         let rows = listed
             .get("requests")
             .or_else(|| listed.get("items"))
@@ -221,7 +221,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             "both operator surfaces receive the derived answer"
         );
     }
-    let compact = f.runtime.open_decisions_json(&f.task).unwrap();
+    let compact = task::open_decisions_json(&f.runtime, &f.task).unwrap();
     let card = compact
         .as_array()
         .unwrap()
@@ -280,8 +280,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), history);
         assert_eq!(f.runtime.get_task_comments(&f.task).unwrap(), comments);
         assert_eq!(
-            f.runtime
-                .get_decision_request(&request.id)
+            task::get_decision_request(&f.runtime, &request.id)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -292,16 +291,28 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     forge.0.lock().unwrap().pull = green;
     forge.0.lock().unwrap().merge_refusal = None;
     let agent = f.runtime.clone().with_actor(ActorIdentity::agent("codex"));
-    let error = agent
-        .answer_decision_request_as_human(&request.id, "land", None, "human:spoofed".into(), None)
-        .unwrap_err()
-        .to_string();
+    let error = task::answer_decision_request_as_human(
+        &agent,
+        &request.id,
+        "land",
+        None,
+        "human:spoofed".into(),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("only the operator"), "{error}");
     for actor in ["system", "precedent", "codex"] {
         assert!(
-            f.runtime
-                .answer_decision_request_as_human(&request.id, "land", None, actor.into(), None)
-                .is_err(),
+            task::answer_decision_request_as_human(
+                &f.runtime,
+                &request.id,
+                "land",
+                None,
+                actor.into(),
+                None
+            )
+            .is_err(),
             "automation cannot choose land: {actor}"
         );
     }
@@ -346,9 +357,15 @@ fn requeued_failure_handoff_settles_after_external_merge() {
         .with_task_pr_forge(Arc::new(forge.clone()))
         .with_actor(ActorIdentity::human("human:owner"));
     let request = raise_block_triage(&f);
-    f.runtime
-        .answer_decision_request_as_human(&request.id, "2", None, "human:owner".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        "2",
+        None,
+        "human:owner".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Backlog
@@ -383,9 +400,7 @@ fn required_review_hides_land_for_an_unreviewed_handoff() {
             .clone()
             .with_actor(ActorIdentity::human("human:owner"));
         let request = raise_block_triage(&f);
-        let current = f
-            .runtime
-            .get_decision_request(&request.id)
+        let current = task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap();
         assert_eq!(
