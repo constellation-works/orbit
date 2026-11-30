@@ -380,13 +380,40 @@ exec {shlex.quote(sys.executable)} "$@"
                                          "a guard/fixture ran before YAML preflight")
                         self.assertNotIn("SKIPPED", result.stdout)
 
-    def test_crates_only_fast_selection_does_not_require_yaml(self):
+    def test_crates_only_guard_modes_check_yaml_before_the_body_history_generator(self):
+        """The body-history generator runs for crates-only changes, so every guard
+        mode checks PyYAML before Cargo or any guard starts, while self-tests stay
+        unselected. --guards-core is the hosted CI guardrails route."""
         self.prepare_python_prerequisite()
-        self.env["GUARD_TEST_YAML_STATUS"] = "1"
-        result = self.run_guard("ci-guardrails.sh", "--fast")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(self.yaml_probe.exists(), "unselected fixtures imposed YAML dependency")
-        self.assert_self_tests(False)
+        invocations = (
+            ("--fast", {}),
+            ("--static", {}),
+            ("--guards-core", {"CI_SELF_TESTS": "changed"}),
+        )
+        history_check = self.guard_calls / "update-auto-task-body-history.py"
+        for mode, overrides in invocations:
+            for available in (False, True):
+                with self.subTest(mode=mode, yaml=available):
+                    self.log.unlink(missing_ok=True)
+                    self.yaml_probe.unlink(missing_ok=True)
+                    yaml_status = "0" if available else "1"
+                    result = self.run_guard(
+                        "ci-guardrails.sh", mode,
+                        env_overrides=dict(overrides, GUARD_TEST_YAML_STATUS=yaml_status))
+                    self.assertTrue(self.yaml_probe.exists(), "the YAML preflight did not run")
+                    if available:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(history_check.read_text().split(), ["--check"],
+                                         "the body-history check did not run")
+                        self.assert_self_tests(False, mode=mode)
+                    else:
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn("PyYAML", result.stderr)
+                        self.assertIn(f"python3 3.14.7 at {self.bin}/python3", result.stderr)
+                        self.assertIn("-m pip install PyYAML", result.stderr)
+                        self.assertFalse(self.log.exists(), "Cargo ran before YAML preflight")
+                        self.assertEqual(list(self.guard_calls.iterdir()), [],
+                                         "a guard ran before YAML preflight")
 
     def test_fast_crates_only_skips_self_tests_for_explicit_and_merge_bases(self):
         self.prepare_ci()
