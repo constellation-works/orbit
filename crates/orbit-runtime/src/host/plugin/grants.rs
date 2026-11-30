@@ -337,15 +337,7 @@ pub fn record_authorization(
 /// Read without judging the grant set: a row whose grants do not match its
 /// witness is refused whole by the loader, so no backend is built from it.
 pub fn recorded_program_paths(global_root: &Path, name: &str) -> BTreeMap<String, PathBuf> {
-    if !is_valid_namespace(name) {
-        return BTreeMap::new();
-    }
-    std::fs::read_to_string(plugin_grant_witness_path(global_root, name))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
-        .filter(|witness| {
-            witness.schema_version == WITNESS_SCHEMA_VERSION && witness.plugin == name
-        })
+    read_witness(global_root, name)
         .map(|witness| witness.programs)
         .unwrap_or_default()
 }
@@ -396,17 +388,10 @@ pub fn witnessed_program_paths(
     global_root: &Path,
     installed: &InstalledPlugin,
 ) -> Option<BTreeMap<String, PathBuf>> {
-    if !is_valid_namespace(&installed.name) {
-        return None;
-    }
-    std::fs::read_to_string(plugin_grant_witness_path(global_root, &installed.name))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
+    read_witness(global_root, &installed.name)
         .filter(|witness| {
-            witness.schema_version == WITNESS_SCHEMA_VERSION
-                && witness.plugin == installed.name
-                && witness.grants_digest
-                    == plugin_grants_digest(&installed.name, installed.enabled, &installed.grants)
+            witness.grants_digest
+                == plugin_grants_digest(&installed.name, installed.enabled, &installed.grants)
         })
         .map(|witness| witness.programs)
 }

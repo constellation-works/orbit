@@ -27,18 +27,6 @@ const OPERATION_BUDGET_BYTES: usize = 8 * 1024;
 const RATE_LIMIT_MAX_WINDOW_SECONDS: u32 = 86_400;
 /// Most admissions a rate limit may allow per window.
 const RATE_LIMIT_MAX_ADMISSIONS: u32 = 10_000;
-/// Every task status a predicate or transition may name.
-const TASK_STATUSES: &[&str] = &[
-    "proposed",
-    "backlog",
-    "in-progress",
-    "review",
-    "done",
-    "blocked",
-    "archived",
-    "rejected",
-    "someday",
-];
 /// Fields that name the object a call acts on. They bind to state, never to
 /// free text.
 const IDENTITY_FIELDS: &[&str] = &["id", "name", "path", "draft"];
@@ -643,7 +631,10 @@ fn direct_status(value: &Value) -> Result<(), String> {
 }
 
 fn known_status(status: &str) -> Result<(), String> {
-    if TASK_STATUSES.contains(&status) {
+    if orbit_types::task::TaskStatus::ALL
+        .iter()
+        .any(|value| value.cli_name() == status)
+    {
         Ok(())
     } else {
         Err(format!("`{status}` is not a task status"))
