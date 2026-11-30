@@ -108,8 +108,10 @@ pub use rule::{
     ReliabilityWindow,
 };
 
-/// Row cap for the per-run fact read backing the failure rate. Reaching it
-/// sets [`JobRunReliability::truncated`]; the cap is never applied silently.
+/// Row cap for the per-run fact read backing the failure rate. The read
+/// fetches one row past the cap; [`JobRunReliability::truncated`] is set
+/// only when matching rows beyond the cap were omitted, so a result of
+/// exactly this many rows is complete. The cap is never applied silently.
 const MAX_JOB_RUN_FACTS: usize = 200_000;
 
 /// Both reliability readings for one workspace, plus the window they share.
