@@ -217,8 +217,15 @@ function render() {
   if (!editable()) editing = null;
   const restoreBody = captureFocus(body);
   const restoreControls = captureFocus($("fleet-controls"));
+  const grid = body.querySelector('.fleet-grid-wrap');
+  const scroll = grid && { left: grid.scrollLeft, top: grid.scrollTop };
   renderControls(lastPayload);
   body.replaceChildren(...view(lastPayload));
+  const nextGrid = body.querySelector('.fleet-grid-wrap');
+  if (scroll && nextGrid) {
+    nextGrid.scrollLeft = scroll.left;
+    nextGrid.scrollTop = scroll.top;
+  }
   restoreBody();
   restoreControls();
   renderDialog();
