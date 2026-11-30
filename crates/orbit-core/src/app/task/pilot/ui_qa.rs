@@ -5,6 +5,16 @@ use serde_json::{Value, json};
 
 use super::post_deploy::PostDeployRequirement;
 
+const ANOTHER_HOST_PHRASES: [&str; 7] = [
+    "another host",
+    "second host",
+    "second registered host",
+    "remote host",
+    "non-serving host",
+    "two hosts",
+    "two-host",
+];
+
 /// Drop browser-tool availability warnings for manual UI QA on a UI task.
 ///
 /// Implementers use the host's verified browser kit, which is not a registered
@@ -24,6 +34,45 @@ pub(super) fn drop_false_manual_ui_qa_warnings(assessment: &mut Value, task: &Ta
         Some(text) => !false_manual_ui_qa_tool_warning(text, task),
         None => true,
     });
+}
+
+/// Drop the agent's multi-host QA warning for a criterion it typed
+/// `post_deploy`. The criterion is owed after deployment and holds no
+/// admission, so the warning must not hold promotion before it can deploy.
+/// Warnings that name no criterion, or another criterion, stay.
+pub(super) fn drop_post_deploy_multi_host_qa_warnings(
+    assessment: &mut Value,
+    post_deploy: &[PostDeployRequirement],
+) {
+    if post_deploy.is_empty() {
+        return;
+    }
+    let Some(warnings) = assessment
+        .get_mut("utility_warnings")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    warnings.retain(|warning| {
+        let Some(text) = super::promotion::warning_text(warning) else {
+            return true;
+        };
+        let owed = criterion_index(text).is_some_and(|index| {
+            post_deploy
+                .iter()
+                .any(|requirement| requirement.criterion == index + 1)
+        });
+        !(owed && names_multi_host_qa(text))
+    });
+}
+
+fn names_multi_host_qa(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("fleet pull")
+        || lower.contains("multi-host")
+        || ANOTHER_HOST_PHRASES
+            .iter()
+            .any(|phrase| lower.contains(phrase))
 }
 
 /// Hold explicit manual QA that needs another host or a real Fleet pull.
@@ -52,17 +101,9 @@ pub(super) fn attach_multi_host_qa_warnings(
         let text = criterion.to_ascii_lowercase();
         let manual =
             text.contains("manual") && (text.contains("qa") || text.contains("quality assurance"));
-        let another_host = [
-            "another host",
-            "second host",
-            "second registered host",
-            "remote host",
-            "non-serving host",
-            "two hosts",
-            "two-host",
-        ]
-        .iter()
-        .any(|phrase| text.contains(phrase));
+        let another_host = ANOTHER_HOST_PHRASES
+            .iter()
+            .any(|phrase| text.contains(phrase));
         let accepted_pull = text.contains("fleet pull") && text.contains("accepted");
         let simulated = [
             "mock host",

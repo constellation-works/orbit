@@ -51,6 +51,16 @@ fn backlog_task(workspace: &Workspace) -> Task {
 /// Apply one assessment carrying `post_deploy` through the routine
 /// prepare/apply actions.
 fn apply(workspace: &Workspace, task: &Task, post_deploy: Value) -> Value {
+    apply_with_warnings(workspace, task, post_deploy, json!([]))
+}
+
+/// [`apply`] with the agent's own `utility_warnings`.
+fn apply_with_warnings(
+    workspace: &Workspace,
+    task: &Task,
+    post_deploy: Value,
+    utility_warnings: Value,
+) -> Value {
     let prepared = workspace.prepare(&[&task.id]);
     workspace.action(
         "apply_task_pilot_results",
@@ -64,7 +74,8 @@ fn apply(workspace: &Workspace, task: &Task, post_deploy: Value) -> Value {
                 "assessment_rationale": "README.md contains the affected material.",
                 "validation_approach": "Exercise delivery settlement.",
                 "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
-                "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+                "adr_conflicts": [], "utility_warnings": utility_warnings,
+                "surface_warnings": [],
                 "duplicate_of": null, "already_landed": null,
                 "post_deploy": post_deploy,
             }]}],
@@ -197,7 +208,24 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
         "criterion": 1, "host": HOST, "command": COMMAND,
         "evidence": "Only the deployed dashboard on the host can route to a second host.",
     }]);
-    let applied = apply(&workspace, &task, typed);
+    // The pilot prompt's multi-host rule can make the agent hold both criteria.
+    let agent_warnings = json!([
+        {
+            "text": concat!(
+                "Criterion 1 requires manual QA with a second registered host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            "text": concat!(
+                "Criterion 2 requires manual QA with another host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+    ]);
+    let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
