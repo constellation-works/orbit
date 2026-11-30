@@ -1,6 +1,6 @@
 //! Provider invocation, execution and continuity fallback.
 
-use orbit_agent::AgentRequest;
+use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
 use orbit_tools::plugin::BrokeredCaller;
@@ -12,9 +12,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::super::super::super::dispatcher::DispatchError;
-use super::super::super::super::argv::{
-    apply_provider_runtime_arg_fixups, codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
-};
 use super::super::super::super::envelope::{agent_visible_tools, cli_agent_envelope_json};
 use super::super::super::super::launcher::{orbit_tool_env, resolve_provider_launcher};
 use super::super::super::super::plugin_broker::RunPluginBroker;
@@ -26,6 +23,9 @@ use super::super::super::prepare::{
 use super::super::{CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess};
 use super::{environment, preparation};
 use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::cli_runner::argv::{
+    codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
+};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
@@ -99,7 +99,7 @@ fn stage_provider_argv(
     // build-admission credit has been earned yet, so the budget derives from
     // the runtime alone: the provider stops itself before Orbit's wall clock
     // kills it. [ORB-11337] [ORB-15206]
-    let print_timeout = apply_provider_runtime_arg_fixups(
+    let print_timeout = apply_antigravity_print_timeout(
         ctx.provider_enum,
         &mut subprocess_args,
         ctx.wall_clock_timeout,
