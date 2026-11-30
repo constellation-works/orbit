@@ -102,7 +102,12 @@ historical explorer uptake fields remain readable for concluded experiments.
    Concluded and abandoned experiments apply no overlay to a fresh delivery and enroll no
    new tasks. Paused experiments and retired arms retain their existing-assignment behavior.
    Already admitted owner runs, same-task children and owner-issued follower receipts retain
-   their captured treatment on resume, even after conclusion. This replaces the earlier rule
+   their captured treatment on resume, even after conclusion. Crew memory is gated separately:
+   a captured block from a live memory arm is delivered only when the dispatch role and model
+   match and any running shadow or live experiment in the workspace has a memory arm. This
+   workspace gate may be kept open by a different experiment. A claimed dispatch sends its
+   captured block only after the owner confirms the gate is on; an off or unavailable
+   observation suppresses delivery without changing the receipt. This replaces the earlier rule
    that kept terminal experiment treatment active until the task itself became terminal;
    [ORB-21202] implemented this admission-authority change.
 4. **One experiment per surface per task.** A task can be in several experiments only when

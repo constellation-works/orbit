@@ -258,7 +258,13 @@ require operator capability; agent sessions are refused. `show`, `list` and
   chosen arm files one proposed task naming the experiment, arm, readout
   verdict and overlay; no arm files nothing. Assignment stops; fresh admissions
   apply no overlay while already-admitted runs and claims keep their captured
-  treatment. It changes no configuration or repository file.
+  treatment, including on resume. Crew memory is the exception: a captured block
+  from a live memory arm is sent only when the dispatch role and model match and
+  any running shadow or live experiment in the workspace has a memory arm; that
+  gate may come from a different experiment. Owner dispatch checks the workspace
+  gate, while a claim sends captured bytes only after the owner confirms it is
+  on. An off or unavailable owner observation suppresses delivery without
+  changing the capture. Concluding changes no configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
   abandoned experiment with its arms, events and assignments. It is refused for
   running or paused experiments, any that ran live and assigned tasks to arms
