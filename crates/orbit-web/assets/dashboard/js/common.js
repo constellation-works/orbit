@@ -860,11 +860,15 @@ function workspacePath(path, workspace) {
   return `${path}${sep}workspace=${encodeURIComponent(workspace)}`;
 }
 
-// The host a run link names when none is given: the selected host, or the
-// serving host by name. Naming the serving host too keeps a link from opening
-// on a host this browser remembers.
+// The host a run link names when none is given: the selected host, an explicit
+// serving-host marker, or the serving host by name. The marker remains
+// available when a failed host listing clears `servingHost`, so a remembered
+// remote cannot capture the link.
 function selectedRunHost() {
-  return currentHost || (servingHost ? servingHost.name : null);
+  if (currentHost) return currentHost;
+  const query = new URLSearchParams(window.location.search);
+  if (query.has("host") && query.get("host") === "") return "";
+  return servingHost ? servingHost.name : null;
 }
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
