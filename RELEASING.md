@@ -252,7 +252,10 @@ else
 fi
 ```
 
-A rejected push means `origin/release/vX.Y.Z` already exists with other history. The recovery block stops there rather than force-pushing; inspect the remote branch before deciding anything.
+A rejected push has two causes, and both blocks stop at either one without force-pushing. Ask origin whether it holds the branch with `git ls-remote --heads origin refs/heads/release/vX.Y.Z`, which must exit 0 (a failed command also prints nothing). Then read the reason Git printed with the rejection:
+
+- **`(fetch first)` or `(non-fast-forward)` with a commit printed: a collision.** `origin/release/vX.Y.Z` already exists with other history. Run `git fetch origin` and inspect `git log origin/release/vX.Y.Z` before deciding anything. Don't force-push.
+- **Any other refusal.** Git's reason names what refused the push, for example `(pre-receive hook declined)` or a ruleset message. If `ls-remote` printed nothing, origin does not hold the branch, so the refusal is not a collision and no pull request was opened. Ask the repository admin why origin refuses the release branch, then rerun the recovery block. If it printed a commit, inspect that branch as in the collision case. Don't force-push, and don't push under another name to get past the refusal.
 
 Use the commit identity of the agent running the release. `git log` shows each agent's canonical email.
 
