@@ -56,6 +56,45 @@ fn storage_classification_keeps_each_layer_message() {
 }
 
 #[test]
+fn every_task_pilot_refusal_code_classifies_as_expected() {
+    use orbit_common::TaskPilotRefusalCode;
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::telemetry::incident::FailureClass;
+    use orbit_types::telemetry::incident::classify_failure;
+
+    // Adding a variant stops the match below from compiling. Add the new code
+    // to both the match and this list; the match cannot update the list itself.
+    let codes = [
+        TaskPilotRefusalCode::UnsupportedStatus,
+        TaskPilotRefusalCode::HumanCrew,
+        TaskPilotRefusalCode::AlreadyRunning,
+        TaskPilotRefusalCode::DeliveryRunning,
+        TaskPilotRefusalCode::ReplicaCheckout,
+    ];
+    for code in codes {
+        match code {
+            TaskPilotRefusalCode::UnsupportedStatus
+            | TaskPilotRefusalCode::HumanCrew
+            | TaskPilotRefusalCode::AlreadyRunning
+            | TaskPilotRefusalCode::DeliveryRunning
+            | TaskPilotRefusalCode::ReplicaCheckout => {}
+        }
+        // The audit row stores the rendered refusal, so classify that text.
+        let rendered =
+            OrbitError::task_pilot_refused(code, "task ORB-30519 was refused").to_string();
+        assert_eq!(
+            classify_failure(
+                "orbit.task.repilot",
+                AuditEventStatus::Failure,
+                Some(&rendered)
+            ),
+            FailureClass::Expected,
+            "a typed task-pilot refusal must classify as expected: {rendered}"
+        );
+    }
+}
+
+#[test]
 fn timeout_is_the_variant_not_the_words() {
     let timeout = OrbitError::ExecutionTimeout {
         timeout_ms: 5,

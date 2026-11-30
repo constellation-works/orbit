@@ -12,7 +12,10 @@ use crate::workflow::PROVIDER_LIMIT_MARKER;
 /// `OrbitError` variant's `Display` rendering in `orbit-common`; the
 /// auto-fix marker identifies a held stop recorded by the pipeline worker,
 /// as does the stale-base marker for a `delivery_stale_branch` worktree
-/// setup refusal whose audit row carries no typed code.
+/// setup refusal whose audit row carries no typed code. The task-pilot
+/// codes are the wire names of `TaskPilotRefusalCode` in `orbit-common`,
+/// which renders them as the message prefix; that crate's test pins every
+/// variant here.
 /// Matching is lowercase substring, so a wrapped/prefixed message still
 /// classifies.
 const EXPECTED_FAILURE_MARKERS: &[&str] = &[
@@ -29,6 +32,11 @@ const EXPECTED_FAILURE_MARKERS: &[&str] = &[
     "companion not installed",
     "auto_fix_stopped:",
     "worktree setup refusing stale base:",
+    "task_pilot_unsupported_status",
+    "task_pilot_human_crew",
+    "task_pilot_already_running",
+    "task_pilot_delivery_running",
+    "task_pilot_replica_checkout",
 ];
 
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).

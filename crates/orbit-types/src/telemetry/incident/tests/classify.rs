@@ -146,3 +146,37 @@ fn deferral_rows_and_provider_usage_limits_classify_as_deferred() {
         "a provider failure other than a usage limit stays a failure"
     );
 }
+
+#[test]
+fn task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected() {
+    // Guards the ORB-30519 repilot refusals (ORB-30781), which the dashboard
+    // listed as unexpected signatures. Keyed on the typed code, not the prose.
+    // The rendering of `OrbitError::TaskPilotRefused`: `{code}: {message}`.
+    let refusals = [
+        "task_pilot_already_running: task ORB-30519 is already held by pilot run jrun-20261129-2341-c1; wait for it to finish or cancel it",
+        "task_pilot_delivery_running: task ORB-30519 is admitted to delivery run jrun-20261129-2341-c2; wait for it to finish or cancel it",
+        "task_pilot_replica_checkout: this checkout is a replica of owner machine dk-server; run the pilot on the owner",
+        "task_pilot_unsupported_status: task ORB-30519 has status `review`; only proposed and backlog tasks may be repiloted.",
+        "task_pilot_human_crew: task ORB-30519 is assigned to human crew dk-server: operator work the task pilot never assesses; reassign it to an agent crew first",
+    ];
+    for surface in ["orbit.task.repilot", "task.mutation"] {
+        for refusal in refusals {
+            assert_eq!(
+                classify_failure(surface, AuditEventStatus::Failure, Some(refusal)),
+                FailureClass::Expected,
+                "a typed task-pilot refusal is a documented guard: {surface} {refusal}"
+            );
+        }
+    }
+
+    for prose in [
+        "task pilot could not start for ORB-30519: worker unavailable",
+        "execution failed: deterministic action apply_task_pilot_results failed: result file unreadable",
+    ] {
+        assert_eq!(
+            classify_failure("job run-task-pilot", AuditEventStatus::Failure, Some(prose)),
+            FailureClass::Unexpected,
+            "a task-pilot mention without a refusal code stays unexpected: {prose}"
+        );
+    }
+}
