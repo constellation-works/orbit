@@ -72,8 +72,8 @@ pub(super) fn drop_post_deploy_multi_host_qa_warnings(
 
 /// The 1-based criterion numbers `text` names: each `criterion` or `criteria`
 /// word and the numbers of the list after it ("criterion 1 and 2", "criteria
-/// 1, 2 or 3"). A digit outside such a list, such as the 2 in the host name
-/// `dk-server-2`, names no criterion.
+/// 1, 2 or 3", "criteria 1, 2, and 3"). A digit outside such a list, such as
+/// the 2 in the host name `dk-server-2`, names no criterion.
 fn named_criterion_numbers(text: &str) -> Vec<usize> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut numbers = Vec::new();
@@ -85,10 +85,13 @@ fn named_criterion_numbers(text: &str) -> Vec<usize> {
         while let Some(number) = words.get(next).and_then(|word| parse_word_number(word)) {
             numbers.push(number);
             let mut after = next + 1;
-            if !words[next].ends_with(',') {
-                if !words.get(after).is_some_and(|word| is_list_joiner(word)) {
-                    break;
+            if words[next].ends_with(',') || words[next].ends_with(';') {
+                if words.get(after).is_some_and(|word| is_list_joiner(word)) {
+                    after += 1;
                 }
+            } else if !words.get(after).is_some_and(|word| is_list_joiner(word)) {
+                break;
+            } else {
                 after += 1;
             }
             next = after;
