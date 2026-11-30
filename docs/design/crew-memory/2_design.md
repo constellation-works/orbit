@@ -236,6 +236,7 @@ Each slice is one task, filed only after this design is accepted:
 - [ORB-26501] — removes the external surface and keeps the machinery dormant (§1)
 - [ORB-10736] — retired the native project-learning subsystem
 - [ORB-27813] — retires the `crew_memory_dream` routine from the shipped default routines
-- [ORB-24978] — brings the live dream mint back under 25 s by reading the dreaming tasks once per fire
+- [ORB-24978] — reads the dreaming tasks once per fire and reuses that list for settlement and deduplication. Its disposable-fixture benchmark measured a median p95 of 5.587 s against a 19.710 s baseline (under 25 s); that result is fixture evidence, not a production p95.
+  ORB-25638 later recorded one production invocation at 3.082 s on November 16, after a separate pre-change production invocation at 38.678 s on November 14. These are individual observations; they do not establish a post-change production p95 or isolate the change's effect.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
