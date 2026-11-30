@@ -1127,9 +1127,12 @@ unreachable example.
 **Hosts** shows each host as a card with its machine ID, SSH target, task
 prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. With
 more than six hosts, the cards become compact rows showing the host name and
-state, health readings or their status, Orbit version, and task prefix;
-unreachable hosts appear first. Select a row to open its drawer for the machine
-ID and SSH target. A host shows `Reading telemetry…` until its first readings
+state with health readings or their status. Rows also show Orbit version and
+task prefix only when the Fleet pane is wider than 1,000 px; those fields are
+hidden at 1,000 px or less. At 640 px or less, only the CPU meter or telemetry
+status remains alongside the host name and state. Unreachable hosts appear
+first. Select a row to open its drawer for Orbit version, task prefix, machine
+ID, and SSH target. A host shows `Reading telemetry…` until its first readings
 arrive, and an unreachable host shows its state instead of readings. A host
 that has not been probed is never read, so it shows `Telemetry unavailable`
 without waiting.
