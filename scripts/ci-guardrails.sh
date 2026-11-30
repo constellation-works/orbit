@@ -645,9 +645,11 @@ if [[ "$checks" == false ]]; then
   # Beside the exclusive lane, each pool command starts at lowered priority.
   # About 6 s of CPU time across about 63 s of wall time, nearly all of it
   # fixed slow-child and hang delays. The helper's deadlines run on an
-  # injected clock, and a fixture step fails only after 120 s without output,
-  # which no correct run nears on a saturated host, so it runs beside the
-  # build instead of extending the exclusive suites.
+  # injected clock. A fixture step is killed after 120 s without output, with
+  # each output refreshing that inactivity window; an independent 300 s
+  # absolute ceiling also kills a step that keeps writing. Neither deadline
+  # is approached by a correct run, so it runs beside the build instead of
+  # extending the exclusive suites.
   start_waiting_guard "$repo_root/scripts/test-ci-download-verified.py"
   # Start the longer repository scans first; the pool keeps pool_width running.
   # The dependency-direction self-test set the pool wall on hosted runs
