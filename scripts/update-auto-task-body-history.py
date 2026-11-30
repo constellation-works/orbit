@@ -170,6 +170,46 @@ def same_body(left, right):
     return all(left[key] == right[key] for key in ("digest", "settings", "comments"))
 
 
+def load_baselines(refs, name, revision):
+    paths = (OUTPUT, SOURCES, SUBSTITUTED)
+    baselines = []
+    issues = []
+    for ref in refs or ["HEAD"]:
+        values = []
+        for path in paths:
+            relative_path = path.relative_to(ROOT)
+            try:
+                raw = source(relative_path, ref)
+            except ValueError as exc:
+                issues.append(f"{ref} {relative_path}: {exc}")
+                break
+            if raw is None or raw == "":
+                issues.append(f"{ref} {relative_path}: committed file is unavailable")
+                break
+            try:
+                value = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                issues.append(
+                    f"{ref} {relative_path}: invalid JSON at line {exc.lineno}, "
+                    f"column {exc.colno} ({exc.msg})"
+                )
+                break
+            if not isinstance(value, dict):
+                issues.append(f"{ref} {relative_path}: expected a JSON object")
+                break
+            values.append(value)
+        else:
+            baselines.append(tuple(values))
+    if not baselines:
+        details = "; ".join(issues) or "no committed integration snapshot is available"
+        raise ValueError(
+            f"cannot verify substituted metadata for {name} at {revision}: "
+            f"no usable committed baseline ({details}); make historical revision "
+            f"{revision} available and rerun --check"
+        )
+    return baselines, issues
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -184,16 +224,10 @@ def main():
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     refs = integration_refs()
     snapshots = {}
-    # A substituted source cannot reproduce the original digest. In check mode,
-    # compare all three inputs with an available committed integration snapshot
-    # (or HEAD when there is no integration ref), never with the candidate itself.
-    baselines = []
-    if args.check:
-        for ref in refs or ["HEAD"]:
-            values = [source(path.relative_to(ROOT), ref)
-                      for path in (OUTPUT, SOURCES, SUBSTITUTED)]
-            if all(values):
-                baselines.append(tuple(json.loads(value) for value in values))
+    # A substituted source cannot reproduce the original digest. Load committed
+    # metadata only if a missing historical revision needs that fallback.
+    baselines = None
+    baseline_issues = []
     names = set(history) | {asset.stem for asset in (ROOT / ASSETS).glob("*.yaml")}
     for name in sorted(names):
         path = (ASSETS / f"{name}.yaml").as_posix()
@@ -259,14 +293,21 @@ def main():
                 None,
             ) or record(raw, revision)
             if args.check and fixture_fallback and revision in substituted.get(name, []):
+                if baselines is None:
+                    baselines, baseline_issues = load_baselines(refs, name, revision)
                 if not any(
                     candidate in baseline_history.get(name, [])
                     and baseline_sources.get(name, {}).get(revision) == raw
                     and revision in baseline_substituted.get(name, [])
                     for baseline_history, baseline_sources, baseline_substituted in baselines
                 ):
+                    issue_detail = (
+                        f"; unusable committed snapshots: {'; '.join(baseline_issues)}"
+                        if baseline_issues else ""
+                    )
                     raise ValueError(
-                        f"cannot verify substituted metadata for {name} at {revision}; "
+                        f"cannot verify substituted metadata for {name} at {revision}: "
+                        f"no usable committed baseline confirms this fixture{issue_detail}; "
                         f"make historical revision {revision} available and rerun --check"
                     )
             # A current body needs no entry until superseded. Compare with the
