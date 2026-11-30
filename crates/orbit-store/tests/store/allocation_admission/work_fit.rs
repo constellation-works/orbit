@@ -195,3 +195,74 @@ fn a_pull_is_granted_only_work_its_host_has_room_for() {
         "both tasks fit by their template"
     );
 }
+
+/// A frozen follower claim permits a work-start transition only when its
+/// holder is known to be no-diff-expected.
+#[test]
+fn work_start_respects_no_diff_claim_holder() {
+    if !allocation_admission_isolated("work_fit::work_start_respects_no_diff_claim_holder") {
+        return;
+    }
+    for no_diff in [false, true] {
+        let root = TempDir::new().unwrap();
+        let owner = Coordinated::open(root.path());
+        let holder = owner.create_task_in("holder", &["src/other.rs"]);
+        if no_diff {
+            owner
+                .backends
+                .task
+                .document
+                .update_task_document(
+                    &holder.id,
+                    TaskDocumentUpdateParams {
+                        actor: "codex".into(),
+                        tags: Some(vec!["no-diff-expected".into()]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let queued = owner.create_task_in("queued", &["src/shared.rs"]);
+        let claim = ExecutionClaim {
+            claim_id: "fixture-claim".into(),
+            task_id: holder.id,
+            request_id: "fixture-request".into(),
+            executed_on: ExecutionLocation {
+                machine_id: "follower".into(),
+                machine_name: None,
+            },
+            run_context: AdmissionRunContext {
+                run_id: "fixture-run".into(),
+                job_name: "task_pipeline".into(),
+                machine_name: None,
+            },
+            footprint: vec!["file:src/shared.rs".into()],
+            reservation_id: "expired".into(),
+            reservation_expires_at: "2020-01-01T00:00:00Z".into(),
+            phase: ExecutionClaimPhase::Running,
+            repair: None,
+        };
+        let connection = rusqlite::Connection::open(root.path().join("state.sqlite")).unwrap();
+        connection.execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at) VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', '2020-01-01T00:00:00Z')",
+            rusqlite::params![PARTITION_ID, claim.claim_id, serde_json::to_string(&claim).unwrap()],
+        ).unwrap();
+        let start = owner.backends.task.history.update_task_history(
+            &queued.id,
+            orbit_store::contract::TaskHistoryUpdateParams {
+                actor: "owner".into(),
+                expected_status: Some(vec![TaskStatus::Backlog]),
+                status: Some(TaskStatus::InProgress),
+                status_event: Some("started".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(start.is_ok(), no_diff, "{start:?}");
+        if let Err(error) = start {
+            assert!(
+                error.to_string().contains("overlaps an execution claim"),
+                "{error}"
+            );
+        }
+    }
+}

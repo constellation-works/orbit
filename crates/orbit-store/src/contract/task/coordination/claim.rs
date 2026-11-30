@@ -570,8 +570,9 @@ pub struct KeptClaimCandidate {
 /// a protecting claim whose frozen footprint `footprint` blocks under
 /// `lock_modes`. `footprint` is the task's whole canonical context, unlocked
 /// paths included, because that is what the work-start guard compares
-/// [ORB-23894]. Admission defers on the same answer, so it never creates a run
-/// that guard would refuse.
+/// [ORB-23894]. Callers exclude known no-diff holders before checking other
+/// tasks; unknown holders remain protecting. Admission and the guard use the
+/// same rule.
 pub fn claim_refusing_work_start<'a>(
     claims: impl IntoIterator<Item = &'a ExecutionClaim>,
     footprint: &[String],

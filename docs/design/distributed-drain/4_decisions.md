@@ -721,6 +721,8 @@ The open question was what happens when that contract is wrong and the task ends
 
 A task tagged `no-diff-expected` does not hold context locks. Readiness, backlog exclusion, eligibility, lock listing, and `task_lock_conflicts_indexed` omit it. It still waits on its own dependencies, on locks other tasks hold, and on its claim: the claim journal still fences its own writes, and a live claim is still not dispatched twice.
 
+Drain admission and the work-start guard both exempt a known `no-diff-expected` claim holder from blocking other tasks. When holder tags are unavailable, both conservatively treat the claim as ordinary; the claim continues to fence its own task. An explicitly selected no-diff task still waits for an overlapping ordinary claim.
+
 Its `reserve_locks` grant, once other holders are clear, records a reservation with no files. Release still has an id. The row does not block a later overlapping task. An explicit `files` reservation is unchanged.
 
 An unexpected diff is committed. `git_commit` treats a non-empty stage as a normal shipment commit (`decision: performed`). A clean stage still skips. `sync_base` (`git_rebase`) is the conflict boundary and reports `RecoverableVcsConflict` the same way it does for any other task. The tag does not refuse the diff.
