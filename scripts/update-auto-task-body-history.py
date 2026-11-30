@@ -179,7 +179,8 @@ def resolve_commit(ref):
     return resolved.stdout.strip() if not resolved.returncode else None
 
 
-def load_baselines(refs, name, revision):
+def load_baselines(refs):
+    """Read each integration snapshot's committed outputs; report unusable ones."""
     paths = (OUTPUT, SOURCES, SUBSTITUTED)
     baselines = []
     issues = []
@@ -215,14 +216,20 @@ def load_baselines(refs, name, revision):
             values.append(value)
         else:
             baselines.append(tuple(values))
-    if not baselines:
-        details = "; ".join(issues) or "no committed integration snapshot is available"
-        raise ValueError(
-            f"cannot verify substituted metadata for {name} at {revision}: "
-            f"no usable committed baseline ({details}); make historical revision "
-            f"{revision} available and rerun --check"
-        )
     return baselines, issues
+
+
+def missing_baseline_substitutions(baselines):
+    """Committed substituted revisions whose commits this checkout lacks."""
+    missing = {}
+    for _history, _sources, baseline_substituted in baselines:
+        for name, revisions in baseline_substituted.items():
+            if not isinstance(revisions, list):
+                continue
+            for revision in revisions:
+                if isinstance(revision, str) and not commit_available(revision):
+                    missing.setdefault(name, set()).add(revision)
+    return missing
 
 
 def main():
@@ -244,6 +251,14 @@ def main():
     baselines = None
     baseline_issues = []
     names = set(history) | {asset.stem for asset in (ROOT / ASSETS).glob("*.yaml")}
+    required = {}
+    if args.check:
+        # The candidate's own metadata cannot show that a substituted entry was
+        # deleted. Any usable committed snapshot can: its substituted revisions
+        # that this checkout cannot reproduce must survive in the candidate.
+        baselines, baseline_issues = load_baselines(refs)
+        required = missing_baseline_substitutions(baselines)
+        names |= set(required)
     for name in sorted(names):
         path = (ASSETS / f"{name}.yaml").as_posix()
         records = []
@@ -276,6 +291,22 @@ def main():
         # unavailable revisions via their fixture, as in a shallow checkout.
         landed_bodies = [record(raw, revision) for revision in revisions
                          if (raw := source(path, revision))]
+        for revision in sorted(required.get(name, ())):
+            lost = [
+                label for label, kept in (
+                    ("history entry", any(old.get("revision") == revision
+                                          for old in history.get(name, []))),
+                    ("source fixture", revision in originals),
+                    ("substitution marker", revision in substituted.get(name, [])),
+                ) if not kept
+            ]
+            if lost:
+                raise ValueError(
+                    f"cannot verify substituted metadata for {name} at {revision}: "
+                    f"the committed baseline records it but the candidate lost its "
+                    f"{', '.join(lost)}; make historical revision {revision} "
+                    f"available and rerun --check"
+                )
         candidates = []
         for old in history.get(name, []):
             revision = old["revision"]
@@ -308,22 +339,24 @@ def main():
                 None,
             ) or record(raw, revision)
             if args.check and fixture_fallback and revision in substituted.get(name, []):
-                if baselines is None:
-                    baselines, baseline_issues = load_baselines(refs, name, revision)
                 if not any(
                     candidate in baseline_history.get(name, [])
                     and baseline_sources.get(name, {}).get(revision) == raw
                     and revision in baseline_substituted.get(name, [])
                     for baseline_history, baseline_sources, baseline_substituted in baselines
                 ):
-                    issue_detail = (
-                        f"; unusable committed snapshots: {'; '.join(baseline_issues)}"
-                        if baseline_issues else ""
-                    )
+                    if baselines:
+                        detail = "no usable committed baseline confirms this fixture"
+                        if baseline_issues:
+                            detail += f"; unusable committed snapshots: {'; '.join(baseline_issues)}"
+                    else:
+                        detail = "no usable committed baseline (" + (
+                            "; ".join(baseline_issues)
+                            or "no committed integration snapshot is available") + ")"
                     raise ValueError(
                         f"cannot verify substituted metadata for {name} at {revision}: "
-                        f"no usable committed baseline confirms this fixture{issue_detail}; "
-                        f"make historical revision {revision} available and rerun --check"
+                        f"{detail}; make historical revision {revision} "
+                        f"available and rerun --check"
                     )
             # A current body needs no entry until superseded. Compare with the
             # candidate checkout in both modes, so an uncommitted successor
