@@ -663,11 +663,16 @@ not the snapshot's historical correctness. If they differ or no snapshot is
 available, the diagnostic names the historical revision to fetch; full history
 is needed to independently verify substituted metadata, including changes already
 committed in the baseline. `make ci-guards` runs this check through
-`scripts/ci-guardrails.sh --static`, including in CI, so it catches stale
-history before publication. The CI guardrails checkout also fetches full
-history (`fetch-depth: 0`), which lets the check recompute all available
-first-parent revisions. The required Check / Clippy / Test job waits for
-guardrails, so a failure still fails that required check. Every superseded
+`scripts/ci-guardrails.sh --static`, so it catches stale history before handoff.
+Hosted CI runs the same check through one of two routes by change scope: the
+`CI guardrails` job runs `scripts/ci-guardrails.sh --guards-core` for code
+changes, and the `Docs guards` job runs `--static` for docs-only changes. Both
+checkouts fetch full history (`fetch-depth: 0`), which lets the check recompute
+all available first-parent revisions. Both routes need PyYAML; the script's
+preflight stops before Cargo or any repository guard when it is missing. On a
+code change the required Check / Clippy / Test job waits for `CI guardrails`,
+so a failure still fails that required check; on a docs-only change the
+`Docs guards` job runs in its place. Every superseded
 first-parent body must be recorded, including
 the last landed body when the checkout contains an uncommitted successor.
 Current bodies are compared directly and need no history entry until they

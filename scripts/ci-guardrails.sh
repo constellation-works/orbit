@@ -307,9 +307,12 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
   fi
 fi
 
-# Selection must precede Cargo and repository guards: these mandatory fixtures
-# import yaml even though the standalone local workflow linter can warn/skip.
-if [[ "$run_self_tests" == true || "$run_dashboard_fixture" == true || "$static" == true || "$qa_only" == true ]]; then
+# The guard pool always runs the auto-task body-history generator, which imports
+# yaml at load, so every guard mode (fast, static, guards and guards-core) needs
+# PyYAML before Cargo or any repository guard starts, whatever the self-test
+# selection. --guards-qa keeps this gate too, and --checks runs no guard pool.
+# The standalone local workflow linter can still warn and skip without it.
+if [[ "$checks" == false ]]; then
   "$repo_root/scripts/require-python.sh" --yaml
 fi
 

@@ -6,8 +6,9 @@
 # instead of a `ModuleNotFoundError` or `TypeError` traceback. Stock macOS
 # ships /usr/bin/python3 3.9, which has no `tomllib`. Never skips: a missing or
 # too-old `python3` is a non-zero exit. It does not install or select an
-# interpreter; put a newer `python3` first on PATH. --yaml also checks PyYAML
-# when the guard runner selects mandatory YAML-dependent fixture self-tests.
+# interpreter; put a newer `python3` first on PATH. --yaml also checks PyYAML,
+# which the guard runner needs in every pool mode (the auto-task body-history
+# generator imports it) and for any selected YAML-dependent fixture self-test.
 #
 # Kept to macOS Bash 3.2 syntax like the other guardrail scripts.
 set -euo pipefail
@@ -44,6 +45,6 @@ if [[ -z "$major" || -z "$minor" ]] ||
 fi
 
 if [[ "${1:-}" == --yaml ]] && ! "$python_path" -c 'import yaml' >/dev/null 2>&1; then
-  echo "python preflight: PyYAML (import yaml) is required by the selected fixture self-tests, but python3 ${version} at ${python_path} cannot import it; create a virtual environment with \"${python_path}\" -m venv .venv, activate it (source .venv/bin/activate), then run python3 -m pip install PyYAML. See docs/development/validation-and-ci.md for setup; no packages were installed" >&2
+  echo "python preflight: PyYAML (import yaml) is required by the guard runner (the auto-task body-history generator and any selected fixture self-tests), but python3 ${version} at ${python_path} cannot import it; create a virtual environment with \"${python_path}\" -m venv .venv, activate it (source .venv/bin/activate), then run python3 -m pip install PyYAML. See docs/development/validation-and-ci.md for setup; no packages were installed" >&2
   exit 1
 fi
