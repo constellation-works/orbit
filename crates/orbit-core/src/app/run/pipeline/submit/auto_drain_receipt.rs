@@ -361,7 +361,7 @@ pub fn auto_drain_submission_receipt(
     };
     notices.note_task_pilot_off(
         crate::app::port::TaskAutomation(rt).task_pilot_state(),
-        slots.as_u64().unwrap_or(1),
+        recorded_limit_slots(&slots),
     );
     let mut warnings = notices.warnings();
     warnings.extend(limit_warnings);
@@ -410,6 +410,20 @@ fn recorded_auto_drain_limit(rt: &OrbitRuntime, run: &JobRun) -> Result<Value, O
         .and_then(|input| input.get("max_active_leaf_runs"))
         .cloned()
         .unwrap_or_else(|| json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)))
+}
+
+/// Slots a recorded drain ceiling contributes to the task-pilot-off note.
+///
+/// Mirrors admission's `templated_u64` tolerance
+/// (`crate::unit::workspace_auto::classify::pool`): a step template renders
+/// `5` as `"5"`, and a quoted catalog default stays a string, so both count.
+/// Anything unparseable falls back to one slot (no note), as before.
+fn recorded_limit_slots(value: &Value) -> u64 {
+    match value {
+        Value::Number(number) => number.as_u64().unwrap_or(1),
+        Value::String(text) => text.trim().parse::<u64>().unwrap_or(1),
+        _ => 1,
+    }
 }
 
 fn recorded_auto_drain_allowed_crews(run: &JobRun) -> Value {

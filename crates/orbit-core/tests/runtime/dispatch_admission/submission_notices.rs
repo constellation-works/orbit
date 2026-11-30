@@ -468,6 +468,86 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
     );
 }
 
+/// [ORB-31112] An omitted concurrency override inherits the catalog ceiling
+/// for the Tool pilot-off note, whether the catalog quotes it or not. An
+/// explicit integer override still wins over the catalog.
+fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+
+    fn tool_pilot_note_present(catalog_literal: &str, explicit: Option<u32>) -> bool {
+        let (_root, runtime, _repo) = super::runtime();
+        let jobs = _root.path().join("home/.orbit/resources/jobs");
+        orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+        let shipped = include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml");
+        let patched = shipped.replacen(
+            "    max_active_leaf_runs: 5",
+            &format!("    max_active_leaf_runs: {catalog_literal}"),
+            1,
+        );
+        assert_ne!(
+            patched, shipped,
+            "catalog ceiling literal was not replaced for {catalog_literal}"
+        );
+        orbit_common::fs::io::atomic_write_text(
+            &jobs.join("workspace_auto_pipeline.yaml"),
+            &patched,
+        )
+        .unwrap();
+        let invoke = admit_local_drain_for_receipt_rebuild(&runtime, explicit);
+        let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+            &runtime,
+            &invoke,
+            AutoDrainSubmissionSource::Local,
+            AutoDrainSubmissionProfile::Tool,
+        )
+        .expect("Tool receipt for catalog-ceiling pilot note");
+        let rendered = receipt.to_json();
+        let notes = rendered["note"].as_str().unwrap_or_default().to_string();
+        let has_note = notes
+            .lines()
+            .any(|note| note.starts_with("Task pilot is off:"));
+        assert_eq!(
+            has_note,
+            receipt
+                .notes()
+                .iter()
+                .any(|note| note.starts_with("Task pilot is off:")),
+            "rendered note and receipt notes agree for catalog {catalog_literal} explicit {explicit:?}: {rendered:#}"
+        );
+        has_note
+    }
+
+    for (literal, expected, label) in [
+        ("3", true, "numeric three"),
+        ("\"3\"", true, "quoted three"),
+        ("1", false, "numeric one"),
+        ("\"1\"", false, "quoted one"),
+    ] {
+        assert_eq!(
+            tool_pilot_note_present(literal, None),
+            expected,
+            "omitted override with catalog {label}"
+        );
+    }
+
+    assert!(
+        tool_pilot_note_present("1", Some(3)),
+        "explicit 3 over catalog 1 notes the pilot is off"
+    );
+    assert!(
+        tool_pilot_note_present("\"1\"", Some(3)),
+        "explicit 3 over quoted catalog 1 notes the pilot is off"
+    );
+    assert!(
+        !tool_pilot_note_present("3", Some(1)),
+        "explicit 1 over catalog 3 suppresses the note"
+    );
+    assert!(
+        !tool_pilot_note_present("\"3\"", Some(1)),
+        "explicit 1 over quoted catalog 3 suppresses the note"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     each_submission_kind_carries_its_notices_scenarios,
@@ -476,5 +556,6 @@ crate::scenario_table!(
     an_mcp_stop_returns_the_shared_projection,
     drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note,
     tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission,
-    tool_receipt_reports_notice_only_limit_failure_and_still_succeeds
+    tool_receipt_reports_notice_only_limit_failure_and_still_succeeds,
+    omitted_override_inherits_catalog_ceiling_for_tool_pilot_note
 );
