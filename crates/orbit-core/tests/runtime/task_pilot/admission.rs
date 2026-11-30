@@ -2090,6 +2090,13 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
 /// locks and readiness gaps still keep the task waiting.
 fn no_pilot_keeps_every_other_admission_rule() {
     let workspace = Workspace::new();
+    let routines = workspace.repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        serde_yaml::to_string(&super::pilot_routine()).unwrap(),
+    )
+    .unwrap();
     let task = stale_backlog_task(&workspace);
     set_tags(&workspace, &task, &["no-pilot"]);
     let readiness_reason = |task: &Task| {

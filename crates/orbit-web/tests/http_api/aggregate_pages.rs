@@ -33,6 +33,17 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
         .expect("add task");
     (orbit_dir, repo_root)
 }
+
+fn enable_preparation_routine(repo_root: &Path) {
+    let routines = repo_root.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        "schemaVersion: 1\nname: fixture-pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: fixture-machine\n    branch: main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\npolicy:\n  timeout_minutes: 90\n  overlap: forbid\n  retries: { max: 1, backoff_minutes: 5 }\n",
+    )
+    .unwrap();
+}
+
 fn write_registry(global_root: &Path, workspaces: &[(&str, &Path)]) {
     let workspaces: Vec<_> = workspaces
         .iter()
@@ -98,6 +109,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                 "[workflow]\ndefault_crew = \"sol\"\n[crews.sol]\nprovider = \"codex\"\nmodel = \"fixture\"\n").unwrap();
             let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
+            enable_preparation_routine(&bravo_repo);
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
             let alpha = OrbitRuntime::from_roots(&global, &alpha_orbit).unwrap();
             let bravo = OrbitRuntime::from_roots(&global, &bravo_orbit)
