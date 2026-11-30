@@ -4,9 +4,7 @@ owner: codex
 created_date: 2026-11-29
 updated_date: 2026-11-30
 last_validated: 2026-11-29
-status: Draft
-stage: parked
-next: Archive this design, its dispatch consumer removed (ORB-30529); proposed ORB-31118
+status: Deprecated
 feature: corpus-issue-recency
 doc_role: overview
 type: design
@@ -16,9 +14,8 @@ tags: [corpus-issue-recency]
 
 # Corpus Issue Recency — Overview
 
-The activity dispatch consumer was removed by [ORB-30529], and [ORB-30547] deleted the
-issue corpus the proposal ranked. This proposal remains as a record of the suggested
-recency order for generated indexes. [ORB-31118] proposes archiving it.
+Archived after [ORB-30529] removed its activity-dispatch consumer and [ORB-30547] deleted
+the issue corpus it ranked; this folder preserves the historical proposal only.
 
 ## 1. Motivation
 
@@ -50,6 +47,6 @@ so a recurrence left the issue's rank unchanged.
 - [ORB-30470] — designs last-occurrence ranking and mixed-version dispatch.
 - [ORB-30529] — removes the corpus runtime, including the dispatch consumer this design targeted.
 - [ORB-30547] — deletes the issue corpus directory and its references.
-- [ORB-31118] — proposes archiving this design now that its consumer is gone.
+- [ORB-31118] — archived this design after its consumer and source corpus were removed.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
