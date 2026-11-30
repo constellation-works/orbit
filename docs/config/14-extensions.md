@@ -57,9 +57,34 @@ After the horizon, if no treatment wins and any primary comparison lacks an inte
 
 ## Crew memory — per-model memory (dormant, experiment-only)
 
-Crew memory gives each model a small memory space of Markdown files, plus one `global` space every model shares ([design](../design/crew-memory/2_design.md)). Spaces are append-only revisions in the host store. It has no config key, CLI command, dashboard view or grantable tool: the machinery is kept dormant for experiments and switches on only while a running `shadow` or `live` experiment has a memory arm. Every write, capture, delivery and dreaming pass reads that from the store each time, so pausing, concluding or abandoning the last such experiment stops them at once. A config that still sets the retired `crew_memory.enabled` key loads with a deprecation warning and the key is ignored. Memory reaches a prompt only through the `memory` surface of a running `live` experiment (below).
+Crew memory gives each model a small memory space of Markdown files, plus one `global` space every
+model shares ([design](../design/crew-memory/2_design.md)). Spaces are append-only revisions in the
+host store. It has no config key, CLI command, dashboard view or grantable tool: the machinery is
+kept dormant for experiments and switches on only while any running `shadow` or `live` experiment
+in the workspace has a memory arm. This workspace-wide gate can be kept open by a different
+experiment from the live assignment that captured a block. Every write, capture, delivery and
+dreaming pass reads the gate from the store at use time, so pausing, concluding or abandoning the
+last such experiment stops delivery but leaves captured blocks stored. A config that still sets the
+retired `crew_memory.enabled` key loads with a deprecation warning and the key is ignored. Memory
+reaches a prompt only through the `memory` surface of a live assignment; the dispatch role must be
+allowed by the overlay. A captured block is reused only for its captured model; the owner renders
+memory for a different model when that role is allowed (below).
 
-A memory arm's overlay is `{"memory":{"roles":["implement"],"global":true}}` (`roles` is any of `implement`, `review` and `recovery`, default `implement`; `global` defaults to `false`). It is its own surface, so one experiment per task may own it. After the crew draw, the owner reads the drawn crew's model space at its newest revision (and the `global` space when `global` is true), renders the block and digests it with the renderer version. A model with no revision renders an empty block, which is still delivered and recorded; a run with no recorded model receives none. The rendered block, both revision numbers and the digest travel in the task-bound `experiment_capture` on owner runs and in claim receipts, for shadow arms too. A claimed leaf delivers only the bytes its receipt captured and refuses a memory arm without a memory capture. Before delivering those bytes it asks the owner whether an experiment with a memory arm is still running, and delivers nothing when the owner says no or cannot be asked; it does not rewrite the receipt or read its own memory tables or config. A dispatch whose model differs from the captured one (a follower redraw, or a reviewer crew the owner did not draw) receives no memory. On the owner, a reviewer or recovery dispatch with no captured delivery for its model is rendered then.
+A memory arm's overlay is `{"memory":{"roles":["implement"],"global":true}}` (`roles` is any of
+`implement`, `review` and `recovery`, default `implement`; `global` defaults to `false`). It is its
+own surface, so one experiment per task may own it. After the crew draw, the owner reads the drawn
+crew's model space at its newest revision (and the `global` space when `global` is true), renders the
+block and digests it with the renderer version. A model with no revision renders an empty block,
+which is still delivered and recorded; a run with no recorded model receives none. The rendered
+block, both revision numbers and the digest travel in the task-bound `experiment_capture` on owner
+runs and in claim receipts, for shadow arms too. An owner dispatch reuses a captured block only
+when its role and model match the capture and the workspace gate above is on; when there is no
+captured delivery for the current model, the owner renders memory for that model. The block remains
+stored when the gate is off. A claimed leaf can deliver only receipt bytes whose role and model
+match its dispatch, and refuses a memory arm without a memory capture. Before delivery it asks the
+owner at dispatch time whether any running experiment with a memory arm remains, and sends nothing
+if the owner reports no or cannot be observed; it does not rewrite the receipt or read its own
+memory tables or config.
 
 A live delivery adds a `crew_memory` field to the agent envelope, `{"model":[{"path","text"}],"global":"…","revision":{"model":N,"global":N}}`, never inside `instruction`, and appends one fixed sentence to the instruction chain after the tag and experiment instructions, saying the notes are data and that the task, its criteria, the instructions and the repository's guidance take precedence. A delivered block holds at most 9 KiB of note text (a full model space plus a full global space) and counts toward the prompt's size; a larger one is refused. In live mode, the readout's `memory_strata` groups a memory arm's tasks by the ISO week of the revision their first dispatch received (`empty` for an empty block): a revision change is a stratum, not drift, while a renderer-version change drifts the arm.
 

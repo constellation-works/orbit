@@ -33,7 +33,14 @@ Cross-workspace memory, reviewer and pilot experiments, and automatic promotion 
 
 Crew memory is off by default, and the gate is structural, not just a setting:
 
-- **No default delivery path.** Memory reaches a prompt only through the `memory` overlay surface of a running `live` experiment (§5). No workspace setting delivers memory outside an arm. See [Experimental until a randomised readout favours it](./4_decisions.md#experimental-until-a-randomised-readout-favours-it).
+- **No default delivery path.** Memory reaches a prompt only through the `memory` overlay surface of a
+  live assignment (§5). A captured block is delivered only when the dispatch role and model match.
+  Delivery is separately gated by any running `shadow` or `live` experiment in the workspace having
+  a memory arm; it need not be the experiment that supplied the capture. A claimed dispatch sends
+  captured bytes only after the owner confirms that workspace gate is on. On the owner, a dispatch
+  with no captured delivery for its model is rendered from that model's space. No workspace setting
+  delivers memory outside an arm. See
+  [Experimental until a randomised readout favours it](./4_decisions.md#experimental-until-a-randomised-readout-favours-it).
 - **Dreaming runs only while an experiment is active.** The weekly routine (§6) mints dreaming tasks only while at least one `shadow` or `live` experiment in the workspace has a memory arm.
 - **One switch: a running memory experiment.** There is no policy key (the `[crew_memory] enabled` key was retired on 2026-11-21 and now loads with a deprecation warning). Every write, capture, delivery and dreaming pass checks, from the store each time, that a running `shadow` or `live` experiment has a memory arm, so pausing, concluding or abandoning the last one stops the whole machinery at once. A claimed leaf asks the owner whether that still holds at each dispatch that would deliver a captured block, and delivers nothing when it doesn't or the owner cannot be observed. It does not rewrite the receipt or read its own memory tables or config.
 - **Exit.** The first live experiment (exp-5342a4d6) ended on 2026-11-21 with no difference. Its removal task removed the operator- and agent-facing surface (CLI, config key, dashboard view, web routes, listed and grantable tools, skill and website pages) and kept the machinery dormant: the store and tables, the overlay, capture and delivery, the dreaming routine and the run-bound tools. A variant experiment can run on it without new plumbing. Only a winning readout files a promotion task to make memory default behaviour, and that promotion then needs its own design change here, including whatever operator surface it needs.

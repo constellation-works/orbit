@@ -143,8 +143,14 @@ needs `workspace` depends on the route and the session's binding:
 
 Arm assignments and exclusions are sticky and enrollment stays historical.
 Concluded and abandoned experiments apply no treatment to a fresh admission.
-Owner runs and claim receipts keep their frozen treatment on resume. For a
-fresh crew admission, an explicit run choice or a later audited task pin wins;
+Already-admitted owner runs and claim receipts keep their captured treatment on
+resume. Crew memory remains subject to its dispatch-time gate: a captured block
+from a live memory arm is sent only when the dispatch role and model match its
+capture and any running experiment in the workspace, shadow or live, has a
+memory arm. A different experiment may keep that workspace gate open. A claim
+sends its captured block only after the owner confirms the gate is on; an off or
+unavailable observation suppresses delivery without changing the capture. For
+a fresh crew admission, an explicit run choice or a later audited task pin wins;
 a force supersedes an older task pin (and wins an exact timestamp tie). A crew
 override suppresses the whole crew-bearing arm and records the intended digest
 and actual crew without rewriting enrollment.
@@ -162,10 +168,12 @@ memory overlay is `{"memory":{"roles":["implement"],"global":false}}`: `roles`
 lists `implement`, `review` or `recovery` (default `implement`); `global`
 (default false) adds the shared global space. Only one experiment per task may
 own memory. Memory has no switch or command of its own: it is stored and
-delivered only while a running experiment has a memory arm. Pausing, concluding
-or abandoning the last such experiment stops delivery; the captured blocks stay
-stored and are not sent while no memory arm runs. In `shadow` the owner records
-the capture and delivers nothing; in `live` the assigned arm delivers it.
+delivered only when a matching live memory overlay reaches dispatch and any
+running experiment in the workspace, shadow or live, has a memory arm. Pausing,
+concluding or abandoning the last such experiment stops later delivery without
+deleting captured blocks. In `shadow` the owner records the capture and delivers
+nothing; in `live` the assigned arm can deliver it when the workspace gate is
+on.
 
 Verify with `orbit experiment list [--status <status>]`,
 `orbit experiment show <id-or-name>` (arms and event log) and

@@ -175,8 +175,12 @@ What ends or overrides a treatment:
   keep their treatment.
 - **Concluding or abandoning** stops the treatment for fresh admissions. Runs
   already admitted keep the treatment they captured, including on resume,
-  except crew memory: it is delivered only while a running experiment has a
-  memory arm.
+  except crew memory. A captured block from a live memory arm is delivered only
+  when the dispatch role and model match and any running shadow or live
+  experiment in the workspace has a memory arm; another experiment can keep
+  that gate open. A claimed dispatch sends the captured block only after the
+  owner confirms the gate is on. If it is off or cannot be observed, the block
+  is omitted and the capture stays unchanged.
 - **An explicit crew** on the run or the task wins over an arm's crew
   overlay. Orbit then suppresses the arm's crew treatment for that admission,
   records the override on the run, and does not count it as delivered.
