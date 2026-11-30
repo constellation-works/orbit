@@ -127,9 +127,11 @@ Answers that separate contention from capacity:
   commit message.
 - `awaiting_footprint` and `awaiting_exclusive_slot`: the task declares no
   `context_files` and has neither `no-diff-expected` nor an operator
-  `readiness-waived` tag, in a run with more than one slot. Holding no file lock,
-  it waits for the task pilot, then for a slot with nothing else in flight;
-  `detail` names the deadline and the fix.
+  `readiness-waived` tag, in a run with more than one slot while at least one
+  preparation routine is enabled. Holding no file lock, it waits for the task
+  pilot, then for a slot with nothing else in flight; `detail` names the deadline
+  and the fix. With no enabled preparation routine the footprint rule is waived
+  and the task runs beside other editing work.
 
   - A `conflict_deferred` with `provenance` `unknown_footprint` is blocked by a
     running task with no footprint; `exclusive_reservation`, by such a task
