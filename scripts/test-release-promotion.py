@@ -208,15 +208,28 @@ class GitFixtureCase(unittest.TestCase):
             return []
         return self.push_log_path.read_text().splitlines()
 
-    def write_hook(self, origin):
+    def write_hook(self, origin, refuse_release_creation=False):
         """Log every ref update; refuse non-fast-forward updates and direct updates to main.
 
         Main accepts updates only while the `allow-main` marker exists, which
         stands for the pull request merge that the release operator performs.
+        With `refuse_release_creation`, origin also declines the first publication
+        of any `release/*` branch, as a server policy can, leaving no ref behind.
         """
         hook = origin / "hooks" / "pre-receive"
         log = shlex.quote(str(self.push_log_path))
         allow = shlex.quote(str(origin / "allow-main"))
+        policy = ""
+        if refuse_release_creation:
+            policy = (
+                "  case \"$ref\" in\n"
+                "    refs/heads/release/*)\n"
+                f"      if [ \"$old\" = {ZERO} ]; then\n"
+                "        echo 'release branch creation declined by policy' >&2\n"
+                "        exit 1\n"
+                "      fi ;;\n"
+                "  esac\n"
+            )
         hook.write_text(
             "#!/bin/sh\n"
             "set -eu\n"
@@ -228,6 +241,7 @@ class GitFixtureCase(unittest.TestCase):
             "    echo 'main takes changes only through pull requests' >&2\n"
             "    exit 1\n"
             "  fi\n"
+            f"{policy}"
             "done\n"
         )
         hook.chmod(0o755)
@@ -502,7 +516,17 @@ class ReleasePreparationTests(PromotionFixture):
         self.assertEqual(self.gh_calls(), [])
         self.assert_agent_main_tracks_integration()
 
-    def test_rejected_push_opens_no_pull_request(self):
+    def documented_remote_heads(self, version=None):
+        """Run Step 8's remote-branch check as RELEASING.md writes it; return its output."""
+        version = version or self.VERSION
+        text = section(RELEASING.read_text(encoding="utf-8"), "### 8. Commit and open the release PR", 3)
+        command = "git ls-remote --heads origin refs/heads/release/vX.Y.Z"
+        self.assertIn(command, text, "Step 8 must document the remote-branch check")
+        args = command.replace("vX.Y.Z", f"v{version}").split()
+        # `check=True`: a failed command is no answer, so the helper fails the test.
+        return self.git(self.operator, *args[1:]).stdout
+
+    def test_collision_rejection_opens_no_pull_request(self):
         self.stage_bump()
         # A same-named branch already on origin with other history: the push is not a fast-forward.
         self.git(self.other, "checkout", "-b", "stale", "origin/main")
@@ -513,9 +537,44 @@ class ReleasePreparationTests(PromotionFixture):
         result = self.prepare()
 
         self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertTrue(
+            "(fetch first)" in result.stderr or "(non-fast-forward)" in result.stderr,
+            self.describe(result),
+        )
         self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale)
+        self.assertEqual(self.documented_remote_heads().split()[0], stale, "the documented check must name the collision")
         self.assertEqual(self.gh_calls(), [])
         self.assert_agent_main_tracks_integration()
+
+    def test_refused_first_publication_leaves_no_branch_and_opens_no_pull_request(self):
+        self.stage_bump()
+        self.write_hook(self.origin, refuse_release_creation=True)
+
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("pre-receive hook declined", result.stderr, self.describe(result))
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1, "the attempt must reach origin")
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "a policy refusal must leave the branch absent")
+        self.assertEqual(self.documented_remote_heads(), "", "the documented check must report the branch absent")
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
+
+    def test_recovery_after_lifted_refusal_publishes_the_same_commit(self):
+        self.stage_bump()
+        self.write_hook(self.origin, refuse_release_creation=True)
+        refused = self.prepare()
+        self.assertNotEqual(refused.returncode, 0, self.describe(refused))
+        commit = self.rev(self.operator, "HEAD")
+        self.write_hook(self.origin)
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
 
     def test_recovery_after_failed_push_publishes_the_same_commit(self):
         self.stage_bump()
