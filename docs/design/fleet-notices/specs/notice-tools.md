@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: orbit.notice.post, close, list and show; the CLI; and the opt-in notice MCP toolset with machine.mcp.toolsets"
-last_validated: 2026-11-15
+last_validated: 2026-11-30
 title: Spec — Notice tools and the notice toolset
 owner: claude
 status: Draft
@@ -129,8 +129,8 @@ updates, corroborations, close).
 
 ## CLI
 
-`orbit notice post|close|list|show`, generated from the noun spec, in the *Operate* help group
-beside `lease`. Flags mirror the inputs (`--kind`, `--scope`, `--title`, `--body` or
+`orbit notice post|close|list|show`, generated from the noun spec, in the *Operate* help group.
+Flags mirror the inputs (`--kind`, `--scope`, `--title`, `--body` or
 `--body-file`, `--dedupe-key`, `--link <task>`, `--keep-after-done`, `--evidence type=value`,
 `--host`, `--expires-in <hours>`, `--expires-at`). `orbit notice list` renders a table with kind,
 scope, title, author class, age and time to expiry; `--json` gives the tool output. Help text
