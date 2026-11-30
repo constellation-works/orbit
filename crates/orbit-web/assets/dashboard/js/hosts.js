@@ -353,7 +353,15 @@ function tabStrip(hosts) {
       dismissedReveals.delete(key);
       delete button.dataset.revealDismissed;
     };
-    button.addEventListener("blur", clearDismissal);
+    button.addEventListener("blur", () => {
+      // A refresh removes the focused button before captureFocus focuses its
+      // replacement. Let that synchronous rebuild finish before deciding the
+      // keyboard focus left this logical tab.
+      queueMicrotask(() => {
+        if (document.activeElement?.dataset?.key === button.dataset.key) return;
+        clearDismissal();
+      });
+    });
     button.addEventListener("mouseleave", clearDismissal);
     button.addEventListener("keydown", event => {
       if (event.key === "Escape" && button.dataset.reveal) {
