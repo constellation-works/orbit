@@ -3,8 +3,6 @@
 //! the failures, the first red base and the held task, and every later hold
 //! with the same failures, on another task or a later base, links to it.
 
-use std::time::{Duration, Instant};
-
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::BaselineHoldStatus;
@@ -20,6 +18,7 @@ use orbit_types::workflow::{
     BaselineRedFailures, BaselineRedHold,
 };
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
 use super::review_baseline_hold::{git, held_on_red_base};
 use super::review_gate_audit::Fixture;

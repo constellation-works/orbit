@@ -1,9 +1,5 @@
 //! Shared-root identity and coordination through the composed runtime boundary.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_core::adapter::HubCoordinationExecutor;
 use orbit_core::app::run::ShipMode;
@@ -15,6 +11,9 @@ use orbit_store::maintenance::task_registry::{WorkspaceConfig, write_workspace_c
 use orbit_tools::ToolContext;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 fn binding(repo: &Path, logical: &str, partition: &str) -> WorkspaceRuntimeBinding {

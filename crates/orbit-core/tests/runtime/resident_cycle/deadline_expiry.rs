@@ -4,8 +4,9 @@
 //! disabled cycle routine surfaces the still-active mandate in attention
 //! with an enable-or-stop next action.
 
-use super::*;
 use orbit_core::app::resident;
+
+use super::*;
 
 fn mandate_with_deadline(fx: &Fixture, watched: &str, deadline: Option<DateTime<Utc>>) -> String {
     let id = fx.add_task(TaskAddParams {

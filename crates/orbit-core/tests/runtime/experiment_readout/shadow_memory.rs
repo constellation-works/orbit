@@ -1,8 +1,9 @@
-use super::*;
 use orbit_core::app::experiment;
 use orbit_types::workflow::{
     CrewMemoryBlock, CrewMemoryDelivery, CrewMemoryRevisions, TagInstructionRole,
 };
+
+use super::*;
 
 /// A shadow memory arm captures but delivers nothing: the readout must
 /// still report the captured digest and (null) revisions, labelled

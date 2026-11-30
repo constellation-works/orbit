@@ -10,10 +10,6 @@
 //! evidence. The forge contract offers no branch deletion, so a closed PR's
 //! branch always remains.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
@@ -22,6 +18,9 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{ExternalRef, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 use tracing::{
     Event, Subscriber,

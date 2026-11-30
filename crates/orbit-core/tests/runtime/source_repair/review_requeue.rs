@@ -1,7 +1,8 @@
 //! Review-to-backlog updates authenticate a publication before admitting it.
-use super::*;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
+
+use super::*;
 
 fn put_in_review(f: &Fixture) {
     orbit_core::test_support::EngineHost::new(&f.runtime)

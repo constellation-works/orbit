@@ -1,9 +1,5 @@
 //! Executable catalog contracts: crew routing, policy, schema, and seeding.
 
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::load_activity_asset;
 use orbit_policy::PolicyEngine;
@@ -11,6 +7,9 @@ use orbit_tools::{ToolContext, ToolRegistry};
 use orbit_types::policy::{FsProfile, PolicyDef};
 use orbit_types::workflow::ActivityV2Spec;
 use serde_json::json;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
 use tempfile::tempdir_in;
 
 /// [ORB-12103] Recovery once "repaired" a failed push by adding an `origin`

@@ -2,12 +2,8 @@
 //! through one audited call, and cannot call a task done while its pull request
 //! is open: a cycle once marked a task done with its PR still open.
 
-use orbit_core::app::resident;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
@@ -15,6 +11,9 @@ use orbit_core::runtime::task_pr_forge::{
 };
 use orbit_types::task::{ExternalRef, TaskComplexity};
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
 
 use super::*;
 

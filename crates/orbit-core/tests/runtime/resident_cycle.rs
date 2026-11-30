@@ -25,14 +25,11 @@ mod recover;
 mod refresh;
 mod wake_scope;
 
-use orbit_core::app::resident;
-use orbit_core::app::task;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::automation::evaluate_routine;
+use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -47,6 +44,8 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\

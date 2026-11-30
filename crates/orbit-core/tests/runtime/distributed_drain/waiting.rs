@@ -1,8 +1,7 @@
 //! A pull drain records what its owner kept off this host [ORB-14475].
 
-use std::collections::BTreeMap;
-
 use orbit_types::task::HostOs;
+use std::collections::BTreeMap;
 
 use super::admission::local_drain_admission;
 use super::*;

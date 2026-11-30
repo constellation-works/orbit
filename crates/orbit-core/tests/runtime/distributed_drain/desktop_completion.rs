@@ -16,11 +16,9 @@
 //! An authenticated terminal release also proves the exact foreign execution
 //! stopped, including a held red base; operator recovery alone does not.
 
-use super::*;
+use orbit_core::app::review::ExpectedCandidate;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
-
-use orbit_core::app::review::ExpectedCandidate;
 use orbit_store::contract::ClaimSettlementKind;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
@@ -30,6 +28,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     BaselineRedHold, ExecutorSandboxKind, REVIEW_RECONCILIATION_JOB, ReviewReconciliation,
 };
+
+use super::*;
 
 const PR_URL: &str = "https://github.com/owner/repository/pull/42";
 const RECONCILE: &str = "orbit.task.reconcile_review";

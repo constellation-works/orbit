@@ -35,15 +35,14 @@ mod owner_fallback;
 #[path = "landing_waiting.rs"]
 mod waiting;
 
-use super::*;
 use orbit_core::unit::landing;
 use orbit_engine::ReviewGate;
-use std::io::Write;
-
-use worker::LandingWorkers;
-
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::{AcceptedHandoff, LandingAttempt, LandingAttemptState};
+use std::io::Write;
+
+use super::*;
+use worker::LandingWorkers;
 
 /// The owner's one required check: no conflict marker may be handed off.
 const CHECK: &str = "! grep -rqs '<<<<<<<' src";

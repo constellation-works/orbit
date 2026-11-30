@@ -2,9 +2,6 @@
 //! the evidence arrives, and the evidence follows it across an unchanged
 //! patch, through the runtime's stores and the real review gate.
 
-use std::collections::HashMap;
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
@@ -16,6 +13,8 @@ use orbit_types::workflow::{
     ReviewEvidenceHold, ReviewVerdict,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
 
 use super::review_continuation::{
     attach, attach_as_operator, interrupted_report, manifest, run_review_pipeline,

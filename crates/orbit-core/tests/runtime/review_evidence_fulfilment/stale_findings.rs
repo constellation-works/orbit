@@ -1,29 +1,27 @@
 //! Findings reject stale holds and exclude writers between checking and requeueing.
 
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
+use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::test_support::with_review_evidence_completion;
+use orbit_engine::Dispatch;
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_tools::{ReservationOwnerContext, ToolContext};
+use orbit_types::task::TaskHistoryEntry;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{
+    REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_HOLD_ARTIFACT, ReviewEvidenceFinding,
+    ReviewEvidenceHold,
+};
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
-use orbit_core::runtime::OrbitRuntime;
-use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-
-use orbit_core::application::task::TaskUpdateParams;
-use orbit_core::test_support::with_review_evidence_completion;
-use orbit_tools::{ReservationOwnerContext, ToolContext};
-use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{
-    REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_HOLD_ARTIFACT, ReviewEvidenceFinding,
-    ReviewEvidenceHold,
-};
-
 use super::{CODEQL, Fixture, Stub, artifact, held, latest_decision, seed_runtime_hold};
-use chrono::Utc;
-use orbit_engine::Dispatch;
-use orbit_types::task::TaskStatus;
-use serde_json::{Value, json};
 
 #[test]
 fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {

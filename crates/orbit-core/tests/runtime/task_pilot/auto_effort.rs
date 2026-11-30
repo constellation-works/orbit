@@ -7,12 +7,11 @@
 //! exploration off: a fixed share of seeded draws would otherwise run another
 //! effort the bands name, on a seed that changes from run to run.
 
-use std::os::unix::fs::PermissionsExt;
-
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, JobRunState};
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 

@@ -2,8 +2,6 @@
 
 mod numbered_document;
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
     self, CorpusDigest, citable_decision_rules, corpus_content_digest, parse_decision_rules,
@@ -14,6 +12,7 @@ use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{DecisionRequestState, TaskRelation, TaskRelationType};
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 use crate::git_test_support;

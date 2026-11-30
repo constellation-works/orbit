@@ -1,10 +1,11 @@
 //! Stopped failed publications receive fresh authority through the public tool.
-use super::*;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
 use orbit_engine::{Recovery, RunLifecycle};
 use std::path::Path;
+
+use super::*;
 
 pub(super) fn escalate(f: &Fixture, id: &str) {
     let task = f.runtime.get_task(&f.task).unwrap();

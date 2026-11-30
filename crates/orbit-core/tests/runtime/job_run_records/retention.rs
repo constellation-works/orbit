@@ -1,6 +1,3 @@
-use std::process::Command;
-use std::time::Duration;
-
 use chrono::{TimeDelta, TimeZone, Utc};
 use orbit_common::{process, test_env};
 use orbit_core::runtime::JobRuns;
@@ -8,6 +5,8 @@ use orbit_store::Store;
 use orbit_store::contract::{JobRunStepParams, RetentionSelection, RetentionWorkspaceScope};
 use orbit_types::workflow::{JobRunState, JobTargetType, PipelineState};
 use serde_json::json;
+use std::process::Command;
+use std::time::Duration;
 
 //  Bounded retention through the public retention contract: audit rows and
 //  terminal run state older than a cutoff go in short batches, everything

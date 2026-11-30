@@ -5,9 +5,6 @@
 //! Ticks while that run's check is in flight still fire routines and
 //! auto-tasks.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
@@ -18,6 +15,8 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::review_baseline_hold::{git, held_on_red_base};
 use super::review_gate_audit::Fixture;

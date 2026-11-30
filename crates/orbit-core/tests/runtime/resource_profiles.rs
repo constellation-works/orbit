@@ -2,8 +2,6 @@
 //! and `job_runs` rows become per-key profiles, a lookup walks the fallback
 //! chain, and profiles stay cached until a delivery finishes or a template's
 //! `no-diff-expected` tag changes.
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_config::AUTO_CONCURRENCY_PROFILE_WINDOW as WINDOW;
 use orbit_core::app::gc::test_support as gc;
@@ -18,6 +16,7 @@ use orbit_store::contract::RunResourceMinute;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const GIB: u64 = 1024 * 1024 * 1024;

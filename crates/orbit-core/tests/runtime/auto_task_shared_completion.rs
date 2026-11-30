@@ -1,8 +1,5 @@
 //! Compatible jobs share a child without sharing their durable obligations.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use chrono::{Duration, Utc};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -19,6 +16,8 @@ use orbit_types::workflow::{
     AutoTaskRunCheckpoint, AutoTaskStepRecord, AutoTaskStepStatus, JobRunState, PipelineState,
 };
 use serde_json::json;
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(super) const TARGET: &str = "full-qa-sweep";
 

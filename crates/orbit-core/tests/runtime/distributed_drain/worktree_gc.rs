@@ -1,7 +1,8 @@
 //! Follower worktree garbage collection for claimed leaves.
 
-use super::*;
 use orbit_core::app::gc::test_support as gc;
+
+use super::*;
 
 /// GC must see distinct machine namespaces, including tasks this follower
 /// minted before it became a replica.

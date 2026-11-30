@@ -9,15 +9,14 @@
 //! so no test mutates its own process environment.
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepEnd, ScriptStepRequest, ScriptStepRun};
 use orbit_types::workflow::activity_job::{ScriptNetwork, script_refusal};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const SCRIPT: &str = "envcheck";
 const PASSED: &str = "SCRIPT_FIXTURE_TOKEN";

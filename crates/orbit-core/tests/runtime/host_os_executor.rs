@@ -5,8 +5,6 @@
 
 mod readiness;
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::TaskAddParams;
@@ -19,6 +17,7 @@ use orbit_types::task::HostOs;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ExecutorDef, ExecutorType, JobRunState, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 /// Muse weighs far more than sol. A Linux draw still selects sol, because the

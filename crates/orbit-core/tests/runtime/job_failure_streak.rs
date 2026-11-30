@@ -2,9 +2,6 @@
 //! interrupted, up to the first success. Operator cancels and designed holds
 //! are neither failures nor successes, so they neither count nor break it.
 
-use std::path::Path;
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_core::app::run::StreakErrorAgreement;
 use orbit_core::runtime::JobRuns;
@@ -12,6 +9,8 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "streak_fixture";

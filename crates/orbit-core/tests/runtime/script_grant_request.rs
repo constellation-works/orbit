@@ -6,8 +6,6 @@
 //! the grant, bound to the reviewed digest; an agent session or plugin
 //! callback can neither answer nor grant.
 
-use std::path::PathBuf;
-
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -18,6 +16,7 @@ use orbit_types::task::{DecisionGate, DecisionRequest};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::activity_job::{ScriptGrantRequest, ScriptNetwork, script_refusal};
 use serde_json::json;
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 const SCRIPT: &str = "sweep_report";

@@ -2,18 +2,17 @@
 //! that keep an agent's proposal from overriding the base branch, the requeue
 //! bound, or a human.
 
-use std::path::Path;
-
-use crate::git_test_support::run as run_git;
-use orbit_types::task::{Task, TaskStatus};
-use serde_json::{Value, json};
-
-use super::task_support::test_runtime;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     TaskAddParams, TaskUpdateParams,
 };
 use orbit_core::runtime::OrbitRuntime;
+use orbit_types::task::{Task, TaskStatus};
+use serde_json::{Value, json};
+use std::path::Path;
+
+use super::task_support::test_runtime;
+use crate::git_test_support::run as run_git;
 
 const RUN_ID: &str = "jrun-20261004-1200-t1";
 

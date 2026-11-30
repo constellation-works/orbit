@@ -1,15 +1,16 @@
 //! A final-recovery `resume` applied in the publishing run itself, then a later
 //! auto-fix publication and failure with an expired completion deadline, still
 //! leaves the published PR repairable through explicit fresh operator authority.
-use super::inline_publication::{refused_without_effects, reload, rework};
-use super::published_owner::{move_published_branch, publication, record_auto_fix_push, save_run};
-use super::*;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryDecision,
     FinalRecoveryKey, FinalRecoveryRepairCommit, PR_AUTO_FIX_ADMITTED_EVENT,
 };
 use std::path::Path;
+
+use super::inline_publication::{refused_without_effects, reload, rework};
+use super::published_owner::{move_published_branch, publication, record_auto_fix_push, save_run};
+use super::*;
 
 /// The failed run's inherited receipt, as the engine records an applied `resume`.
 fn resume_receipt(f: &Fixture) -> FinalRecoveryCheckpoint {

@@ -1,12 +1,11 @@
 //! Fulfilment attempt decisions survive the newest-run scan window.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState, ReviewEvidenceHold};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{CODEQL, Fixture, REVIEW_EVIDENCE_FULFILMENT_JOB, Stub, UNREACHABLE_MIB};
 use super::{assert_still_held, configure_job, fulfil_once, held};

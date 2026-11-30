@@ -4,14 +4,12 @@
 //! reports the measures it cannot derive as `not_derivable`, never zero.
 //! A baseline whose references live in another workspace reads them through
 //! their registered owner instead of failing `task_not_found` [ORB-21642].
-use orbit_core::app::task;
-use std::path::Path;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::resident::{
     self, ResidentChannelCaller, ResidentControlAction, ResidentControlParams,
 };
+use orbit_core::app::task;
 use orbit_core::app::task::AgentDecisionRaise;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -25,6 +23,7 @@ use orbit_types::task::{
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n[crews.dk]\nkind = \"human\"\ndescription = \"Daniel's own work\"\n";
 

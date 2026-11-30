@@ -1,9 +1,10 @@
-use super::resource_fixture::sample;
 use chrono::Duration;
 use orbit_config::{ConfigScope, ConfigSnapshot, ConfigStore};
 use orbit_core::runtime::host_resource::ResourcePressureEvaluator;
 use orbit_core::runtime::host_resource::{DiskSample, ResourceSeverity};
 use std::path::PathBuf;
+
+use super::resource_fixture::sample;
 
 fn sustained_pressure_holds_until_below_resume_for_each_resource() {
     let settings = ConfigSnapshot::default().resource_throttle();

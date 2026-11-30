@@ -6,8 +6,6 @@ mod resume;
 #[path = "source_repair.rs"]
 mod source_repair;
 
-use std::path::Path;
-
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
@@ -16,6 +14,7 @@ use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 use local_landing::completion_held_local_merge_is_observed_as_no_landing;

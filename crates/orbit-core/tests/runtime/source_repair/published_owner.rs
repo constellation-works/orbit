@@ -1,5 +1,4 @@
 //! Public lifecycle regression: publication, observation failure, requeue, adoption.
-use super::*;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
@@ -7,6 +6,8 @@ use orbit_engine::ReviewGate;
 use orbit_engine::{Dispatch, HostEnvironment, RunLifecycle};
 use orbit_types::workflow::{JobRun, PipelineState};
 use std::path::Path;
+
+use super::*;
 
 pub(super) fn save_run(f: &Fixture, run: &JobRun) {
     f.runtime

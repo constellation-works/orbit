@@ -6,6 +6,16 @@ mod managed_run;
 
 mod posting;
 
+use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::Recovery;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::ExecutionLocation;
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::tool::{McpCapability, ToolSessionContext, WorkerInvocation};
+use serde_json::{Value, json};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -16,20 +26,10 @@ use managed_run::{
     managed_notice_mutations_follow_the_host_attested_activity,
     managed_run_notice_authority_preserves_fail_closed_rejections,
 };
-use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::Recovery;
-use orbit_engine::RunLifecycle;
-use orbit_types::task::ExecutionLocation;
-use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::tool::{McpCapability, ToolSessionContext, WorkerInvocation};
 use posting::{
     lost_reply_retries_bypass_a_reached_post_rate_only_for_the_latest_request,
     lost_reply_retries_preserve_editor_and_corroborator_state, post_parse_refusals_come_from_core,
 };
-use serde_json::{Value, json};
 
 /// Synthetic worker credential. The macOS guard refuses `claude` unless
 /// `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` reaches the provider

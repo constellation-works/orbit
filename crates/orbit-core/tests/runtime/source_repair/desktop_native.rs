@@ -1,6 +1,4 @@
 //! Desktop review of a native publication after normal discard/requeue.
-use super::published_owner::{publication_at, publication_number};
-use super::*;
 use orbit_engine::RunLifecycle;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
@@ -8,6 +6,9 @@ use orbit_types::desktop::{
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::collections::BTreeSet;
+
+use super::published_owner::{publication_at, publication_number};
+use super::*;
 
 fn operator() -> ToolSessionContext {
     ToolSessionContext {

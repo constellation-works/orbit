@@ -7,13 +7,6 @@
 //! itself [ORB-13908]. [`ReviewedHandoff`] is that accepted handoff, shared
 //! with `rebased_landing`.
 
-use std::collections::BTreeMap;
-
-use super::*;
-
-use crate::admission_test_support::{
-    admission_request, admission_review_contract, admission_ship_contract,
-};
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest,
@@ -33,6 +26,12 @@ use orbit_types::workflow::{
     ValidationRole,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::admission_test_support::{
+    admission_request, admission_review_contract, admission_ship_contract,
+};
 
 const REPOSITORY: &str = "owner/repository";
 const CONSUMER: &str = "landed-review";

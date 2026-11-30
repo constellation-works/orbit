@@ -11,10 +11,6 @@
 //! pull request's hosted check that runs it is the owner's and that check's,
 //! not the review's; any other Linux CodeQL still holds the review.
 
-use super::claimed_owed_evidence::{self, ci_fast, codeql_rule, hosted_codeql_rule, hosted_owed};
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, revision};
-use super::*;
-
 use orbit_types::task::HostOs;
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
 use orbit_types::workflow::{
@@ -23,6 +19,10 @@ use orbit_types::workflow::{
     ReviewCertificate, ReviewEvidenceHold, ReviewEvidenceKind, ReviewEvidenceRequirement,
     ReviewFinding, ReviewManifest, ReviewVerdict, ValidationOutcome, ValidationRole,
 };
+
+use super::claimed_owed_evidence::{self, ci_fast, codeql_rule, hosted_codeql_rule, hosted_owed};
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, revision};
+use super::*;
 
 /// The owner's one required command.
 const CI_FAST: &str = "make ci-fast";

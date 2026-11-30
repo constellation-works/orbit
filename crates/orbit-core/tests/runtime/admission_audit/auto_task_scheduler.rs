@@ -1,7 +1,6 @@
 //! Scheduler catch-up after downtime [ORB-10149].
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::runtime::OrbitRuntime;
 

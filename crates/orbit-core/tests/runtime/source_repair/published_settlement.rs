@@ -1,6 +1,5 @@
 //! Final recovery preserves a timed-out owner publication for external settlement.
 
-use super::*;
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::{
@@ -13,6 +12,8 @@ use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskHistoryEntry};
 use orbit_types::workflow::POST_DEPLOY_OWED_EVENT;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+
+use super::*;
 
 struct MergeObserver {
     merge: Option<MergedPullRequest>,

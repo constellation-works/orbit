@@ -4,8 +4,9 @@
 //! changes state, honours its checkpoint's planned next wake between the
 //! floor and the heartbeat, and a mandate without a floor gets its heartbeat.
 
-use super::*;
 use orbit_core::app::resident;
+
+use super::*;
 
 /// A mandate with an empty watch list and the given cadence document.
 fn unwatched_mandate(fx: &Fixture, cadence: Value) -> String {

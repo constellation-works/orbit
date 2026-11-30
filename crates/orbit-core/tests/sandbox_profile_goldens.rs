@@ -31,10 +31,6 @@
 
 orbit_common::isolate_test_process!();
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::ResolvedSandbox;
@@ -43,6 +39,9 @@ use orbit_exec::{
     compile_linux_bwrap_argv_with_authority, prepare_linux_bwrap_write_grants,
 };
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
 /// Set on the child only: where it writes the rendered cases.

@@ -1,9 +1,10 @@
 //! Owner audit/cursor requirements are machine findings, not tool-name grants.
 
-use super::*;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::Dispatch;
 use orbit_types::task::TaskStatus;
+
+use super::*;
 
 const CRITERION: &str = "Scan the authoritative workspace tool audit strictly after the completed predecessor's cursor; preserve that cursor if its evidence cannot be read.";
 const CURSOR_PATH: &str = "tool-failure-cursor.json";

@@ -3,18 +3,17 @@
 //! one `resident_authority` decision request quoting the relay verbatim; the
 //! human's `grant` applies it with the request as provenance, `reject` or an
 //! intervening change leaves it unapplied, and any task writer narrows.
-use orbit_core::app::task;
-use std::path::Path;
-
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::resident::{
     self, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::path::Path;
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";

@@ -3,8 +3,6 @@
 //! only an operator closes it; no experiment arm may draw it; and crew
 //! analytics leave it out.
 
-use std::path::{Path, PathBuf};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::agent::AgentQuery;
@@ -25,6 +23,7 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::git_test_support;

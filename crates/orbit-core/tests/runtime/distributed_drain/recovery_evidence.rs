@@ -1,19 +1,19 @@
 //! A recovery host carries evidence to its claim owner without task-write tools.
 
-use orbit_engine::test_support::impl_test_host;
-use orbit_engine::{Recovery, RunLifecycle, RuntimeHostRunSettings};
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use super::claimed_review::ToOwner;
-use super::*;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied, TaskAutomationUpdate, V2AuditWriter, execute_job_with_resume,
 };
+use orbit_engine::{Recovery, RunLifecycle, RuntimeHostRunSettings};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{FinalRecoveryCheckpoint, FinalRecoveryKey};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::claimed_review::ToOwner;
+use super::*;
 
 #[test]
 fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {

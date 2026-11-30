@@ -2,8 +2,9 @@
 //! while active, `review` on a `handoff` checkpoint or a stop, whatever status
 //! the assignment was left in.
 
-use super::*;
 use orbit_core::app::resident;
+
+use super::*;
 
 fn status(fx: &Fixture, id: &str) -> TaskStatus {
     fx.runtime.get_task(id).unwrap().status

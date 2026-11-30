@@ -5,16 +5,15 @@
 //! 62.5 s of lock wait, including a 30 s acquisition timeout. The observed
 //! read passes a queued admission and still returns the stored journal.
 
-use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
-
 use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskArtifact;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use super::review_gate_audit::Fixture;
 

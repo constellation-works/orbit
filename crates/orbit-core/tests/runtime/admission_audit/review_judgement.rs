@@ -8,7 +8,6 @@ use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{ReviewBudget, ReviewReservation, ReviewVerdict};
 
 use super::review_support::lineage_key;
-
 use super::review_support::{BEFORE_PR, gated_fixture, git, report, write_report};
 
 #[test]

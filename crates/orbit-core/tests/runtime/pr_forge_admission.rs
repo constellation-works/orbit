@@ -3,8 +3,6 @@
 //! task-pilot preparation — before any run, worktree or crew exists. A
 //! `delivery:task_local_pipeline` tag delivers that one task locally instead.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
@@ -17,6 +15,7 @@ use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";

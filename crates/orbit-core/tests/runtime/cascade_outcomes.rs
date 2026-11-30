@@ -11,10 +11,6 @@
 //! worker, the step a gate's `require_child_success` and an auto pipeline's
 //! `require_gate_success` run, over a child result named in its input.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
 use orbit_core::application::task::TaskAddParams;
@@ -31,6 +27,9 @@ use orbit_types::workflow::{
     REVIEW_LANDING_DECISION_PENDING, RunRootCause,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "cascade_fixture";

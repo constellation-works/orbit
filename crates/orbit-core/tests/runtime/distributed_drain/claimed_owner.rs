@@ -9,10 +9,10 @@
 //! Its artifact writes never reach the reserved review namespace, which only
 //! its gate's host-owned channel writes.
 
-use super::*;
 use orbit_engine::RunLifecycle;
 
 use super::claimed_review::{ReviewedLeaf, revision};
+use super::*;
 
 /// A pulled leaf deduplicates against owner records through the public tool API.
 fn a_claimed_worker_searches_and_lists_only_its_owners_workspace() {

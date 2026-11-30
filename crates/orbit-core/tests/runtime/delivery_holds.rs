@@ -1,8 +1,6 @@
 //! Completion refusals through the real provider adapter, worker and finalizer.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::ReliabilityWindow;
@@ -11,6 +9,7 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 
 use super::provider_failure_hold::fixture;
 

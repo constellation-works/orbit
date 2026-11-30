@@ -1,12 +1,11 @@
 //! Published catalogs must describe the definitions a fresh workspace receives.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_core::app::auto_task::collect_auto_tasks;
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 /// Read the leading code identifier of each top-level Markdown list item in
 /// one section. Descriptions, counts, ordering and emphasis are not contracts.

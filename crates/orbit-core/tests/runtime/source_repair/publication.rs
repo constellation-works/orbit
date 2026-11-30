@@ -1,5 +1,4 @@
 //! Publication through the real private provider adapter and public runtime.
-use super::fixture::{Fixture, git};
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::execute_deterministic_action;
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
@@ -12,6 +11,8 @@ use orbit_types::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Write, path::PathBuf};
+
+use super::fixture::{Fixture, git};
 
 fn same_pr_publication_retains_each_refused_observation() {
     let f = Fixture::publication();

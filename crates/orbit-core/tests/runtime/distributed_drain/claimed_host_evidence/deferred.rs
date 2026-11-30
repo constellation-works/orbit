@@ -7,9 +7,9 @@
 //! test. The claim host replays both; when they pass they establish the
 //! broader record, and anything short of that keeps it short.
 
-use super::*;
-
 use orbit_types::workflow::{FindingDisposition, ReviewEvidenceHold, ReviewFinding};
+
+use super::*;
 
 const BROAD: &str = "cargo test -p orbit-exec --test probe fixture_children -- --nocapture";
 const A: &str = "fixture_children::a_killed_parent_takes_its_group_with_it";

@@ -115,18 +115,16 @@ mod artifacts {
     }
 }
 
-use std::path::Path;
-
-use orbit_types::identity::lower_hex;
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use tempfile::tempdir_in;
-
 use orbit_config::ConfigSeed;
 use orbit_core::app::doctor::{inspect_definition_artifacts, remove_stale_definition_artifacts};
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::bootstrap::init::{InitOptions, InitResult, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_types::identity::lower_hex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use tempfile::tempdir_in;
 
 const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 

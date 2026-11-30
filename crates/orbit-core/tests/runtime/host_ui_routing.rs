@@ -5,8 +5,6 @@
 //! the host OS and the home whose kit admission reads, so each test behaves
 //! the same whether or not the machine running it has a kit.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::TaskAddParams;
@@ -18,6 +16,7 @@ use orbit_types::task::{HostOs, browser_kit_wait};
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 const REVISION: &str = "1248";

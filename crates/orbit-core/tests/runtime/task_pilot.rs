@@ -48,9 +48,6 @@ mod settlement;
 mod source_moves;
 mod standalone_repilot;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use chrono::{Duration, Utc};
 use orbit_automation::delivery::digest;
 use orbit_core::app::automation::{
@@ -67,6 +64,8 @@ use orbit_types::workflow::automation::AutomationState;
 use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
 use orbit_types::workflow::{JobRunState, PipelineState, RoutineDefinition};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// Read either generation of a pilot receipt through the public artifact API.

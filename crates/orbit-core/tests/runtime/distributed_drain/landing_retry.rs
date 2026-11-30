@@ -1,10 +1,11 @@
 //! Public operator retry of the existing authorized landing.
 
-use super::*;
 use orbit_common::env_vars::{HOME, ORBIT_MANAGED_RUN_CONTEXT, ORBIT_RUN_ID};
 use orbit_core::unit::landing;
 use orbit_engine::HostEnvironment;
 use orbit_engine::ReviewGate;
+
+use super::*;
 
 /// Reproduces the missing public same-handoff retry seam. The old stopped
 /// attempt survives, the normal landing action completes, and replay keeps

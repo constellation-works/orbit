@@ -6,8 +6,6 @@
 // The installed-CodeQL fixture is a POSIX shell script.
 #![cfg(unix)]
 
-use std::path::Path;
-
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, TaskAddParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -18,6 +16,7 @@ use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
 
 struct CodeScanningHistory {
     pre_fix_sha: String,

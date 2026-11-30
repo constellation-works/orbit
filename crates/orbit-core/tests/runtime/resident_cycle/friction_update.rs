@@ -5,15 +5,14 @@
 //! update carrying `rehome_to` is refused as `resident_tool_refused` and leaves
 //! the record in its workspace (ORB-26833).
 
-use orbit_core::app::resident;
-use std::sync::{Arc, OnceLock};
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::ActivityV2Spec;
+use std::sync::{Arc, OnceLock};
 
 use super::*;
 

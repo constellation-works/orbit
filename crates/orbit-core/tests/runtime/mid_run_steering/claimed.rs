@@ -10,10 +10,6 @@
 //! from the replica. The distributed-drain suite drives the same channel
 //! against a real owner's claim journal.
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimSteeringReading, ClaimSteeringRecord};
@@ -21,6 +17,9 @@ use orbit_tools::OwnerCoordinator;
 use orbit_types::task::{Task, TaskComment};
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::gate::{Pipeline, admitted, history_events, pipeline_head, rounds};
 use super::{ENABLED, Fixture};

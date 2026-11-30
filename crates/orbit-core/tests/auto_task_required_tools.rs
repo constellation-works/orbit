@@ -6,8 +6,6 @@ mod git_test_support;
 
 orbit_common::isolate_test_process!();
 
-use std::path::Path;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::auto_task::{cursor_state_path, cursor_store};
@@ -16,6 +14,7 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_ARTIFACT};
 use serde_json::Value;
+use std::path::Path;
 
 const BUNDLED_AUTO_TASKS: &[(&str, &str)] = &[
     (

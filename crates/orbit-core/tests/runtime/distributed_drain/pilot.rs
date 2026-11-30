@@ -2,8 +2,9 @@
 
 mod owner_evidence;
 
-use super::*;
 use orbit_engine::Dispatch;
+
+use super::*;
 
 fn action(pair: &Pair, name: &str, input: Value) -> Value {
     orbit_core::test_support::EngineHost::new(&pair.wire.owner)

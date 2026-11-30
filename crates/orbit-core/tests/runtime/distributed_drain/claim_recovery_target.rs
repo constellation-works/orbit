@@ -2,9 +2,10 @@
 //! allows from where the claim holds it, in the one transaction that fences
 //! the attempt; `done` keeps the ordinary completion gates.
 
-use super::*;
 use orbit_engine::HostEnvironment;
 use orbit_types::task::TaskStatus;
+
+use super::*;
 
 fn claim_id(pair: &Pair, leaf: &str) -> String {
     pair.owner_claim_for_leaf(leaf)["claim"]["claim_id"]

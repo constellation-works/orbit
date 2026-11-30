@@ -4,8 +4,6 @@
 //! reviewer, and one that also changes a source path is validated and
 //! reviewed as usual. Both decisions are recorded in the task's history.
 
-use std::collections::HashMap;
-
 use chrono::Utc;
 use orbit_core::app::automation::evaluate_auto_task;
 use orbit_core::application::task::TaskUpdateParams;
@@ -17,6 +15,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::review_gate_audit::Fixture;
 

@@ -13,11 +13,8 @@ mod repair_commit;
 mod revision;
 mod terminalization;
 
-use orbit_core::app::task;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -31,6 +28,8 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 struct Fixture {

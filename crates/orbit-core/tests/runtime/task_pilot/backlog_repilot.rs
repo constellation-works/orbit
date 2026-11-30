@@ -1,11 +1,12 @@
 //! The bundled routine reassesses edited backlog requirements without an
 //! operator request, while preserving execution and failure holds.
 
+use orbit_core::application::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
+
 use super::freshness;
 use super::source_moves::{apply_claim, prepare_claim};
 use super::*;
-use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::RunLifecycle;
 
 fn bundled_routine() -> RoutineDefinition {
     let template = std::fs::read_to_string(

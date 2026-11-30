@@ -2,10 +2,11 @@
 //! The fixture advances worker bookkeeping because this test binary cannot
 //! re-exec Orbit workers; provider invocations themselves are real subprocesses.
 
-use super::*;
 use orbit_engine::{DispatchOutcome, V2AuditWriter};
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use orbit_types::workflow::{AuthProbe, AuthProbeSuccess};
+
+use super::*;
 
 const CONFIG: &str = r#"
 [workflow]

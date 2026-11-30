@@ -12,10 +12,7 @@
 //! on the landing gate: matching evidence admits `evidence_received` and
 //! settlement reuses the held certificate.
 
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
-use super::*;
 use orbit_engine::Dispatch;
-
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
     EvidenceHostOs, FindingDisposition, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
@@ -23,6 +20,9 @@ use orbit_types::workflow::{
     ReviewEvidenceRequirement, ReviewFinding, ReviewManifest, ReviewReport, ReviewValidation,
     ReviewVerdict, ValidationOutcome, ValidationRole,
 };
+
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
+use super::*;
 
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
                       codeql/rust-queries:codeql-suites/rust-security-extended.qls";

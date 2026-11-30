@@ -3,13 +3,6 @@
 //! test channel submits a human's answer through core with a per-request
 //! token, and every refusal in the §5 table applies nothing.
 
-use std::fmt::Debug;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
@@ -35,6 +28,12 @@ use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::signature::{SignatureEncoding, Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Debug;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;

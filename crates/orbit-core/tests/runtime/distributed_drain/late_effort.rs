@@ -3,9 +3,10 @@
 //! [ORB-24150] The same report carries the implementing model, and is
 //! accepted for a claim the owner holds no settlement record for.
 
-use super::*;
 use orbit_core::app::agent::ClaimedEffortOutcome;
 use orbit_types::identity::ReasoningEffort;
+
+use super::*;
 
 /// A pulled attempt whose follower settled it (an operator cancel releases
 /// it) without reporting an effort, as a follower that predates the report

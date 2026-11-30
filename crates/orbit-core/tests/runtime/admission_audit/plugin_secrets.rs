@@ -1,13 +1,13 @@
 //! A plugin call carries only its own declared secrets, and a masked
 //! sandbox refuses the secret verbs.
 
-use orbit_core::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
-
-use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginEnableOptions, PluginRemoveOptions, enable_plugin, install_plugin,
     list_plugin_secrets, remove_plugin, remove_plugin_secret, set_plugin_secret,
 };
+use orbit_core::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
+
+use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
 
 const TWO_SECRETS: &str = "    - name: refresh_token\n      description: OAuth refresh token.\n      rotatable: true\n    - name: api_key\n";
 

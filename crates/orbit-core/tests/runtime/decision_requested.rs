@@ -4,12 +4,9 @@
 //! superseded. Member state persisted before the variant existed still
 //! loads and runs.
 
-use orbit_core::app::task;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_routine};
+use orbit_core::app::task;
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -20,6 +17,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::automation::members::MemberState;
 use orbit_types::workflow::{JobRunState, RoutineDefinition};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 struct Fixture {

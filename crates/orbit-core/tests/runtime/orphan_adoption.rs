@@ -21,10 +21,6 @@
 mod held_handback;
 mod out_of_run_auto_fix;
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
@@ -44,6 +40,9 @@ use orbit_types::workflow::{
     DeliveryRefusal, HeldFailure, JobRunState, JobTargetType, PipelineState,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 /// The forge's open pull requests; adoption only reads them, one at a time.

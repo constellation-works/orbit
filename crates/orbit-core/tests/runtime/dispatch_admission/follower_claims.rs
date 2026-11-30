@@ -1,9 +1,10 @@
 //! Follower claims hold their frozen surface before a local run is created.
 
-use super::*;
 use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
+
+use super::*;
 
 #[test]
 fn follower_claim_holds_admission_and_readiness_until_released() {

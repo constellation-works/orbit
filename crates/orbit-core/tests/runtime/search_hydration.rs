@@ -2,10 +2,6 @@
 //! canonical task reads reject. Friction search reads
 //! bounded pages and stops after its matching truncation lookahead.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use orbit_common::OrbitError;
 use orbit_common::test_env::{self, FixtureProgress};
 use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
@@ -14,6 +10,9 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_store::contract::FrictionAddParams;
 use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
 use tracing_subscriber::{Layer, layer::Context};
 

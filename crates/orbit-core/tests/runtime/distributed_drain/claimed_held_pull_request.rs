@@ -10,18 +10,18 @@
 //! beside it, so the engine's own provider adapter lists, creates, views and
 //! closes them.
 
-use super::claimed_owed_evidence::{
-    self, attach_result, ci_fast, owner_action, owner_checkout, owner_resumes, publish_origin,
-};
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
-use super::*;
 use orbit_engine::ReviewGate;
-
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
     EvidenceHostOs, REVIEW_EVIDENCE_HOLD_ARTIFACT, ReviewEvidenceHold, ReviewEvidenceKind,
     ReviewEvidenceRequirement, ReviewVerdict,
 };
+
+use super::claimed_owed_evidence::{
+    self, attach_result, ci_fast, owner_action, owner_checkout, owner_resumes, publish_origin,
+};
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
+use super::*;
 
 /// The pull request the leaf opened before its before-landing review.
 const LEAF_PR: &str = "41";

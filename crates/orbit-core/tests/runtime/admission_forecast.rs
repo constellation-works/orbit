@@ -5,10 +5,6 @@
 //! the recorded host and run minutes when there are some, every workspace on
 //! the store, reservation expiry, fresh reads on every call, and two admitter
 //! processes that cannot both fill one gap.
-use std::cell::Cell;
-use std::path::{Path, PathBuf};
-use std::time::{Duration as StdDuration, Instant};
-
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
 use orbit_core::runtime::OrbitRuntime;
@@ -20,6 +16,9 @@ use orbit_store::Store;
 use orbit_store::contract::{HostResourceMinute, NewAdmissionReservation, RunResourceMinute};
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::time::{Duration as StdDuration, Instant};
 use tempfile::TempDir;
 
 /// The fixed forecast horizon; a series holds one point per minute through it.

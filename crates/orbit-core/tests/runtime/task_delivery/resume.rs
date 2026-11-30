@@ -1,7 +1,5 @@
 //! Inherited delivery evidence through public resume and observation APIs.
 
-use std::path::Path;
-
 use chrono::Duration;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
@@ -9,6 +7,7 @@ use orbit_types::workflow::{
     CommitObservationStatus, JobRun, JobRunState, JobTargetType, PipelineState,
 };
 use serde_json::json;
+use std::path::Path;
 
 use super::Fixture;
 
