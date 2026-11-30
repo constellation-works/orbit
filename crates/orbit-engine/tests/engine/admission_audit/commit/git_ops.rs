@@ -171,6 +171,62 @@ fn commit_names(repo: &Path, revision: &str) -> BTreeSet<String> {
         .collect()
 }
 
+#[test]
+fn commit_stages_ignored_tracked_deletion_without_ignored_untracked_files() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::commit_stages_ignored_tracked_deletion_without_ignored_untracked_files"
+    )) {
+        return;
+    }
+
+    let temp = initialized_git_repo();
+    let workspace = temp.path();
+    write_rel(workspace, "cache/tracked.pyc", "tracked cache artifact\n");
+    super::git_success(workspace, &["add", "cache/tracked.pyc"]).expect("stage tracked cache file");
+    super::git_success(workspace, &["commit", "-m", "track cache artifact"])
+        .expect("commit tracked cache file");
+
+    fs::remove_file(workspace.join("cache/tracked.pyc")).expect("delete tracked cache file");
+    fs::write(workspace.join(".gitignore"), "cache/\n").expect("ignore cache directory");
+    write_rel(workspace, "cache/untracked.pyc", "ignored cache artifact\n");
+
+    let mut task = task_with_file("T-IGNORE", "Ignore deleted cache", ".gitignore", "codex");
+    task.context_files = vec![
+        "file:.gitignore".to_string(),
+        "file:cache/tracked.pyc".to_string(),
+    ];
+    let host = CommitTestHost::new(vec![task], workspace.to_path_buf());
+    git_commit(
+        &host,
+        &json!({"workspace_path": workspace, "job_run_id": "batch-1"}),
+    )
+    .expect("commit ignored tracked deletion");
+
+    assert_eq!(
+        commit_names(workspace, "HEAD"),
+        BTreeSet::from([".gitignore".to_string(), "cache/tracked.pyc".to_string()])
+    );
+    assert_eq!(
+        git_output(workspace, &["show", "HEAD:.gitignore"]).unwrap(),
+        "cache/"
+    );
+    assert!(
+        git_output(workspace, &["cat-file", "-e", "HEAD:cache/tracked.pyc"]).is_err(),
+        "the deleted tracked path must be absent from the new commit"
+    );
+    assert!(workspace.join("cache/untracked.pyc").exists());
+    assert_eq!(
+        git_output(
+            workspace,
+            &["status", "--porcelain", "--untracked-files=all"]
+        )
+        .unwrap(),
+        "",
+        "the ignored untracked path stays in the worktree without being staged"
+    );
+}
+
 /// ORB-14096: candidate paths are literal Git pathspecs. A file named `*` or
 /// `a[bc]` must stage and commit only itself, not scratch, a character-class
 /// neighbour, or another task's files such as `app/i/page.tsx`.
