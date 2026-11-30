@@ -45,6 +45,12 @@ the only field is `context_files`.
   raw paths are accepted and upgraded.
 - Existence checks verify the filesystem anchor only; a `symbol:` name and
   kind are not looked up. A `symbol:` selector locks its whole file.
+- Filing-time checks read the workspace's base branch as last fetched
+  (`origin/<base>`, the commit a new run starts from) before reporting a
+  selector missing, then the registered checkout and the caller's worktree
+  (for a file not pushed yet). A selector present in any of them resolves. The
+  check reads the fetched ref's objects only; it never fetches, checks out or
+  moves the owner checkout, so the ref is as fresh as the last fetch.
 
 Without `allow_missing_context`, a newly submitted missing `file:` selector
 whose parent directory exists gets an automatic creation grant for that exact
