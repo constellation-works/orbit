@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the documented release promotion and hotfix back-port against isolated Git repositories.
+"""Run the documented release tag, promotion and hotfix back-port against isolated Git repositories.
 
 The fixture origin takes changes to `main` only through a simulated pull request
 merge, as the repository ruleset does, and refuses non-fast-forward updates. Each
-test executes the documented shell block from RELEASING.md and checks history and
+test executes the documented shell block from RELEASING.md or the release runbook and checks history and
 file contents.
 """
 
@@ -20,6 +20,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASING = ROOT / "RELEASING.md"
+RUNBOOK = ROOT / "docs/runbooks/RB-15-release.md"
 ZERO = "0000000000000000000000000000000000000000"
 HOTFIX = "hotfix-payload-9f3c1a\n"
 DEVELOPMENT = "development-payload\n"
@@ -88,6 +89,16 @@ def backport_script(text, slug):
     return fenced_block(
         hotfix_section(text), "git merge --squash origin/main", "hotfix back-port"
     ).replace("<slug>", slug)
+
+
+def tag_script(text, version, release):
+    """Return the runbook's step 7 tag block with the version and landed SHA filled in."""
+    start = text.find("7. **Tag the release commit on `agent-main`.**")
+    end = text.find("8. **Watch", start)
+    if start < 0 or end < 0:
+        raise AssertionError("runbook has no step 7 tag section")
+    block = fenced_block(text[start:end], "git tag -a", "release tag")
+    return block.replace("vX.Y.Z", f"v{version}").replace("<merged-commit-sha>", release)
 
 
 class GitFixtureCase(unittest.TestCase):
@@ -358,6 +369,67 @@ class PromotionFixture(GitFixtureCase):
         self.assertEqual(self.rev(self.origin, "main"), main_sha, "remote main must not move")
         self.assertEqual(self.main_updates(), [], "promotion must not push to main")
         self.assertFalse(self.ref_exists(f"refs/heads/{branch}"), f"promotion must not push {branch}")
+
+
+class ReleaseTagTests(PromotionFixture):
+    def land_squash_release(self):
+        """Squash-merge a release branch into agent-main, leave the operator on the PR head.
+
+        Another pull request lands afterwards, so neither the operator's `HEAD` nor
+        its local `agent-main` is the landed release commit.
+        """
+        self.build()
+        self.git(self.operator, "checkout", "-b", "release/prepare")
+        self.commit_file(self.operator, "version.txt", f"{self.VERSION}\n", "bump")
+        self.pr_head = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "release/prepare")
+
+        self.git(self.other, "fetch", "origin")
+        self.git(self.other, "checkout", "agent-main")
+        self.git(self.other, "merge", "--squash", "origin/release/prepare")
+        self.git(self.other, "commit", "-m", "chore: prepare release (#1)")
+        self.landed = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", "agent-main")
+        self.commit_file(self.other, "later.txt", DEVELOPMENT, "later pull request")
+        self.git(self.other, "push", "origin", "agent-main")
+        self.assertNotEqual(self.landed, self.pr_head)
+
+    def tag(self, release):
+        script = tag_script(RUNBOOK.read_text(encoding="utf-8"), self.VERSION, release)
+        self.log_before = len(self.push_log())
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release tag",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_tags_the_landed_squash_commit_not_local_head(self):
+        self.land_squash_release()
+        head = self.rev(self.operator, "HEAD")
+        self.assertEqual(head, self.pr_head)
+
+        result = self.tag(self.landed)
+
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.git(self.operator, "cat-file", "-t", tag).stdout.strip(), "tag")
+        self.assertEqual(self.rev(self.operator, f"{tag}^{{commit}}"), self.landed)
+        self.assertEqual(self.rev(self.origin, f"{tag}^{{commit}}"), self.landed)
+        self.assertEqual(self.rev(self.operator, "HEAD"), head, "tagging must not move HEAD")
+        self.assertTrue(self.is_ancestor(tag, "agent-main"), "tag must be on agent-main")
+
+    def test_stops_before_pushing_a_tag_outside_agent_main(self):
+        self.land_squash_release()
+
+        result = self.tag(self.pr_head)
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.pushes_since_promote(f"refs/tags/v{self.VERSION}"), [])
+        self.assertFalse(self.ref_exists(f"refs/tags/v{self.VERSION}"), "tag must not be pushed")
+        self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "", "no local tag either")
 
 
 class ReleasePromotionTests(PromotionFixture):
