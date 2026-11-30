@@ -34,7 +34,7 @@ import { taskState } from './js/task-shared.js';
 import { primeTaskDetail, taskDetailSnapshot } from './js/task-data.js';
 import { TASK_SECTION_STEP, taskDispatchIdentity } from './js/task-shared.js';
 import { primeTaskRuns, taskRunsTabActive } from './js/task-detail.js';
-import { fetchAndRenderHosts, resetHostsView, initFleetView } from './js/hosts.js';
+import { fetchAndRenderHosts, resetHostsView, initFleetView, setFleetTab } from './js/hosts.js';
 import { fetchAndRenderConfig, getConfigSubtab, initConfig, setConfigSubtab } from './js/config.js';
 import { applyPushedHostResources, fetchAndRenderHostResources, initHostResources } from './js/host-resources.js';
 import { changeStreamLive, onChange, onChangeStreamLive, startChangeStream } from './js/change-stream.js';
@@ -2222,6 +2222,7 @@ initRuns(runsContext());
 initRunDetail(runDetailContext());
 const rctx = routerContext();
 rctx.resetFleetView = resetHostsView;
+rctx.setFleetTab = setFleetTab;
 initRouter(rctx);
 // Resolve the host, then its workspaces, before the router fires its first
 // refresh so the initial fetches carry the right scope (top-level await;

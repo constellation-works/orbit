@@ -25,27 +25,34 @@ The request offered three scopes: a full flow, a status view only, or the comman
 
 - **Registration is a command-line operation with no network step.** `orbit workspace init --role replica --owner <machine-id>` writes the workspace and checkout rows in this host's registry, binds the checkout in its coordination store and seeds `.orbit/`. It never contacts the owner. Its logic lives in the command-line crate, so no other surface can call it.
 - **The dashboard reads workspaces and cannot register one.** `/api/workspaces` is a `GET`.
-- **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role`, `owner_machine_id`, `base_branch` and `ship_mode`. The Fleet view also renders the membership table across hosts [ORB-30349].
+- **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role`, `owner_machine_id`, `base_branch` and `ship_mode`. The Fleet view also renders the membership view across hosts [ORB-30349].
 - **One dashboard can act on another host's dashboard.** `/api/on/<host>/<path>` forwards a request to that host's own `orbit web serve` through an SSH local forward. An unsafe method needs the serving dashboard's operator session. The remote answers from its own stores under its own gates. Each tunnel checks the remote's `machine_id` first ([host forward](../remote-access/specs/host-forward.md)).
 - **The dashboard can already start a pull drain.** `POST /api/workflows/auto` with a `pull` selector submits it through the replica's pull path, as `orbit run auto --pull` does.
 - **Readiness was spread over several commands until the replica readiness report [ORB-30350] read them in one.** Before it, `orbit doctor` held the rows `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and three `pull-*` rows, and the owner probe (`orbit.drain.probe`) said whether the owner admits this replica; `orbit run auto --pull` runs that probe before it submits. Doctor cannot be run against another host from the command line, but `/api/doctor` can be read through the forward.
 
 ## 2. The membership view
 
-The Fleet view gains a table: one row per workspace, one column per registered host, the serving host included.
+Fleet is split into four tabs: **Hosts**, **Workspaces** (the default), **Drains** and **Remote access** [ORB-30787]. The selected tab is kept in the URL fragment (`#fleet/<tab>`), so it survives a reload. Page-wide banners and the unreachable-host notice sit above the tabs. Workspaces holds the membership view: one row per workspace and one column per registered host, including the serving host.
 
-| Cell | Meaning |
+| State | Meaning |
 |---|---|
 | `owner` | This host owns the workspace |
 | `replica` | This host has a checkout registered as a replica of the owner in this row |
-| `not registered` | The host answered and has no checkout of this workspace |
-| `unknown` | The host did not answer, with its connection error unless marked offline |
+| `suggested` | Not registered, and the suggestion rule below offers it |
+| `conflict` | This host's claim is part of a conflict in the row |
+| `not here` | The host answered and has no checkout of this workspace |
+| `unknown` | The host did not answer, or is marked offline and reported nothing |
 
-- **Marked offline.** The header says `marked offline`; its cells show reported membership or `unknown`, without an error. The probe still runs and may return membership.
-- **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so step 1 changes no stored state.
-- **A replica cell shows its readiness** when opened, from step 2 ([section 3](#3-the-replica-readiness-report)).
-- **A `not registered` cell shows the command to run on that host,** complete with the owner's registered name, id, base branch and ship mode: `orbit workspace init --role replica --name <n> --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. Passing the registered name keeps the replica on the owner's logical workspace ID even when its checkout directory has a different name. The host's workspace row carries `name`, `base_branch` and `ship_mode` for it [ORB-30349]. A legacy row with no `base_branch` resolves to `main`, and a missing `ship_mode` resolves to `pr`, so a reachable older owner still provides both values. `Owner details unavailable.` appears when no single owner row supplies both values in a non-conflicting cell; conflicts suppress both the command and this message. From step 3 the cell also opens the register form.
-- **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. The view reports it and offers no register action: a `not registered` cell shows neither the command nor the form. A replica cell in such a row can still show a successful readiness report, but withholds both the pull command and Start until the conflict clears.
+- **One host.** The view is a plain list of the serving host's workspaces, with role, base branch, ship mode and checkout. It has no grid, legend or filters.
+- **Two or more hosts.** A grid with one legend symbol per cell and no text or commands inside a cell. The legend lists only the states present. Above it are a search box (matching workspace and host names), **All**, **Has suggestions** and **Conflicts** filters, and a **Grid**/**List** toggle. List shows each workspace with its hosts as chips and is the only layout below 640px. Conflict rows sort first.
+- **More than 6 hosts.** The grid becomes compact. Hosts are grouped by name family (the name without a trailing `-<number>`), so a column header shows the family once and each host by its number. Hovering a column reveals its full name. The header row, the workspace column, the count column and the count row stay sticky while the grid scrolls. The count column counts owners and replicas; the count row shows `?` for a host that did not answer.
+- **An unreachable host appears once.** Its column header is marked and its column hatched, and the notice above the tabs names it. The raw probe error appears only in the host drawer, behind a **Probe output** disclosure.
+- **Marked offline.** The header says `marked offline`. Its cells show reported membership or `unknown`, without an error. The probe still runs and may return membership.
+- **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so it changes no stored state.
+- **A cell opens a side drawer** that does not push the page. The drawer for a replica cell shows its readiness ([section 3](#3-the-replica-readiness-report)) and its pull step.
+- **The drawer for a `suggested` or `not here` cell shows the command to run on that host,** complete with the owner's registered name, id, base branch and ship mode: `orbit workspace init --role replica --name <n> --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. It also holds the register form ([section 4](#4-the-register-action)). Passing the registered name keeps the replica on the owner's logical workspace ID even when its checkout directory has a different name. The host's workspace row carries `name`, `base_branch` and `ship_mode` for it [ORB-30349]. A legacy row with no `base_branch` resolves to `main`, and a missing `ship_mode` resolves to `pr`, so a reachable older owner still provides both values. `Owner details unavailable.` appears when no single owner row supplies both values in a non-conflicting cell.
+- **Suggestions.** A cell is suggested when the host is reachable, the row has exactly one owner, and either the fleet has at most 3 hosts or at least 75% of the answering hosts in the host's name family carry the workspace ([decisions](4_decisions.md#suggest-a-registration-only-where-the-fleet-already-agrees)). All suggestions are offered in one bar above the grid. **Copy commands** copies one script grouped by host. **Review** opens a drawer listing them by host with checkboxes, **Copy N selected** and an **Open** link to each cell's drawer. Batch handling only copies commands: registration from the dashboard stays one workspace at a time.
+- **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. Such a row has no suggestions. The view reports the conflict and offers no register action, so the drawer of an unregistered cell shows neither the command, the form nor `Owner details unavailable.`. A replica cell in such a row can still show a successful readiness report, but withholds both the pull command and Start until the conflict clears.
 
 ## 3. The replica readiness report
 
@@ -116,7 +123,7 @@ The body of `orbit workspace init` for a replica moves from the command-line cra
 
 ### From the serving dashboard
 
-The form opens from a `not registered` cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The prefill and the remote come from the owner's `GET /api/workspaces`, which lists each checkout's path home-abbreviated and the workspace's credential-free `git_remote`. The dashboard then sends:
+The form opens in the drawer of an unregistered cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The prefill and the remote come from the owner's `GET /api/workspaces`, which lists each checkout's path home-abbreviated and the workspace's credential-free `git_remote`. The dashboard then sends:
 
 1. `POST /api/on-id/<target-machine-id>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.
@@ -167,7 +174,7 @@ Verification:
 - **The host entry.** An `owner_ssh` that answers with another `machine_id` adds no entry.
 - **Readiness rows.** Each row's state equals the state of the check it names, for a passing and a failing case.
 - **Existing-replica readiness by machine ID (manual Fleet QA).** Use a serving dashboard that lists two hosts, A and B, with a replica row for workspace W displayed as A. Rename A and give its old alias to B, then do not reload the Fleet view: the row still shows A. Open the existing-replica row's `replica` cell and confirm, in the network panel, that its readiness read goes to `/api/on-id/<A's machine ID>/workspaces/W/replica-readiness` and shows A's report, so the pull command and Start stay when A still registers W and is healthy. B's answer (`unknown_workspace` or `workspace_unavailable`) must not hide them. Then make W refuse on A itself (for example, move A's replica checkout away), reopen the cell, and confirm the typed refusal still withholds the command and Start. Do not press Start during either check, and send no pull to B. No automated test covers the cell's read path, because dashboard JavaScript has no automated test layer; this check is its verification.
-- **Registration readiness by machine ID (manual Fleet QA).** Use a serving dashboard that lists two hosts, A and B, with a `not registered` cell for workspace W displayed as A. Check and confirm the registration, and while the confirmation is in flight (hold its response with a controlled host or proxy) rename A and give its old alias to B. Confirm in the network panel that the check, the registration and the readiness read all go to `/api/on-id/<A's machine ID>/workspaces…`, and that the pane shows A's report or A's refusal. A typed refusal (`unknown_workspace`, `workspace_unavailable` or `not_replica_checkout`) shows with no pull command and no Start. B's `unknown_workspace` or its pull selector must not appear. Do not press Start, and send no pull to B. No automated test covers the form, because dashboard JavaScript has no automated test layer; this check is its verification.
+- **Registration readiness by machine ID (manual Fleet QA).** Use a serving dashboard that lists two hosts, A and B, with an unregistered cell for workspace W displayed as A. Open its drawer, check and confirm the registration, and while the confirmation is in flight (hold its response with a controlled host or proxy) rename A and give its old alias to B. Confirm in the network panel that the check, the registration and the readiness read all go to `/api/on-id/<A's machine ID>/workspaces…`, and that the pane shows A's report or A's refusal. A typed refusal (`unknown_workspace`, `workspace_unavailable` or `not_replica_checkout`) shows with no pull command and no Start. B's `unknown_workspace` or its pull selector must not appear. Do not press Start, and send no pull to B. No automated test covers the form, because dashboard JavaScript has no automated test layer; this check is its verification.
 - **Audit.** An accepted and a denied registration each write one row on the target.
 
 ## 9. Concerns & Honest Limitations
@@ -190,5 +197,6 @@ Verification:
 - [ORB-30351] — Builds step 3, the register action.
 - [ORB-30352] — Builds step 4, the control that starts pulling.
 - [ORB-30345] — Added the audit row to dashboard host edits.
+- [ORB-30787] — Redesigned Fleet into tabs and a membership view that scales to many hosts, with suggestions.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

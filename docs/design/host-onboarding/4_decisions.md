@@ -108,11 +108,26 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 - Registering a host is safe to do ahead of time.
 - Cost: one more click before the host works.
 
+## Suggest a registration only where the fleet already agrees
+
+**Recorded:** 2026-11 · [ORB-30787] · approved by Daniel ("sounds good. let's go for it")
+
+**Context.** In a fleet of many hosts, most unregistered cells are hosts that should never hold the workspace. Offering a command in every one of them buries the few that matter. Registering many at once from the dashboard would also turn one checked act into a batch with partial failures.
+
+**Decision.** A cell is suggested only when the host is reachable, its row has exactly one owner, and either the fleet has at most 3 hosts or at least 75% of the answering hosts in the same name family (the host name without a trailing `-<number>`) carry the workspace. Suggestions are collected in one bar. Its batch actions copy commands only. Registering from the dashboard stays one workspace at a time, through the cell drawer.
+
+**Consequences.**
+
+- A small fleet suggests every gap. A large fleet suggests only gaps in families that are nearly complete.
+- Hosts named without a shared family pattern only get suggestions in fleets of up to 3 hosts. Their other cells still offer the command and the form when opened.
+- Cost: a batch of suggestions is run from a terminal, host by host.
+
 ## Task References
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
 - [ORB-30349] — Recorded the offline-host clarification while building the membership view.
 - [ORB-30351] — Built the register action and the owner host-entry exception.
 - [ORB-30352] — Built the Start control that begins pulling.
+- [ORB-30787] — Recorded the suggestion rule with the Fleet redesign.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

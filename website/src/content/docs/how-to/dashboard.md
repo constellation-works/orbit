@@ -1010,13 +1010,57 @@ state and prints the error on the card:
 drains. Through `orbit web connect`, that is the remote machine's registry.
 The workspace selection does not filter Fleet.
 
+Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
+**Remote access**. The address keeps the selected tab (`#fleet/hosts`,
+`#fleet/workspaces`, `#fleet/drains` or `#fleet/remote-access`), so a reload
+or a shared link opens the same tab. Banners about the whole page, and a notice
+naming each unreachable host, sit above the tabs. Select a name in the notice to
+open that host's drawer.
+
+### Workspaces
+
 **Workspace membership** compares each workspace's owner and replica
-checkouts. After registering a replica from its **not registered** cell, the
-readiness report shows **Start pulling (1h)**, unless the target refuses the
-workspace with a typed code (see below). Registration does not start a drain. To start one on an existing replica, expand its **replica** cell and use
-the same button below its readiness report. On a row with an ownership conflict,
-expanding the replica cell still shows its readiness report, but Fleet withholds
-the pull command and **Start pulling (1h)** until you resolve the owner claim.
+checkouts across hosts.
+
+- **One host.** A plain list of this host's workspaces, with role, base branch,
+  ship mode and checkout.
+- **Several hosts.** A grid with one row per workspace and one column per host.
+  Each cell holds one symbol, explained by the legend: owner, replica,
+  suggested, conflict, unknown or not here. Search by workspace or host name,
+  narrow the rows with **All**, **Has suggestions** or **Conflicts**, and
+  switch between **Grid** and **List**. On a narrow screen, Fleet shows only the
+  list.
+- **More than 6 hosts.** The grid groups hosts by name family, so `ci-runner-1`
+  to `ci-runner-5` sit under one `ci-runner` heading and show only their
+  numbers. Hover a column to see its full name. The header, the workspace
+  column and the counts stay in place while you scroll. A count of `?` means
+  that host did not answer.
+- **An unreachable host** shows a marked heading and a hatched column. Its
+  probe error is only in its host drawer, under **Probe output**.
+
+Select a cell to open its drawer at the side of the page. For a host that does
+not have the workspace, the drawer shows the `orbit workspace init --role
+replica …` command to run in that host's checkout, with **Copy**, and a form to
+register the replica from here.
+
+**Suggested registrations.** Fleet suggests registering a workspace on a host
+when the host is reachable, the workspace has exactly one owner, and either the
+fleet has at most 3 hosts or at least 75% of the hosts in that host's name
+family already carry the workspace. A bar above the grid collects every
+suggestion. **Copy commands** copies them as one script grouped by host.
+**Review** lists them by host with checkboxes. **Copy N selected** copies
+the ones you keep, and **Open** goes to a suggestion's drawer. Copying never
+registers anything: run the script on each host, or register one workspace at
+a time from its drawer.
+
+After registering a replica from its drawer, the readiness report shows
+**Start pulling (1h)**, unless the target refuses the workspace with a typed
+code (see below). Registration does not start a drain. To start one on an
+existing replica, open its **replica** cell and use the same button below its
+readiness report; **Check again** rereads the report. On a row with an
+ownership conflict, the drawer offers no registration and no suggestions. The
+replica cell still shows its readiness report, but Fleet withholds the pull
+command and **Start pulling (1h)** until you resolve the owner claim.
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
 nothing about the workspace: a host that does not serve the report, or a read
@@ -1024,7 +1068,7 @@ that failed or timed out. On a Conflict row, an uncoded error appears with the
 owner-claim note above, and Fleet offers neither pull control. When the target
 refuses the workspace with a typed code (`not_replica_checkout`,
 `unknown_workspace` or `workspace_unavailable`, such as a checkout that was
-removed or went inactive since the table loaded), Fleet shows only the refusal
+removed or went inactive since the grid loaded), Fleet shows only the refusal
 reason and withholds both controls. A target on an older build answers an
 unknown workspace with its message but no code. On a non-conflicting row, Fleet
 cannot tell that refusal from a failed read, so it keeps the pull command and
@@ -1046,38 +1090,42 @@ same copy. The
 [distributed drain guide](/how-to/distributed-drain/#how-it-fits-together) describes
 why a replica runs the owner's checks.
 
+### Hosts, Drains and Remote access
+
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
 The screenshot shows a demo registry. `build-box.invalid` is an intentionally
 unreachable example.
 
-Each host is a card with its machine ID, SSH target, task prefix, and Orbit
-version, and with CPU, memory, disk, and I/O readings. A card shows
-`Reading telemetry…` until its first readings arrive, and an unreachable host
-shows its error instead of readings. A host that has not been probed is never
-read, so its card shows `Telemetry unavailable` without waiting. **Drains** lists the live owner and pull
-drains across the hosts. It omits queued windows and any host whose drain
-reading is unavailable. `Checking drains…` is the section's empty loading copy
-while any host reading is still pending. Once reads settle, `No live drains.`
-appears if no live drain was reported; unavailable readings are omitted, so
-this empty state can appear even when some drain reads failed or a host was
-unreachable.
-Select a card to open that host's dialog, which shows facts (identity,
-reachability, protocol fingerprint, compatibility, workspaces),
-plain-language probe failure details with cause, and drain diagnostics.
-Health readings (CPU, memory, disk, and I/O) stay on the card; the dialog
-does not repeat them. Opening the page and **Reload** probe
-every host. **Reload** also rereads the registry.
+**Hosts** shows each host as a card with its machine ID, SSH target, task
+prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. Past 6
+hosts, the cards become a table with one row per host, unreachable hosts first.
+A host shows `Reading telemetry…` until its first readings arrive, and an
+unreachable host shows its state instead of readings. A host that has not been
+probed is never read, so it shows `Telemetry unavailable` without waiting.
+**Drains** lists the live owner and pull drains across the hosts. It omits
+queued windows and any host whose drain reading is unavailable.
+`Checking drains…` is the tab's empty loading copy while any host reading is
+still pending. Once reads settle, `No live drains.` appears if no live drain
+was reported; unavailable readings are omitted, so this empty state can appear
+even when some drain reads failed or a host was unreachable. **Remote access**
+holds the remote connections and refusals of this dashboard.
+Select a host to open its drawer, which shows facts (identity, reachability,
+protocol fingerprint, compatibility, workspaces), plain-language probe failure
+details with cause, the raw error under **Probe output**, and drain
+diagnostics. Health readings (CPU, memory, disk, and I/O) stay in the list;
+the drawer does not repeat them. Opening the page and **Reload** probe every
+host. **Reload** also rereads the registry.
 
 - **Add host** takes an SSH target and an optional name. Saving probes the
   host and registers its identity, as `orbit host add` does. It writes
   nothing on the remote.
-- **Rename** and **Remove** appear in the dialog of each remote host. Rename
+- **Rename** and **Remove** appear in the drawer of each remote host. Rename
   changes only the name in the registry entry. **Remove** asks for
   confirmation. A `host_in_use` refusal lists the replica checkouts and pull
   drains that depend on the host and offers a separate force confirmation,
   which removes their route.
-- **Show** in the dialog switches the dashboard to that host.
+- **Show** in the drawer switches the dashboard to that host.
 
 Add host, Rename and Remove need an [operator session](#authorization).
 Without one, the page is read-only.
