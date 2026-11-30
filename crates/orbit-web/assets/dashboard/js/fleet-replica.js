@@ -265,7 +265,7 @@ export function registrationSubmitted(machineId, workspaceId) {
   return phase === 'registering' || phase === 'done';
 }
 
-export function registerForm(target, owner, source, workspaceId, register, activate = false) {
+export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle' };
   registrations.set(key, state);
@@ -342,7 +342,7 @@ export function registerForm(target, owner, source, workspaceId, register, activ
       nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
       // The target's typed refusal of the workspace would refuse its start the
       // same way, so the command and Start are withheld, as in the replica cell.
-      if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register));
+      if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register, conflict));
     }
     if (state.root !== null && state.phase !== 'done') {
       const reviewed = state.phase === 'review' && state.plan;

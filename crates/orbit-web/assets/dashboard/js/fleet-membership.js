@@ -546,9 +546,11 @@ function cellDrawer(model, ctx, row, host) {
   // An unregistered host: the command and the register form, unless a
   // conflict or missing owner details withhold both.
   const tag = pill(mode === 'suggest' ? 'suggested' : 'not registered', mode === 'suggest' ? 'accent' : null);
-  if (keepsRegistration && row.owner && row.source) return { title, tag, sections: [drawerSection('Register here', registerForm(host, row.owner, row.source, row.id, ctx.register, drawer.fresh))] };
+  if (keepsRegistration && drawer.registrationOwner && drawer.registrationSource) return { title, tag, sections: [drawerSection('Register here', registerForm(host, drawer.registrationOwner, drawer.registrationSource, row.id, ctx.register, drawer.fresh, row.conflict || !row.owner || !row.source))] };
   if (row.conflict) return { title, tag, sections: [drawerSection('Conflict', el('p', { text: `${ownerNames ? `${ownerNames} claim to own ${row.name}` : `A replica of ${row.name} names an owner that does not report it`}. Resolve the owner claim before registering another host.` }))] };
   if (!row.registrable) return { title, tag, sections: [drawerSection('Not registered', el('p', { text: 'Owner details unavailable.' }))] };
+  drawer.registrationOwner = row.owner;
+  drawer.registrationSource = row.source;
   const command = registerCommand(row);
   const copy = fleetButton('Copy', 'Copy the register command', event => copyWithFeedback(event.currentTarget, command));
   return {
