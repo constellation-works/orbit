@@ -313,11 +313,6 @@ if [[ "$run_self_tests" == true || "$run_dashboard_fixture" == true || "$static"
   "$repo_root/scripts/require-python.sh" --yaml
 fi
 
-if [[ "$static" == true ]]; then
-  run_phase bundled-auto-task-body-history \
-    python3 "$repo_root/scripts/update-auto-task-body-history.py" --check
-fi
-
 # The same input selection governs both hosted jobs. The QA fixture gets its
 # own runner instead of competing with the dependency-direction suite and the
 # repository scans. Inventory validation always runs, including on crate-only
@@ -662,6 +657,8 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-pr-state-workflows.py"
   run_guard "$repo_root/scripts/check-orphan-modules.sh"
   run_guard "$repo_root/scripts/check-workflow-action-pins.sh"
+  # Walks every first-parent revision, so it is among the longest members.
+  run_guard "$repo_root/scripts/update-auto-task-body-history.py" --check
   # Its inventory check always runs; its fixture self-test (the non-static
   # --check) only when self-test inputs changed.
   if [[ "$separate_qa" == false ]]; then
