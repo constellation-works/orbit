@@ -15,10 +15,6 @@ use super::*;
 fn operator_only_calls(task: &str, run: &str, workspace: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
-            "orbit.task.recover_claim",
-            json!({"id": task, "workspace": workspace}),
-        ),
-        (
             "orbit.task.retry_handoff",
             json!({"id": task, "workspace": workspace}),
         ),
@@ -218,6 +214,14 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             let error = fx.agent_call(tool, input).expect_err(tool);
             assert_operator_refusal(&error, tool);
         }
+        // Claim recovery belongs to `recover`, which this grant lacks.
+        let error = fx
+            .agent_call(
+                "orbit.task.recover_claim",
+                json!({"id": held, "workspace": workspace}),
+            )
+            .expect_err("recover_claim needs `recover`");
+        assert!(error.contains("resident_right_refused"), "{error}");
     });
     assert_eq!(
         pilot_runs(&fx),

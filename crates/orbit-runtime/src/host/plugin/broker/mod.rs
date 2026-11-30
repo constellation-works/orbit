@@ -85,6 +85,12 @@ pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = crate::base::policy::TASK_REQUE
 pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str =
     crate::base::policy::TASK_RESUME_DELIVERY_OPERATION_ID;
 
+/// The built-in a resident cycle holding `recover` recovers an expired claim
+/// with no live run through. The broker runs it on the host, where the
+/// owner's claim journal and the task it fences are written.
+pub const BROKERED_RESIDENT_RECOVER_CLAIM_TOOL: &str =
+    crate::base::policy::TASK_RECOVER_CLAIM_OPERATION_ID;
+
 /// The built-in a resident cycle answers a qualifying final-recovery triage
 /// request through. The broker runs it on the host, where the answer's task
 /// lock and its effects are written; the tool stays inactive for every other
@@ -224,6 +230,7 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
         || tool == BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
+        || tool == BROKERED_RESIDENT_RECOVER_CLAIM_TOOL
         || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }
 

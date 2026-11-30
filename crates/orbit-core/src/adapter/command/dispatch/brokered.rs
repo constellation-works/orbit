@@ -32,10 +32,11 @@ use super::execute::{BrokeredAudit, ToolEntryPoint};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::app::resident;
-use crate::runtime::authorization::is_resident_drain_status_call;
+use crate::runtime::authorization::is_resident_drain_observation_call;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_ANSWER_TOOL, BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL,
-    BROKERED_RESIDENT_REFRESH_TOOL, BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
+    BROKERED_RESIDENT_RECOVER_CLAIM_TOOL, BROKERED_RESIDENT_REFRESH_TOOL,
+    BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
     BROKERED_RESIDENT_RESUME_DELIVERY_TOOL, BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch,
     BrokerRequest, EntryPoint, is_brokered_resident_completion, is_host_credentialed_read,
 };
@@ -350,7 +351,7 @@ impl BrokerDispatch for RunDispatch {
                             None,
                         );
                     }
-                    if is_resident_drain_status_call(&tool, &input) {
+                    if is_resident_drain_observation_call(&tool, &input) {
                         self.runtime.ensure_tool_agent_facing(&tool)?;
                         self.refuse_outside_activity_policy(&tool)?;
                         let run_id = self.resident_run_id(&tool)?;
@@ -435,6 +436,9 @@ fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAct
         BROKERED_RESIDENT_REQUEUE_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Requeue)),
         BROKERED_RESIDENT_RESUME_DELIVERY_TOOL => {
             Some(OrbitBuiltinAction::Task(TaskVerb::ResumeDelivery))
+        }
+        BROKERED_RESIDENT_RECOVER_CLAIM_TOOL => {
+            Some(OrbitBuiltinAction::Task(TaskVerb::RecoverClaim))
         }
         _ if is_brokered_resident_completion(tool, input) => {
             Some(OrbitBuiltinAction::Task(TaskVerb::Update))

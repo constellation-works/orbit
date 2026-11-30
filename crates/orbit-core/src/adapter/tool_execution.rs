@@ -178,7 +178,7 @@ impl OrbitRuntime {
                 RegisteredToolAdmission::Admitted => return Ok(()),
                 RegisteredToolAdmission::Capability {
                     resident_drain_status_run: Some(run_id),
-                } => resident::resident_cycle_drain_status_allowed(self, &run_id, input)?,
+                } => resident::resident_cycle_drain_status_allowed(self, &run_id, name, input)?,
                 RegisteredToolAdmission::Capability {
                     resident_drain_status_run: None,
                 } => false,

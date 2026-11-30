@@ -49,7 +49,7 @@ brief wins.
 Your grant is frozen for the cycle. A maintenance notice open in a covered
 workspace, or a passed deadline, empties the rights for that cycle: you may
 still read, comment, escalate and checkpoint, but dispatch, promote, merge,
-refresh, delivery recovery and plugin upgrade are refused. Notices narrow; they never widen.
+refresh, delivery and claim recovery and plugin upgrade are refused. Notices narrow; they never widen.
 
 ## The cycle, in order
 
@@ -109,7 +109,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead
+| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
@@ -222,6 +222,18 @@ reversible. Record a refusal and its decision reference for the operator.
 Decision answers remain operator authority, except that a resident holding
 `answer_triage` may answer this qualifying final-recovery request with its
 recommended answer.
+
+To free a task whose drain claim was abandoned (an attention `claim_stale`
+item), read `orbit.drain.claims` for the mandate's own workspace, then call
+`orbit.task.recover` action `recover_claim` with `claim_id`, the
+`expected_phase` the inspection showed, `status` `blocked` or `backlog`, a
+`reason` and a fresh `request_key`. Orbit admits it only for a `claimed` or
+`running` claim whose reservation has expired, with no merge intent to reconcile
+and no live run on the claiming host. A run on this host must be absent or
+finished. Another host cannot be asked, so that claim must also have recorded
+nothing since its reservation expired. Anything else is refused as
+`resident_claim_live` or `resident_claim_recovery_refused` and stays with the
+operator: record it as `refused` and leave the claim alone.
 
 To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
 `task_id` of a task in `review`. It
