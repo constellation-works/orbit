@@ -82,11 +82,13 @@ Missing-file selectors remain valid declarations; do not prune them because a
 checkout cannot yet resolve them.
 
 Empty context holds no context lock, so a
-drain or ship with more than one slot holds such a task: it waits for an
-enabled task pilot to prepare it (`awaiting_footprint`), and otherwise runs
-only alone (`awaiting_exclusive_slot`), unless an operator has tagged it
-`readiness-waived`. A single-slot run, an explicit `orbit run ship <id>` and
-owner pull admission still admit it.
+drain or ship with more than one slot holds such a task while a preparation
+routine is enabled: it waits for an enabled task pilot to prepare it
+(`awaiting_footprint`), and otherwise runs only alone (`awaiting_exclusive_slot`),
+unless an operator has tagged it `readiness-waived`. With no enabled preparation
+routine the footprint rule is waived and the task runs beside other editing work
+with no file lock or whole-tree reservation. A single-slot run, an explicit
+`orbit run ship <id>` and owner pull admission still admit it.
 
 Do not invent paths to satisfy admission,
 and do not add `readiness-waived` yourself: only an operator adds it, and an

@@ -18,13 +18,15 @@ were admitted together, all edited the then-shared website stylesheet, and two r
 were cancelled.
 
 A drain or ship with more than one slot treats such a task (no `context_files`, no
-`no-diff-expected` tag, no operator `readiness-waived` tag) as a whole-tree
-footprint. It waits (`awaiting_footprint`) while an enabled task-pilot routine this
-host owns would still prepare it; after that, or once the pilot left it empty, it
-starts only with no other leaf in flight (`awaiting_exclusive_slot`) and admits no
-other editing work while it runs. A single-slot drain and `orbit run ship <id>`
-admit it as before. A `readiness-waived` task is admitted like ready work, beside
-other editing work, with no file lock or whole-tree reservation.
+`no-diff-expected` tag, no operator `readiness-waived` tag, and at least one
+enabled preparation routine) as a whole-tree footprint. It waits
+(`awaiting_footprint`) while an enabled task-pilot routine this host owns would
+still prepare it; after that, or once the pilot left it empty, it starts only
+with no other leaf in flight (`awaiting_exclusive_slot`) and admits no other
+editing work while it runs. A single-slot drain and `orbit run ship <id>`
+admit it as before. A `readiness-waived` task — and any selector-free task while
+no preparation routine is enabled — is admitted like ready work, beside other
+editing work, with no file lock or whole-tree reservation.
 
 Do **not** fill selectors inline. `orbit run task-pilot` audits tasks read-only in
 bounded partitions; its apply step persists only validated selectors.
