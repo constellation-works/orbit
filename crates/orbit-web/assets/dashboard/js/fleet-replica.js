@@ -268,12 +268,10 @@ export function submittedRegistration(machineId, workspaceId) {
   return (state?.phase === 'registering' || state?.phase === 'done') && state.sent ? state.sent : null;
 }
 
-/// Whether a pull start may have been accepted without a run to read: in
-/// flight, outcome unknown, or accepted with no run id. Such a guard outlives the
-/// registration, because removing a workspace keeps its local state and does not
-/// prove the submission failed (STD-03 §R31).
+/// A pending or accepted pull outlives registration: removing a workspace
+/// keeps its local state and does not stop the run (STD-03 §R31).
 function pullUnresolved(state) {
-  return state?.phase === 'starting' || state?.phase === 'unknown' || (state?.phase === 'started' && !state.result?.run_id);
+  return state?.phase === 'starting' || state?.phase === 'unknown' || state?.phase === 'started';
 }
 
 /// Retires a finished registration once the target is seen to have lost it.
@@ -285,8 +283,8 @@ function pullUnresolved(state) {
 /// reporting, a conflict, a repeated Not here) keeps its receipt. Retiring
 /// drops the receipt and readiness, so the cell offers a fresh registration and
 /// the old readiness and Start are withdrawn. A pull start with an unresolved
-/// outcome is kept, so a re-registered cell still asks for the run-history check
-/// before it offers Start.
+/// outcome or a live receipt is kept, so a re-registered cell does not offer
+/// Start until the run settles or its unknown outcome is acknowledged.
 export function reconcileRegistrations(seen) {
   for (const [key, state] of registrations) {
     if (state.phase !== 'registering' && state.phase !== 'done') continue;
