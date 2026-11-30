@@ -5,8 +5,13 @@ description: "Install an Orbit plugin on this machine, grant the permissions it 
 
 A plugin adds tools to Orbit on this machine. It can also ship activities, jobs,
 routines, skills, dashboard pages and a settings section. A plugin page can
-include actions that ask for confirmation before changing data. Enabling a plugin starts nothing: the
-routines and auto-tasks it ships stay off until you switch them on.
+include actions that ask for confirmation before changing data. Enabling a
+plugin does not run its routines or auto-tasks immediately. Newly seeded
+routines and auto-tasks start disabled, so enable each schedule you want to run.
+If you re-enable a plugin on the host or in a workspace, schedules you had
+already enabled become eligible on the next scheduler evaluation with their
+saved settings. A workspace-level disable keeps those schedules inactive until
+you enable the plugin again in that workspace.
 
 To add Orbit itself to Claude Code or Codex, see
 [Install as an agent plugin](/getting-started/install/#install-as-an-agent-plugin).
