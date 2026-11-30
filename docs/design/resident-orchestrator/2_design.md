@@ -161,7 +161,9 @@ from its checkpoints. Open decisions still require the operator, and replay
 cannot start another completion of that hold.
 
 The operator retains decision answers (except a qualifying final-recovery triage answer under
-`answer_triage`), claim recovery, review resets and reconciliation, handoff
+`answer_triage`), claim recovery (except bounded recovery of an abandoned claim in a mandate's
+own workspace by a live cycle holding `recover`; see
+[Claim recovery](specs/mandate-and-authority.md#claim-recovery)), review resets and reconciliation, handoff
 retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
 block-triage request raised by final recovery permits recovery only when it has at least one answer,
 requires no human action, and both the request and every answer have routine or reversible risk.
