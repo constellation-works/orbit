@@ -53,9 +53,19 @@ function selectTab(name) {
   document.getElementById(`fleet-tab-${name}`)?.focus();
 }
 
+function placeTabReveal(button) {
+  const rect = button.getBoundingClientRect();
+  button.style.setProperty("--fleet-reveal-top", `${rect.bottom + 4}px`);
+  button.style.setProperty("--fleet-reveal-right", `${Math.max(8, window.innerWidth - rect.right)}px`);
+}
+
 export function initFleetView(context) {
   selectScope = context.selectScope;
   onWorkspaceChange(resetHostsView);
+  window.addEventListener("scroll", () => {
+    const tab = document.querySelector('.fleet-tabs .subtab[data-reveal]:focus');
+    if (tab) placeTabReveal(tab);
+  }, true);
   // The membership grid and the tab strip follow the content width, not the
   // window, so a narrow pane beside the rail gets the list too.
   const body = $("fleet-body");
@@ -320,8 +330,17 @@ function tabStrip(hosts) {
     // A refresh rebuilds the strip; the key lets focus find its tab again.
     button.dataset.key = `tab:${key}`;
     button.dataset.fullName = fullName;
-    button.addEventListener("click", () => selectTab(key));
+    button.addEventListener("click", () => {
+      selectTab(key);
+      $(`fleet-tab-${key}`)?.focus();
+    });
+    button.addEventListener("mouseenter", () => placeTabReveal(button));
+    button.addEventListener("focus", () => requestAnimationFrame(() => placeTabReveal(button)));
     button.addEventListener("keydown", event => {
+      if (event.key === "Escape" && button.dataset.reveal) {
+        button.blur();
+        return;
+      }
       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
       if (!step) return;
       event.preventDefault();
@@ -334,7 +353,7 @@ function tabStrip(hosts) {
 
 // Shorten the strip only as far as its own content needs: full labels and
 // counts while they fit, then the long suffixes off, then plain counts off too.
-// A shortened tab keeps its full name as its accessible name and its tooltip.
+// Only tabs with hidden content need a visual full-name reveal.
 function fitTabs(strip) {
   if (!strip || !strip.clientWidth) return;
   const overflows = () => strip.scrollWidth > strip.clientWidth;
@@ -346,8 +365,10 @@ function fitTabs(strip) {
   }
   strip.dataset.fit = fit;
   for (const tab of strip.querySelectorAll(".subtab")) {
-    if (fit === "full") tab.removeAttribute("title");
-    else tab.title = tab.dataset.fullName || "";
+    const hidden = [...tab.querySelectorAll(".fleet-tab-long, .fleet-tab-count")]
+      .some(part => getComputedStyle(part).display === "none");
+    if (hidden) tab.dataset.reveal = tab.dataset.fullName;
+    else delete tab.dataset.reveal;
   }
 }
 
