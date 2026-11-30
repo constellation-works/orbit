@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use std::path::Path;
 
 use orbit_engine::ReviewGate;
@@ -140,9 +141,7 @@ fn stopped_publication_binds_the_validated_repair() {
     assert_eq!(binding["task_id"], fixture.task);
     assert_eq!(binding["source_run_id"], fixture.source.run_id);
     assert_eq!(
-        fixture
-            .runtime
-            .get_decision_request(&decision.id)
+        task::get_decision_request(&fixture.runtime, &decision.id)
             .unwrap()
             .unwrap()
             .state,

@@ -3,6 +3,7 @@
 //! one `resident_authority` decision request quoting the relay verbatim; the
 //! human's `grant` applies it with the request as provenance, `reject` or an
 //! intervening change leaves it unapplied, and any task writer narrows.
+use orbit_core::app::task;
 use std::path::Path;
 
 use orbit_core::adapter::command::ToolEntryPoint;
@@ -166,15 +167,15 @@ fn agent_widening_is_a_request_the_human_answers() {
     assert_eq!(shown["authority"]["revision"], 0);
     assert_eq!(shown["open_requests"].as_array().unwrap().len(), 2);
 
-    let answered = runtime
-        .answer_decision_request_as_human(
-            &request_id,
-            "grant",
-            None,
-            "human:daniel".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    let answered = task::answer_decision_request_as_human(
+        &runtime,
+        &request_id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert_eq!(answered.state.as_str(), "answered");
     let shown = show(&runtime, &id);
     assert_eq!(shown["effective_authority"]["rights"], json!(["dispatch"]));
@@ -333,9 +334,15 @@ fn rejected_or_superseded_requests_change_nothing() {
             .to_string()
     };
     let rejected = raise("merge");
-    runtime
-        .answer_decision_request_as_human(&rejected, "reject", None, "human:daniel".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &rejected,
+        "reject",
+        None,
+        "human:daniel".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(show(&runtime, &id)["authority"]["revision"], 0);
 
     let stale = raise("promote");
@@ -348,9 +355,15 @@ fn rejected_or_superseded_requests_change_nothing() {
     .unwrap();
     assert_eq!(direct["outcome"], "granted");
     assert_eq!(direct["authority"]["granted"][0]["via"], "operator");
-    let error = runtime
-        .answer_decision_request_as_human(&stale, "grant", None, "human:daniel".into(), None)
-        .expect_err("a request the authority moved past is superseded");
+    let error = task::answer_decision_request_as_human(
+        &runtime,
+        &stale,
+        "grant",
+        None,
+        "human:daniel".into(),
+        None,
+    )
+    .expect_err("a request the authority moved past is superseded");
     assert!(error.to_string().contains("superseded"), "{error}");
     assert_eq!(
         show(&runtime, &id)["authority"]["rights"],
@@ -425,14 +438,26 @@ fn stopped_mandate_refuses_pending_grant_but_allows_rejection() {
     )
     .unwrap();
     let before = show(&runtime, &id)["authority"].clone();
-    let error = runtime
-        .answer_decision_request_as_human(&grant, "grant", None, "human:daniel".into(), None)
-        .expect_err("a pending answer cannot widen a stopped mandate");
+    let error = task::answer_decision_request_as_human(
+        &runtime,
+        &grant,
+        "grant",
+        None,
+        "human:daniel".into(),
+        None,
+    )
+    .expect_err("a pending answer cannot widen a stopped mandate");
     assert!(error.to_string().contains("ended"), "{error}");
     assert_eq!(show(&runtime, &id)["authority"], before);
-    runtime
-        .answer_decision_request_as_human(&reject, "reject", None, "human:daniel".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &reject,
+        "reject",
+        None,
+        "human:daniel".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(show(&runtime, &id)["authority"], before);
 }
 

@@ -3,6 +3,7 @@
 //! member. The member settles when the notice closes or expires, and member
 //! state persisted before the variant existed still loads.
 
+use orbit_core::app::task;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,8 +46,7 @@ struct Fixture {
 
 impl Fixture {
     fn register_channel(&self) {
-        self.runtime
-            .register_decision_channel("email", "human:operator", "mail", vec![])
+        task::register_decision_channel(&self.runtime, "email", "human:operator", "mail", vec![])
             .unwrap();
     }
 
@@ -646,7 +646,9 @@ fn digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable() {
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -704,7 +706,9 @@ fn digest_keeps_approvals_and_standing_notices_when_a_notice_row_fails_hydration
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .len(),
         1
     );
 
@@ -781,7 +785,9 @@ fn digest_keeps_approvals_and_standing_notices_when_an_id_is_unreadable() {
     assert!(second["raised"].as_array().unwrap().is_empty());
     assert_eq!(second["notices"][0]["id"], standing.id);
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        task::get_task_decision_requests(&fx.runtime, &task)
+            .unwrap()
+            .len(),
         1
     );
 

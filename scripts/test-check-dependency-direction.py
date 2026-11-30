@@ -574,7 +574,7 @@ class RelativeImportTests(unittest.TestCase):
             ("task/probe.rs", "use crate::{app::{resident::Probe}};\n"),
             ("task/mod.rs", "use super::super::app::resident::Probe;\n"),
             ("task/update/probe.rs", "use super::super::super::super::{app::resident::Probe};\n"),
-            ("task/decision/answering.rs",
+            ("../app/task/decision/answering.rs",
              "fn drive_task(rt: &OrbitRuntime) { crate::app::resident::apply_resident_grant_answer(rt); }\n"),
             ("task/update/locked.rs",
              "use crate::app;\nfn drive_task(rt: &OrbitRuntime) { app::resident::validate_resident_comment_write(rt); }\n"),
@@ -636,10 +636,10 @@ class RelativeImportTests(unittest.TestCase):
     def test_task_cannot_reach_app_agent(self):
         # The app reads from task, so a direct path back would close a cycle.
         for rows in (
-            [("task/decision/answering.rs", "use crate::app::agent::Probe;\n")],
+            [("../app/task/decision/answering.rs", "use crate::app::agent::Probe;\n")],
             [("task/probe.rs", "use crate::app::{\n    agent::Probe,\n};\n")],
             [("task/mod.rs", "use super::super::app::agent::Probe;\n"),
-             ("task/decision/probe.rs", "use super::super::super::super::app::{agent::Probe};\n")],
+             ("../app/task/decision/probe.rs", "use super::super::super::super::app::{agent::Probe};\n")],
         ):
             self.check_rows(rows, rejected=True)
 

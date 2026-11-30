@@ -2,6 +2,7 @@
 //! host-sandbox requirements. The owner runs them while the decision is open,
 //! and the task returns to the backlog only after both have happened.
 
+use orbit_core::app::task;
 use std::os::unix::fs::PermissionsExt;
 
 use chrono::Utc;
@@ -211,16 +212,15 @@ fn raise_requeue(fixture: &Fixture) -> DecisionRequest {
 }
 
 fn answer_requeue(fixture: &Fixture, request: &DecisionRequest) {
-    fixture
-        .runtime
-        .answer_decision_request_as_human(
-            &request.id,
-            "1",
-            None,
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fixture.runtime,
+        &request.id,
+        "1",
+        None,
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .unwrap();
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {

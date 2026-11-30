@@ -15,6 +15,7 @@ use super::*;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
@@ -1387,21 +1388,19 @@ fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() 
 fn the_final_recovery_requeue_answer_resumes_a_validate_failure_handoff() {
     let (f, _) = escalated_handoff_fixture(None, None);
     forget_the_failed_step_state(&f);
-    let request = f
-        .runtime
-        .list_decision_requests(None, Some(&f.task), false)
+    let request = task::list_decision_requests(&f.runtime, None, Some(&f.task), false)
         .unwrap()
         .pop()
         .expect("the escalation opened a requeue decision");
-    f.runtime
-        .answer_decision_request_as_human(
-            &request.id,
-            "done",
-            None,
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        "done",
+        None,
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert_eq!(recorded(&f, "published_owner_requeued"), 1);
     assert_next_run_resumes_the_published_candidate(&f);

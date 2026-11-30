@@ -4,6 +4,7 @@
 //! recommended answer. The record names the resident; every other request
 //! stays the operator's.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_types::task::DecisionRequestState;
 
@@ -66,9 +67,7 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
         fx.runtime.get_task(&task).unwrap().status,
         TaskStatus::Blocked
     );
-    let request = fx
-        .runtime
-        .list_decision_requests(None, Some(&task), false)
+    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("final recovery opened a decision request");
@@ -84,8 +83,7 @@ fn answer(fx: &Fixture, request: &str, answer: &str, workspace: &str) -> Result<
 }
 
 fn state(fx: &Fixture, request: &str) -> DecisionRequestState {
-    fx.runtime
-        .get_decision_request(request)
+    task::get_decision_request(&fx.runtime, request)
         .unwrap()
         .unwrap()
         .state
@@ -135,9 +133,7 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
             (&escalated, &needs_human, "human action"),
             (&rejectable, &irreversible, "not low risk"),
         ] {
-            let recommended = fx
-                .runtime
-                .get_decision_request(id)
+            let recommended = task::get_decision_request(&fx.runtime, id)
                 .unwrap()
                 .unwrap()
                 .recommended
@@ -164,7 +160,9 @@ fn a_resident_answers_a_reversible_final_recovery_request_with_its_recommendatio
         );
     });
 
-    let resolved = fx.runtime.get_decision_request(&request).unwrap().unwrap();
+    let resolved = task::get_decision_request(&fx.runtime, &request)
+        .unwrap()
+        .unwrap();
     assert_eq!(resolved.state, DecisionRequestState::Answered);
     let resolution = resolved.resolution.expect("the answer is recorded");
     assert_eq!(resolution.answer_id, "1");

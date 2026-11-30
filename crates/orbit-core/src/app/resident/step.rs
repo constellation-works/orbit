@@ -26,6 +26,7 @@ use super::due::{checkpoints, cycle_grant, started_cycles};
 use super::guard::action_rows;
 use super::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
@@ -261,8 +262,7 @@ fn may_skip_unchanged_heartbeat(
     // Older acted-on tasks can remain in the baseline after the last
     // checkpoint stops naming them. Their open decisions matter too.
     for (id, _) in due.wake_observation.tasks() {
-        if rt
-            .get_task_decision_requests(id)?
+        if task::get_task_decision_requests(rt, id)?
             .iter()
             .any(|request| request.state == orbit_types::task::DecisionRequestState::Open)
         {
@@ -666,7 +666,7 @@ pub(super) fn resident_open_requests(
     let mut entries = Vec::new();
     let mut matched_decision_ids = std::collections::BTreeSet::new();
     for id in task_ids {
-        let Ok(requests) = rt.get_task_decision_requests(&id) else {
+        let Ok(requests) = task::get_task_decision_requests(rt, &id) else {
             continue;
         };
         for request in requests {
@@ -682,7 +682,7 @@ pub(super) fn resident_open_requests(
                 continue;
             }
             matched_decision_ids.insert(request.id.clone());
-            let mut entry = crate::application::task::decision_request_json(&request);
+            let mut entry = task::decision_request_json(&request);
             if let Some(resolution) = &request.resolution {
                 let chosen_label = request
                     .answers

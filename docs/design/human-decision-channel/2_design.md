@@ -209,7 +209,7 @@ the mechanisms below are built inside them.
    verdicts, proposed approve/reject (digest), review approve. A proposed approval
    from a decision request is screened by the task-pilot preparation and
    admission checks before promotion
-   (`crates/orbit-core/src/application/task/decision/answering/options.rs::ensure_proposal_admissible`):
+   (`crates/orbit-core/src/app/task/decision/answering/option.rs::ensure_proposal_admissible`):
    while a pilot admission hold or an untagged `verified_no_diff` finding
    stands, or the task has no prepared footprint or complexity (empty
    `context_files` or an unassessed complexity; a task tagged `no-diff-expected`
@@ -1143,7 +1143,7 @@ runs the plugin's operator-allowlisted apply tool once.
 ### 12.1 What is missing today
 
 Core now has a generic `plugin_request` branch in the apply step
-(`OrbitRuntime::apply_decision_answer`, `crates/orbit-core/src/application/task/decision/answering/record.rs`).
+(`apply_decision_answer`, `crates/orbit-core/src/app/task/decision/answering/record.rs`).
 A plugin can raise a closed request, core records and surfaces it, and a human answer
 invokes the plugin's operator-allowlisted apply tool once. Core still does not interpret
 the domain effect.
@@ -1308,7 +1308,7 @@ sibling.
 Answering a `plugin_request` uses the existing entry points and their checks unchanged:
 
 - **CLI (`orbit decision answer`):** `answer_decision_request_as_human`
-  (`crates/orbit-core/src/application/task/decision/answering/record.rs`) refuses
+  (`crates/orbit-core/src/app/task/decision/answering/record.rs`) refuses
   automation and `precedent` writers.
 - **Dashboard (`POST /api/decisions/:id/answer`):** `answer_decision`
   (`crates/orbit-web/src/api/decisions.rs`) must authorize `DecisionGate::PluginRequest`
@@ -1332,7 +1332,7 @@ does, plus a new `apply` block `{tool, input_sha256, revision, state: "pending"}
 human's decision is now final and the token is consumed. A second answer is refused
 `request_superseded` ("already answered by …"), which is the existing answered-state
 refusal (`ensure_request_answerable`,
-`crates/orbit-core/src/application/task/decision/answering/admission.rs`).
+`crates/orbit-core/src/app/task/decision/answering/admission.rs`).
 
 **Phase 2, lock released.** Core calls `apply.tool` once through the ordinary audited
 tool dispatch, the same path a deterministic `plugin.tool_call` step takes
@@ -1439,7 +1439,7 @@ default in v1
   `authority` tier, whatever the plugin declared, alongside `resident_authority` and
   `script_grant`.
 - Curated-rule precedent auto-answer (`auto_answer_from_precedent`,
-  `crates/orbit-core/src/application/task/decision/precedent.rs`) runs only for
+  `crates/orbit-core/src/app/task/decision/precedent.rs`) runs only for
   `agent_request`.
 - `answer_decision_request_as_human` already refuses `precedent` and every automation
   actor. A channel submission writes as the registered human only after §3.3 and §4.

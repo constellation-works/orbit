@@ -4,6 +4,7 @@
 //! card for an action outside Orbit, and a human's answer approves the task
 //! into backlog and closes the request in one operation.
 
+use orbit_core::app::task;
 use orbit_types::task::{DecisionGate, DecisionRequestState, TaskStatus};
 use serde_json::{Value, json};
 
@@ -55,9 +56,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
     )
     .unwrap();
     assert_eq!(fx.status(&task), "proposed", "proposing changes no status");
-    let request = fx
-        .runtime
-        .list_decision_requests(None, Some(&task), false)
+    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("the proposal opened a decision request");
@@ -73,15 +72,15 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
     assert_eq!(request.recommended.as_deref(), Some("1"));
     assert_eq!(request.answers.len(), 2);
 
-    fx.human()
-        .answer_decision_request_as_human(
-            &request.id,
-            "1",
-            Some("Dashboard only.".to_string()),
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.human(),
+        &request.id,
+        "1",
+        Some("Dashboard only.".to_string()),
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .unwrap();
     let after = fx.runtime.get_task(&task).unwrap();
     assert_eq!(
         after.status,
@@ -101,8 +100,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
         "the answer comment names the option and the note"
     );
     assert_eq!(
-        fx.runtime
-            .get_decision_request(&request.id)
+        task::get_decision_request(&fx.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -129,9 +127,7 @@ fn a_report_opens_one_done_card_with_the_exact_human_action() {
         }),
     )
     .unwrap();
-    let request = fx
-        .runtime
-        .list_decision_requests(None, Some(&task), false)
+    let request = task::list_decision_requests(&fx.runtime, None, Some(&task), false)
         .unwrap()
         .pop()
         .expect("the report opened a decision request");

@@ -17,8 +17,6 @@ pub(crate) mod contention;
 mod context_repair;
 mod context_widening;
 pub(crate) mod corpus_path;
-mod decision;
-mod decision_channel;
 mod desktop;
 mod distributed_port;
 pub(crate) mod escalation_triage_steps;
@@ -75,7 +73,6 @@ pub(crate) mod validation_tools;
 mod workspace_auto_port;
 mod write_response;
 
-use decision::raise as decision_raise;
 use job_port::CrewPools;
 
 /// The shared non-pruning footprint calculation. Task reads, projections,
@@ -104,23 +101,6 @@ pub(crate) use blocked_recovery::{
     BLOCKED_TASK_TRIAGED_EVENT, TriageCandidacy, TriageTarget, triage_candidacy,
 };
 pub use contention::LockContentionReport;
-pub(crate) use decision::DecisionHistoryMatches;
-pub(crate) use decision::rules as decision_rules;
-pub use decision::{DecisionListProfile, DecisionListQuery};
-pub(crate) use decision::{
-    decision_request_json, is_plugin_decision_holder, resident_triage_refusal,
-};
-pub(crate) use decision_channel::ApplyToolAllowlist;
-pub use decision_channel::dkim::DkimTxtResolver;
-pub use decision_channel::{
-    DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo, DecisionDigest,
-    DecisionSubmitCaller, DecisionSubmitParams,
-};
-pub use decision_raise::AgentDecisionRaise;
-pub use decision_rules::{
-    CorpusDecisionDocument, CorpusDecisionRule, CorpusDigest, CorpusRuleStatus,
-    citable_decision_rules, corpus_content_digest, parse_decision_rules,
-};
 pub(crate) use desktop::HandoffPullRequest;
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
@@ -153,6 +133,7 @@ pub use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use helpers::{SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution};
 pub(crate) use job_port::{DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
 pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
+pub(crate) use lifecycle::is_application_consent_actor;
 pub(crate) use lifecycle::{
     claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
     ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_task_has_execution_plan,
@@ -162,6 +143,7 @@ pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transitio
 pub(crate) use lint::TaskLintReport;
 pub use lint::{TaskLintFinding, TaskLintSeverity};
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
+pub(crate) use listing::task_bundle_scan_result;
 pub use listing::{
     TaskCandidateKey, TaskCandidateKeys, TaskCandidates, TaskListFilter, TaskListHydration,
     TaskListQuery, TaskPage, TaskRow,
@@ -207,6 +189,7 @@ pub(crate) use sweep_filing_port::{
 pub use terminal_dates::TerminalTaskDates;
 pub(crate) use terminal_dates::latest_status_entry_at;
 pub use transient_infra::TransientInfraBlockedTask;
+pub(crate) use transitions::DeferredApprovalEffects;
 pub use transitions::{InfraBlockedTask, TaskStartRequest};
 pub(crate) use update::{TaskFieldWriter, admit_agent_artifact};
 pub(crate) use validation_tools::positive_validation_tools;
@@ -222,13 +205,6 @@ pub(crate) use write_response::{TaskFieldProjection, task_fields_response_json_p
 pub(crate) use write_response::{
     task_fields_response_json_projected_hydrated, task_reference_status_index,
 };
-
-#[cfg(feature = "test-support")]
-pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
-#[cfg(feature = "test-support")]
-pub use decision_channel::dkim::test_support::with_decision_dkim_resolver;
-#[cfg(feature = "test-support")]
-pub use decision_raise::raise_checkpoint::with_decision_raise_checkpoint;
 
 /// What a task write needs from `codebase` [ORB-22625]: the transition into
 /// done records the landed delivery's diff stats. `codebase` owns the landed

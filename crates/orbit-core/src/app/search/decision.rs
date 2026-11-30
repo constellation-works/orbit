@@ -1,6 +1,6 @@
 use orbit_types::task::DecisionHistoryProjection;
 
-use crate::application::task::DecisionHistoryMatches;
+use crate::app::task::DecisionHistoryMatches;
 
 use super::GlobalSearchHit;
 

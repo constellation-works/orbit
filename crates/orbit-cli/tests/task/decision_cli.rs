@@ -2,6 +2,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
@@ -612,10 +613,15 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 None,
             )
             .expect("record the proposal comment");
-        runtime
-            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
-            .unwrap();
-        let token = runtime.mint_decision_token("email", &request_id).unwrap();
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
+        let token = task::mint_decision_token(&runtime, "email", &request_id).unwrap();
 
         // A second, still-outstanding request on its own blocked task:
         // the revoke check below submits its fresh token, so only a
@@ -670,9 +676,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 },
             )
             .expect("record the fresh decision request");
-        let fresh_token = runtime
-            .mint_decision_token("email", &fresh_request_id)
-            .unwrap();
+        let fresh_token = task::mint_decision_token(&runtime, "email", &fresh_request_id).unwrap();
         (
             request_id,
             token,
@@ -888,9 +892,14 @@ fn decision_digest_cli_raises_and_refuses_agents() {
                 ..Default::default()
             })
             .unwrap();
-        runtime
-            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
-            .unwrap();
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
         task.id.to_string()
     };
 
@@ -1347,9 +1356,14 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
         let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
             .unwrap()
             .with_actor(ActorIdentity::human("decision-fixture"));
-        runtime
-            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
-            .unwrap();
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
         let caller = NoticeCaller {
             session: ToolSessionContext {
                 effective_capabilities: [McpCapability::Agent].into(),

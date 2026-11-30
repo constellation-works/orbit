@@ -14,6 +14,7 @@ use super::{report, window};
 use crate::OrbitRuntime;
 use crate::app::resident::control::RESIDENT_CONTROL_EVENT;
 use crate::app::resident::due::started_cycles;
+use crate::app::task;
 
 /// How one referenced task resolved for the metrics read.
 enum MetricsReference {
@@ -525,11 +526,11 @@ fn measure_escalations(
     let mut seen_requests: BTreeSet<String> = BTreeSet::new();
     for id in &escalation_task_ids {
         let requests = match references.get(id) {
-            None | Some(MetricsReference::Local) => rt.get_task_decision_requests(id)?,
+            None | Some(MetricsReference::Local) => task::get_task_decision_requests(rt, id)?,
             // A foreign task's requests come from its owner-read record
             // and history; its comments are not readable here.
             Some(MetricsReference::Foreign { task, history, .. }) => {
-                rt.task_decision_requests_in(task, history, &[], now)?
+                task::task_decision_requests_in(rt, task, history, &[], now)?
             }
             Some(MetricsReference::Unreachable { .. }) => continue,
         };

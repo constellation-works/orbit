@@ -18,7 +18,8 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::port::ResidentRoutineStatus;
-use crate::application::task::decision_request_json;
+use crate::app::task;
+use crate::app::task::decision_request_json;
 
 /// Judge mandate bytes the way every mandate read does: the
 /// `resident.mandate/v1` field rules and a configured crew. The error is
@@ -84,7 +85,7 @@ pub(crate) fn resident_view(
 ) -> Result<ResidentView, OrbitError> {
     let mandate = resident_mandate_from_artifact(rt, &task.id)?;
     let authority = ResidentAuthority::from_history(history);
-    let open_requests = view::open_grant_requests(rt.get_task_decision_requests(&task.id)?);
+    let open_requests = view::open_grant_requests(task::get_task_decision_requests(rt, &task.id)?);
     let control = control::resident_control_from_history(history);
     Ok(ResidentView {
         task,
@@ -106,7 +107,7 @@ pub(crate) fn resident_view_in(
 ) -> Result<(ResidentView, Vec<orbit_types::task::DecisionRequest>), OrbitError> {
     let mandate = resident_mandate_from_artifact(rt, &task.id)?;
     let authority = ResidentAuthority::from_history(history);
-    let requests = rt.task_decision_requests_in(&task, history, comments, now)?;
+    let requests = task::task_decision_requests_in(rt, &task, history, comments, now)?;
     let open_requests = view::open_grant_requests(requests.clone());
     let control = control::resident_control_from_history(history);
     Ok((
@@ -294,7 +295,7 @@ pub fn list_resident_mandate_cards(
             if requests_by_task.contains_key(&other) || extra.contains_key(&other) {
                 continue;
             }
-            match rt.get_task_decision_requests(&other) {
+            match task::get_task_decision_requests(rt, &other) {
                 Ok(found) => {
                     extra.insert(other, found);
                 }
@@ -349,7 +350,7 @@ pub fn attach_resident_card_fields(rt: &OrbitRuntime, shown: &mut Value) {
 /// decisions is `null`; a failed read of another task's checkpoint decision
 /// drops only that task's entries.
 fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value {
-    let own = match rt.list_decision_requests(None, Some(task_id), false) {
+    let own = match task::list_decision_requests(rt, None, Some(task_id), false) {
         Ok(own) => own,
         Err(error) => {
             tracing::warn!(%error, %task_id, "resident card could not list open decisions");
@@ -358,7 +359,7 @@ fn card_open_decisions(rt: &OrbitRuntime, task_id: &str, shown: &Value) -> Value
     };
     let mut others: BTreeMap<String, Vec<orbit_types::task::DecisionRequest>> = BTreeMap::new();
     for other in checkpoint_other_tasks(shown, task_id) {
-        match rt.list_decision_requests(None, Some(&other), false) {
+        match task::list_decision_requests(rt, None, Some(&other), false) {
             Ok(found) => {
                 others.insert(other, found);
             }

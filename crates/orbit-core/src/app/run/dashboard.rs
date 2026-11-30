@@ -33,8 +33,9 @@ use crate::app::experiment::{
 use crate::app::run::ScriptGrantOverview;
 use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::search::GlobalSearchResponse;
+use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
 use crate::application::change_watch::RunStateStamp;
-use crate::application::task::{DecisionListProfile, DecisionListQuery, TerminalTaskDates};
+use crate::application::task::TerminalTaskDates;
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
@@ -182,14 +183,14 @@ dashboard_reads! {
         |rt| codebase::task_riskiness_model(rt);
     /// Decision requests across the workspace, in the dashboard's profile.
     decision_requests(query: DecisionListQuery) -> Value = "decision-requests",
-        |rt| rt.list_decision_requests_projected(&query, DecisionListProfile::Dashboard);
+        |rt| task::list_decision_requests_projected(rt, &query, DecisionListProfile::Dashboard);
     /// One decision request.
     decision_request(id: &'a str) -> Option<DecisionRequest> = "decision-request",
-        |rt| rt.get_decision_request(id);
+        |rt| task::get_decision_request(rt, id);
     /// One decision request as `orbit.decision` action `show` serves it,
     /// refused as not found when no task carries it.
     decision_request_shown(id: &'a str) -> Value = "decision-request-shown",
-        |rt| rt.decision_request_shown(id);
+        |rt| task::decision_request_shown(rt, id);
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
         |rt| Ok(rt.data_root().join("state").join("audit").join("blobs"));

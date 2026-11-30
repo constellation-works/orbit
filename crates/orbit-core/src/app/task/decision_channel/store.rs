@@ -25,36 +25,33 @@ pub(super) struct ChannelStoreFile {
     pub(super) channels: BTreeMap<String, ChannelRegistration>,
 }
 
-impl OrbitRuntime {
-    pub(super) fn decision_channel_store(&self) -> Result<ChannelStoreFile, OrbitError> {
-        let Some((path, body)) = read_store_file(&self.global_root(), STORE_FILE)? else {
-            return Ok(empty_store());
-        };
-        serde_json::from_str(&body).map_err(|error| {
-            OrbitError::Execution(format!(
-                "decision channel store at {} is unreadable: {error}",
-                path.display()
-            ))
-        })
-    }
+pub(super) fn decision_channel_store(rt: &OrbitRuntime) -> Result<ChannelStoreFile, OrbitError> {
+    let Some((path, body)) = read_store_file(&rt.global_root(), STORE_FILE)? else {
+        return Ok(empty_store());
+    };
+    serde_json::from_str(&body).map_err(|error| {
+        OrbitError::Execution(format!(
+            "decision channel store at {} is unreadable: {error}",
+            path.display()
+        ))
+    })
+}
 
-    pub(super) fn lock_decision_channel_store(
-        &self,
-    ) -> Result<ReportScopedFileLockGuard, OrbitError> {
-        lock_store_file(&self.global_root(), "channels.lock", "decision channels")
-    }
+pub(super) fn lock_decision_channel_store(
+    rt: &OrbitRuntime,
+) -> Result<ReportScopedFileLockGuard, OrbitError> {
+    lock_store_file(&rt.global_root(), "channels.lock", "decision channels")
+}
 
-    /// Callers hold `lock_decision_channel_store` across their whole
-    /// read-modify-write; this writer does not take it again.
-    pub(super) fn write_decision_channel_store(
-        &self,
-        store: &ChannelStoreFile,
-    ) -> Result<(), OrbitError> {
-        let body = serde_json::to_string(store).map_err(|error| {
-            OrbitError::Execution(format!("serialize decision channels: {error}"))
-        })?;
-        write_store_file(&self.global_root(), STORE_FILE, &body)
-    }
+/// Callers hold `lock_decision_channel_store` across their whole
+/// read-modify-write; this writer does not take it again.
+pub(super) fn write_decision_channel_store(
+    rt: &OrbitRuntime,
+    store: &ChannelStoreFile,
+) -> Result<(), OrbitError> {
+    let body = serde_json::to_string(store)
+        .map_err(|error| OrbitError::Execution(format!("serialize decision channels: {error}")))?;
+    write_store_file(&rt.global_root(), STORE_FILE, &body)
 }
 
 /// Read one file of the private store directory under `global_root`, or

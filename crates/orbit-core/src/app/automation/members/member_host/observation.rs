@@ -13,6 +13,7 @@ use super::super::Host;
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
 use crate::app::automation::preparation;
+use crate::app::task;
 use crate::app::task::pilot;
 
 /// Statuses the shared per-request snapshot carries: every status any state
@@ -184,7 +185,7 @@ impl Host<'_> {
                     // fresh request for a later binding is a new member.
                     // With the channel off the trigger is inert, as raising is.
                     let requests = if self.runtime.decision_channel_enabled() {
-                        self.runtime.get_task_decision_requests(&task.id)?
+                        task::get_task_decision_requests(self.runtime, &task.id)?
                     } else {
                         Vec::new()
                     };

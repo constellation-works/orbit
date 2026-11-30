@@ -16,7 +16,8 @@ use super::admission::{digest, field, refuse};
 use super::{authenticate_quota_completion, owner_source_identity, source_repair_definition};
 use crate::OrbitRuntime;
 use crate::app::run::resume::{plan_job_run_resume, submit_planned_resume};
-use crate::application::task::resident_triage_refusal;
+use crate::app::task;
+use crate::app::task::resident_triage_refusal;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -265,7 +266,7 @@ fn refuse_open_resident_decisions(
     permits: impl Fn(&DecisionRequest) -> bool,
 ) -> Result<(), OrbitError> {
     let requests =
-        rt.task_decision_requests_in(task, history, &rt.get_task_comments(&task.id)?, now)?;
+        task::task_decision_requests_in(rt, task, history, &rt.get_task_comments(&task.id)?, now)?;
     if let Some(request) = requests
         .iter()
         .find(|request| request.state == DecisionRequestState::Open && !permits(request))

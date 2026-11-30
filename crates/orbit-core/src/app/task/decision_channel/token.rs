@@ -1,33 +1,35 @@
+#[cfg(feature = "test-support")]
+use orbit_common::DecisionRefusalCode;
+use orbit_common::OrbitError;
 use orbit_common::security::token;
-use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::DecisionRequest;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "test-support")]
 use crate::OrbitRuntime;
 
 const TOKEN_LEN: usize = 26;
 
-impl OrbitRuntime {
-    /// Mint the token for one request under a channel's current key and
-    /// epoch. Core's half of the token contract: a transport holding the
-    /// mirrored `channel_key` secret mints the same value itself; this
-    /// method serves the operator testing a channel and tests. It is not
-    /// exposed as a tool — a token must never be listable by the agents
-    /// who may read the request it answers.
-    pub fn mint_decision_token(
-        &self,
-        channel: &str,
-        request_id: &str,
-    ) -> Result<String, OrbitError> {
-        let registration = self.active_registration(channel)?;
-        let request = self.get_decision_request(request_id)?.ok_or_else(|| {
-            OrbitError::decision_refused(
-                DecisionRefusalCode::RequestNotFound,
-                format!("no decision request `{request_id}` in this workspace"),
-            )
-        })?;
-        mint_token(&registration.key_hex, registration.epoch, &request)
-    }
+/// Mint the token for one request under a channel's current key and
+/// epoch. Core's half of the token contract: a transport holding the
+/// mirrored `channel_key` secret mints the same value itself; this
+/// function supplies the same token to channel fixtures. It is not
+/// exposed as a tool — a token must never be listable by the agents
+/// who may read the request it answers.
+#[cfg(feature = "test-support")]
+pub fn mint_decision_token(
+    rt: &OrbitRuntime,
+    channel: &str,
+    request_id: &str,
+) -> Result<String, OrbitError> {
+    let registration = super::registration::active_registration(rt, channel)?;
+    let request = crate::app::task::get_decision_request(rt, request_id)?.ok_or_else(|| {
+        OrbitError::decision_refused(
+            DecisionRefusalCode::RequestNotFound,
+            format!("no decision request `{request_id}` in this workspace"),
+        )
+    })?;
+    mint_token(&registration.key_hex, registration.epoch, &request)
 }
 
 pub(super) fn fresh_key_hex() -> Result<String, OrbitError> {

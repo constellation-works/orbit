@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::task;
 use crate::application::task::TaskNoticePort;
 
 /// What an approval or a decision-answered rejection runs on other records
@@ -199,18 +200,18 @@ impl OrbitRuntime {
     pub(crate) fn guard_open_approval_decision(&self, task: &Task) -> Result<(), OrbitError> {
         use orbit_types::task::{DecisionBinding, DecisionRequestState};
         if matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
-            && let Some(request) = self
-                .task_decision_requests_in(
-                    task,
-                    &self.get_task_history(&task.id)?,
-                    &self.get_task_comments(&task.id)?,
-                    chrono::Utc::now(),
-                )?
-                .into_iter()
-                .find(|request| {
-                    request.state == DecisionRequestState::Open
-                        && matches!(request.binding, DecisionBinding::TaskRevision { .. })
-                })
+            && let Some(request) = task::task_decision_requests_in(
+                self,
+                task,
+                &self.get_task_history(&task.id)?,
+                &self.get_task_comments(&task.id)?,
+                chrono::Utc::now(),
+            )?
+            .into_iter()
+            .find(|request| {
+                request.state == DecisionRequestState::Open
+                    && matches!(request.binding, DecisionBinding::TaskRevision { .. })
+            })
         {
             return Err(OrbitError::InvalidInput(format!(
                 "Answer decision request `{}` before approving this task",

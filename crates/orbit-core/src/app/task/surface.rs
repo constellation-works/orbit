@@ -19,10 +19,11 @@ use super::{
 };
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
+use crate::app::task::ApplyToolAllowlist;
 use crate::application::contracts::ToolInvocationPort;
 use crate::application::task::{
-    ApplyToolAllowlist, TaskWriteMetadata, TaskWriteResponsePolicy,
-    task_write_response_from_tool_answer, task_write_response_json, with_task_write_provenance,
+    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
+    task_write_response_json, with_task_write_provenance,
 };
 use crate::{Core, OrbitRuntime};
 
@@ -383,7 +384,8 @@ pub(super) fn decision_fields(
                 .map(str::to_string);
             let actor = operator();
             as_command_line_write(|| {
-                runtime.answer_decision_request_as_human(
+                super::answer_decision_request_as_human(
+                    runtime,
                     &id,
                     &answer,
                     note,
@@ -396,7 +398,7 @@ pub(super) fn decision_fields(
         DecisionVerb::Reverse => {
             let id = required("id")?;
             let actor = operator();
-            as_command_line_write(|| runtime.reverse_decision_answer(&id, &actor))
+            as_command_line_write(|| super::reverse_decision_answer(runtime, &id, &actor))
                 .map(|request| Outcome::DecisionRequest(Box::new(request)))
         }
         DecisionVerb::RuleAuto => {
@@ -410,10 +412,10 @@ pub(super) fn decision_fields(
                     )));
                 }
             };
-            runtime.set_decision_rule_auto(&rule, auto, &operator())?;
+            super::set_decision_rule_auto(runtime, &rule, auto, &operator())?;
             Ok(Outcome::Answer(json!({ "rule": rule, "auto": auto })))
         }
-        DecisionVerb::ChannelList => runtime.list_decision_channels().map(Outcome::Channels),
+        DecisionVerb::ChannelList => super::list_decision_channels(runtime).map(Outcome::Channels),
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
         | DecisionVerb::ChannelRotateKey => {
@@ -424,8 +426,10 @@ pub(super) fn decision_fields(
             }
             let channel = required("channel")?;
             match verb {
-                DecisionVerb::ChannelRevoke => runtime.revoke_decision_channel(&channel),
-                DecisionVerb::ChannelRotateKey => runtime.rotate_decision_channel_key(&channel),
+                DecisionVerb::ChannelRevoke => super::revoke_decision_channel(runtime, &channel),
+                DecisionVerb::ChannelRotateKey => {
+                    super::rotate_decision_channel_key(runtime, &channel)
+                }
                 _ => {
                     let human = required("human")?;
                     let plugin = required("plugin")?;
@@ -443,7 +447,8 @@ pub(super) fn decision_fields(
                         .get("require_dkim_verification")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    runtime.register_decision_channel_with_dkim_requirement(
+                    super::register_decision_channel_with_dkim_requirement(
+                        runtime,
                         &channel,
                         &human,
                         &plugin,

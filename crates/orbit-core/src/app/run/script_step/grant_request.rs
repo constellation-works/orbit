@@ -32,6 +32,7 @@ use orbit_types::workflow::activity_job::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
 };
@@ -123,8 +124,7 @@ pub(crate) fn raise_script_grant_request(
             rt.stores()
                     .tasks()
                     .with_task_write_lock(&holder.id, &mut || {
-                        let existing = rt
-                            .get_task_decision_requests(&holder.id)?
+                        let existing = task::get_task_decision_requests(rt, &holder.id)?
                             .into_iter()
                             .rev()
                             .find(|request| {
@@ -217,8 +217,7 @@ pub(crate) fn raise_script_grant_request(
                                 ..Default::default()
                             },
                         )?;
-                        let stored = rt
-                            .get_task_decision_requests(&holder.id)?
+                        let stored = task::get_task_decision_requests(rt, &holder.id)?
                             .into_iter()
                             .find(|candidate| candidate.id == request.id)
                             .unwrap_or(request);
@@ -275,7 +274,7 @@ fn script_grant_holder(
 
 /// The open `script_grant` requests in this workspace, newest last.
 pub fn open_script_grant_requests(rt: &OrbitRuntime) -> Result<Vec<DecisionRequest>, OrbitError> {
-    rt.list_decision_requests(Some(DecisionGate::ScriptGrant), None, false)
+    task::list_decision_requests(rt, Some(DecisionGate::ScriptGrant), None, false)
 }
 
 /// The gate's write for an allowed answer to a `script_grant` request,
@@ -535,7 +534,8 @@ pub fn grant_script_from_dashboard(
                 .is_some_and(|grant| grant.name == name && grant.digest == digest)
         });
     if let Some(request) = open {
-        rt.answer_decision_request_as_human(
+        task::answer_decision_request_as_human(
+            rt,
             &request.id,
             SCRIPT_GRANT_GRANT,
             None,

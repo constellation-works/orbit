@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -450,7 +451,7 @@ fn plugin_request_answers_need_the_operator_session() {
                 403,
                 "plugin_unavailable",
             );
-            let open = runtime.get_task_decision_requests(&task.id).unwrap();
+            let open = task::get_task_decision_requests(runtime, &task.id).unwrap();
             assert_eq!(open[0].state, DecisionRequestState::Open);
         },
     );

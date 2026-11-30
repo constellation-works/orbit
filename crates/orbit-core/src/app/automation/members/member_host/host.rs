@@ -14,6 +14,7 @@ use serde_json::json;
 
 use super::super::Host;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::escalation_triage_steps::{PilotWarningCandidacy, triaged_at};
 use crate::unit::crew_pool;
 
@@ -445,9 +446,7 @@ impl Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        Ok(self
-            .runtime
-            .get_task_decision_requests(task_id)?
+        Ok(task::get_task_decision_requests(self.runtime, task_id)?
             .into_iter()
             .find(|request| request.id == member.fingerprint))
     }

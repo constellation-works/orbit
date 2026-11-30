@@ -1,6 +1,7 @@
 //! Completed explicit pilot evidence is reusable by a matching routine, while
 //! active work and changes to the consumer's material contract remain guarded.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_engine::RunLifecycle;
@@ -716,14 +717,19 @@ fn decision_rewrite_repilots_before_dispatch() {
         .unwrap();
     let blocked = runtime.get_task(&task.id).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked);
-    let request = runtime
-        .list_decision_requests(None, Some(&task.id), false)
+    let request = task::list_decision_requests(runtime, None, Some(&task.id), false)
         .unwrap()
         .pop()
         .unwrap();
-    let answered = runtime
-        .answer_decision_request_as_human(&request.id, "1", None, "human:operator".into(), None)
-        .unwrap();
+    let answered = task::answer_decision_request_as_human(
+        runtime,
+        &request.id,
+        "1",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     let ready_for_pilot = runtime.get_task(&task.id).unwrap();
     assert_eq!(ready_for_pilot.status, TaskStatus::Backlog);
@@ -844,9 +850,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
             ])).unwrap(), recommended: 1,
         },
     }).unwrap();
-    let request = workspace
-        .runtime
-        .list_decision_requests(None, Some(&task.id), false)
+    let request = task::list_decision_requests(&workspace.runtime, None, Some(&task.id), false)
         .unwrap()
         .pop()
         .unwrap();
@@ -866,10 +870,8 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
             .unwrap();
             assert!(evaluated.batch.is_empty(), "{evaluated:?}");
         }
-        let requests = workspace
-            .runtime
-            .list_decision_requests(None, Some(&task.id), false)
-            .unwrap();
+        let requests =
+            task::list_decision_requests(&workspace.runtime, None, Some(&task.id), false).unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].id, request.id);
         assert_eq!(requests[0].state, DecisionRequestState::Open);
@@ -884,15 +886,15 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     .with_actor(orbit_core::runtime::context::ActorIdentity::human(
         "human:operator",
     ));
-    let answered = human
-        .answer_decision_request_as_human(
-            &request.id,
-            "1",
-            None,
-            "human:operator".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    let answered = task::answer_decision_request_as_human(
+        &human,
+        &request.id,
+        "1",
+        None,
+        "human:operator".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(
         workspace.runtime.get_task(&task.id).unwrap().status,
@@ -907,15 +909,15 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
         1
     );
     assert!(
-        human
-            .answer_decision_request_as_human(
-                &request.id,
-                "1",
-                None,
-                "human:operator".into(),
-                Some("cli".into())
-            )
-            .is_err()
+        task::answer_decision_request_as_human(
+            &human,
+            &request.id,
+            "1",
+            None,
+            "human:operator".into(),
+            Some("cli".into())
+        )
+        .is_err()
     );
     assert_eq!(
         workspace
@@ -1006,18 +1008,24 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
             .contains("No proposed_approval was raised")
     );
     assert_eq!(
-        workspace
-            .runtime
-            .list_decision_requests(Some(DecisionGate::ProposedApproval), Some(&task.id), false)
-            .unwrap()
-            .len(),
+        task::list_decision_requests(
+            &workspace.runtime,
+            Some(DecisionGate::ProposedApproval),
+            Some(&task.id),
+            false
+        )
+        .unwrap()
+        .len(),
         0,
         "pilot-warning triage must not add a competing generic approval"
     );
-    let requests = workspace
-        .runtime
-        .list_decision_requests(Some(DecisionGate::PluginRequest), Some(&task.id), false)
-        .unwrap();
+    let requests = task::list_decision_requests(
+        &workspace.runtime,
+        Some(DecisionGate::PluginRequest),
+        Some(&task.id),
+        false,
+    )
+    .unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].state, DecisionRequestState::Open);
 }

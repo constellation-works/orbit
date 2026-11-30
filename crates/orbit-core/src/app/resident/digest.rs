@@ -91,7 +91,7 @@ pub fn resident_digest(
         for mut request in view
             .open_requests
             .iter()
-            .map(crate::application::task::decision_request_json)
+            .map(crate::app::task::decision_request_json)
         {
             request["mandate"] = json!(id);
             request["created_at"] = request["raised_at"].clone();

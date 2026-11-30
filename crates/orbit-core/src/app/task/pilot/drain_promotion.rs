@@ -32,6 +32,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
 use crate::application::task::legacy_decisions;
 use crate::application::task::{
@@ -560,7 +561,7 @@ pub(super) fn approve(
             .warnings;
             approval = Some(if task.status != TaskStatus::Proposed {
                 Approval::NotProposed
-            } else if runtime.has_open_plugin_decision(&task)? {
+            } else if task::has_open_plugin_decision(runtime, &task)? {
                 Approval::Held {
                     classification: DECISION_PENDING,
                     evidence: Value::Null,
@@ -739,7 +740,7 @@ pub(super) fn classify_reuse(
 ) -> Result<ExplicitAssessmentReuse, OrbitError> {
     if promotion_policy == PromotionPolicy::Drain
         && task.status == TaskStatus::Proposed
-        && runtime.has_open_plugin_decision(task)?
+        && task::has_open_plugin_decision(runtime, task)?
     {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: DECISION_PENDING,

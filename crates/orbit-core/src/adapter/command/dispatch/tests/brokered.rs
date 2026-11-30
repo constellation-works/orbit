@@ -26,6 +26,7 @@ use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
 use crate::app::resident;
+use crate::app::task;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };
@@ -1111,9 +1112,13 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
 
     assert_eq!(raised["task_id"], human_task.as_str(), "{raised}");
     assert!(raised["resident_action_key"].is_string(), "{raised}");
-    let requests = runtime
-        .list_decision_requests(Some(DecisionGate::AgentRequest), Some(&human_task), false)
-        .expect("decision requests");
+    let requests = task::list_decision_requests(
+        &runtime,
+        Some(DecisionGate::AgentRequest),
+        Some(&human_task),
+        false,
+    )
+    .expect("decision requests");
     assert_eq!(
         requests.len(),
         1,
@@ -1131,10 +1136,14 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
         .to_string();
     assert!(error.contains("not assigned to a human crew"), "{error}");
     assert!(
-        runtime
-            .list_decision_requests(Some(DecisionGate::AgentRequest), Some(&agent_task), false)
-            .expect("decision requests")
-            .is_empty(),
+        task::list_decision_requests(
+            &runtime,
+            Some(DecisionGate::AgentRequest),
+            Some(&agent_task),
+            false
+        )
+        .expect("decision requests")
+        .is_empty(),
         "nothing was written"
     );
 

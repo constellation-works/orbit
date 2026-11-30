@@ -6,7 +6,7 @@
 //! live in task history, so listing scans task histories — the shape the
 //! block readout already has.
 //!
-//! [`OrbitRuntime::answer_decision_request_as_human`] is the core apply
+//! [`crate::app::task::answer_decision_request_as_human`] is the core apply
 //! step every answering surface shares: the operator CLI, the dashboard,
 //! and later the delegated channel that submits a human's answer to core.
 //! It refuses a stale answer (superseded, expired, or an answer outside
@@ -36,11 +36,28 @@ pub(super) mod raise;
 mod rendering;
 pub(crate) mod rules;
 
+pub use answering::answer_decision_request_as_human;
 pub(crate) use answering::resident_triage_refusal;
+pub(crate) use answering::{
+    answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
+};
 pub(crate) use listing::DecisionHistoryMatches;
 pub(crate) use listing::decision_request_json;
 pub use listing::{DecisionListProfile, DecisionListQuery};
+pub use listing::{
+    decision_request_shown, get_decision_request, list_decision_requests,
+    list_decision_requests_projected, open_decisions_json,
+};
+pub(crate) use listing::{
+    list_decision_requests_with_warnings, observe_open_decisions_json_in, open_decisions_json_in,
+    search_decision_history,
+};
 pub(crate) use plugin_raise::is_plugin_decision_holder;
+pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
+pub use query::get_task_decision_requests;
+pub(crate) use query::task_decision_requests_in;
+pub use raise::raise_agent_decision_request;
+pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;

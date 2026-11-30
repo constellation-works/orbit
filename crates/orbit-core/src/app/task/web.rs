@@ -141,15 +141,15 @@ fn apply(
             answer,
             note,
             author,
-        } => runtime
-            .answer_decision_request_as_human(
-                &id,
-                &answer,
-                note,
-                author,
-                Some("dashboard".to_string()),
-            )
-            .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
+        } => super::answer_decision_request_as_human(
+            runtime,
+            &id,
+            &answer,
+            note,
+            author,
+            Some("dashboard".to_string()),
+        )
+        .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
         DashboardAction::Archive { id, force } => runtime
             .archive_task_as_operator(&id, force)
             .map(|()| outcome(Outcome::Done)),

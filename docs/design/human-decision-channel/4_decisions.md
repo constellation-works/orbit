@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority"
 tags: [human-decision-channel, plugins, distributions]
-paths: ["crates/orbit-core/src/application/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
+paths: ["crates/orbit-core/src/app/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, application-approvals, state-compatibility]
 related_artifacts: [ORB-22824]
 ---

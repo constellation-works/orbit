@@ -66,9 +66,11 @@ use std::collections::BTreeMap;
 
 use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::AgentDecisionRaise;
 use crate::application::contracts::CI_FAILURE_TAG;
 use crate::application::task::{
-    AgentDecisionRaise, SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
+    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
 };
 
 /// History event on the repair task recording one proven shared-base wait
@@ -664,13 +666,16 @@ fn raise_decision_once(
                 Some(filed) => filed.task_id,
                 None => file_decision_task(runtime, wait, &crew)?.id,
             };
-            let decision = match runtime.raise_agent_decision_request(AgentDecisionRaise {
-                task_id: task_id.clone(),
-                question: wait.question(),
-                options: wait.options(),
-                topic: None,
-                filer: SHARED_BASE_REPAIR_FILER.to_string(),
-            }) {
+            let decision = match task::raise_agent_decision_request(
+                runtime,
+                AgentDecisionRaise {
+                    task_id: task_id.clone(),
+                    question: wait.question(),
+                    options: wait.options(),
+                    topic: None,
+                    filer: SHARED_BASE_REPAIR_FILER.to_string(),
+                },
+            ) {
                 Ok(raised) => {
                     let raised_decision = SharedBaseDecision {
                         task_id,

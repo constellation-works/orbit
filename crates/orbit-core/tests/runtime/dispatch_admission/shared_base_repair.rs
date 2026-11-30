@@ -12,7 +12,9 @@
 //! is filed with the creation identity CI-failure filing records.
 
 use chrono::Utc;
-use orbit_core::application::task::{AgentDecisionRaise, TaskAddParams};
+use orbit_core::app::task;
+use orbit_core::app::task::AgentDecisionRaise;
+use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -201,8 +203,7 @@ fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
 
 /// Every open agent-raised decision request in the workspace.
 fn open_requests(runtime: &OrbitRuntime) -> Vec<DecisionRequest> {
-    runtime
-        .list_decision_requests(Some(DecisionGate::AgentRequest), None, false)
+    task::list_decision_requests(runtime, Some(DecisionGate::AgentRequest), None, false)
         .unwrap()
         .into_iter()
         .filter(|request| request.state == DecisionRequestState::Open)
@@ -475,8 +476,9 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
                 ..Default::default()
             })
             .unwrap();
-        runtime
-            .raise_agent_decision_request(AgentDecisionRaise {
+        task::raise_agent_decision_request(
+            &runtime,
+            AgentDecisionRaise {
                 task_id: held.id.clone(),
                 question: format!("Which held slice {index} ships next?"),
                 options: vec![
@@ -495,8 +497,9 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
                 ],
                 topic: None,
                 filer: "orbit-admission".into(),
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let tasks_before = runtime.list_tasks().unwrap().len();
     for pass in 0..3 {
@@ -527,15 +530,15 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
     // the cap. The next pass raises on the same filed task, so no task is
     // added; a replay after that raises nothing more.
     let held = open_requests(&runtime).remove(0);
-    runtime
-        .answer_decision_request_as_human(
-            &held.id,
-            &held.answers[0].id,
-            None,
-            "human:daniel".into(),
-            None,
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &runtime,
+        &held.id,
+        &held.answers[0].id,
+        None,
+        "human:daniel".into(),
+        None,
+    )
+    .unwrap();
     let output = list_backlog_tasks(&runtime, json!({}));
     assert_eq!(
         open_requests(&runtime).len(),

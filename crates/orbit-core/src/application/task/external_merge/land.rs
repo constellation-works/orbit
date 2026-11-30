@@ -234,7 +234,7 @@ impl OrbitRuntime {
     }
 
     /// Refuse anything that would prevent a blocked handoff from settling after merge.
-    pub(in crate::application::task) fn preflight_handoff_landing(
+    pub(crate) fn preflight_handoff_landing(
         &self,
         task: &Task,
         pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,

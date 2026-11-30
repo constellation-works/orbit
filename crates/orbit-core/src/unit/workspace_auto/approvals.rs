@@ -58,6 +58,7 @@ use super::pilot_coordination::{
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
     PILOT_VERIFIED_NO_DIFF, UNRESOLVED_PILOT_EVENT, approval_disqualification,
@@ -159,7 +160,7 @@ pub(super) fn approval_snapshot(
                 findings,
             }
         };
-        if runtime.has_open_plugin_decision(&task)? {
+        if task::has_open_plugin_decision(runtime, &task)? {
             snapshot.held.push(held(DECISION_PENDING, None, Vec::new()));
             continue;
         }

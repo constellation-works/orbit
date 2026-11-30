@@ -2,7 +2,7 @@
 //! summary projection, paging and refusals of `decision.list`.
 
 use orbit_common::{DecisionRefusalCode, OrbitError};
-use orbit_core::application::task::{DecisionListProfile, DecisionListQuery};
+use orbit_core::app::task::{self, DecisionListProfile, DecisionListQuery};
 use serde_json::{Value, json};
 
 use super::{Fixture, options};
@@ -60,18 +60,24 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     let (price_id, cache_id, train_id) = (id(&price), id(&cache), id(&train));
     assert_eq!(price["recommended"], "1", "{price}");
     let operator = fx.operator();
-    operator
-        .answer_decision_request_as_human(
-            &price_id,
-            "1",
-            Some("Kept per the vendor quote".into()),
-            "human:operator".into(),
-            None,
-        )
-        .unwrap();
-    operator
-        .answer_decision_request_as_human(&cache_id, "2", None, "human:operator".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &operator,
+        &price_id,
+        "1",
+        Some("Kept per the vendor quote".into()),
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
+    task::answer_decision_request_as_human(
+        &operator,
+        &cache_id,
+        "2",
+        None,
+        "human:operator".into(),
+        None,
+    )
+    .unwrap();
 
     // No new parameter: open only, oldest first, today's envelope.
     let open = list(&fx, json!({}));
@@ -167,17 +173,16 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     assert_eq!(none["total"], 0, "{none}");
 
     // The dashboard envelope carries the same page.
-    let dashboard = fx
-        .runtime
-        .list_decision_requests_projected(
-            &DecisionListQuery {
-                states: vec!["answered".into()],
-                limit: Some(1),
-                ..Default::default()
-            },
-            DecisionListProfile::Dashboard,
-        )
-        .unwrap();
+    let dashboard = task::list_decision_requests_projected(
+        &fx.runtime,
+        &DecisionListQuery {
+            states: vec!["answered".into()],
+            limit: Some(1),
+            ..Default::default()
+        },
+        DecisionListProfile::Dashboard,
+    )
+    .unwrap();
     assert_eq!(
         dashboard["items"][0]["id"],
         cache_id.as_str(),
@@ -207,7 +212,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
     }
 
     // The single-request read serves the show form and refuses unknown ids.
-    let shown = fx.runtime.decision_request_shown(&cache_id).unwrap();
+    let shown = task::decision_request_shown(&fx.runtime, &cache_id).unwrap();
     assert_eq!(shown["state"], "answered");
     assert_eq!(shown["resolution"]["answer_id"], "2", "{shown}");
     assert_eq!(
@@ -217,7 +222,7 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
             .unwrap()
     );
     assert!(matches!(
-        fx.runtime.decision_request_shown("dr-missing"),
+        task::decision_request_shown(&fx.runtime, "dr-missing"),
         Err(OrbitError::DecisionRefused {
             code: DecisionRefusalCode::RequestNotFound,
             ..
