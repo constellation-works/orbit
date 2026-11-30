@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.56.0 — 2026-11-30
+
+### Breaking Changes
+
+- **Workspace-agent-corpus runtime removed**: Activity corpus injection, automatic corpus appends and `orbit decision consolidate` are gone. `workflow.agent_corpus` now only warns and applies to legacy pilot audits. ([ORB-30529])
+  Corpus injection, corpus appends and `orbit decision consolidate` removed → delete `workflow.agent_corpus` from config; a later release may make it an error
+
+### Highlights
+
+- **Fleet host onboarding**: Fleet's membership view shows which host owns or replicates each workspace and gives a ready-to-run command to add a replica. `orbit workspace readiness` checks whether a replica can pull from its owner. ([ORB-30349])
+- **Fleet for larger host sets**: Fleet is split into Hosts, Workspaces, Drains and Remote access tabs. The membership grid adds search, filters and a list view, and unreachable hosts stay visible, marked as such. ([ORB-30787])
+- **Fleet pull outcomes**: When a Fleet pull's outcome is unknown, Fleet says the target may have started it, links that run's history and offers Start again only after an explicit "I checked" acknowledgment. ([ORB-30622])
+- **Dashboard themes**: Choose Dark, Light or System in the dashboard. Dark is the default, System follows operating-system changes live, and the saved choice applies before styles load. ([ORB-30786])
+- **Provider-limit waits**: When provider usage blocks a task across its runnable crew options, pull drains, readiness, the dashboard and `orbit.attention` show the provider, its current reading and when it resets. The wait clears as soon as the task can run. ([ORB-30289])
+- **Operator recovery for stopped auto-fixes**: Operators can resume a held review task after an automatic repair stops, supplying an audited diagnosis without a resident cycle. Repeated requests replay the same run. ([ORB-30978])
+
 ## 0.55.0 — 2026-11-29
 
 ### Breaking Changes
