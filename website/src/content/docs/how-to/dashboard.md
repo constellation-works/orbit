@@ -1025,8 +1025,9 @@ Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
 or a shared link opens the same tab. Banners about the whole page, and a notice
 naming each host that is down, sit above the tabs. A down host has a failed
 workspace reading. For the serving host, that can be a local read failure: if
-its workspace catalog cannot be read, Fleet can show the error in the notice
-before remote probes finish. The notice says **unreachable** when every named
+its workspace catalog cannot be read, the down notice can name it as
+unavailable before remote probes finish. The catalog error appears in that
+host's drawer. The notice says **unreachable** when every named
 host is recorded as unreachable, and **unavailable** when at least one named
 host is recorded as reachable with a failed reading. Select a name in the
 notice to open that host's drawer. A host that is pending (being checked, never
