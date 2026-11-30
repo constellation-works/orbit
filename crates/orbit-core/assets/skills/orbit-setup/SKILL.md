@@ -91,6 +91,7 @@ Open a file only when its condition holds; each stands alone.
 | Installed skill catalog or user-level skill links (`orbit skill list`, `show`, `doctor`, `link`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
 | Retired features and their leftover keys, commands or toolset names, or a removed command, MCP tool name or task input: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
 | Deprecated keys that are translated, ignored or fixed; verify the cleanup with `orbit doctor` | [maintenance-deprecated-keys](references/maintenance-deprecated-keys.md) |
+| Workspace-agent corpus retirement or old `workflow.agent_corpus` config: what legacy pilot audits still use, how to remove it and verify cleanup | [workspace-agent corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |
 | Store retention, admission receipt storage, audit events, logs, search indexes, what is evidence and must not be edited | [maintenance-storage](references/maintenance-storage.md) |
 | GitHub run-log cache: fixed behavior, retention, access boundary, inspection; no settings | [maintenance-storage](references/maintenance-storage.md#github-run-log-cache) |
 | Operator procedure for mid-run steering | [mid-run steering](../orbit-orchestrate/references/mid-run-steering.md) |

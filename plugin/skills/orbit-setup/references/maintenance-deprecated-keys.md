@@ -44,6 +44,23 @@ boolean value is rewritten in place and the key kept.
 | `plugin.legacy_callback_identity` | Nothing; plugin callbacks need the host-issued session descriptor, not the environment token or process ancestry. | None stated |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
 
+### Deprecated `workflow.agent_corpus`
+
+The `[workflow.agent_corpus]` table still loads with a deprecation warning on
+each config load, and `orbit config get` and `set` refuse the key. The mapping
+remains only for legacy workspace-local pilot audits that locate their issue
+corpus through it. It no longer injects corpus guidance into activity prompts,
+appends corpus entries automatically, or supports `orbit decision consolidate`;
+those runtime features have no replacement.
+
+If no legacy pilot audit still needs the mapping, remove the table from the
+`config.toml` that sets it, or run `orbit doctor --fix-retired-config-keys`,
+which backs up edited files and removes deprecated keys. Review
+`orbit doctor --problems` first: the repair also removes other retired,
+deprecated or unknown keys it reports. Then check `orbit doctor --problems` for
+any remaining `workflow.agent_corpus` entry and run `orbit config show --all` to
+confirm the config loads without that key's deprecation warning.
+
 **Fixed-bound** keys are ignored; Orbit uses the value shown. Delete them.
 
 | Keys | Fixed value | Recognized until |
