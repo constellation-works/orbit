@@ -9,6 +9,7 @@
      dashboard -> page  {v: 1, id, ok: true, output}
                         {v: 1, id, ok: false, error: {code, message}}
      dashboard -> page  {v: 1, init: {theme, host, workspace, operator, query}}
+     dashboard -> page  {v: 1, theme}
      page -> dashboard  {v: 1, query: "<query string>"}
 
    Only messages from the framing window are read. */
@@ -45,6 +46,11 @@
       context = Object.freeze(Object.assign({}, message.init));
       applyTheme(context.theme);
       readyResolve(context);
+      return;
+    }
+    if (context && (message.theme === "light" || message.theme === "dark")) {
+      context = Object.freeze(Object.assign({}, context, { theme: message.theme }));
+      applyTheme(context.theme);
       return;
     }
     var waiter = pending.get(message.id);

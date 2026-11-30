@@ -199,7 +199,7 @@
 .fleet-hostcol.local .fleet-hostdot { background: var(--accent); }
 .fleet-hostcol.down > button { color: var(--danger-fg); }
 .fleet-hostcol.down .fleet-hostdot { background: var(--state-failed); }
-.fleet-hostcol.offline > button { color: var(--fg-disabled); }
+.fleet-hostcol.offline > button { color: var(--fg-mute); }
 /* A shortened host label reveals its full name on hover and focus. */
 .fleet-hostcol > button[data-full]:is(:hover, :focus-visible)::after { content: attr(data-full); position: absolute; top: calc(100% + var(--space-4)); left: 50%; z-index: 6; transform: translateX(-50%); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: nowrap; pointer-events: none; }
 .fleet-grid td.down { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--hair) 4px 7px), var(--bg-elev); }

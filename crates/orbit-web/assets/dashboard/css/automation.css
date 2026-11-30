@@ -340,7 +340,7 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .operation-button.drain-stop { font-family: var(--font-sans); font-size: var(--text-sm); min-height: 30px; padding: var(--space-4) var(--space-14); border-radius: var(--radius); color: var(--danger-fg); border-color: var(--danger-line); background: transparent; }
 .operation-button.drain-stop.settle { color: var(--fg); border-color: var(--border-strong); background: var(--bg-control); }
 .operation-button.drain-stop:disabled { color: var(--fg-disabled); border-color: var(--hair); }
-.operation-button.drain-stop:hover:not(:disabled) { color: #ffd0ca; border-color: var(--state-failed); background: var(--danger-wash); }
+.operation-button.drain-stop:hover:not(:disabled) { color: var(--danger-fg); border-color: var(--state-failed); background: var(--danger-wash); }
 .operation-button.drain-stop.settle:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--bg-control); }
 
 /* Schedule and trigger editor: one form under the row it edits. */
@@ -405,7 +405,7 @@ a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset:
   color: var(--danger-fg); border-color: var(--danger-line); background: transparent;
 }
 .operation-button.danger:hover:not(:disabled) {
-  color: #ffd0ca; border-color: var(--state-failed); background: var(--danger-wash);
+  color: var(--danger-fg); border-color: var(--state-failed); background: var(--danger-wash);
 }
 .auto-task-delete-confirm {
   display: flex; flex-direction: column; gap: var(--space-10); margin-top: var(--space-8); padding: var(--space-10) var(--space-12);

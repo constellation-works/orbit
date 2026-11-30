@@ -15,8 +15,16 @@ As Orbit matures, the extreme constraints of the "Trading Terminal" aesthetic (p
 
 ## Design Tokens
 
+The dashboard defaults to Dark. The header's Theme picker also offers Light
+and System. Only an explicit choice is stored in the browser. System follows
+the device's appearance live. The active palette sets `color-scheme` for native
+form controls and scrollbars.
+
 ### Background & Elevation
-The theme uses a layered dark mode, relying on subtle lightness shifts rather than shadows. The values are cool blue-greys: the canvas, the chrome and the cards differ by small steps of lightness.
+Both palettes layer cool blue-grey surfaces. In Light, the canvas is
+`#f5f6f8`, the chrome and rail are `#eef0f3`, and cards are white. The dark
+values below describe the same surface roles. Both sets live in
+`crates/orbit-web/assets/dashboard/css/base.css`.
 - `--bg`: `#0b0d10` (Base canvas)
 - `--bg-chrome`: `#0e1115` (The top bar and the status bar)
 - `--bg-rail`: `#0e1115` (Navigation rail; the same surface as the chrome)
@@ -115,7 +123,10 @@ Colors are muted but distinct, avoiding harsh neon tones while maintaining seman
 - **Warning note:** `--warn-wash` (`#1c160b`), `--warn-line` (`#43331a`) and `--warn-fg` (`#f2c46d`) draw an amber note or chip: a host or provider hold, a blocking readiness gap, Winding down, a WRN log badge.
 - **Danger note:** `--danger-wash` (`#150f0f`), `--danger-line` (`#3a2321`) and `--danger-fg` (`#ff9c90`) draw the blocked group, a critical host reading, Stop and an ERR log badge.
 
-Status colours are lighter than the Tailwind 500 steps they replaced so a 7px dot stays distinct on the near-black canvas; each is paired with a word, so colour is never the only signal.
+Dark uses lighter status colours and Light uses darker colours in the same
+semantic roles. Labels, chart legends, and accessible names identify states
+alongside their colours. Workspace and agent badge tints derive from their
+foreground tokens, so both change with the palette.
 
 ### Readiness colours
 A backlog task's readiness dot, the Backlog card's readiness bar and its legend share one colour per drain pool. Each differs from its neighbours in lightness as well as hue, and each dot also carries its pool in words (accessible name and title).
@@ -140,7 +151,7 @@ Detail panes and side panels list facts as label/value pairs (for example a "Sho
 - **Numbers:** Numeric values stay right-aligned when they sit beside their label, so digits line up down the list.
 
 ### Token enforcement
-Colour values and font sizes are defined once in `crates/orbit-web/assets/dashboard/css/base.css`. The design rule is that every other stylesheet uses `var(--…)` for both. The rule is not yet met: stylesheets still hold literals, and the ratchet admits them by count. A stylesheet can pass CI while it still contains colour literals and raw font sizes.
+Colour values and font sizes are defined once in `crates/orbit-web/assets/dashboard/css/base.css`. View styles use `var(--…)` for both, including colours used by charts and CSS-driven SVGs. The ratchet tracks any remaining raw font sizes by count.
 
 `scripts/check-dashboard-css-literals.py` runs in CI through `scripts/ci-guardrails.sh`, with no arguments. For each stylesheet under `crates/orbit-web/assets/dashboard/` except `base.css`, it counts two kinds and compares each count with `scripts/dashboard-css-literals-baseline.json`:
 
@@ -165,7 +176,7 @@ Check mode reads the same file in the checkout. A rise hand-edited into `scripts
 
 ### Expandable Rows
 Data tables use expandable rows (`.row.expanded`). When expanded:
-- The row background shifts to a faint accent tint (`rgba(110, 159, 255, 0.05)`) in the audit and run-step tables.
+- The row background shifts to `--accent-wash` in the audit and run-step tables.
 - The expanded detail view uses `--bg-well` with a 2-column layout (main content + side metadata).
 - Tasks are the exception: the selected task row takes `--bg-selected`, and its detail opens in a side pane on `--bg-elev` with tabs instead of under the row. The pane's Overview gains its side metadata column only when the pane is wide enough.
 - Collapsible field carets turn 90 degrees, from `rotate(45deg)` open to `rotate(-45deg)` collapsed, for clear state indication.

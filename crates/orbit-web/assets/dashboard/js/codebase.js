@@ -72,10 +72,10 @@ const RELEASE_FILES = [
 // that carries data-signal and read by its dots and shaded cells.
 const SIGNALS = ["regressions", "footprint_misses", "blocked", "rejected"];
 const SIGNAL_INFO = {
-  regressions: { label: "Regressed", sub: "at recorded sites", unit: "done tasks", rgb: "255, 122, 107", missing: "had a regression site recorded" },
-  footprint_misses: { label: "Footprint miss", sub: "widened mid-run", unit: "declared", rgb: "242, 178, 76", missing: "was widened onto mid-run" },
-  blocked: { label: "Blocked", sub: "by a run failure", unit: "declared", rgb: "195, 155, 255", missing: "was blocked by a run failure" },
-  rejected: { label: "Rejected", sub: "after a run", unit: "with a run", rgb: "154, 164, 178", missing: "was rejected after a run" },
+  regressions: { label: "Regressed", sub: "at recorded sites", unit: "done tasks", missing: "had a regression site recorded" },
+  footprint_misses: { label: "Footprint miss", sub: "widened mid-run", unit: "declared", missing: "was widened onto mid-run" },
+  blocked: { label: "Blocked", sub: "by a run failure", unit: "declared", missing: "was blocked by a run failure" },
+  rejected: { label: "Rejected", sub: "after a run", unit: "with a run", missing: "was rejected after a run" },
 };
 const ROLLUP_NOUNS = { file: "File", dir: "Directory", crate: "Crate" };
 const WINDOW_PHRASES = { "7d": "in the last 7 days", "30d": "in the last 30 days", "90d": "in the last 90 days", all: "in all recorded history" };
@@ -603,7 +603,7 @@ function cellNode(key, hit, total) {
   const shade = el("span", {
     class: "codebase-cell",
     title: `${SIGNAL_INFO[key].label}: ${count(row.numerator)} of ${count(row.denominator)} ${SIGNAL_INFO[key].unit} · #${rank} of ${count(total)}`,
-    style: { background: `rgba(${SIGNAL_INFO[key].rgb}, ${(0.08 + rate * 0.37).toFixed(2)})` },
+    style: { background: `color-mix(in srgb, var(--cb-color) ${8 + rate * 26}%, transparent)` },
   }, [
     el("span", { class: "codebase-cell-rate", text: pct(row.rate) }),
     el("span", { class: "codebase-cell-frac", text: `${count(row.numerator)}/${count(row.denominator)}` }),

@@ -53,6 +53,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
     ("/", HTML, include_bytes!("../assets/dashboard/index.html")),
     ("/static/dashboard.css", CSS, DASHBOARD_CSS.as_bytes()),
     (
+        "/static/js/theme.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/theme.js"),
+    ),
+    (
         "/static/fonts/geist-latin.woff2",
         WOFF2,
         include_bytes!("../assets/dashboard/fonts/geist-latin.woff2"),

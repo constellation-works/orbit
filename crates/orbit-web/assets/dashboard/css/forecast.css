@@ -197,7 +197,7 @@
 .rf-mode-options { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 .rf-live .drain-forecast { margin: 0; padding: 0; border: 0; }
 .rf-view .mx-table td.bad { color: var(--warn-fg); }
-.rf-view .mx-table td.rf-na { color: var(--fg-disabled); }
+.rf-view .mx-table td.rf-na { color: var(--fg-mute); }
 .rf-misses { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--space-12); }
 .rf-miss { display: flex; flex-direction: column; gap: var(--space-4); }
 .rf-miss-text { color: var(--fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
