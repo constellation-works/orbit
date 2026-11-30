@@ -225,10 +225,14 @@ if (selection === "--fixture-core") {
         }
         break;
     }
-    // Fleet drains: the demo workspace's row, and the unreachable remote's error.
+    // Fleet drains: the demo workspace's row, and each unreachable remote's error.
     if (pathname.endsWith("/fleet/drains")) {
-      if (pathname.includes("/build-box/")) {
-        await route.fulfill({ status: 502, json: { error: "ssh: Could not resolve hostname build-box.invalid", code: "unreachable_destination" } });
+      const unreachableHost = unavailableHosts.find(({ name }) => pathname === `/api/on/${encodeURIComponent(name)}/fleet/drains`);
+      if (unreachableHost) {
+        await route.fulfill({
+          status: 502,
+          json: { error: unreachableHost.error.message, code: unreachableHost.error.code },
+        });
         return;
       }
       payload = {
