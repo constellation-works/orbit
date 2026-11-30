@@ -1,4 +1,4 @@
-//! `orbit run cancel` — terminalize a pending/running job run [ORB-10070].
+//! `orbit run cancel` — terminalize a pending, running or retrying job run [ORB-10070].
 
 use clap::Args;
 use orbit_core::Core;
@@ -10,10 +10,10 @@ use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
 #[derive(Args)]
 #[command(
     about = "Cancel a job run, or report its existing terminal outcome",
-    after_help = "Stops a pending or running run and marks it cancelled. Without --confirm it \
-                  changes nothing. A finished run reports `already_terminal`. A cancelled task \
-                  leaf returns to the backlog unless `--block`. Exits 1 if a stop cannot be \
-                  confirmed.\n\n\
+    after_help = "Stops a pending, running or retrying run and marks it cancelled. Without \
+                  --confirm it changes nothing. A finished run reports `already_terminal`. A \
+                  cancelled task leaf returns to the backlog unless `--block`. Exits 1 if a \
+                  stop cannot be confirmed.\n\n\
                   Examples:\n  \
                   orbit run cancel jrun-20260706-0120-2 --confirm\n  \
                   orbit run cancel jrun-20260706-0120-2 --confirm --block \
@@ -21,9 +21,9 @@ use crate::command::{CommandOut, ExecuteCore, Payload, require_confirmation};
                   orbit run cancel jrun-20260706-0120-2 --confirm --force \
                   --reason \"host maintenance\"\n  \
                   orbit run cancel jrun-20260706-0120-2 --confirm --json",
-    after_long_help = "Stops a pending or running run, releases its task reservations and marks \
-                       it `cancelled`. Without --confirm it changes nothing. A finished run \
-                       reports `already_terminal`. A cancelled task leaf returns its task to \
+    after_long_help = "Stops a pending, running or retrying run, releases its task reservations \
+                       and marks it `cancelled`. Without --confirm it changes nothing. A finished \
+                       run reports `already_terminal`. A cancelled task leaf returns its task to \
                        the backlog unless `--block`. Exits 1 if a stop cannot be confirmed.\n\n\
                        A pull drain waits for launched leaves unless `--force`. What `--force` \
                        also stops: installed orbit-orchestrate skill \

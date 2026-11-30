@@ -82,7 +82,7 @@ pub enum RunSubcommand {
     /// Keep a settled claim's leaf run evidence, read from its follower (operator)
     #[command(name = "settlements-hydrate")]
     SettlementsHydrate(RunHydrateSettlementsArgs),
-    /// Cancel a pending or running job run
+    /// Cancel a pending, running or retrying job run
     Cancel(RunCancelArgs),
     /// Retune a running drain's admission ceiling
     Concurrency(RunConcurrencyArgs),
