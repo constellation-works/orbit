@@ -113,6 +113,14 @@ function listing(machineId, onLoad) {
   return entry;
 }
 const checkoutOf = (machineId, workspaceId) => listings.get(machineId)?.rows.get(workspaceId)?.root || null;
+// The Owner drawer names the checkout it renders under the drawer's own home:
+// an entry is started on demand so opening the cell loads it, `…` while the
+// read is in flight and `Unknown` once it settles without a path. The entry
+// lives in the module-level cache, so a normal refresh keeps a loaded path.
+const checkoutText = (machineId, workspaceId, onLoad) => {
+  const entry = listings.get(machineId) || listing(machineId, onLoad);
+  return entry.rows.get(workspaceId)?.root || (entry.state === 'loading' ? '…' : 'Unknown');
+};
 
 const commented = text => String(text).split(/\r\n|\r|\n/).map(line => `# ${line}`).join('\n');
 
@@ -528,7 +536,7 @@ function cellDrawer(model, ctx, row, host) {
     const sections = [drawerSection('Owner', fleetFacts([
       ['Base branch', member?.base_branch || 'Unknown'],
       ['Ship mode', member?.ship_mode || 'Unknown'],
-      ['Checkout', checkoutOf(host.machine_id, row.id) || 'Unknown'],
+      ['Checkout', checkoutText(host.machine_id, row.id, ctx.rerender)],
       ['Replicas', replicas.join(', ') || 'None'],
     ]))];
     if (row.conflict) sections.unshift(drawerSection('Conflict', el('p', { text: `${ownerNames || 'More than one host'} claim to own ${row.name}. Fleet offers no registration and withholds the pull controls for this workspace until one owner remains.` })));
