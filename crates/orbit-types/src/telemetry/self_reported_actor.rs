@@ -85,7 +85,7 @@ impl FromStr for AuditAttribution {
 ///
 /// Accepted claims are lowercased and have internal whitespace runs collapsed
 /// to a single space, so `Claude  Code` and `claude code` aggregate as one
-/// group. Case folding is safe here precisely because the value is never
+/// group. Lowercasing is safe here precisely because the value is never
 /// compared against a trusted label: two claims colliding after normalization
 /// are both still marked self-reported.
 pub fn normalize_self_reported_actor(raw: &str) -> Option<String> {
