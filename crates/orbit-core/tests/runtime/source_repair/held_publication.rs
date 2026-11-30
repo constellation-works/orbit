@@ -8,7 +8,7 @@ use super::*;
 use orbit_core::app::resident;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
-use orbit_types::workflow::{DeliveryRefusal, JobRun, JobTargetType};
+use orbit_types::workflow::{DeliveryRefusal, JobRun, JobTargetType, source_repair_reservations};
 
 fn held_completion_fixture() -> Fixture {
     held_completion_fixture_with(DeliveryRefusal::CheckEvidenceInconclusive)
@@ -708,6 +708,68 @@ fn held_owner_and_held_auto_fix_handback_admit_repair_on_the_handback() {
     assert_eq!(admitted["retry_source_run_id"], handback.run_id);
 }
 
+/// A review task whose auto-fix stopped leaves its delivery run `held`. An
+/// operator holding the override resumes it outside a resident cycle, and the
+/// reservation records the operator and diagnosis; a caller without the
+/// override is refused with a reason naming the command, writing nothing.
+fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle() {
+    use orbit_types::tool::McpCapability;
+
+    let (f, handback) = owner_held_with_handback_held();
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Review
+    );
+    let input = json!({
+        "id": f.task, "run_id": handback.run_id,
+        "diagnosis": "Two web tests assert the old drain note; update them",
+    });
+    let before = f.runtime.get_task_history(&f.task).unwrap();
+    let error = crate::resident_cycle::call(
+        &f.runtime,
+        "orbit.task.resume_delivery",
+        input.clone(),
+        McpCapability::Agent,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("orbit tool run orbit.task.resume_delivery"),
+        "{error}"
+    );
+    assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), before);
+
+    let admitted = f
+        .runtime
+        .run_tool_as_human("orbit.task.resume_delivery", input.clone())
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(admitted["retry_source_run_id"], handback.run_id);
+    assert_eq!(admitted["completion"], "review");
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::InProgress
+    );
+    let reservations =
+        source_repair_reservations(&f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let [reservation] = reservations.as_slice() else {
+        panic!("one reservation expected: {reservations:?}");
+    };
+    assert_eq!(reservation.diagnosis, input["diagnosis"]);
+    assert_ne!(
+        reservation.authorizer_provenance,
+        orbit_types::workflow::RESIDENT_SOURCE_REPAIR_PROVENANCE
+    );
+    assert_eq!(reservation.binding.source_run_id, handback.run_id);
+
+    // The same call replays its recorded run and starts nothing new.
+    let replayed = f
+        .runtime
+        .run_tool_as_human("orbit.task.resume_delivery", input)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(replayed["run_id"], admitted["run_id"]);
+    assert_eq!(replayed["replayed"], true);
+    f.wait(admitted["run_id"].as_str().unwrap());
+}
+
 fn held_auto_fix_handback_with_spent_budget_refuses_as_budget_exhausted() {
     let (f, handback) = owner_held_with_handback_held();
     spend_pr_auto_fix_budget(&f);
@@ -1283,6 +1345,7 @@ crate::scenario_table!(
     held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_head,
     held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call,
     held_owner_and_held_auto_fix_handback_admit_repair_on_the_handback,
+    operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle,
     held_auto_fix_handback_with_spent_budget_refuses_as_budget_exhausted,
     held_owner_refused_while_its_handback_is_newer_names_the_handback,
     held_run_outside_the_task_lineage_is_still_refused_as_unbound,

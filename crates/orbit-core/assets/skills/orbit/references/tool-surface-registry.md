@@ -303,7 +303,8 @@ require operator capability; agent sessions are refused. `show`, `list` and
   too old or was a re-check; `full` forces a full assessment.
 - `orbit.task.recover` action `resume_delivery` (`orbit.task.resume_delivery`)
   continues a stopped delivery through an authenticated cycle with the
-  `recover` right. The supplied `run_id` selects the route, not the task's
+  `recover` right, or for an operator holding the override with no cycle (see
+  below). The supplied `run_id` selects the route, not the task's
   state. Under the task lock, Orbit first looks for a quota hold recorded for
   that exact run. If one exists, only the quota route is tried, and its
   refusals are final: a hold that belongs to another task, a run whose
@@ -323,6 +324,15 @@ require operator capability; agent sessions are refused. `show`, `list` and
     policy, handoff remains at review, and landing requires separate `merge`
     authority. Limit: one resident recovery per task per rolling 24 hours,
     across mandates.
+  - An operator holding the override runs the source-repair route outside a
+    cycle with `orbit tool run orbit.task.resume_delivery` (`id`, the exact
+    held or failed `run_id`, `diagnosis`), for a blocked task or a task in
+    `review`. The pull request need not conflict, the 24-hour resident limit
+    does not apply, and review policy is not restricted. The leaf's
+    reservation records the operator and the diagnosis as the audited reason,
+    and counts against the pull request's repair budget. A caller without the
+    override is refused with a reason naming this command. Quota resume stays
+    resident-only; resume a quota-held run with `orbit job resume`.
   - Quota resume applies only to a task already in `review` whose delivery run
     is held on a GitHub core quota, once the quota has verifiably reset and the
     original account has capacity. Pass the exact held `run_id`. Orbit continues

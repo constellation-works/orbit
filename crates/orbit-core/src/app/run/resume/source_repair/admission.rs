@@ -59,41 +59,94 @@ pub(super) struct RepairLink {
     pub(super) run_id: String,
 }
 
+/// Who starts a delivery recovery leaf.
+pub(crate) enum DeliveryRecoveryAuthority<'a> {
+    /// The authenticated resident tool, which supplies the ledger key.
+    Resident { action_key: &'a str, actor: &'a str },
+    /// An operator holding the override, outside any resident cycle. The
+    /// reservation records `actor` and `provenance`; the operator's
+    /// diagnosis is the audited reason.
+    Operator { actor: &'a str, provenance: &'a str },
+}
+
 /// Use the ordinary source-repair admission with the exact publication
-/// observed by the owner. Only the authenticated resident tool supplies
-/// the ledger key. Source and decision checks share the owning task lock.
-pub(crate) fn submit_resident_delivery_recovery(
+/// observed by the owner. Source and decision checks share the owning task
+/// lock.
+///
+/// A resident is held to its mandate's limits: one recovery per task per
+/// rolling 24 hours, a review task only when its pull request conflicts with
+/// its base, and a policy that gates merges. An operator is not; as with an
+/// explicit `source_repair` submit, the operator decides. Its task must be
+/// blocked or in review, and its request key is bound to the source run so
+/// a repeated call replays the recorded run.
+pub(crate) fn submit_delivery_recovery(
     rt: &OrbitRuntime,
     task_id: &str,
     source_id: &str,
     diagnosis: &str,
-    action_key: &str,
-    actor: &str,
+    authority: DeliveryRecoveryAuthority<'_>,
 ) -> Result<Value, OrbitError> {
     rt.require_workspace_claim("orbit.task.resume_delivery", None)?;
     rt.ensure_coordination_task_write_permitted()?;
     let mut response = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        if let Some(resumed) = submit_resident_quota_completion(rt, task_id, source_id, actor)? {
-            response = Some(resumed);
-            return Ok(());
-        }
-        check_resident_delivery_recovery(rt, task_id, action_key)?;
-        let (source, task, binding) = observe_source_repair(rt, source_id, task_id, false, false)?;
-        if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
-            return Err(refuse(
-                "resident recovery requires a failed or held delivery run",
-            ));
-        }
-        if task.status == TaskStatus::Review {
-            require_resident_review_conflict(rt, &binding)?;
-        }
+        let (key, actor, provenance, binding) = match authority {
+            DeliveryRecoveryAuthority::Resident { action_key, actor } => {
+                if let Some(resumed) =
+                    submit_resident_quota_completion(rt, task_id, source_id, actor)?
+                {
+                    response = Some(resumed);
+                    return Ok(());
+                }
+                check_resident_delivery_recovery(rt, task_id, action_key)?;
+                let (source, task, binding) =
+                    observe_source_repair(rt, source_id, task_id, false, false)?;
+                if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
+                    return Err(refuse(
+                        "resident recovery requires a failed or held delivery run",
+                    ));
+                }
+                if task.status == TaskStatus::Review {
+                    require_resident_review_conflict(rt, &binding)?;
+                }
+                (
+                    action_key.to_string(),
+                    actor,
+                    RESIDENT_SOURCE_REPAIR_PROVENANCE,
+                    binding,
+                )
+            }
+            DeliveryRecoveryAuthority::Operator { actor, provenance } => {
+                let key = format!("operator-resume:{source_id}");
+                let prior = history(rt, task_id)?
+                    .into_iter()
+                    .find(|record| record.request_key == key);
+                // A replay answers with its recorded run, even after the task
+                // it readmitted has left these states and a newer run is
+                // bound, so it resubmits the reserved binding.
+                let binding = match prior {
+                    Some(record) => record.binding,
+                    None => {
+                        if !matches!(
+                            rt.get_task(task_id)?.status,
+                            TaskStatus::Blocked | TaskStatus::Review
+                        ) {
+                            return Err(refuse(
+                                "operator delivery recovery requires a blocked task or a task in review",
+                            ));
+                        }
+                        observe_source_repair(rt, source_id, task_id, false, false)?.2
+                    }
+                };
+                (key, actor, provenance, binding)
+            }
+        };
         // Do not mint the additional operator consent needed to rework an
         // already successful publication or a kept inline handoff.
         let request = Request {
             action: "submit".into(),
             task_id: task_id.into(),
-            request_key: Some(action_key.into()),
+            request_key: Some(key),
             binding: Some(binding),
             diagnosis: Some(diagnosis.into()),
             unmet_acceptance: None,
@@ -102,11 +155,7 @@ pub(crate) fn submit_resident_delivery_recovery(
             adopt_retained_edits: None,
         };
         response = Some(submit_source_repair(
-            rt,
-            source_id,
-            &request,
-            actor,
-            RESIDENT_SOURCE_REPAIR_PROVENANCE,
+            rt, source_id, &request, actor, provenance,
         )?);
         Ok(())
     })?;

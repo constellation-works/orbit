@@ -10,7 +10,7 @@
 //! and recovery verbs refuse a managed run before any field check, except a
 //! resident cycle’s brokered recovery actions, which its cycle guard decides.
 //! `resume_delivery` also checks its declared input shape before refusing a
-//! call without that broker.
+//! managed run; an operator’s call is admitted by core.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
@@ -187,9 +187,10 @@ impl GuardedModes for TaskVerb {
             TaskVerb::Requeue => {
                 managed_run_refusal(ctx, "managed agents cannot requeue blocked tasks")
             }
-            TaskVerb::ResumeDelivery => Some(Err(OrbitError::CapabilityDenied(
-                "delivery recovery requires an authenticated resident cycle".into(),
-            ))),
+            TaskVerb::ResumeDelivery => managed_run_refusal(
+                ctx,
+                "managed runs cannot resume deliveries; an operator runs `orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it",
+            ),
             TaskVerb::Show
             | TaskVerb::List
             | TaskVerb::Eligible

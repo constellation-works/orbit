@@ -184,7 +184,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         id: "orbit.task.resume_delivery",
         surface: OperationSurface::Tool,
         allowed: &[McpCapability::Operator],
-        rationale: "starting a source-repair leaf requires the authenticated resident broker and its recover grant",
+        rationale: "a source-repair leaf needs the operator override or a resident recover grant",
     },
     // Field-level, not a tool: `orbit.task.add`, `orbit.task.update`,
     // `orbit.auto_task.add` and `orbit.auto_task.update` additionally require

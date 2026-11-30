@@ -29,7 +29,9 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::RESIDENT_CYCLE_JOB;
 
 use crate::RuntimeKernel;
-use crate::base::policy::{OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID};
+use crate::base::policy::{
+    OperatorAuthorizer, TASK_REQUEUE_OPERATION_ID, TASK_RESUME_DELIVERY_OPERATION_ID,
+};
 
 impl RuntimeKernel {
     /// Routing hint for the nested client. Only the broker authenticates the run.
@@ -156,6 +158,10 @@ impl RuntimeKernel {
                     && orbit_common::governance::authorization::agent_context_declared(self.env())
                 {
                     format!("{denial}: managed agents cannot requeue blocked tasks")
+                } else if operation.id == TASK_RESUME_DELIVERY_OPERATION_ID {
+                    format!(
+                        "{denial}: an operator runs `orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it"
+                    )
                 } else {
                     denial.to_string()
                 };
