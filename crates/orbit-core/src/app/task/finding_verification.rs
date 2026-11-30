@@ -350,7 +350,7 @@ pub(crate) fn draw_finding_verifier(
 }
 
 /// The latest verdict recorded for `task_id`.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn finding_verification(
     rt: &OrbitRuntime,
     task_id: &str,

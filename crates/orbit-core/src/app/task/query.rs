@@ -504,7 +504,7 @@ pub(crate) fn observe_run_tasks(rt: &OrbitRuntime, run_id: &str) -> Result<Vec<T
     Ok(tasks)
 }
 
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn search_tasks(rt: &OrbitRuntime, query: &str) -> Result<Vec<Task>, OrbitError> {
     rt.stored().task().search(query)
 }

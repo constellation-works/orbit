@@ -458,7 +458,7 @@ pub fn resolve_execution_claims(
 
 /// Repairing counterpart of [`inspect_live_execution_claims`] for
 /// live commands: an interrupted coordination commit is recovered first.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn resolve_live_execution_claims(
     rt: &crate::OrbitRuntime,
 ) -> Result<Vec<orbit_store::contract::ClaimInspection>, OrbitError> {
