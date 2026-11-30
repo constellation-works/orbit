@@ -267,7 +267,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
     id_route: McpIdRouteDeclaration::Task,
 };
 
-/// Start recovery of a stopped resident-covered delivery.
+/// Start recovery of a stopped delivery, from a resident cycle or an operator.
 pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     verb: TaskVerb::ResumeDelivery,
     cli_path: &[],
@@ -276,7 +276,8 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
         "Start a recovery leaf for a blocked task's preserved delivery, or for a review task ",
         "whose stopped published PR conflicts with its base on the recorded head, via a cycle ",
         "with the `recover` right; the leaf may edit the candidate, targets review, and ",
-        "validates per normal gates. A quota-held review task instead resumes its held run ",
+        "validates per normal gates. An operator holding the override can call it without a ",
+        "cycle, for a held or failed run. A quota-held review task instead resumes its held run ",
         "unchanged. Rules: the orbit skill's tool-surface-registry.md reference, section ",
         "`Artifact and recovery tools`."
     ),

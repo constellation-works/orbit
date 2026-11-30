@@ -68,8 +68,8 @@ use successor::{
 };
 
 pub(crate) use admission::{
-    pipeline_conflict_source_repair_route, source_repair_request,
-    submit_resident_delivery_recovery, validate_source_repair_admission,
+    DeliveryRecoveryAuthority, pipeline_conflict_source_repair_route, source_repair_request,
+    submit_delivery_recovery, validate_source_repair_admission,
 };
 pub(crate) use completion::{
     authenticate_published_completion, classify_published_completion, published_completion_policy,

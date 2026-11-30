@@ -59,7 +59,7 @@ pub(super) use plan::{plan_completion_repair_resume, resume_lineage_run_ids};
 pub(crate) use plan::{plan_job_run_resume, reconcile_resume_task_ownership};
 pub(crate) use source_repair::PublishedResume;
 pub(crate) use source_repair::{
-    authenticate_published_completion, classify_published_completion,
+    DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
     escalated_publication_requeue_record_with, failure_handoff_local_gate,
     failure_handoff_requeue_record_with, held_forge_observation_source, owner_publication_binding,
@@ -67,8 +67,7 @@ pub(crate) use source_repair::{
     published_completion_policy, published_owner_requeue_record, published_owner_requeue_refusal,
     published_resume, read_owner_publication_binding, record_completion_core_quota_hold,
     source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
-    submit_resident_delivery_recovery, unbound_publication_on_record_with,
-    validate_source_repair_admission,
+    submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
 pub(super) use submit::submit_completion_repair_run;
 pub use submit::submit_resume_run;

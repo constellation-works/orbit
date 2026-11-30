@@ -9,11 +9,18 @@ use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::parse_task_status;
 use crate::adapter::tool_host::json::serialize_error;
 use crate::app::review;
+use crate::app::run::DeliveryRecoveryAuthority;
 use crate::unit::landing;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use serde_json::Value;
+
+/// Why a managed run cannot resume a delivery, and what can.
+const RESUME_DELIVERY_REFUSAL: &str = concat!(
+    "managed runs cannot resume deliveries; an operator runs ",
+    "`orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it",
+);
 
 /// Run one migrated task verb. A write also answers the id it persisted, for
 /// the redaction audit. A resident action key comes from the authenticated
@@ -39,6 +46,10 @@ pub(super) fn dispatch(
     // Re-wraps the input the tool entry already parsed; see `parse_input`.
     let input = verb.spec().parse_input(input)?;
     let resident_cycle_admitted = resident_action_key.is_some();
+    // A managed agent's declared context, read once for the verbs that refuse it.
+    let managed_agent = orbit_common::governance::authorization::agent_context_declared(
+        runtime.execution_env_policy().process_env(),
+    );
     let read = |value: Result<Value, OrbitError>| value.map(|value| (value, None));
     let written = |output: Result<TaskWriteOutput, OrbitError>| {
         output.map(|output| (output.response, Some(output.persisted_id)))
@@ -114,11 +125,7 @@ pub(super) fn dispatch(
             // The tool chokepoint admits only an operator or a resident cycle;
             // any other managed agent is refused here as well, including an
             // accidentally elevated run.
-            if !resident_cycle_admitted
-                && orbit_common::governance::authorization::agent_context_declared(
-                    runtime.execution_env_policy().process_env(),
-                )
-            {
+            if !resident_cycle_admitted && managed_agent {
                 return Err(OrbitError::CapabilityDenied(
                     "managed agents cannot requeue blocked tasks".into(),
                 ));
@@ -160,26 +167,55 @@ pub(super) fn dispatch(
             Ok((response, Some(id)))
         }
         TaskVerb::ResumeDelivery => {
-            let key = resident_action_key.ok_or_else(|| {
-                OrbitError::CapabilityDenied(
-                    "delivery recovery requires an authenticated resident cycle".into(),
-                )
-            })?;
             let id = input.required_string("id")?;
             let run_id = input.required_string("run_id")?;
             let diagnosis = input.required_string("diagnosis")?;
-            let actor = orbit_types::identity::require_canonical_agent_family(
-                caller.agent.as_deref(),
-                caller.model.as_deref(),
-            )?
-            .ok_or_else(|| {
-                OrbitError::CapabilityDenied(
-                    "delivery recovery requires the cycle run's agent identity".into(),
-                )
-            })?;
-            let response = crate::app::run::submit_resident_delivery_recovery(
-                runtime, &id, &run_id, &diagnosis, key, &actor,
-            )?;
+            let response = if let Some(key) = resident_action_key {
+                let actor = orbit_types::identity::require_canonical_agent_family(
+                    caller.agent.as_deref(),
+                    caller.model.as_deref(),
+                )?
+                .ok_or_else(|| {
+                    OrbitError::CapabilityDenied(
+                        "delivery recovery requires the cycle run's agent identity".into(),
+                    )
+                })?;
+                crate::app::run::submit_delivery_recovery(
+                    runtime,
+                    &id,
+                    &run_id,
+                    &diagnosis,
+                    DeliveryRecoveryAuthority::Resident {
+                        action_key: key,
+                        actor: &actor,
+                    },
+                )?
+            } else {
+                // Without a resident cycle only an operator holding the
+                // override may resume; a managed run is refused even when
+                // its session was elevated.
+                if managed_agent {
+                    return Err(OrbitError::CapabilityDenied(RESUME_DELIVERY_REFUSAL.into()));
+                }
+                let authority = runtime.admit_operator_operation(
+                    "orbit.task.resume_delivery",
+                    caller.session_context,
+                )?;
+                let actor = authority
+                    .remote_caller_machine_id
+                    .clone()
+                    .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+                crate::app::run::submit_delivery_recovery(
+                    runtime,
+                    &id,
+                    &run_id,
+                    &diagnosis,
+                    DeliveryRecoveryAuthority::Operator {
+                        actor: &actor,
+                        provenance: &authority.provenance.to_string(),
+                    },
+                )?
+            };
             Ok((response, Some(id)))
         }
         TaskVerb::BlockTriage => block_triage(runtime, caller, &input),

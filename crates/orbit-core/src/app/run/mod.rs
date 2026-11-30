@@ -285,10 +285,8 @@ pub(crate) use record::{
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
-pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
-pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub(crate) use resume::{
-    authenticate_published_completion, classify_published_completion,
+    DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
     escalated_publication_requeue_record_with, failure_handoff_local_gate,
     failure_handoff_requeue_record_with, held_forge_observation_source, owner_publication_binding,
@@ -296,10 +294,11 @@ pub(crate) use resume::{
     preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
     published_owner_requeue_refusal, published_resume, read_owner_publication_binding,
     reconcile_resume_task_ownership, record_completion_core_quota_hold, source_repair_request,
-    source_repair_retained_patch, stopped_native_settlement_proof,
-    submit_resident_delivery_recovery, unbound_publication_on_record_with,
-    validate_source_repair_admission,
+    source_repair_retained_patch, stopped_native_settlement_proof, submit_delivery_recovery,
+    unbound_publication_on_record_with, validate_source_repair_admission,
 };
+pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
+pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub(crate) use review_hold::current_review_hold;
 pub use review_hold::{ReviewHold, ReviewHoldKind};
 pub(crate) use review_hook::ReviewAdmissionHook;

@@ -2306,7 +2306,7 @@ reviewed head conflicted and a re-review republished it (`re_push`, `re_push_2`)
 the rerun round is the one that completes that publication, so it pins the head
 the pull request carries. The last round (`complete_reviewed_pr_2`) has no
 re-review left, so a reviewed head that conflicts there ends `review_gate_stale`,
-and a red one ends `auto_fix_stopped`; requeue the task for a fresh delivery. The
+and a red one ends `auto_fix_stopped`; resume it as the operator, below. The
 task returns to `review`. The watcher
 admits the repair against the pull request's attempt ledger, and the
 `workflow.purpose_crews.auto_fix` crew takes the task's footprint locks before it
@@ -2318,6 +2318,23 @@ live, or its run's end cannot be confirmed, another run cannot repair that same
 head and blocker. Once the run is confirmed ended without publishing a new
 head, its admitted attempt still counts toward the PR's three-attempt budget,
 but a later run may try the same head and blocker while budget remains.
+
+**A held `auto_fix_stopped` task.** The stopped leaf is `held`, not failed, so
+`orbit task update <id> --status backlog` refuses it (`is held, not a conclusively
+stopped failed delivery`), `orbit run cancel` takes only pending or running runs,
+and `orbit task requeue` takes only a blocked task. As the operator, resume it
+without a resident cycle:
+
+```
+orbit tool run orbit.task.resume_delivery --input \
+  '{"id":"<task>","run_id":"<held run>","diagnosis":"<cause and remaining work>"}'
+```
+
+This starts a repair leaf on the kept candidate for a task in `review` or
+`blocked`, and records you and your diagnosis in the repair reservation. It
+counts against the pull request's three-attempt repair budget and, like any
+source repair, needs the run to be conclusively stopped. A caller without the
+operator override is refused with this command in the reason.
 
 An out-of-run hand-back reserves its head and blocker until the resumed run
 admits an attempt. If that run ends without admitting one, the same head and
