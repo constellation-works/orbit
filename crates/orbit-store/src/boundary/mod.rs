@@ -11,11 +11,12 @@ pub(crate) mod restore;
 pub(crate) mod v2;
 pub(crate) mod v2_bundle;
 
+use orbit_types::task::task_id_prefix;
+
+use crate::repository::task_index::parse_orb_task_number;
+
 pub use coordination::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
 pub use v2::TaskV2Store;
-
-#[cfg(test)]
-pub(crate) mod tests;
 
 /// Log a failed undo step of a rollback. Rollback runs while the caller is
 /// already returning the original error, so a failing step is reported here
@@ -30,3 +31,14 @@ fn log_rollback_failure<T, E: std::fmt::Display>(step: &'static str, result: Res
         );
     }
 }
+
+/// Numeric suffix of `task_id`, but only for ids this host mints. A mirror
+/// carries its owner's numbering, which must not advance the local allocator.
+pub(super) fn local_task_number(task_id: &str, local_prefix: &str) -> Option<u32> {
+    (task_id_prefix(task_id) == Some(local_prefix))
+        .then(|| parse_orb_task_number(task_id))
+        .flatten()
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

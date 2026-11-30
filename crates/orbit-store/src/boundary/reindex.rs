@@ -5,15 +5,16 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
-use orbit_types::task::{TaskEnvelopeV2, is_valid_orb_task_id, task_id_prefix};
+use orbit_types::task::{TaskEnvelopeV2, is_valid_orb_task_id};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use super::local_task_number;
 use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::driver::file::task_bundle::{
     bundle_lock_target, is_unpublished_stub, reap_unpublished_stub, recover_pending_bundle_at,
 };
-use crate::repository::task_index::{TaskRegistryStore, parse_orb_task_number};
+use crate::repository::task_index::TaskRegistryStore;
 
 /// Most bundle locks one reindex holds at once. Each held lock keeps a file
 /// descriptor open and a stack frame live, so this bounds both regardless of
@@ -51,8 +52,7 @@ pub fn reindex_workspace(
     let local_prefix = registry.local_task_prefix()?;
     let max_number = candidates
         .iter()
-        .filter(|id| task_id_prefix(id) == Some(local_prefix.as_str()))
-        .filter_map(|id| parse_orb_task_number(id))
+        .filter_map(|id| local_task_number(id, &local_prefix))
         .max();
     for existing in registry.tasks_for_workspace(&workspace_id)? {
         candidates.insert(existing.task_id);
