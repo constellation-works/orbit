@@ -2018,8 +2018,8 @@ job, passing base job and base commit). The refresh operation itself records its
 **Reuse: one implementation.** The engine asks the host through
 `RuntimeHost::refresh_delivery_pull_request`. Core answers it with the same
 operation [ORB-26834] built for `orbit.workflow` action `refresh`
-(`OrbitRuntime::refresh_open_delivery_head` behind
-`OrbitRuntime::refresh_task_pull_request`): a read-only `git merge-tree`
+(`app::task::external_merge::refresh_open_delivery_head` behind
+`app::task::refresh_task_pull_request`): a read-only `git merge-tree`
 conflict inspection, then GitHub's `update-branch` with the exact expected head,
 which merges the base tip into the head as one merge commit. Only the authority
 gate differs: the resident tool refuses a PR owned by a live run, while the

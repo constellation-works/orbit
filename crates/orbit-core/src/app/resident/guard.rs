@@ -591,7 +591,7 @@ fn refuse_done_with_open_pull_request(rt: &OrbitRuntime, input: &Value) -> Resul
         Err(OrbitError::NotFound { .. }) => return Ok(()),
         Err(error) => return Err(error),
     };
-    let open = rt.open_recorded_pull_requests(&task).map_err(|error| {
+    let open = crate::app::task::open_recorded_pull_requests(rt, &task).map_err(|error| {
         refused(
             "resident_lookup_refused",
             format!("could not verify that task `{id}` has no open pull request: {error}"),

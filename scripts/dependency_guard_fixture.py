@@ -35,6 +35,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/task/requeue",
     "crates/orbit-core/src/app/task/provider_limit",
     "crates/orbit-core/src/app/task/escalation_triage_step",
+    "crates/orbit-core/src/app/task/external_merge",
+    "crates/orbit-core/src/app/task/desktop",
     "crates/orbit-core/src/app/auto_task",
     "crates/orbit-core/src/app/automation",
     "crates/orbit-core/src/unit/crew_pool",

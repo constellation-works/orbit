@@ -1,4 +1,5 @@
 //! Desktop review of a native publication after normal discard/requeue.
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
@@ -18,9 +19,7 @@ fn operator() -> ToolSessionContext {
 }
 
 fn snapshot(f: &Fixture) -> DesktopTaskSnapshot {
-    f.runtime
-        .desktop_task_snapshot(&f.task, &operator())
-        .unwrap()
+    task::desktop_task_snapshot(&f.runtime, &f.task, &operator()).unwrap()
 }
 
 fn request(f: &Fixture, observed: &DesktopTaskSnapshot, key: &str) -> DesktopTaskRequest {
@@ -55,8 +54,7 @@ fn write(
     f: &Fixture,
     request: DesktopTaskRequest,
 ) -> Result<orbit_types::desktop::DesktopTaskWriteResult, orbit_common::OrbitError> {
-    f.runtime
-        .desktop_task_write(request, None, None, &operator())
+    task::desktop_task_write(&f.runtime, request, None, None, &operator())
 }
 
 /// The normal discard/requeue path retains the old PR, then publishes a new
@@ -181,9 +179,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
         machine_id: "hm_other".into(),
         machine_name: None,
     }));
-    let foreign = other_host
-        .desktop_task_snapshot(&f.task, &operator())
-        .unwrap();
+    let foreign = task::desktop_task_snapshot(&other_host, &f.task, &operator()).unwrap();
     assert!(foreign.reviewed_head.is_none(), "{foreign:?}");
     assert!(!foreign.actions.complete.enabled);
 

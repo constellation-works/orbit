@@ -1,5 +1,6 @@
 //! Admission receipt maintenance through the owner's public runtime API.
 
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_core::unit::landing;
 use orbit_engine::ReviewGate;
@@ -109,8 +110,7 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         merge_commit: head.into(),
         merged_at: chrono::Utc::now(),
     });
-    let settlement = owner
-        .settle_externally_merged_task(task)
+    let settlement = task::settle_externally_merged_task(owner, task)
         .expect("the failed claim's kept PR still authorizes settlement after compaction");
     assert_eq!(settlement.pr_number, 42);
     assert_eq!(pair.owner_status(task), "done");

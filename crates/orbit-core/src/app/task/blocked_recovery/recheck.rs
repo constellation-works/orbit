@@ -135,7 +135,7 @@ fn settle_external_merge_of(
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
     // A task that cannot settle is refused with its reason; that is the
     // common case and says nothing about the block.
-    let Ok(settlement) = rt.settle_externally_merged_task(task_id) else {
+    let Ok(settlement) = crate::app::task::settle_externally_merged_task(rt, task_id) else {
         return Ok(None);
     };
     let why = format!(

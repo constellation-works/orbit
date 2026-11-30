@@ -17,6 +17,7 @@
 //! stopped, including a held red base; operator recovery alone does not.
 
 use orbit_core::app::review::ExpectedCandidate;
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::ClaimSettlementKind;
@@ -336,15 +337,11 @@ fn complete_on_reconciliation(delivery: &Delivery, request_id: &str, case: &str)
         request_id,
     );
     let operator = session(McpCapability::Operator);
-    let done = delivery
-        .owner
-        .desktop_task_write(request.clone(), None, None, &operator)
+    let done = task::desktop_task_write(&delivery.owner, request.clone(), None, None, &operator)
         .unwrap_or_else(|err| panic!("{case}: evidence-bound completion: {err}"));
     assert!(!done.replayed, "{case}");
     assert_eq!(done.snapshot.task.status, TaskStatus::Done, "{case}");
-    let replay = delivery
-        .owner
-        .desktop_task_write(request, None, None, &operator)
+    let replay = task::desktop_task_write(&delivery.owner, request, None, None, &operator)
         .unwrap_or_else(|err| panic!("{case}: lost-response replay: {err}"));
     assert!(replay.replayed, "{case}");
     assert_eq!(replay.snapshot.task.status, TaskStatus::Done, "{case}");
@@ -773,9 +770,7 @@ impl Delivery {
     }
 
     fn snapshot(&self, capability: McpCapability) -> orbit_types::desktop::DesktopTaskSnapshot {
-        self.owner
-            .desktop_task_snapshot(&self.task, &session(capability))
-            .unwrap()
+        task::desktop_task_snapshot(&self.owner, &self.task, &session(capability)).unwrap()
     }
 
     fn completion_refusal(&self) -> String {
@@ -1080,19 +1075,19 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
         "recovered",
     );
     let operator = session(McpCapability::Operator);
-    let refused = owner
-        .desktop_task_write(
-            review(
-                task,
-                &changed.revision,
-                verdict(&shown, &delivery.head, leaf),
-                "stale-head",
-            ),
-            None,
-            None,
-            &operator,
-        )
-        .expect_err("a changed head cannot complete on the candidate's evidence");
+    let refused = task::desktop_task_write(
+        owner,
+        review(
+            task,
+            &changed.revision,
+            verdict(&shown, &delivery.head, leaf),
+            "stale-head",
+        ),
+        None,
+        None,
+        &operator,
+    )
+    .expect_err("a changed head cannot complete on the candidate's evidence");
     assert_contains(
         &refused.to_string(),
         "do not carry to a changed head",
@@ -1184,19 +1179,19 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
         reconciled.actions.complete
     );
     assert!(
-        owner
-            .desktop_task_write(
-                review(
-                    task,
-                    &reconciled.revision,
-                    verdict(&shown, &delivery.head, leaf),
-                    "agent"
-                ),
-                None,
-                None,
-                &agent,
-            )
-            .is_err(),
+        task::desktop_task_write(
+            owner,
+            review(
+                task,
+                &reconciled.revision,
+                verdict(&shown, &delivery.head, leaf),
+                "agent"
+            ),
+            None,
+            None,
+            &agent,
+        )
+        .is_err(),
         "an agent session cannot complete"
     );
     complete_on_reconciliation(&delivery, "complete", "recovered");
@@ -2228,7 +2223,7 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     let operator = session(McpCapability::Operator);
 
     // A live claim fences the task, and its reason says how to recover it.
-    let live = owner.desktop_task_snapshot(&task, &operator).unwrap();
+    let live = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert_completion_refusal(&live, "recover the claim", "same-run");
 
     let claim =
@@ -2276,7 +2271,7 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     );
 
     back_to_review(owner, &task, Some("Recovered."));
-    let snapshot = owner.desktop_task_snapshot(&task, &operator).unwrap();
+    let snapshot = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert_completion_refusal(&snapshot, "recovered before the run handed off", "same-run");
     let shown = pair.owner_task(&task);
     let mut no_pr = verdict(&shown, "", &leaf);
@@ -2285,14 +2280,14 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     for criterion in &mut no_pr.criteria {
         criterion.evidence = vec!["execution_summary".into()];
     }
-    let refused = owner
-        .desktop_task_write(
-            review(&task, &snapshot.revision, no_pr, "substitute"),
-            None,
-            None,
-            &operator,
-        )
-        .expect_err("the owner's same-named run is not the follower's");
+    let refused = task::desktop_task_write(
+        owner,
+        review(&task, &snapshot.revision, no_pr, "substitute"),
+        None,
+        None,
+        &operator,
+    )
+    .expect_err("the owner's same-named run is not the follower's");
     assert_contains(
         &refused.to_string(),
         "recovered before the run handed off",
@@ -2412,12 +2407,12 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
         (Some(leaf.clone()), None, "linked review run is unavailable"),
     ] {
         bind(run, location);
-        let refused = owner.desktop_task_snapshot(&task, &operator).unwrap();
+        let refused = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
         assert_completion_refusal(&refused, reason, "release");
     }
     bind(original.job_run_id, original.job_run_machine);
     let shown = pair.owner_task(&task);
-    let snapshot = owner.desktop_task_snapshot(&task, &operator).unwrap();
+    let snapshot = task::desktop_task_snapshot(owner, &task, &operator).unwrap();
     assert!(
         snapshot.actions.complete.enabled,
         "release: {:?}",
@@ -2472,36 +2467,36 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
             "review evidence must reference current",
         ),
     ] {
-        let refused = owner
-            .desktop_task_write(
-                review(&task, &snapshot.revision, changed, request),
-                None,
-                None,
-                &operator,
-            )
-            .unwrap_err();
-        assert_contains(&refused.to_string(), reason, "release");
-        assert_eq!(pair.owner_status(&task), "review", "release");
-    }
-    assert!(
-        owner
-            .desktop_task_write(
-                review(&task, &snapshot.revision, current.clone(), "agent-release"),
-                None,
-                None,
-                &session(McpCapability::Agent)
-            )
-            .is_err(),
-        "release: an agent session cannot complete"
-    );
-    let done = owner
-        .desktop_task_write(
-            review(&task, &snapshot.revision, current, "complete-release"),
+        let refused = task::desktop_task_write(
+            owner,
+            review(&task, &snapshot.revision, changed, request),
             None,
             None,
             &operator,
         )
-        .expect("the exact terminal release permits evidence-bound completion");
+        .unwrap_err();
+        assert_contains(&refused.to_string(), reason, "release");
+        assert_eq!(pair.owner_status(&task), "review", "release");
+    }
+    assert!(
+        task::desktop_task_write(
+            owner,
+            review(&task, &snapshot.revision, current.clone(), "agent-release"),
+            None,
+            None,
+            &session(McpCapability::Agent)
+        )
+        .is_err(),
+        "release: an agent session cannot complete"
+    );
+    let done = task::desktop_task_write(
+        owner,
+        review(&task, &snapshot.revision, current, "complete-release"),
+        None,
+        None,
+        &operator,
+    )
+    .expect("the exact terminal release permits evidence-bound completion");
     assert_eq!(done.snapshot.task.status, TaskStatus::Done, "release");
     let completed = pair.owner_task(&task);
     assert_eq!(completed["job_run_id"], leaf, "release");

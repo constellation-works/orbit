@@ -1,5 +1,6 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge,
@@ -196,9 +197,7 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
             host.finalize_job_run(run_id, JobRunState::Success, Utc::now(), None)
                 .unwrap();
             fixture.runtime = fixture.runtime.clone().with_task_pr_forge(forge.clone());
-            let refused = fixture
-                .runtime
-                .land_task_pull_request(&fixture.task_id, None)
+            let refused = task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None)
                 .unwrap_err()
                 .to_string();
             assert!(refused.contains("required pre-landing review"), "{refused}");
@@ -245,10 +244,8 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
         let base = git(&fixture.repo, &["rev-parse", "main"]);
         assert!(!host.security_state_review_ready(&task, &base).unwrap());
         if timing != ReviewTiming::BeforePr {
-            let landing = fixture
-                .runtime
-                .land_task_pull_request(&fixture.task_id, None)
-                .unwrap();
+            let landing =
+                task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None).unwrap();
             assert_eq!(landing.merge_commit, head);
             assert!(forge.merged.load(Ordering::Relaxed));
         }

@@ -3,6 +3,7 @@
 
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::RunLifecycle;
@@ -434,25 +435,24 @@ fn writes_to_a_done_task_do_not_re_resolve_a_friction_a_human_reopened_scenario(
     assert_friction_still_open(&runtime, &friction_id);
 
     let session = ToolSessionContext::default();
-    let revision = runtime
-        .desktop_task_snapshot(&task_id, &session)
+    let revision = task::desktop_task_snapshot(&runtime, &task_id, &session)
         .expect("desktop snapshot")
         .revision;
-    runtime
-        .desktop_task_write(
-            DesktopTaskRequest {
-                request_id: "comment-on-done-task".to_string(),
-                operation: DesktopTaskOperation::Comment {
-                    id: task_id.clone(),
-                    expected_revision: revision,
-                    comment: "Looks good from the desktop.".to_string(),
-                },
+    task::desktop_task_write(
+        &runtime,
+        DesktopTaskRequest {
+            request_id: "comment-on-done-task".to_string(),
+            operation: DesktopTaskOperation::Comment {
+                id: task_id.clone(),
+                expected_revision: revision,
+                comment: "Looks good from the desktop.".to_string(),
             },
-            None,
-            Some("codex".to_string()),
-            &session,
-        )
-        .expect("desktop comment on done task");
+        },
+        None,
+        Some("codex".to_string()),
+        &session,
+    )
+    .expect("desktop comment on done task");
     assert_friction_still_open(&runtime, &friction_id);
 }
 

@@ -27,7 +27,9 @@ mod blocked_recovery;
 mod decision;
 mod decision_channel;
 mod decision_dispatch;
+mod desktop;
 mod escalation_triage_step;
+mod external_merge;
 mod final_recovery;
 mod lifecycle;
 mod listing;
@@ -116,6 +118,12 @@ pub(crate) use decision_channel::{
     register_decision_channel_with_dkim_requirement, revoke_decision_channel,
     rotate_decision_channel_key, submit_decision_via_channel,
 };
+pub(crate) use desktop::{
+    HandoffPullRequest, bounded_text, criteria, desktop_foreign_execution,
+    desktop_task_snapshot_page, observe_handoff_pull_request, read_pull_request_status,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use desktop::{desktop_task_snapshot, desktop_task_write};
 pub(crate) use escalation_triage_step::prepare as prepare_escalation_triage_step;
 pub(crate) use escalation_triage_step::{
     PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, TriageInspectionProof,
@@ -126,6 +134,17 @@ pub(crate) use escalation_triage_step::{
 pub(crate) use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
+};
+pub(crate) use external_merge::{
+    PullRequestMergeAttribution, audited_delivery_refreshes, audited_forge_merge,
+    audited_private_vcs_merge, delivery_target_branch, open_recorded_pull_requests,
+    preflight_handoff_landing, refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+    settled_merge_commit,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use external_merge::{
+    land_completion_authorized_tasks, land_task_pull_request, refresh_task_pull_request,
+    settle_externally_merged_task, settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
 pub(crate) use final_recovery::{
     FINAL_RECOVERY_COMPLETED_EVENT, FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
@@ -160,11 +179,10 @@ pub(crate) use requeue::{
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
-    LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
-    TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery, TaskListResultPolicy,
-    TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams, TransientInfraBlockedTask,
-    artifact_put_result,
+    InfraBlockedTask, LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal,
+    ProposedTaskInput, TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery,
+    TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams,
+    TransientInfraBlockedTask, artifact_put_result,
 };
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
@@ -175,6 +193,7 @@ pub use crate::application::task_bundle::publication::{
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
 pub use crate::unit::backlog_forecast::BacklogForecastHistory;
+pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -216,9 +235,19 @@ pub use decision_channel::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use desktop::{desktop_task_snapshot, desktop_task_write};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use external_merge::{
+    LANDING_FOLLOW_UP_EVENT, LandingFollowUp, land_completion_authorized_tasks,
+    land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
+    settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

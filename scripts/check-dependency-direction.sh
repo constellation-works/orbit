@@ -1682,7 +1682,7 @@ if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|com
   fail=1
 fi
 
-task_flows=(app/task/pilot app/task/decision app/task/decision_channel app/task/blocked_recovery app/task/final_recovery app/task/requeue app/task/provider_limit app/task/escalation_triage_step)
+task_flows=(app/task/pilot app/task/decision app/task/decision_channel app/task/blocked_recovery app/task/final_recovery app/task/requeue app/task/provider_limit app/task/escalation_triage_step app/task/external_merge app/task/desktop)
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
@@ -1741,18 +1741,13 @@ fi
 # The moved job flows are functions in `app::run`;
 # a `crate::app::run` path from task is the same upward edge.
 task_upper_modules='tag_instructions'
-# Same-named methods on other types are not upper inherent methods; only
-# the store read through `stores().tasks()` is allowed.
-task_upper_store_allowed='^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
 task_upper_paths="$(dependency_matches -n "crate::application::(${task_upper_modules})\\b" \
   "$app_src/task" -g '*.rs' -g '!**/tests/**' || true)"
 if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
   dependency_matches -n -U "crate::application::\\{[^}]*\\b(${task_upper_modules})\\b" \
     "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" task "$task_upper_modules" \
-    "$task_upper_store_allowed" '' ||
-  ! inherent_calls_into "$app_src" task app/review \
-    "$task_upper_store_allowed" '' "$core_src" ||
+  ! inherent_calls_into "$app_src" task "$task_upper_modules" '' '' ||
+  ! inherent_calls_into "$app_src" task app/review '' '' "$core_src" ||
   ! super_chains_into "$app_src" task 'crate::app::run' named-path ||
   ! super_chains_into "$app_src" task "$task_upper_modules"; then
   echo "orbit-core task must reach job, review, distributed, pull_drain, sweep_filing and workspace_auto through its task ports, and must not name tag_instructions"

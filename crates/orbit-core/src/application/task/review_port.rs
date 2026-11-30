@@ -13,7 +13,7 @@ use orbit_types::workflow::ReviewAdmission;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use serde_json::Value;
 
-use super::HandoffPullRequest;
+use crate::app::task::HandoffPullRequest;
 
 /// Whether a blocked task's owner-question hold still owes Linux host
 /// evidence [ORB-29978].

@@ -11,9 +11,9 @@ use orbit_types::workflow::COMPLETION_HELD_EVENT;
 use super::answering::decision_comment;
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::{PullRequestMergeAttribution, audited_forge_merge};
 use crate::application::task::{
-    EXTERNAL_MERGE_SETTLED_EVENT, PullRequestMergeAttribution, TaskJobPort, TaskRecordUpdateParams,
-    TaskRecords, TaskReviewPort, audited_forge_merge,
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
 };
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
 
@@ -200,8 +200,7 @@ pub(super) fn land_handoff_decision(
             blockers.failed_required_checks, blockers.pending_required_checks,
         )));
     }
-    rt.preflight_handoff_landing(&task, &pull)
-        .map_err(handoff_answer_refused)?;
+    task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
     // Reuse the publication authenticator without persisting a requeue:
     // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
     crate::app::port::TaskJob(rt)

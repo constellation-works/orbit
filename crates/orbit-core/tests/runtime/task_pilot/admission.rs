@@ -1340,30 +1340,27 @@ fn legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit() 
     session
         .effective_capabilities
         .insert(orbit_types::tool::McpCapability::Operator);
-    let revision = workspace
-        .runtime
-        .desktop_task_snapshot(&task.id, &session)
+    let revision = task::desktop_task_snapshot(&workspace.runtime, &task.id, &session)
         .unwrap()
         .revision;
-    workspace
-        .runtime
-        .desktop_task_write(
-            orbit_types::desktop::DesktopTaskRequest {
-                request_id: "legacy-requirements-rescope".into(),
-                operation: orbit_types::desktop::DesktopTaskOperation::Edit {
-                    id: task.id.clone(),
-                    expected_revision: revision,
-                    fields: orbit_types::desktop::DesktopTaskFields {
-                        acceptance_criteria: Some(vec!["The fixture repair is observable.".into()]),
-                        ..Default::default()
-                    },
+    task::desktop_task_write(
+        &workspace.runtime,
+        orbit_types::desktop::DesktopTaskRequest {
+            request_id: "legacy-requirements-rescope".into(),
+            operation: orbit_types::desktop::DesktopTaskOperation::Edit {
+                id: task.id.clone(),
+                expected_revision: revision,
+                fields: orbit_types::desktop::DesktopTaskFields {
+                    acceptance_criteria: Some(vec!["The fixture repair is observable.".into()]),
+                    ..Default::default()
                 },
             },
-            None,
-            None,
-            &session,
-        )
-        .unwrap();
+        },
+        None,
+        None,
+        &session,
+    )
+    .unwrap();
     assert_admission(&workspace, &task, Some("pilot_assessment_stale"));
     assess(&workspace, &task, None);
     assert_admission(&workspace, &task, None);

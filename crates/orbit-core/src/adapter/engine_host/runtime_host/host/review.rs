@@ -7,7 +7,6 @@ use orbit_engine::{
 };
 
 use super::EngineHost;
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{claims, recovery, validation};
 use crate::unit::landing;
 
@@ -239,7 +238,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_types::workflow::DeliveryRefreshRequest,
     ) -> Result<orbit_types::workflow::PullRequestRefreshOutcome, OrbitError> {
-        OrbitRuntime::refresh_run_delivery_pull_request(self.runtime, request)
+        crate::app::task::refresh_run_delivery_pull_request(self.runtime, request)
     }
 
     fn audited_delivery_refreshes(
@@ -251,7 +250,7 @@ impl ReviewGate for EngineHost<'_> {
         published: &str,
         reported: &str,
     ) -> Result<Vec<String>, OrbitError> {
-        OrbitRuntime::audited_delivery_refreshes(
+        crate::app::task::audited_delivery_refreshes(
             self.runtime,
             task_id,
             pr_number,

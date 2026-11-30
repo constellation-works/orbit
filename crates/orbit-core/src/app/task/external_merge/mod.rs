@@ -5,7 +5,7 @@
 //! was (usually `blocked`). Walking it through the lifecycle by hand meant a
 //! `blocked → in-progress` write that the footprint guard on starting work
 //! refuses while another task's claim overlaps it, although nothing will
-//! start. This is the reverse of [`pr_closure`](super::pr_closure): there a
+//! start. This is the reverse of [`pr_closure`](crate::application::task::pr_closure): there a
 //! terminal task closes its PRs, here a task follows its merged PR.
 //!
 //! A task settles when all of these hold:
@@ -50,8 +50,9 @@
 //! workspace base branch.
 //!
 //! The write is Orbit's own: `done` with a landing note naming the PR, its
-//! merge time and commit, recorded in history as [`super::lifecycle::EXTERNAL_MERGE_SETTLED_EVENT`]. It
-//! starts no execution, so no footprint guard applies to it. A task with an
+//! merge time and commit, recorded in history as
+//! [`crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT`]. It starts no
+//! execution, so no footprint guard applies to it. A task with an
 //! execution claim of its own is still refused by the store, except through
 //! the claim journal: a revoked handoff's settlement is one owner store write
 //! that ends the claim `revoked` and moves the task `review → done` together,
@@ -64,7 +65,7 @@
 //! the claim, PR number and operator-reported original head. It verifies the
 //! original admission and the merged PR's task identity, author and landing
 //! branch, then settles the task under its write lock, retaining the ended
-//! claim and recording both heads. See [`crate::OrbitRuntime::settle_recovered_claim_merge`].
+//! claim and recording both heads. See [`settle_recovered_claim_merge`].
 //!
 //! Entry points run it. Each `orbit run auto` admission pass settles from
 //! one listing of the most recently merged PRs, and reads the forge only when
@@ -99,12 +100,21 @@ use candidate::{RevokedHandoff, names_delivery};
 use model::SETTLEABLE_STATUSES;
 use refusal::refused;
 
-pub use auto_land::{
-    AutoLanding, FOLLOW_UP_OWNER_OPERATOR, LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
-};
+pub use auto_land::land_completion_authorized_tasks;
+pub(crate) use candidate::delivery_target_branch;
+pub(crate) use entry::settle_externally_merged_task_as;
+pub use entry::{settle_externally_merged_task, settle_externally_merged_tasks};
+pub use land::land_task_pull_request;
+pub(crate) use land::{open_recorded_pull_requests, preflight_handoff_landing};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
 pub(crate) use persistence::settled_merge_commit;
+pub use refresh::refresh_task_pull_request;
+pub(crate) use refresh::{audited_delivery_refreshes, refresh_run_delivery_pull_request};
+pub use rescued::settle_recovered_claim_merge;
+
+#[cfg(feature = "test-support")]
+pub use auto_land::{LANDING_FOLLOW_UP_EVENT, LandingFollowUp};

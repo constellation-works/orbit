@@ -8,6 +8,7 @@ mod pr_supersession;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::runtime::task_pr_forge::ForgePullRequest;
 use orbit_core::unit::landing;
@@ -115,9 +116,7 @@ fn released_claim_pull_requests_require_a_merge_naming_the_task_into_the_capture
                     let unrelated = fx.add_task("Unrelated", TaskStatus::Blocked, &[]);
                     fx.merge(103, &unrelated, BOT, "captured-landing");
                     assert!(
-                        fx.runtime
-                            .settle_externally_merged_task(&unrelated)
-                            .is_err(),
+                        task::settle_externally_merged_task(&fx.runtime, &unrelated).is_err(),
                         "{case}"
                     );
                     fx.assert_status(&unrelated, TaskStatus::Blocked, &case);
@@ -137,7 +136,7 @@ fn released_claim_pull_requests_require_a_merge_naming_the_task_into_the_capture
                 _ => unreachable!(),
             }
             assert!(
-                fx.runtime.settle_externally_merged_task(&task).is_err(),
+                task::settle_externally_merged_task(&fx.runtime, &task).is_err(),
                 "{case}"
             );
             assert!(fx.settle_all().is_empty(), "{case}");
@@ -404,25 +403,25 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
             _ => wrong.head_sha.clear(),
         }
         fx.forge.0.lock().unwrap().recent[0] = wrong;
-        fx.runtime
-            .settle_recovered_claim_merge(
-                &task,
-                &claim_id,
-                4940,
-                "42bfe17000000000000000000000000000000000",
-            )
-            .expect_err(case);
-        fx.assert_status(&task, TaskStatus::Blocked, case);
-    }
-    fx.forge.0.lock().unwrap().recent[0] = merged;
-    fx.runtime
-        .settle_recovered_claim_merge(
+        task::settle_recovered_claim_merge(
+            &fx.runtime,
             &task,
             &claim_id,
             4940,
             "42bfe17000000000000000000000000000000000",
         )
-        .expect("an operator can settle the recovered delivery without force");
+        .expect_err(case);
+        fx.assert_status(&task, TaskStatus::Blocked, case);
+    }
+    fx.forge.0.lock().unwrap().recent[0] = merged;
+    task::settle_recovered_claim_merge(
+        &fx.runtime,
+        &task,
+        &claim_id,
+        4940,
+        "42bfe17000000000000000000000000000000000",
+    )
+    .expect("an operator can settle the recovered delivery without force");
     fx.assert_done(&task, "recovered settles");
     fx.assert_phase(
         &claim_id,
@@ -545,9 +544,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
         let fx = Fixture::new();
         let handoff = fx.handed_off(4939, authority);
         let before = landing::landing_attempts(&fx.runtime).unwrap();
-        let error = fx
-            .runtime
-            .land_task_pull_request(&handoff.task, None)
+        let error = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -821,7 +818,7 @@ fn a_template_body_without_a_task_placeholder_still_settles_an_external_merge() 
         (&lookalike, "the body names only a longer id"),
     ] {
         assert!(
-            fx.runtime.settle_externally_merged_task(id).is_err(),
+            task::settle_externally_merged_task(&fx.runtime, id).is_err(),
             "{why}"
         );
         fx.assert_status(id, TaskStatus::Review, why);
@@ -847,7 +844,7 @@ fn external_merge_does_not_settle_a_sibling_delivery_named_in_an_external_ref() 
         &fx.base.clone(),
     );
     assert!(
-        fx.runtime.settle_externally_merged_task(&sibling).is_err(),
+        task::settle_externally_merged_task(&fx.runtime, &sibling).is_err(),
         "sibling does not settle"
     );
     fx.assert_status(&sibling, TaskStatus::Review, "sibling stays in review");
@@ -1033,8 +1030,7 @@ crate::scenario_table!(
 );
 
 fn land_err(fx: &Fixture, task: &str, case: &str) -> String {
-    fx.runtime
-        .land_task_pull_request(task, Some("operator"))
+    task::land_task_pull_request(&fx.runtime, task, Some("operator"))
         .expect_err(case)
         .to_string()
 }
@@ -1050,9 +1046,7 @@ fn land_waits_out_unknown_mergeability_then_merges() {
         MergeabilityAnswer::Mergeable,
     );
     let started = Instant::now();
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("unknown mergeability yields to a later mergeable read");
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -1146,9 +1140,7 @@ fn land_refuses_a_pull_request_retargeted_before_merge() {
     fx.assert_status(&task, TaskStatus::Review, "retargeted PR stays review");
 
     forge.script_base_answers(&[], &stable);
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("a stable eligible target still lands");
     assert_eq!(landed.status, TaskStatus::Done);
     assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);

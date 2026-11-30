@@ -682,8 +682,7 @@ fn external_merge_unapplied_proposal_blocks_case() {
     let fixture = granted_fixture();
     put(&fixture, PROPOSAL, &describe("revised")).unwrap();
     let runtime = external_merge_runtime(&fixture);
-    let error = runtime
-        .settle_externally_merged_task(&fixture.task_id)
+    let error = task::settle_externally_merged_task(&runtime, &fixture.task_id)
         .expect_err("external-merge settlement must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_ne!(
@@ -748,9 +747,7 @@ fn applied_proposals_still_complete_case() {
     // external-merge settlement
     let fixture = applied_fixture();
     let runtime = external_merge_runtime(&fixture);
-    runtime
-        .settle_externally_merged_task(&fixture.task_id)
-        .unwrap();
+    task::settle_externally_merged_task(&runtime, &fixture.task_id).unwrap();
     assert_eq!(
         runtime.get_task(&fixture.task_id).unwrap().status,
         TaskStatus::Done

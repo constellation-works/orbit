@@ -372,11 +372,11 @@ fn requeued_failure_handoff_settles_after_external_merge() {
         TaskStatus::Backlog
     );
     assert!(
-        f.runtime.settle_externally_merged_task(&f.task).is_err(),
+        task::settle_externally_merged_task(&f.runtime, &f.task).is_err(),
         "an unmerged PR never completes backlog work"
     );
     forge.merge();
-    let settled = f.runtime.settle_externally_merged_tasks().unwrap();
+    let settled = task::settle_externally_merged_tasks(&f.runtime).unwrap();
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].previous_status, TaskStatus::Backlog);
     assert_eq!(settled[0].merge_commit, MERGE);
@@ -483,12 +483,11 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     std::fs::write(&f.answer, pr.to_string()).unwrap();
     std::fs::write(&recent, "[]").unwrap();
     assert!(
-        f.runtime
-            .settle_externally_merged_tasks()
+        task::settle_externally_merged_tasks(&f.runtime)
             .unwrap()
             .is_empty()
     );
-    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Blocked
@@ -500,8 +499,7 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
     // Even with a merge SHA, a closed answer is not a merged one.
     std::fs::write(&recent, json!([&pr]).to_string()).unwrap();
     assert!(
-        f.runtime
-            .settle_externally_merged_tasks()
+        task::settle_externally_merged_tasks(&f.runtime)
             .unwrap()
             .is_empty()
     );
@@ -519,8 +517,7 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
         stale[field] = wrong;
         std::fs::write(&recent, json!([stale]).to_string()).unwrap();
         assert!(
-            f.runtime
-                .settle_externally_merged_tasks()
+            task::settle_externally_merged_tasks(&f.runtime)
                 .unwrap()
                 .is_empty(),
             "{field}"
@@ -531,7 +528,7 @@ fn periodic_settlement_recovers_a_stopped_completion_during_rest_rate_limiting()
         );
     }
     std::fs::write(&recent, json!([pr]).to_string()).unwrap();
-    let settled = f.runtime.settle_externally_merged_tasks().unwrap();
+    let settled = task::settle_externally_merged_tasks(&f.runtime).unwrap();
     assert_eq!(settled.len(), 1, "{settled:?}");
     assert_eq!(settled[0].task_id, f.task);
     assert_eq!(settled[0].pr_number, 17);
@@ -585,8 +582,7 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         .head_sha = moved.clone();
     for _ in 0..2 {
         assert!(
-            f.runtime
-                .land_completion_authorized_tasks()
+            task::land_completion_authorized_tasks(&f.runtime)
                 .unwrap()
                 .is_empty()
         );
@@ -624,7 +620,7 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
         .unwrap()
         .blockers
         .head_sha = f.head.clone();
-    let landed = f.runtime.land_completion_authorized_tasks().unwrap();
+    let landed = task::land_completion_authorized_tasks(&f.runtime).unwrap();
     assert_eq!(landed.len(), 1, "{landed:?}");
     assert_eq!(forge.0.lock().unwrap().merges, 1);
     assert_eq!(
@@ -687,9 +683,7 @@ fn a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head(
     assert_ne!(refreshed, f.head);
     let (_, merge) = squash_merged_at(&mut f, &checkout, &refreshed);
 
-    let settled = f
-        .runtime
-        .settle_externally_merged_task(&f.task)
+    let settled = task::settle_externally_merged_task(&f.runtime, &f.task)
         .expect("a base-refreshed merge settles");
     assert_eq!(settled.pr_number, 17);
     assert_eq!(settled.merge_commit, merge);
@@ -726,9 +720,7 @@ fn a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure
     let before = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
     let history_before = f.runtime.get_task_history(&f.task).unwrap().len();
 
-    let error = f
-        .runtime
-        .settle_externally_merged_task(&f.task)
+    let error = task::settle_externally_merged_task(&f.runtime, &f.task)
         .unwrap_err()
         .to_string();
     assert!(
@@ -757,9 +749,7 @@ fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() 
     let foreign = git(&checkout, &["rev-parse", "HEAD"]);
     squash_merged_at(&mut f, &checkout, &foreign);
 
-    let error = f
-        .runtime
-        .settle_externally_merged_task(&f.task)
+    let error = task::settle_externally_merged_task(&f.runtime, &f.task)
         .expect_err("a merged head with a foreign commit is refused");
     assert!(
         error
@@ -768,8 +758,7 @@ fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() 
         "{error}"
     );
     assert!(
-        f.runtime
-            .settle_externally_merged_tasks()
+        task::settle_externally_merged_tasks(&f.runtime)
             .unwrap()
             .is_empty(),
         "the owner pass refuses it too"
@@ -806,7 +795,7 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
     git(&checkout, &["commit", "-qm", "Resolve base conflict"]);
     let head = git(&checkout, &["rev-parse", "HEAD"]);
     let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
-    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
 
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["state"] = json!("MERGED");
@@ -843,7 +832,7 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
         effective_capabilities: BTreeSet::from([McpCapability::Operator]),
         ..Default::default()
     };
-    let snapshot = f.runtime.desktop_task_snapshot(&f.task, &operator).unwrap();
+    let snapshot = task::desktop_task_snapshot(&f.runtime, &f.task, &operator).unwrap();
     assert_eq!(snapshot.reviewed_head.as_deref(), Some(head.as_str()));
     assert!(!snapshot.actions.complete.enabled);
     let reason = format!("{:?}", snapshot.actions.complete);
@@ -907,9 +896,7 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
     let head = f.head.clone();
     let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
 
-    let settled = f
-        .runtime
-        .settle_externally_merged_task(&f.task)
+    let settled = task::settle_externally_merged_task(&f.runtime, &f.task)
         .expect("a when-skipped landing_push does not block settlement");
     assert_eq!(settled.pr_number, 17);
     assert_eq!(settled.merge_commit, merge);
@@ -1027,8 +1014,7 @@ fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
             reviewed
         };
         squash_merged_at(&mut f, &checkout, &head);
-        f.runtime
-            .settle_externally_merged_task(&f.task)
+        task::settle_externally_merged_task(&f.runtime, &f.task)
             .expect("accepted review covers the merged head");
         assert_eq!(
             f.runtime.get_task(&f.task).unwrap().status,
@@ -1049,7 +1035,7 @@ fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
     git(&checkout, &["commit", "-qm", "Unreviewed change"]);
     let head = git(&checkout, &["rev-parse", "HEAD"]);
     squash_merged_at(&mut f, &checkout, &head);
-    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+    assert!(task::settle_externally_merged_task(&f.runtime, &f.task).is_err());
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Blocked

@@ -326,14 +326,15 @@ pub(super) fn settle_merged(
             claim,
             pull_request,
             published_head,
-        } => Ok(vec![runtime.settle_recovered_claim_merge(
+        } => Ok(vec![super::settle_recovered_claim_merge(
+            runtime,
             id,
             claim,
             *pull_request,
             published_head,
         )?]),
-        SettleMerged::Task { id } => Ok(vec![runtime.settle_externally_merged_task(id)?]),
-        SettleMerged::All => runtime.settle_externally_merged_tasks(),
+        SettleMerged::Task { id } => Ok(vec![super::settle_externally_merged_task(runtime, id)?]),
+        SettleMerged::All => super::settle_externally_merged_tasks(runtime),
     })
     .map(Outcome::Settled)
 }

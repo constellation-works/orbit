@@ -420,18 +420,14 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     )
     .unwrap();
 
-    let refused = workspace
-        .runtime
-        .settle_externally_merged_task(&task.id)
+    let refused = task::settle_externally_merged_task(&workspace.runtime, &task.id)
         .expect_err("an external merge cannot discharge an owed host measurement");
     assert!(
         refused.to_string().contains("post-deploy met record"),
         "{refused}"
     );
     assert!(
-        workspace
-            .runtime
-            .settle_externally_merged_tasks()
+        task::settle_externally_merged_tasks(&workspace.runtime)
             .unwrap()
             .is_empty()
     );
@@ -751,38 +747,38 @@ fn attempt_completion(
             session
                 .effective_capabilities
                 .insert(McpCapability::Operator);
-            let revision = runtime.desktop_task_snapshot(&task.id, &session)?.revision;
-            runtime
-                .desktop_task_write(
-                    DesktopTaskRequest {
-                        request_id: format!("complete-{revision}"),
-                        operation: DesktopTaskOperation::Review {
-                            id: task.id.clone(),
-                            expected_revision: revision,
-                            verdict: DesktopReviewVerdict {
-                                decision: DesktopReviewDecision::Accept,
-                                rationale: "Candidate reviewed.".into(),
-                                criteria: task
-                                    .acceptance_criteria
-                                    .iter()
-                                    .map(|criterion| DesktopCriterionOutcome {
-                                        criterion: criterion.clone(),
-                                        met: true,
-                                        evidence: vec!["execution_summary".into()],
-                                    })
-                                    .collect(),
-                                evidence: vec!["execution_summary".into()],
-                                expected_run_id: task.job_run_id.clone(),
-                                expected_head: None,
-                            },
-                            complete: true,
+            let revision = task::desktop_task_snapshot(runtime, &task.id, &session)?.revision;
+            task::desktop_task_write(
+                runtime,
+                DesktopTaskRequest {
+                    request_id: format!("complete-{revision}"),
+                    operation: DesktopTaskOperation::Review {
+                        id: task.id.clone(),
+                        expected_revision: revision,
+                        verdict: DesktopReviewVerdict {
+                            decision: DesktopReviewDecision::Accept,
+                            rationale: "Candidate reviewed.".into(),
+                            criteria: task
+                                .acceptance_criteria
+                                .iter()
+                                .map(|criterion| DesktopCriterionOutcome {
+                                    criterion: criterion.clone(),
+                                    met: true,
+                                    evidence: vec!["execution_summary".into()],
+                                })
+                                .collect(),
+                            evidence: vec!["execution_summary".into()],
+                            expected_run_id: task.job_run_id.clone(),
+                            expected_head: None,
                         },
+                        complete: true,
                     },
-                    None,
-                    None,
-                    &session,
-                )
-                .map(|_| ())
+                },
+                None,
+                None,
+                &session,
+            )
+            .map(|_| ())
         }
         CompletionBoundary::Activity => RunLifecycle::update_task_from_activity(
             &orbit_core::test_support::EngineHost::new(runtime),
