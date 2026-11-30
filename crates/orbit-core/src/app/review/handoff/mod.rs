@@ -19,8 +19,8 @@ pub use candidate::ExpectedCandidate;
 pub use console::distributed_claim_console;
 pub use console::{DistributedClaimState, HandoffConsoleRefusal};
 pub use console::{
-    approve_handoff_as_operator, distributed_claim_console_filtered, handoff_console_refusal,
-    recover_claim_as_operator, revoke_handoff_as_operator,
+    ObservedClaim, approve_handoff_as_operator, distributed_claim_console_filtered,
+    handoff_console_refusal, recover_claim_as_operator, revoke_handoff_as_operator,
 };
 pub use repair::repair_missing_handoff_pr_refs;
 pub use resident_recovery::{

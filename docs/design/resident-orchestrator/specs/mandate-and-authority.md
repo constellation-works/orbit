@@ -231,7 +231,10 @@ can show the claim abandoned:
 - the target status is `blocked` or `backlog`.
 
 A refusal answers `resident_claim_live` (reservation current, or evidence of a live run)
-or `resident_claim_recovery_refused` and changes nothing. An admitted recovery fences the
+or `resident_claim_recovery_refused` and changes nothing. The verdict holds for the claim
+snapshot it was drawn from: the recovery transaction refuses as `stale_claim` when the claim
+recorded any event since that snapshot, even with its phase unchanged, so a remote leaf's
+late update keeps the claim. An admitted recovery fences the
 attempt in the same store transaction as an operator's, under the replay scope
 `resident-recover`. The task's history records the run's agent identity as the actor and
 a reason prefixed `resident <action key>`, so the mandate and cycle are named on the task as

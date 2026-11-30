@@ -41,6 +41,39 @@ use super::console_json::{
 /// Response shape version of [`distributed_claim_console_filtered`].
 pub(crate) const HANDOFF_CONSOLE_SCHEMA: u32 = 1;
 
+/// What a recovery's caller observed of the claim it recovers: the phase it
+/// saw and, when it judged the claim from a snapshot, that snapshot's
+/// last-event time. A bare phase label observes the phase only.
+pub struct ObservedClaim<'a> {
+    phase: &'a str,
+    updated_at: Option<&'a str>,
+}
+
+impl<'a> ObservedClaim<'a> {
+    /// Pin the recovery to `inspected` as well as to `phase`.
+    pub fn inspected(phase: &'a str, inspected: &'a ClaimInspection) -> Self {
+        Self {
+            phase,
+            updated_at: Some(&inspected.updated_at),
+        }
+    }
+}
+
+impl<'a> From<&'a str> for ObservedClaim<'a> {
+    fn from(phase: &'a str) -> Self {
+        Self {
+            phase,
+            updated_at: None,
+        }
+    }
+}
+
+impl<'a> From<&'a String> for ObservedClaim<'a> {
+    fn from(phase: &'a String) -> Self {
+        phase.as_str().into()
+    }
+}
+
 /// Claim lifecycle states selected by the owner's read-only console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DistributedClaimState {
@@ -364,15 +397,26 @@ pub fn revoke_handoff_as_operator(
 /// `replay` is `(replay_scope, request_key)`: the surface's replay
 /// namespace (`"operator-recover"` or `"dashboard-recover"`) and the
 /// caller's key for this one decision.
-pub fn recover_claim_as_operator(
+///
+/// A caller that judged the claim from a snapshot it read earlier passes
+/// [`ObservedClaim::inspected`] as the phase: the store then refuses a fresh
+/// recovery as `stale_claim` when the claim recorded any event after that
+/// snapshot, so evidence of life that lands between the inspection and the
+/// recovery transaction keeps the claim. An identical replay of a recorded
+/// recovery is unaffected.
+pub fn recover_claim_as_operator<'a>(
     rt: &OrbitRuntime,
     claim_id: &str,
-    expected_phase: &str,
+    expected_phase: impl Into<ObservedClaim<'a>>,
     status: TaskStatus,
     actor: &str,
     reason: &str,
     replay: (&str, &str),
 ) -> Result<serde_json::Value, OrbitError> {
+    let ObservedClaim {
+        phase: expected_phase,
+        updated_at: observed_updated_at,
+    } = expected_phase.into();
     let (replay_scope, request_key) = replay;
     let reason = operator_input::reason(reason, "claim recovery")?;
     let request_key = operator_input::replay_key(request_key)?;
@@ -418,6 +462,7 @@ pub fn recover_claim_as_operator(
             status,
             reason: reason.to_string(),
             expected_phase,
+            observed_updated_at: observed_updated_at.map(ToOwned::to_owned),
         },
     )?;
     Ok(serde_json::json!({
