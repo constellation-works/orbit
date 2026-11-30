@@ -258,7 +258,8 @@ git fetch origin &&
 tag=v<X.Y.Z> &&
 release=$(git rev-parse --verify "refs/tags/${tag}^{commit}") &&
 git merge-base --is-ancestor "$release" origin/agent-main &&
-test "$(git merge-tree --write-tree origin/main "$release" | head -n 1)" = "$(git rev-parse "${release}^{tree}")" &&
+merged=$(git merge-tree --write-tree origin/main "$release") &&
+test "$(printf '%s\n' "$merged" | sed -n '1p')" = "$(git rev-parse "${release}^{tree}")" &&
 git push origin "${release}:refs/heads/promote/${tag}"
 ```
 
@@ -270,7 +271,7 @@ Promote the tagged commit, never the `agent-main` tip. The tag is the commit tha
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
 
-If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed tree test means `main` holds content the release lacks, usually a [hotfix](#hotfix-flow) that is not on `agent-main` yet. Back-port it first. Don't force-push anything.
+If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. A failed tree test means `main` holds content the release lacks, usually a [hotfix](#hotfix-flow) that is not on `agent-main` yet. Back-port it first. Don't force-push anything.
 
 ### 10c. Confirm `main` and `agent-main` agree
 

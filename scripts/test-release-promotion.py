@@ -351,7 +351,7 @@ class PromotionFixture(GitFixtureCase):
         """The gate's tree test: merging origin/main into `branch` adds nothing `branch` lacks."""
         merged = self.git(self.operator, "merge-tree", "--write-tree", "origin/main", branch, check=False)
         tree = self.git(self.operator, "rev-parse", f"{branch}^{{tree}}").stdout.strip()
-        return merged.stdout.splitlines()[:1] == [tree]
+        return merged.returncode == 0 and merged.stdout.splitlines()[:1] == [tree]
 
     def assert_refused(self, result, branch, main_sha):
         self.assertNotEqual(result.returncode, 0, self.describe(result))
@@ -391,10 +391,35 @@ class ReleasePromotionTests(PromotionFixture):
         result = self.promote()
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assertEqual(self.rev(self.origin, self.pr_branch()), self.release)
+        self.assertEqual(
+            self.push_log()[self.log_before:],
+            [f"{ZERO} {self.release} refs/heads/{self.pr_branch()}"],
+        )
         self.merge_pull_request(self.pr_branch())
         check = self.postcheck()
         self.assertEqual(check.returncode, 0, self.describe(check))
         self.assertEqual(self.rev(self.origin, "main^2"), self.release)
+
+    def test_modify_delete_conflict_with_equal_tree_refuses_promotion(self):
+        self.build()
+        self.commit_file(self.operator, "base.txt", "release edit\n", "edit on agent-main")
+        self.tag_release()
+        self.git(self.other, "checkout", "-B", "hotfix", "origin/main")
+        self.git(self.other, "rm", "base.txt")
+        self.git(self.other, "commit", "-m", "delete on main")
+        self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/delete")
+        self.merge_pull_request("hotfix/delete")
+        main_before = self.rev(self.origin, "main")
+        self.git(self.operator, "fetch", "origin")
+        merged = self.git(self.operator, "merge-tree", "--write-tree", "origin/main", self.release, check=False)
+        self.assertNotEqual(merged.returncode, 0, self.describe(merged))
+        self.assertIn("CONFLICT (modify/delete)", merged.stdout)
+        self.assertEqual(merged.stdout.splitlines()[0], self.rev(self.operator, f"{self.release}^{{tree}}"))
+
+        result = self.promote()
+
+        self.assert_refused(result, self.pr_branch(), main_before)
+        self.assertEqual(self.push_log()[self.log_before:], [], "conflict must not push any ref")
 
     def test_divergent_main_hotfix_refuses_promotion(self):
         self.build()
