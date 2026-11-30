@@ -16,7 +16,7 @@
 //! The marker carries no authority; it keeps a detached unsandboxed child
 //! from becoming an ordinary caller merely by dropping its descriptor. A
 //! confined backend is also denied the session directory (design
-//! `docs/design/plugins/1_scope.md` §4.3), so an unreadable directory refuses
+//! `docs/design/plugins/2_design.md` §4.3), so an unreadable directory refuses
 //! a missing credential even after the child clears its environment.
 //!
 //! The two callbacks that read the decision-channel key store, which no
@@ -41,10 +41,10 @@
 //! intersection is computed per call and the manifest list is not it
 //! [ORB-12801].
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::mem::ManuallyDrop;
-use std::path::{Path, PathBuf};
+mod host_route;
+mod resolution;
+mod session;
+mod storage;
 
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::{
@@ -52,13 +52,12 @@ use orbit_common::process::ancestry::{
 };
 use orbit_types::plugin::PluginProvenance;
 use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
 
 use crate::upsert_env;
-
-mod host_route;
-mod resolution;
-mod session;
-mod storage;
 
 pub use self::host_route::{
     HostRouteOutcome, PLUGIN_HOST_ROUTE_FD, forward_host_routed_callback,

@@ -5,12 +5,11 @@
 //! successful changes while every run had an empty trace, and the diagnostic
 //! said only "installed".
 
-use std::fs;
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 
 use crate::git_repo;
 
@@ -23,10 +22,12 @@ struct Qa {
 impl Qa {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let repo = temp.path().join("repo");
         let qa = Self {
-            home: temp.path().join("home"),
-            repo: temp.path().join("repo"),
             _temp: temp,
+            home,
+            repo,
         };
         fs::create_dir_all(&qa.home).unwrap();
         git_repo::init(&qa.repo);

@@ -1,7 +1,6 @@
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::ToolAllowlistError;
+use std::path::PathBuf;
 use thiserror::Error;
 
 use super::super::asset_loader::AssetLoadError;
@@ -42,11 +41,6 @@ pub enum CatalogError {
     },
 }
 
-/// Translate catalog-loading failures at the orbit-engine crate boundary.
-pub fn catalog_error_to_orbit(error: CatalogError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
-}
-
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ResolveError {
     #[error(
@@ -84,4 +78,9 @@ pub enum ResolveError {
         name: String,
         manifest: PathBuf,
     },
+}
+
+/// Translate catalog-loading failures at the orbit-engine crate boundary.
+pub fn catalog_error_to_orbit(error: CatalogError) -> OrbitError {
+    OrbitError::InvalidInput(error.to_string())
 }

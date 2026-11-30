@@ -11,12 +11,18 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use orbit_common::OrbitError;
+use orbit_core::app::task::{
+    self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
+};
 use orbit_core::application::task::{
-    DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
     FinalRecoveryCompletion, FinalRecoveryRequest, TaskUpdateParams,
 };
-use orbit_core::{ActorIdentity, OrbitError, OrbitRuntime};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_engine::HostEnvironment;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding,
     DecisionGate, DecisionRequest, DecisionRequestState, TaskComment, TaskDecision,
@@ -40,6 +46,8 @@ const SENDER: &str = "operator@example.com";
 const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass";
 const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
 const FORGED: &str = "forged@example.net";
+const DECISION_CHANNEL_REFERENCE: &str =
+    include_str!("../../assets/skills/orbit/references/tool-surface-decisions.md");
 
 struct Fixture {
     _root: TempDir,
@@ -239,9 +247,7 @@ impl Fixture {
     }
 
     fn mint(&self, request: &DecisionRequest) -> String {
-        self.runtime
-            .mint_decision_token(CHANNEL, &request.id)
-            .unwrap()
+        task::mint_decision_token(&self.runtime, CHANNEL, &request.id).unwrap()
     }
 
     /// A blocked task with one open block-triage request and its token.
@@ -280,7 +286,7 @@ impl Fixture {
             chrono::Utc::now(),
         );
         request.expires_at = expires_at.unwrap_or(request.expires_at);
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -323,21 +329,20 @@ impl Fixture {
     }
 
     fn register_with_senders(&self, allowed_senders: Vec<String>) {
-        self.runtime
-            .register_decision_channel(CHANNEL, HUMAN, PLUGIN, allowed_senders)
+        task::register_decision_channel(&self.runtime, CHANNEL, HUMAN, PLUGIN, allowed_senders)
             .unwrap();
     }
 
     fn register_dkim(&self, required: bool) {
-        self.runtime
-            .register_decision_channel_with_dkim_requirement(
-                CHANNEL,
-                HUMAN,
-                PLUGIN,
-                vec![SENDER.to_string()],
-                required,
-            )
-            .unwrap();
+        task::register_decision_channel_with_dkim_requirement(
+            &self.runtime,
+            CHANNEL,
+            HUMAN,
+            PLUGIN,
+            vec![SENDER.to_string()],
+            required,
+        )
+        .unwrap();
     }
 
     fn plugin_caller() -> DecisionSubmitCaller {
@@ -352,8 +357,7 @@ impl Fixture {
         answer: &str,
         token: &str,
     ) -> Result<DecisionRequest, OrbitError> {
-        self.runtime
-            .submit_decision_via_channel(plugin_submission(request, answer, token))
+        task::submit_decision_via_channel(&self.runtime, plugin_submission(request, answer, token))
     }
 
     /// Submits `answer` for `b` with the token minted for it.
@@ -378,8 +382,7 @@ impl Fixture {
     ) -> Result<DecisionRequest, OrbitError> {
         let mut params = plugin_submission(&b.request, "1", &b.token);
         params.raw_message = raw_message;
-        self.runtime
-            .submit_decision_via_channel_with_resolver(params, resolver)
+        task::submit_decision_via_channel_with_resolver(&self.runtime, params, resolver)
     }
 
     /// `submit` is refused with `code`, and the blocked task gains no comment.
@@ -435,7 +438,7 @@ impl Fixture {
             },
             "already_landed": null,
         }});
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -452,11 +455,11 @@ impl Fixture {
     }
 
     fn digest(&self, caller: DecisionSubmitCaller) -> Result<DecisionDigest, OrbitError> {
-        self.runtime.decision_digest(CHANNEL, caller)
+        task::decision_digest(&self.runtime, CHANNEL, caller)
     }
 
     fn requests(&self, task: &str) -> Vec<DecisionRequest> {
-        self.runtime.get_task_decision_requests(task).unwrap()
+        task::get_task_decision_requests(&self.runtime, task).unwrap()
     }
 
     fn state_of(&self, task: &str, request: &str) -> DecisionRequestState {
@@ -513,8 +516,10 @@ impl Fixture {
             to_status: None,
             operation_id: None,
             decision: Some(TaskDecision::CandidateHeld(held)),
+            surface: None,
+            caller: None,
         };
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -595,7 +600,7 @@ fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
         tracing::subscriber::with_default(subscriber, || {
             orbit_store::test_support::with_task_commit_write_hold(
                 Duration::from_millis(2_100),
-                || runtime.submit_decision_via_channel(params),
+                || task::submit_decision_via_channel(&runtime, params),
             )
         })
     });
@@ -626,7 +631,7 @@ fn a_slow_decision_task_report_does_not_hold_the_channel_store_lock() {
 
 fn a_registered_channel_applies_an_answer_as_the_human_with_provenance() {
     let fx = registered_fixture();
-    let channels = fx.runtime.list_decision_channels().unwrap();
+    let channels = task::list_decision_channels(&fx.runtime).unwrap();
     assert_eq!(channels.len(), 1);
     assert_eq!(channels[0].epoch, 1);
     assert!(!channels[0].revoked);
@@ -720,7 +725,7 @@ fn every_refusal_applies_nothing() {
     for (index, (want, tweak)) in cases.iter().enumerate() {
         let mut params = plugin_submission(&b.request, "1", &b.token);
         tweak(&mut params);
-        refusal(fx.runtime.submit_decision_via_channel(params), want);
+        refusal(task::submit_decision_via_channel(&fx.runtime, params), want);
         assert_eq!(fx.status(&b.task), TaskStatus::Blocked, "case {index}");
         assert_eq!(
             fx.comments(&b.task),
@@ -752,15 +757,15 @@ fn every_refusal_applies_nothing() {
 
     // Superseded: a human answered on another surface first.
     let superseded = fx.blocked();
-    fx.human()
-        .answer_decision_request_as_human(
-            &superseded.request.id,
-            "dismiss",
-            None,
-            HUMAN.to_string(),
-            Some("dashboard".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.human(),
+        &superseded.request.id,
+        "dismiss",
+        None,
+        HUMAN.to_string(),
+        Some("dashboard".into()),
+    )
+    .unwrap();
     fx.assert_refused_untouched(&superseded, "request_superseded", || {
         fx.submit_blocked(&superseded, "1")
     });
@@ -769,7 +774,7 @@ fn every_refusal_applies_nothing() {
     // under the previous epoch is refused even though unexpired, and a
     // fresh token under the new epoch applies.
     let rotated = fx.blocked();
-    let info = fx.runtime.rotate_decision_channel_key(CHANNEL).unwrap();
+    let info = task::rotate_decision_channel_key(&fx.runtime, CHANNEL).unwrap();
     assert_eq!(info.epoch, 2);
     refusal(fx.submit_blocked(&rotated, "1"), "token_consumed");
     assert_eq!(fx.status(&rotated.task), TaskStatus::Blocked);
@@ -780,7 +785,7 @@ fn every_refusal_applies_nothing() {
 
     // Revocation is immediate.
     let revoked = fx.blocked();
-    fx.runtime.revoke_decision_channel(CHANNEL).unwrap();
+    task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
     fx.assert_refused_untouched(&revoked, "channel_revoked", || {
         fx.submit_blocked(&revoked, "1")
     });
@@ -870,7 +875,7 @@ fn an_operator_caller_may_test_a_channel() {
         sender: None,
         ..plugin_submission(&b.request, "dismiss", &b.token)
     };
-    let answered = fx.runtime.submit_decision_via_channel(params).unwrap();
+    let answered = task::submit_decision_via_channel(&fx.runtime, params).unwrap();
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
     assert_eq!(fx.status(&b.task), TaskStatus::Blocked);
@@ -886,7 +891,7 @@ fn an_empty_plugin_sender_is_refused_with_or_without_an_allowlist() {
             let mut params = plugin_submission(&b.request, "1", &b.token);
             params.sender = Some(sender.to_string());
             fx.assert_refused_untouched(&b, "sender_not_allowed", || {
-                fx.runtime.submit_decision_via_channel(params)
+                task::submit_decision_via_channel(&fx.runtime, params)
             });
             fx.assert_state(&b.task, &b.request.id, DecisionRequestState::Open);
         }
@@ -894,21 +899,36 @@ fn an_empty_plugin_sender_is_refused_with_or_without_an_allowlist() {
 }
 
 fn registration_refuses_an_automation_human_and_a_duplicate() {
+    let reference = DECISION_CHANNEL_REFERENCE
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(reference.contains("a new channel name starts at key epoch 1"));
+    assert!(reference.contains("An active name cannot be registered again"));
+    assert!(reference.contains("Re-registering a revoked name uses the previous epoch + 1"));
+
     let fx = fixture();
     refusal(
-        fx.runtime
-            .register_decision_channel("robot", "task-pilot", PLUGIN, vec![]),
+        task::register_decision_channel(&fx.runtime, "robot", "task-pilot", PLUGIN, vec![]),
         "automation actor",
     );
     fx.register();
     refusal(
-        fx.runtime
-            .register_decision_channel(CHANNEL, HUMAN, PLUGIN, vec![]),
+        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]),
         "already registered",
     );
     // The refused duplicate generated no new key: the original channel
     // still verifies at epoch 1.
-    assert_eq!(fx.runtime.list_decision_channels().unwrap()[0].epoch, 1);
+    assert_eq!(
+        task::list_decision_channels(&fx.runtime).unwrap()[0].epoch,
+        1
+    );
+
+    let revoked = task::revoke_decision_channel(&fx.runtime, CHANNEL).unwrap();
+    assert_eq!(revoked.epoch, 1);
+    let reregistered =
+        task::register_decision_channel(&fx.runtime, CHANNEL, HUMAN, PLUGIN, vec![]).unwrap();
+    assert_eq!(reregistered.epoch, revoked.epoch + 1);
 }
 
 fn submission_is_refused_while_the_decision_channel_is_disabled() {
@@ -1060,18 +1080,16 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     assert_eq!(digest.warnings.len(), 2, "{digest:?}");
     for error in [
         fx.runtime.get_task(&damaged).unwrap_err(),
-        fx.runtime
-            .get_decision_request(&damaged_request.id)
-            .unwrap_err(),
-        fx.human()
-            .answer_decision_request_as_human(
-                &damaged_request.id,
-                "reject",
-                None,
-                HUMAN.into(),
-                Some("cli".into()),
-            )
-            .unwrap_err(),
+        task::get_decision_request(&fx.runtime, &damaged_request.id).unwrap_err(),
+        task::answer_decision_request_as_human(
+            &fx.human(),
+            &damaged_request.id,
+            "reject",
+            None,
+            HUMAN.into(),
+            Some("cli".into()),
+        )
+        .unwrap_err(),
         fx.runtime
             .run_tool("orbit.decision.list", json!({"task_id": damaged}))
             .unwrap_err(),
@@ -1697,7 +1715,7 @@ fn simple_body_signature_survives_governed_submit() {
         let submit = |raw_message: &str| {
             if through_tool {
                 with_decision_dkim_resolver(FixtureResolver, || {
-                    fx.runtime.run_tool_with_context(
+                    orbit_core::test_support::EngineHost::new(&fx.runtime).run_tool_with_context(
                         "orbit.decision.submit",
                         json!({
                             "id": b.request.id,
@@ -1799,16 +1817,15 @@ fn core_dkim_refuses_non_wsp_bytes_added_to_a_signed_header() {
 
 fn a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message() {
     let fx = fixture();
-    let info = fx
-        .runtime
-        .register_decision_channel_with_dkim_requirement(
-            CHANNEL,
-            HUMAN,
-            PLUGIN,
-            vec![SENDER.to_string()],
-            true,
-        )
-        .unwrap();
+    let info = task::register_decision_channel_with_dkim_requirement(
+        &fx.runtime,
+        CHANNEL,
+        HUMAN,
+        PLUGIN,
+        vec![SENDER.to_string()],
+        true,
+    )
+    .unwrap();
     assert!(info.require_dkim_verification);
     let b = fx.blocked();
 
@@ -1836,15 +1853,23 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     std::fs::write(&sentinel, b"masked").unwrap();
     let before = std::fs::read(store.join("channels.json")).unwrap();
 
-    refusal(fx.runtime.list_decision_channels(), MASKED);
+    refusal(task::list_decision_channels(&fx.runtime), MASKED);
     refusal(
-        fx.runtime
-            .register_decision_channel("sms", HUMAN, PLUGIN, vec![SENDER.to_string()]),
+        task::register_decision_channel(
+            &fx.runtime,
+            "sms",
+            HUMAN,
+            PLUGIN,
+            vec![SENDER.to_string()],
+        ),
         MASKED,
     );
-    refusal(fx.runtime.rotate_decision_channel_key(CHANNEL), MASKED);
     refusal(
-        fx.runtime.mint_decision_token(CHANNEL, &b.request.id),
+        task::rotate_decision_channel_key(&fx.runtime, CHANNEL),
+        MASKED,
+    );
+    refusal(
+        task::mint_decision_token(&fx.runtime, CHANNEL, &b.request.id),
         MASKED,
     );
     refusal(fx.digest(Fixture::plugin_caller()), MASKED);
@@ -1858,7 +1883,101 @@ fn a_masked_decision_channel_store_refuses_instead_of_reading_as_empty() {
     );
 
     std::fs::remove_file(&sentinel).unwrap();
-    assert_eq!(fx.runtime.list_decision_channels().unwrap().len(), 1);
+    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+}
+
+/// The store holds every channel's current and previous key, so an existing
+/// store that is linked, non-regular or open to group or world is refused
+/// before any key is parsed, and the refusal never echoes the file [ORB-29148].
+fn an_unsafe_decision_channel_store_refuses_before_parsing_keys() {
+    #[cfg(unix)]
+    unsafe_store_refusals();
+}
+
+#[cfg(unix)]
+fn unsafe_store_refusals() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    const REFUSED: &str = "refusing the decision channel store";
+    const CANARY: &str = "canary-channel-key-not-for-logs";
+
+    let fx = registered_fixture();
+    let store = fx.global.join("state/decision-channels");
+    let file = store.join("channels.json");
+    let original = std::fs::read(&file).unwrap();
+    let mode = |path: &std::path::Path, bits: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    let assert_refused = |fx: &Fixture, why: &str| {
+        let error = refusal(task::list_decision_channels(&fx.runtime), REFUSED);
+        assert!(error.contains(why), "want {why}: {error}");
+        assert!(
+            !error.contains(CANARY),
+            "the refusal leaks contents: {error}"
+        );
+        refusal(
+            task::register_decision_channel(
+                &fx.runtime,
+                "sms",
+                HUMAN,
+                PLUGIN,
+                vec![SENDER.to_string()],
+            ),
+            REFUSED,
+        );
+    };
+
+    // A group-readable state file.
+    mode(&file, 0o640);
+    assert_refused(&fx, "mode 640");
+    mode(&file, 0o600);
+    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+
+    // A symlinked state file, even to a private file with the canary inside.
+    let target = fx.global.join("elsewhere.json");
+    std::fs::write(&target, CANARY).unwrap();
+    mode(&target, 0o600);
+    std::fs::remove_file(&file).unwrap();
+    symlink(&target, &file).unwrap();
+    assert_refused(&fx, "is a symlink");
+    std::fs::remove_file(&file).unwrap();
+
+    // A non-regular state file.
+    std::fs::create_dir(&file).unwrap();
+    assert_refused(&fx, "is not a regular file");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &original).unwrap();
+    mode(&file, 0o600);
+    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+
+    // A store directory open to group or world.
+    mode(&store, 0o750);
+    assert_refused(&fx, "mode 750");
+    mode(&store, 0o700);
+    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+
+    // A symlinked store directory.
+    let moved = fx.global.join("moved-channels");
+    std::fs::rename(&store, &moved).unwrap();
+    symlink(&moved, &store).unwrap();
+    assert_refused(&fx, "is a symlink");
+    std::fs::remove_file(&store).unwrap();
+    std::fs::rename(&moved, &store).unwrap();
+
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        original,
+        "nothing was written"
+    );
+    assert_eq!(task::list_decision_channels(&fx.runtime).unwrap().len(), 1);
+
+    // An absent store still reads as empty.
+    std::fs::remove_dir_all(&store).unwrap();
+    assert!(
+        task::list_decision_channels(&fx.runtime)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 crate::scenario_table!(
@@ -1888,4 +2007,5 @@ crate::scenario_table!(
     core_dkim_refuses_non_wsp_bytes_added_to_a_signed_header,
     a_channel_requiring_dkim_refuses_a_submission_without_a_raw_message,
     a_masked_decision_channel_store_refuses_instead_of_reading_as_empty,
+    an_unsafe_decision_channel_store_refuses_before_parsing_keys,
 );

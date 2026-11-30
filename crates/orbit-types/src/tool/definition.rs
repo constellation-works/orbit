@@ -1,9 +1,8 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSessionContext {
@@ -105,6 +104,14 @@ pub struct ToolSessionContext {
     /// Orbit client that is documented to send it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_client_name: Option<String>,
+    /// Surface that originated this call when forwarded across a hop (`cli`,
+    /// `mcp`, `web`). Attribution only; never enters authorization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_surface: Option<crate::task::TaskWriteSurface>,
+    /// Caller identifier forwarded across a federated hop when one exists.
+    /// Attribution only; never enters authorization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_caller: Option<String>,
 }
 
 impl ToolSessionContext {
@@ -116,9 +123,9 @@ impl ToolSessionContext {
     ) -> Self {
         Self {
             application: None,
-            workspace: None,
             worker_invocation: None,
             worker_host_call: false,
+            workspace: None,
             workspace_id,
             caller_machine_id: machine_id.clone(),
             caller_machine_name: machine_name.clone(),
@@ -137,6 +144,38 @@ impl ToolSessionContext {
             // a session, so it carries no attribution default.
             orchestrator: None,
             mcp_client_name: None,
+            write_surface: None,
+            write_caller: None,
+        }
+    }
+
+    /// Best-effort caller label for a tool session when one exists: an explicit
+    /// forwarded caller, else the MCP client name and/or session id, else the
+    /// remote SSH caller machine id.
+    pub fn resolved_session_caller(&self) -> Option<String> {
+        if let Some(caller) = self
+            .write_caller
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            return Some(caller.to_string());
+        }
+        let client = self
+            .mcp_client_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "orbit-federated-mux");
+        let session = self
+            .origin_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        match (client, session) {
+            (Some(client), Some(session)) => Some(format!("{client}:{session}")),
+            (None, Some(session)) => Some(session.to_string()),
+            (Some(client), None) => Some(client.to_string()),
+            (None, None) => self.remote_caller_machine_id().map(ToOwned::to_owned),
         }
     }
 
@@ -196,6 +235,8 @@ pub struct ToolParam {
     pub description: String,
     pub param_type: String,
     pub required: bool,
+    #[serde(rename = "enum", default, skip_serializing_if = "Vec::is_empty")]
+    pub enum_values: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -266,7 +307,7 @@ pub struct McpToolDefinition {
     /// The tool's own JSON Schema for its input, when it declares one — a
     /// plugin tool's manifest `input_schema`. MCP advertises it as written
     /// instead of the schema derived from the flat `schema.parameters`, which
-    /// cannot express `enum`, bounds, `default` or nested shapes.
+    /// cannot express conditionals, bounds, `default` or nested shapes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<Value>,
     /// Behavior hints MCP advertises as the tool's `annotations`, so a client
@@ -385,6 +426,29 @@ pub enum McpToolDefinitionError {
     MisdeclaredIdRoute(String),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StoredTool {
+    pub name: String,
+    pub path: String,
+    pub description: String,
+    pub enabled: bool,
+    pub builtin: bool,
+    #[serde(default)]
+    pub parameters: Vec<ToolParam>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExecutionResult {
+    pub success: bool,
+    /// Whether the process supervisor terminated the child after its deadline.
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub output: Option<Value>,
+}
+
 /// Convert a canonical Orbit tool name to its MCP-advertised form.
 pub fn mcp_advertised_tool_name(canonical_name: &str) -> String {
     canonical_name.replace('.', "_")
@@ -432,27 +496,4 @@ pub fn validate_mcp_tool_definitions(
         }
     }
     Ok(())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct StoredTool {
-    pub name: String,
-    pub path: String,
-    pub description: String,
-    pub enabled: bool,
-    pub builtin: bool,
-    #[serde(default)]
-    pub parameters: Vec<ToolParam>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ExecutionResult {
-    pub success: bool,
-    /// Whether the process supervisor terminated the child after its deadline.
-    pub timed_out: bool,
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: Option<i32>,
-    pub duration_ms: u64,
-    pub output: Option<Value>,
 }

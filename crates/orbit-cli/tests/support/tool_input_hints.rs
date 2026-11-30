@@ -59,7 +59,8 @@ pub(crate) fn cases() -> Vec<HintCase> {
         ("rejected", vec!["task:rejected"]),
         ("resolved", vec!["friction:resolved"]),
         ("triaged", vec!["friction:triaged"]),
-        ("open", vec!["task:open", "friction:open"]),
+        ("open", vec!["task:open", "friction:open", "decision:open"]),
+        ("answered", vec!["decision:answered"]),
     ] {
         for status in [value.to_string(), format!("status:{value}")] {
             cases.push(HintCase {

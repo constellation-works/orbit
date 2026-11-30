@@ -2,15 +2,15 @@
 //! race between the pilot write and the approval transition is honoured.
 
 use chrono::Utc;
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 
 use super::pilot_persist::{Workspace, workspace};
-use orbit_core::OrbitRuntime;
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -18,12 +18,12 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("write run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("write run state");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark run running");
     run.run_id
@@ -41,8 +41,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = runtime
-        .read_run_state(&drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime, &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -53,9 +52,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    runtime
-        .write_run_state(&drain, &state)
-        .expect("record pilot dispatch");
+    orbit_core::app::run::write_run_state(runtime, &drain, &state).expect("record pilot dispatch");
     (drain, pilot)
 }
 
@@ -75,7 +72,7 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -164,7 +161,7 @@ fn pilot_with_findings(
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    let applied = runtime.run_deterministic(
+    let applied = orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         "apply_task_pilot_results",
         &json!({}),
         &json!({

@@ -1,7 +1,7 @@
 ---
 title: Operations as Data — Migration Cookbook
 owner: claude
-last_updated: 2026-11-04
+last_updated: 2026-11-26
 last_validated: 2026-11-04
 status: Accepted
 feature: operations-as-data
@@ -90,9 +90,9 @@ For a noun with verbs `v₁…vₙ`, find:
 | Handlers, and the input names and aliases they read | `crates/orbit-core/src/adapter/tool_host/<noun>_tools.rs` |
 | Redaction policy | `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs` |
 | Claimed-worker routing | `crates/orbit-core/src/adapter/tool_host/worker_tools.rs` |
-| CLI args + `Execute` impls | `crates/orbit-cli/src/command/<noun>/` |
+| CLI args + `ExecuteCore` impls | `crates/orbit-cli/src/command/<noun>/` |
 | CLI audit metadata and runtime need | `crates/orbit-cli/src/command/operation/registry.rs` |
-| Governed operations | `crates/orbit-common/src/governance/authorization/catalog/operations.rs` |
+| Governed operations | `crates/orbit-common/src/governance/authorization/catalog/operation.rs` |
 | Web handlers | `crates/orbit-web/src/api/<noun>s.rs` |
 
 Note where the *same* field is described differently in two places. Do **not**
@@ -190,9 +190,11 @@ or inactive registration; preserve the previous kind. MCP-scoped verbs still
 use `register_mcp`.
 
 If a verb overrode `input_schema()`, move the override into the noun's exhaustive
-`schema_extension(verb)` table in `orbit-tools`. Allowed values and defaults stay
-in the parameter's MCP description; the schema emits no `enum` or `default`
-keyword ([2_design.md §6](../2_design.md#6-mcp-adapter)).
+`schema_extension(verb)` table in `orbit-tools`. An `Enum`/`EnumList`
+parameter's allowed values come from its declaration alone; the spec-derived
+schema emits them as the JSON Schema `enum` keyword (on `items` for a list).
+The schema emits no `default` keyword: a `default` affects only the CLI
+([2_design.md §6](../2_design.md#6-mcp-adapter)).
 
 If a tool already refused unknown fields, declare `unknown_fields: Refuse` so
 the migration keeps refusing them; every other verb starts in `Warn`. Declare
@@ -239,7 +241,7 @@ parameter order, types, requiredness and exact description strings — through
 
 ### Step 6. Derive the CLI
 
-Delete the per-verb `Args` structs and `Execute` impls. The generic
+Delete the per-verb `Args` structs and `ExecuteCore` impls. The generic
 `Invocation<V>` supplies the clap impls; the parent command's subcommand field
 has type `Invocation<<Noun>Verb>`, and its `#[command(about)]` reads the noun
 spec's `cli_about`. Keep only the noun's exhaustive CLI surface tables:
@@ -256,8 +258,8 @@ the authorization matrix golden in `crates/orbit-cli/tests/output/output_goldens
 
 Replace the noun's arm in `command/operation/registry.rs` with the generic
 helper `registry_operation` (runtime need from `effect`, audit metadata from the
-noun spec and `cli_path`). Keep any input-dependent override, such as `governed_when` or a
-flag that needs the full runtime, around the helper, and check the derived audit
+noun spec and `cli_path`). Keep any input-dependent override, such as a flag
+that needs the full runtime, around the helper, and check the derived audit
 labels against the old arm.
 
 **Migrating part of a noun.** When only some verbs move (task reads), keep
@@ -375,7 +377,7 @@ runtime need all come from the spec.
   delivery shell carries the managed-worker variables (`ORBIT_MANAGED_RUN_CONTEXT`,
   `ORBIT_WORKER_CONTEXT_REQUIRED` and the task and run IDs), and tests that
   open a runtime refuse with "managed worker runtime binding unavailable".
-  Follow [Safe Mutable CLI Fixtures](../../../DEVELOPMENT.md#safe-mutable-cli-fixtures):
+  Follow [Safe Mutable CLI Fixtures](../../../development/qa.md#safe-mutable-cli-fixtures):
   clear inherited authority on the child before setting its disposable home
   and workspace. Core's `run_isolated_test` and the CLI suites' `run_in_child`
   helpers do this before fixture setup.

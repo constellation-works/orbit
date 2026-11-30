@@ -22,6 +22,10 @@ mod git_repo;
 mod isolated_test;
 #[path = "../support/routine_runs.rs"]
 mod routine_runs;
+/// The CLI's short UTC time form, so expected human text follows the clock.
+#[allow(dead_code)]
+#[path = "../../src/output/common/timestamp.rs"]
+mod short_time;
 #[cfg(unix)]
 #[path = "../support/workflow_gate.rs"]
 mod workflow_gate;
@@ -54,6 +58,7 @@ mod init_minted_prefix;
 mod init_workspace_seed;
 mod isolated_home;
 mod layout_version;
+mod readiness_report;
 mod replica_routines;
 mod routine_root;
 mod routine_state_seed;
@@ -70,6 +75,8 @@ mod teardown_retry;
 mod tmp_gc;
 mod workspace_preset;
 mod workspace_rebind;
+#[cfg(unix)]
+mod workspace_register_dashboard;
 mod workspace_selector;
 mod workspace_ship_mode;
 mod workspace_source_remote;

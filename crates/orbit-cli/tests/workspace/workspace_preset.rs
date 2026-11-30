@@ -2,12 +2,11 @@
 //! whose file is missing or does not load before bootstrap, config, registration
 //! or provenance. A valid seeded preset still applies and records provenance.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env::{self, FIXTURE_STEP_DEADLINE};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env::{self, FIXTURE_STEP_DEADLINE};
 use tempfile::TempDir;
 
 struct Machine {
@@ -208,6 +207,58 @@ fn preset_refuses_a_missing_or_unloadable_seeded_definition_before_init_writes()
     let preset = machine.repos.join("bad-task.toml");
     write_preset(&preset, "bad-task", &[], &["probe-task"]);
     assert_refused_before_writes(&machine, &bad_task, &preset, "probe-task");
+}
+
+/// Apply-tool consent is the operator's, host-local and pinned to a manifest
+/// digest: a preset that declares or grants it anywhere is refused whole and
+/// writes nothing, neither workspace state nor the host allowlist.
+#[test]
+fn preset_refuses_apply_tool_consent_before_init_writes() {
+    let machine = Machine::new();
+    for (name, body) in [
+        ("top-level", "apply_tools = [\"graph.apply\"]\n"),
+        ("table", "[apply-tool]\nallow = [\"graph.apply\"]\n"),
+        ("enable", "[enable]\napply_tools = [\"graph.apply\"]\n"),
+        (
+            "config",
+            "[config.decision.apply_tools]\ngraph = \"graph.apply\"\n",
+        ),
+    ] {
+        let work = machine.repo(&format!("apply-tool-{name}"));
+        let preset = machine.repos.join(format!("apply-tool-{name}.toml"));
+        fs::write(&preset, format!("name = \"apply-tool-{name}\"\n{body}")).expect("write preset");
+        let registry_before = fs::read(machine.registry()).unwrap_or_default();
+        let refused = machine.run(
+            &work,
+            &[
+                "workspace",
+                "init",
+                "--name",
+                "preset-probe",
+                "--preset",
+                preset.to_str().expect("preset path"),
+            ],
+        );
+        let text = output_text(&refused);
+        assert!(!refused.status.success(), "{name}: {text}");
+        assert!(
+            text.contains("orbit decision apply-tool allow"),
+            "{name}: the refusal names the operator command: {text}"
+        );
+        assert!(!work.join(".orbit/config.toml").exists(), "{name}: {text}");
+        assert_eq!(
+            fs::read(machine.registry()).unwrap_or_default(),
+            registry_before,
+            "{name}: a refused preset must not register the workspace"
+        );
+        assert!(
+            !machine
+                .home
+                .join(".orbit/state/decision-channels/apply-tools.json")
+                .exists(),
+            "{name}: a preset never writes the allowlist"
+        );
+    }
 }
 
 #[test]

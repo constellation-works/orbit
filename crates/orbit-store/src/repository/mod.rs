@@ -1,7 +1,46 @@
-//! Live repositories that coordinate persistence drivers.
+//! Concrete record repositories and cross-driver repositories.
 
-mod file_backends;
+pub(crate) mod admission_load;
+pub(crate) mod application_consent;
+pub(crate) mod audit;
+pub(crate) mod auto_task;
+pub(crate) mod automation;
+pub(crate) mod backlog_forecast;
+pub(crate) mod codebase_fact;
+pub(crate) mod condition;
+pub(crate) mod crew_memory;
+pub(crate) mod drain_intent;
+pub(crate) mod evolution;
+pub(crate) mod executor_def;
+pub(crate) mod experiment;
 pub(crate) mod friction;
-pub(crate) mod layered_policy;
-pub(crate) mod sqlite_backends;
-pub(crate) mod task;
+pub(crate) mod incident;
+pub(crate) mod invocation;
+pub(crate) mod job_run;
+pub(crate) mod landed_diff;
+pub(crate) mod lease_notice;
+pub(crate) mod local_pull;
+pub(crate) mod notice;
+pub(crate) mod plugin;
+pub(crate) mod policy_def;
+pub(crate) mod provider_limit;
+pub(crate) mod recovery_authority;
+pub(crate) mod reliability;
+pub(crate) mod resource_usage;
+pub(crate) mod retention;
+pub(crate) mod review;
+pub(crate) mod routine;
+pub(crate) mod script_grant;
+pub(crate) mod session_log;
+pub(crate) mod skill;
+mod task_artifact;
+mod task_document;
+mod task_history;
+pub(crate) mod task_index;
+pub(crate) mod task_reservation;
+pub(crate) mod tool;
+
+pub use task_artifact::TaskArtifactRepository;
+pub use task_document::TaskDocumentRepository;
+pub use task_history::TaskHistoryRepository;
+pub use task_reservation::TaskReservationRepository;

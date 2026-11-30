@@ -6,22 +6,28 @@
 //! exist before any body reaches Rust, which is what keeps list memory
 //! proportional to the requested page rather than to the retained corpus.
 
-use std::path::PathBuf;
-use std::str::FromStr;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
+use std::path::PathBuf;
+use std::str::FromStr;
 
-use crate::contracts::{FrictionListFilter, StoredFrictionRecord};
-use crate::driver::sqlite::connection::{UNICODE_LOWER_SQL, unicode_lower};
+use crate::contract::{FrictionListFilter, StoredFrictionRecord};
+use crate::driver::sqlite::host::connection::{UNICODE_LOWER_SQL, unicode_lower};
 
 /// Columns every record read selects, in decode order.
 const RECORD_COLUMNS: &str = "friction_id, title, model, status, created_at, resolved_at, \
      during_task, resolved_by_task, tags_json, body, legacy_path, rehome_to";
+
+/// A `WHERE` fragment plus its bound parameters, built once and reused by the
+/// list and count paths.
+pub(super) struct RecordPredicate {
+    pub(super) sql: String,
+    pub(super) params: Vec<SqlValue>,
+}
 
 /// Canonical, fixed-width, lexicographically ordered timestamp encoding.
 ///
@@ -35,13 +41,6 @@ pub(super) fn decode_timestamp(raw: &str) -> Result<DateTime<Utc>, OrbitError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|value| value.with_timezone(&Utc))
         .map_err(|error| OrbitError::Store(format!("friction timestamp '{raw}': {error}")))
-}
-
-/// A `WHERE` fragment plus its bound parameters, built once and reused by the
-/// list and count paths.
-pub(super) struct RecordPredicate {
-    pub(super) sql: String,
-    pub(super) params: Vec<SqlValue>,
 }
 
 /// Builds the predicate with explicit `?N` placeholders. The free-text clause
@@ -237,8 +236,6 @@ pub(super) fn foreign_owners_of(
     }
     Ok(owners)
 }
-
-pub(crate) use crate::driver::sqlite::friction_write::{next_month_seq, upsert_record};
 
 fn decode_record(row: &Row<'_>) -> Result<StoredFrictionRecord, OrbitError> {
     let get_text = |index: usize| -> Result<String, OrbitError> {

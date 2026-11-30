@@ -1,6 +1,12 @@
 //! Missing-required prerequisite recovery through the real-Git PR executor.
-use super::*;
+mod bounds;
+mod failed_workflow;
+mod provider_fields;
+mod rate_limit;
+
 use orbit_types::workflow::{PR_INFRASTRUCTURE_RESERVED_EVENT, pr_infrastructure_reservations};
+
+use super::*;
 
 const SOURCE: &str = "name: Guarded CI\non: [pull_request]\npermissions: {}\njobs:\n  state:\n    name: Read state\n    runs-on: ubuntu-latest\n    steps:\n      - name: Read PR\n        run: gh api repos/example/pulls/42\n  protected:\n    needs: state\n    name: Protected (${{ matrix.language }})\n    strategy:\n      matrix:\n        language: [rust]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo protected\n";
 
@@ -35,9 +41,11 @@ fn prepare_source(row: &Path, source: &str) -> Fixture {
         &initial.repo,
         &["push", "--force-with-lease", "origin", BRANCH],
     );
+    let candidate = initial.head();
+    let base_sha = git(&initial.repo, &["rev-parse", BASE]);
     Fixture {
-        candidate: initial.head(),
-        base_sha: git(&initial.repo, &["rev-parse", BASE]),
+        base_sha,
+        candidate,
         ..initial
     }
 }
@@ -703,7 +711,7 @@ fn missing_required_prerequisite_refuses_incomplete_or_foreign_evidence() {
                             value["workflow_runs"].as_array_mut().unwrap().push(second);
                         }),
                         "spent" => {
-                            let response = orbit_engine::run_private_vcs_operation("ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60000})).unwrap();
+                            let response = orbit_engine::run_private_vcs_operation(&orbit_common::Env::capture(), "ci.prerequisite_evidence",&json!({"workspace_path":fx.repo,"pr":PR_NUMBER,"head_sha":fx.candidate,"head_branch":BRANCH,"base_branch":BASE,"deadline_ms":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60000})).unwrap();
                             let evidence: orbit_types::workflow::PrInfrastructureEvidence =
                                 serde_json::from_value(response["evidence"].clone()).unwrap();
                             let mut reservation =
@@ -869,8 +877,3 @@ fn missing_required_prerequisite_holds_unreadable_evidence() {
         },
     );
 }
-
-mod bounds;
-mod failed_workflow;
-mod provider_fields;
-mod rate_limit;

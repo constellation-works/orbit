@@ -1,6 +1,7 @@
 //! Regressions for bounded incident evidence and complete message recovery.
 
-use orbit_core::{AuditEventStatus, FailureIncidentQuery};
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::FailureIncidentQuery;
 use serde_json::{Value, json};
 
 use super::audit;
@@ -34,14 +35,15 @@ fn incident_message_recovers_a_complete_copy_outside_the_evidence_preview() {
                     } else {
                         cut.clone()
                     });
-                    fixture.runtime.record_audit_event(&event).unwrap();
+                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
                 }
                 cases.push((run, cut, complete));
             }
-            let report = fixture
-                .runtime
-                .audit_failure_incidents(&FailureIncidentQuery::default())
-                .unwrap();
+            let report = orbit_core::app::audit::audit_failure_incidents(
+                &fixture.runtime,
+                &FailureIncidentQuery::default(),
+            )
+            .unwrap();
             let server = fixture.server(false);
             let payload =
                 json_ok(server.get("/api/audit/incidents?since=24h&workspace=ws_http_fixture"));
@@ -117,13 +119,14 @@ fn incident_list_bounds_repeated_evidence_and_keeps_exact_raw_drilldown() {
                     } else {
                         message.clone()
                     });
-                    fixture.runtime.record_audit_event(&event).unwrap();
+                    orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
                 }
             }
-            let report = fixture
-                .runtime
-                .audit_failure_incidents(&FailureIncidentQuery::default())
-                .unwrap();
+            let report = orbit_core::app::audit::audit_failure_incidents(
+                &fixture.runtime,
+                &FailureIncidentQuery::default(),
+            )
+            .unwrap();
             assert_eq!(report.incidents.len(), 2);
             let server = fixture.server(false);
             let payload = json_ok(server.get("/api/audit/incidents?since=24h&class=unexpected&limit=50&workspace=ws_http_fixture"));
@@ -197,6 +200,57 @@ fn incident_list_bounds_repeated_evidence_and_keeps_exact_raw_drilldown() {
                 )));
                 assert_eq!(full["message"], message);
             }
+        },
+    );
+}
+
+#[test]
+fn plugin_failure_quoting_a_pilot_refusal_code_stays_unexpected() {
+    isolated(
+        "incident_lists::plugin_failure_quoting_a_pilot_refusal_code_stays_unexpected",
+        || {
+            let fixture = Fixture::new();
+            for (run, tool, message) in [
+                (
+                    "quoted",
+                    "pilot.refresh",
+                    "execution failed: plugin tool 'pilot.refresh' exited with 1: retry after task_pilot_already_running: refresh worker failed",
+                ),
+                (
+                    "refusal",
+                    "orbit.task.repilot",
+                    "task_pilot_already_running: task ORB-1 is already held by a pilot run",
+                ),
+            ] {
+                let mut event = audit::row(run, Some(tool), AuditEventStatus::Failure);
+                event.job_run_id = Some(run.into());
+                event.error_message = Some(message.into());
+                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+            }
+            let server = fixture.server(false);
+            let payload =
+                json_ok(server.get("/api/audit/incidents?since=24h&workspace=ws_http_fixture"));
+            let class_of = |run: &str| {
+                payload["incidents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|incident| incident["run_ids"] == json!([run]))
+                    .unwrap()["class"]
+                    .clone()
+            };
+            assert_eq!(class_of("quoted"), "unexpected");
+            assert_eq!(class_of("refusal"), "expected");
+            let summary =
+                json_ok(server.get("/api/audit/summary?since=24h&workspace=ws_http_fixture"));
+            assert_eq!(summary["failed_events_by_class"]["unexpected"], 1);
+            assert_eq!(summary["failed_events_by_class"]["expected"], 1);
+            let rows = summary["tool_call_failures_by_tool"].as_array().unwrap();
+            let unexpected_of = |tool: &str| {
+                rows.iter().find(|item| item["tool"] == tool).unwrap()["unexpected"].clone()
+            };
+            assert_eq!(unexpected_of("pilot.refresh"), 1);
+            assert_eq!(unexpected_of("orbit.task.repilot"), 0);
         },
     );
 }

@@ -1,5 +1,5 @@
 //! When a task's `granted_tools` may change (design
-//! `docs/design/granted-tools/1_scope.md` §1, "Change window").
+//! `docs/design/granted-tools/2_design.md` §1, "Change window").
 //!
 //! Who may change a grant is decided at the tool chokepoint, which requires
 //! operator authority for any `granted_tools` input. This module decides
@@ -9,7 +9,7 @@
 //! requeue starts.
 
 use orbit_common::OrbitError;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskStatus};
 
 use super::super::lifecycle::live_local_run_owning;
@@ -79,7 +79,8 @@ impl OrbitRuntime {
             include_steps: false,
             ..Default::default()
         })? {
-            for path in orbit_engine::run_worktree_paths(&self.paths().repo_root, &run)? {
+            for path in orbit_engine::run_worktree_paths(self.env(), &self.paths().repo_root, &run)?
+            {
                 if path.try_exists()? {
                     return Err(refuse(format!(
                         "worktree '{}' still exists for it",

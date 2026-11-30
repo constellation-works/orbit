@@ -1,28 +1,35 @@
 //! The plugin callback boundary: which Orbit tools a plugin backend's child
 //! may reach, and the provenance its calls are audited with.
 
-use std::cell::RefCell;
-use std::path::Path;
-
-use orbit_common::OrbitError;
-use orbit_common::security::child_env::{
-    ACTIVITY_DEADLINE_ENV, ACTIVITY_NAME_ENV, ACTIVITY_TOOL_POLICY_ENV, ACTIVITY_TOOLS_DENY_ENV,
-};
+use orbit_common::{Env, OrbitError};
 use orbit_store::Store;
-use orbit_store::contracts::PluginStoreBackend;
 use orbit_tools::ProcSpawnBudget;
 use orbit_tools::plugin::{
     CallbackResolution, PluginCallbackIdentity, resolve_plugin_callback_session,
 };
 use orbit_types::plugin::{InstalledPlugin, PluginGrant, PluginProvenance};
+use orbit_types::task::DecisionApplyProvenance;
 use orbit_types::workflow::{ActivityToolDenyPolicy, ActivityToolPolicyMode};
+use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::path::Path;
 
+use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::verify_install_path;
 
 thread_local! {
-    static CALLBACK_PLUGIN_PROVENANCE: RefCell<Option<PluginProvenance>> =
+    static CALLBACK_PLUGIN_PROVENANCE: RefCell<Option<CallbackAttribution>> =
         const { RefCell::new(None) };
+    static DECISION_APPLY_ATTRIBUTION: RefCell<Option<DecisionApplyProvenance>> =
+        const { RefCell::new(None) };
+}
+
+/// What a plugin callback's audit row is attributed to: the plugin, and the
+/// human answer its spawning apply step ran under, if any.
+pub(super) struct CallbackAttribution {
+    pub(super) plugin: PluginProvenance,
+    pub(super) decision: Option<DecisionApplyProvenance>,
 }
 
 /// A managed agent's activity tool policy, as its inherited envelope states it.
@@ -32,6 +39,27 @@ pub(crate) struct ActivityToolPolicyEnv {
     pub(crate) allowed_tools: Vec<String>,
     /// Deny-mode disallow list; `None` in allowlist mode.
     pub(crate) deny_policy: Option<ActivityToolDenyPolicy>,
+}
+
+/// Run `f`, a plugin decision request's apply call, with its audit row
+/// attributed to `decision`. The attribution this thread held before is
+/// restored after, so a call nested in another dispatch leaves that
+/// dispatch's attribution as it found it.
+pub(crate) fn with_decision_apply_attribution<T>(
+    decision: DecisionApplyProvenance,
+    f: impl FnOnce() -> T,
+) -> T {
+    let outer_callback = CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None));
+    let outer = DECISION_APPLY_ATTRIBUTION.with(|cell| cell.replace(Some(decision)));
+    let value = f();
+    DECISION_APPLY_ATTRIBUTION.with(|cell| *cell.borrow_mut() = outer);
+    CALLBACK_PLUGIN_PROVENANCE.with(|cell| *cell.borrow_mut() = outer_callback);
+    value
+}
+
+/// The decision apply step the current dispatch runs for, if any.
+pub(super) fn current_decision_apply_attribution() -> Option<DecisionApplyProvenance> {
+    DECISION_APPLY_ATTRIBUTION.with(|cell| cell.borrow().clone())
 }
 
 /// A process launched as a plugin backend reaches Orbit only through
@@ -44,33 +72,46 @@ pub(crate) struct ActivityToolPolicyEnv {
 /// unloadable manifest, or a row whose install path is not one this host
 /// installed refuses everything.
 pub(super) fn enforce_plugin_callback_allowlist(
+    process_env: &orbit_common::Env,
     global_root: &Path,
-    plugins: &dyn PluginStoreBackend,
+    plugins: &Store,
     name: &str,
 ) -> Result<(), OrbitError> {
     apply_callback_resolution(
-        resolve_plugin_callback_session(global_root)?,
+        resolve_plugin_callback_session(process_env, global_root)?,
         global_root,
-        |plugin| plugins.get_plugin(plugin),
+        |plugin| {
+            plugins
+                .read()
+                .and_then(|snapshot| snapshot.plugin().get(plugin))
+        },
         name,
     )
 }
 
 pub(super) fn enforce_plugin_callback_allowlist_from_root(
+    process_env: &orbit_common::Env,
+    opener: StoreOpener,
     global_root: &Path,
     name: &str,
 ) -> Result<(), OrbitError> {
-    let resolution = resolve_plugin_callback_session(global_root)?;
+    let resolution = resolve_plugin_callback_session(process_env, global_root)?;
     if matches!(resolution, CallbackResolution::None) {
         return Ok(());
     }
-    let db =
-        orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::global_only(global_root))?;
-    let store = Store::open(&db)?;
+    let db = orbit_config::resolved_audit_db_path(
+        process_env,
+        &orbit_config::ConfigRoots::global_only(global_root),
+    )?;
+    let store = opener.open(&db)?;
     apply_callback_resolution(
         resolution,
         global_root,
-        |plugin| store.get_plugin(plugin),
+        |plugin| {
+            store
+                .read()
+                .and_then(|snapshot| snapshot.plugin().get(plugin))
+        },
         name,
     )
 }
@@ -85,7 +126,7 @@ pub(super) fn enforce_plugin_callback_allowlist_from_root(
 /// `orbit run show <id>` and read whatever the CLI exposes.
 ///
 /// The repair is the rule the design already states
-/// (`docs/design/plugins/1_scope.md` §4.2): a backend reaches Orbit only
+/// (`docs/design/plugins/2_design.md` §4.2): a backend reaches Orbit only
 /// through a tool call, so the CLI refuses it everything else. Scoring each
 /// command against the allowlist instead would need a command-to-tool mapping
 /// that does not exist and would leave every unmapped — and every newly
@@ -99,10 +140,11 @@ pub(super) fn enforce_plugin_callback_allowlist_from_root(
 /// pinning and runtime bootstrap, so a refused plugin child performs no part
 /// of the command it asked for.
 pub fn refuse_plugin_child_cli_command(
+    process_env: &orbit_common::Env,
     global_root: &Path,
     invocation: Option<&str>,
 ) -> Result<(), OrbitError> {
-    match resolve_plugin_callback_session(global_root)? {
+    match resolve_plugin_callback_session(process_env, global_root)? {
         CallbackResolution::None => Ok(()),
         CallbackResolution::Identified(identity) => Err(plugin_cli_surface_refused(
             Some(&identity.provenance.name),
@@ -132,11 +174,12 @@ pub fn refuse_plugin_child_cli_command(
 /// Preflight has no runtime audit guard, so retain the refusal in the
 /// operational log with plugin attribution as well as returning it to the child.
 pub fn refuse_plugin_child_remote_callback(
+    process_env: &orbit_common::Env,
     global_root: &Path,
     tool: &str,
     destination: &str,
 ) -> Result<(), OrbitError> {
-    let plugin = match resolve_plugin_callback_session(global_root)? {
+    let plugin = match resolve_plugin_callback_session(process_env, global_root)? {
         CallbackResolution::None => return Ok(()),
         CallbackResolution::Identified(identity) => Some(identity.provenance.name),
         CallbackResolution::RetiredCredential(identity) => {
@@ -271,11 +314,14 @@ fn stamp_callback_plugin_provenance(
         provenance.grants = installed.grants.clone();
     }
     CALLBACK_PLUGIN_PROVENANCE.with(|cell| {
-        *cell.borrow_mut() = Some(provenance);
+        *cell.borrow_mut() = Some(CallbackAttribution {
+            plugin: provenance,
+            decision: identity.decision.clone(),
+        });
     });
 }
 
-pub(super) fn take_callback_plugin_provenance() -> Option<PluginProvenance> {
+pub(super) fn take_callback_plugin_provenance() -> Option<CallbackAttribution> {
     CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None))
 }
 
@@ -310,43 +356,45 @@ fn recorded_orbit_tools(
     Ok(loaded.manifest.spec.permissions.orbit_tools.clone())
 }
 
-pub(super) fn read_proc_allowed_programs_from_env() -> Vec<String> {
-    std::env::var("ORBIT_PROC_ALLOWED_PROGRAMS")
-        .ok()
-        .map(|raw| split_env_list(&raw))
+pub(super) fn read_proc_allowed_programs_from_env(env: &Env) -> Vec<String> {
+    env.orbit_proc_allowed_programs()
+        .and_then(OsStr::to_str)
+        .map(split_env_list)
         .unwrap_or_default()
 }
 
 /// Only a complete, explicit deny envelope selects the new program mode.
 /// Missing or unknown markers retain the legacy allowlist boundary.
-pub(super) fn read_proc_disallowed_programs_from_env() -> Option<Vec<String>> {
-    if std::env::var("ORBIT_PROC_PROGRAM_POLICY").ok().as_deref() != Some("deny") {
+pub(super) fn read_proc_disallowed_programs_from_env(env: &Env) -> Option<Vec<String>> {
+    if env.orbit_proc_program_policy().and_then(OsStr::to_str) != Some("deny") {
         return None;
     }
-    std::env::var("ORBIT_PROC_DISALLOWED_PROGRAMS")
-        .ok()
-        .map(|raw| split_env_list(&raw))
+    env.orbit_proc_disallowed_programs()
+        .and_then(OsStr::to_str)
+        .map(split_env_list)
 }
 
 /// The `proc.spawn` budget of the managed activity this process serves: the
 /// deadline its CLI runner stamped, under the fixed per-call ceiling.
 /// A missing or malformed deadline keeps the unscoped ceiling.
-pub(super) fn read_proc_spawn_budget_from_env() -> Option<ProcSpawnBudget> {
-    let mut deadline_ms = std::env::var(ACTIVITY_DEADLINE_ENV)
-        .ok()?
+pub(super) fn read_proc_spawn_budget_from_env(env: &Env) -> Option<ProcSpawnBudget> {
+    let mut deadline_ms = env
+        .orbit_activity_deadline_unix_ms()
+        .and_then(OsStr::to_str)?
         .trim()
         .parse::<u64>()
         .ok()?;
     // A fresh call gets the activity's admission credit accumulated so far;
     // the per-call ceiling remains independent and unchanged.
-    if let (Ok(directory), Some(timeout_ms)) = (
-        std::env::var(orbit_common::process::build_budget::WAIT_DIRECTORY_ENV),
-        std::env::var(orbit_common::security::child_env::ACTIVITY_TIMEOUT_ENV)
-            .ok()
+    if let (Some(directory), Some(timeout_ms)) = (
+        env.orbit_activity_build_budget_dir()
+            .and_then(OsStr::to_str),
+        env.orbit_activity_timeout_ms()
+            .and_then(OsStr::to_str)
             .and_then(|value| value.parse::<u64>().ok()),
     ) {
         let waits = orbit_common::process::build_budget::read_waits(
-            std::path::Path::new(&directory),
+            std::path::Path::new(directory),
             timeout_ms,
         );
         deadline_ms = deadline_ms.saturating_add(waits.deadline_extension_ms);
@@ -357,16 +405,15 @@ pub(super) fn read_proc_spawn_budget_from_env() -> Option<ProcSpawnBudget> {
     })
 }
 
-pub(super) fn read_activity_tool_policy_from_env() -> ActivityToolPolicyEnv {
-    if std::env::var("ORBIT_TASK_ACTOR_KIND").ok().as_deref() != Some("agent") {
+pub(super) fn read_activity_tool_policy_from_env(env: &Env) -> ActivityToolPolicyEnv {
+    if env.orbit_task_actor_kind().and_then(OsStr::to_str) != Some("agent") {
         return ActivityToolPolicyEnv::default();
     }
-    let env = |name: &str| std::env::var(name).ok();
     activity_tool_policy_from_env_values(
-        env(ACTIVITY_TOOL_POLICY_ENV).as_deref(),
-        env(ACTIVITY_TOOLS_DENY_ENV).as_deref(),
-        env(ACTIVITY_NAME_ENV).as_deref(),
-        env("ORBIT_ACTIVITY_TOOLS").as_deref(),
+        env.orbit_activity_tool_policy().and_then(OsStr::to_str),
+        env.orbit_activity_tools_deny().and_then(OsStr::to_str),
+        env.orbit_activity_name().and_then(OsStr::to_str),
+        env.orbit_activity_tools().and_then(OsStr::to_str),
     )
 }
 

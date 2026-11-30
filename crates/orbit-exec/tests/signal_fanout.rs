@@ -10,6 +10,11 @@
 //! handlers and raises SIGINT and SIGTERM, which must not share a process
 //! with the other `orbit-exec` cases.
 
+use orbit_common::OrbitError;
+use orbit_exec::{
+    EnvironmentMode, ExecRequest, NoSandbox, Sandbox, StdinMode, run_process,
+    run_process_streaming_stdout, spawn_supervised_cancellable,
+};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -17,18 +22,82 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_exec::{
-    EnvironmentMode, ExecRequest, NoSandbox, Sandbox, StdinMode, run_process,
-    run_process_streaming_stdout, spawn_supervised_cancellable,
-};
 use wait_timeout::ChildExt;
 
 static FORWARDED_SIGNAL: AtomicI32 = AtomicI32::new(0);
 static FORWARD_PROBE_PID: AtomicI32 = AtomicI32::new(0);
 static FORWARDED_CHILD_PROBE: AtomicI32 = AtomicI32::new(0);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+const SIGTERM_HELPER_ENV: &str = "ORBIT_EXEC_SIGTERM_HELPER";
+
+const SIGTERM_MARKER_ENV: &str = "ORBIT_EXEC_SIGTERM_MARKER";
+
+struct PausedSpawn {
+    before_spawn: bool,
+    ready: mpsc::SyncSender<()>,
+    resume: Mutex<mpsc::Receiver<()>>,
+    group: Mutex<SpawnGroup>,
+}
+
+impl Sandbox for PausedSpawn {
+    fn validate(&self, _req: &ExecRequest) -> Result<(), OrbitError> {
+        Ok(())
+    }
+
+    fn spawn(&self, req: &ExecRequest) -> Result<Child, OrbitError> {
+        if !self.before_spawn {
+            let mut group = self.group.lock().expect("fixture group");
+            group.child = Some(NoSandbox.spawn(req)?);
+            let pid = group.child.as_ref().expect("group leader").id();
+            group.pid = Some(pid);
+            FORWARD_PROBE_PID.store(pid as i32, Ordering::SeqCst);
+            group.peer = Some(
+                Command::new("/bin/sleep")
+                    .arg("60")
+                    .process_group(pid as i32)
+                    .spawn()
+                    .expect("peer in child process group"),
+            );
+        }
+        self.ready.send(()).expect("announce held spawn window");
+        self.resume
+            .lock()
+            .expect("resume receiver")
+            .recv_timeout(Duration::from_secs(30))
+            .expect("release spawn window");
+        if self.before_spawn {
+            return Err(OrbitError::Execution("injected spawn failure".to_string()));
+        }
+        Ok(self
+            .group
+            .lock()
+            .expect("fixture group")
+            .child
+            .take()
+            .expect("group leader"))
+    }
+}
+
+#[derive(Default)]
+struct SpawnGroup {
+    pid: Option<u32>,
+    child: Option<Child>,
+    peer: Option<Child>,
+}
+
+impl Drop for SpawnGroup {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            // SAFETY: only the unreleased fixture group is signalled.
+            unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        for child in self.child.iter_mut().chain(self.peer.iter_mut()) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 
 unsafe extern "C" fn record_previous_handler(signal: libc::c_int) {
     let pid = FORWARD_PROBE_PID.load(Ordering::SeqCst);
@@ -89,13 +158,18 @@ fn signals_in_the_spawn_window_are_pending_until_cleanup_and_reraised() {
                 let (result, forwarded_while_paused, peer_status) = thread::scope(|scope| {
                     let runner = scope.spawn(|| {
                         if streaming {
-                            run_process_streaming_stdout(&req, &sandbox, |mut stdout| {
-                                std::io::copy(&mut stdout, &mut std::io::sink())?;
-                                Ok(())
-                            })
+                            run_process_streaming_stdout(
+                                &orbit_common::Env::capture(),
+                                &req,
+                                &sandbox,
+                                |mut stdout| {
+                                    std::io::copy(&mut stdout, &mut std::io::sink())?;
+                                    Ok(())
+                                },
+                            )
                             .map(|(result, ())| result)
                         } else {
-                            run_process(&req, &sandbox)
+                            run_process(&orbit_common::Env::capture(), &req, &sandbox)
                         }
                     });
                     ready_rx
@@ -201,6 +275,7 @@ fn signals_after_the_callers_spawn_are_deferred_until_the_group_is_reaped() {
             let runner = scope.spawn(move || {
                 let mut pid = 0;
                 let outcome = spawn_supervised_cancellable(
+                    &orbit_common::Env::capture(),
                     || {
                         let child = NoSandbox.spawn(req)?;
                         pid = child.id();
@@ -252,72 +327,6 @@ fn signals_after_the_callers_spawn_are_deferred_until_the_group_is_reaped() {
             "ORB-15096: no process group may survive the post-spawn interrupt"
         );
         FORWARD_PROBE_PID.store(0, Ordering::SeqCst);
-    }
-}
-
-struct PausedSpawn {
-    before_spawn: bool,
-    ready: mpsc::SyncSender<()>,
-    resume: Mutex<mpsc::Receiver<()>>,
-    group: Mutex<SpawnGroup>,
-}
-
-impl Sandbox for PausedSpawn {
-    fn validate(&self, _req: &ExecRequest) -> Result<(), OrbitError> {
-        Ok(())
-    }
-
-    fn spawn(&self, req: &ExecRequest) -> Result<Child, OrbitError> {
-        if !self.before_spawn {
-            let mut group = self.group.lock().expect("fixture group");
-            group.child = Some(NoSandbox.spawn(req)?);
-            let pid = group.child.as_ref().expect("group leader").id();
-            group.pid = Some(pid);
-            FORWARD_PROBE_PID.store(pid as i32, Ordering::SeqCst);
-            group.peer = Some(
-                Command::new("/bin/sleep")
-                    .arg("60")
-                    .process_group(pid as i32)
-                    .spawn()
-                    .expect("peer in child process group"),
-            );
-        }
-        self.ready.send(()).expect("announce held spawn window");
-        self.resume
-            .lock()
-            .expect("resume receiver")
-            .recv_timeout(Duration::from_secs(30))
-            .expect("release spawn window");
-        if self.before_spawn {
-            return Err(OrbitError::Execution("injected spawn failure".to_string()));
-        }
-        Ok(self
-            .group
-            .lock()
-            .expect("fixture group")
-            .child
-            .take()
-            .expect("group leader"))
-    }
-}
-
-#[derive(Default)]
-struct SpawnGroup {
-    pid: Option<u32>,
-    child: Option<Child>,
-    peer: Option<Child>,
-}
-
-impl Drop for SpawnGroup {
-    fn drop(&mut self) {
-        if let Some(pid) = self.pid {
-            // SAFETY: only the unreleased fixture group is signalled.
-            unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
-        }
-        for child in self.child.iter_mut().chain(self.peer.iter_mut()) {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
     }
 }
 
@@ -451,9 +460,6 @@ fn pending_sigterm_interrupts_late_supervisors_without_delaying_forwarding() {
     assert_eq!(fresh.exit_code, Some(0));
 }
 
-const SIGTERM_HELPER_ENV: &str = "ORBIT_EXEC_SIGTERM_HELPER";
-const SIGTERM_MARKER_ENV: &str = "ORBIT_EXEC_SIGTERM_MARKER";
-
 /// SIGTERM with the default disposition must actually exit the supervisor
 /// process (the `orbit mcp listen` / systemd-stop case).
 #[test]
@@ -542,7 +548,7 @@ fn supervise_script(script: &str) -> orbit_exec::ExecutionResult {
         environment_mode: EnvironmentMode::Inherit,
         debug: false,
     };
-    run_process(&req, &NoSandbox).expect("run_process")
+    run_process(&orbit_common::Env::capture(), &req, &NoSandbox).expect("run_process")
 }
 
 fn wait_for_supervisor_handler(signal: libc::c_int) {

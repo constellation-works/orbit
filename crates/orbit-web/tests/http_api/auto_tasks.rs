@@ -1,19 +1,22 @@
+use chrono::{Duration, Utc};
+use orbit_common::test_env::FixtureProgress;
+use orbit_core::app::auto_task::AutoTaskAddParams;
+use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
+use orbit_core::application::task::TaskAddParams;
+use orbit_types::task::Task;
+use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, auto_task_tag};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::Instant;
 
-use chrono::{Duration, Utc};
-use orbit_common::test_env::FixtureProgress;
-use orbit_core::application::auto_tasks::{SchedulerOptions, run_auto_task_scheduler_at};
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::{AuditEventStatus, AutoTaskAddParams, Task};
-use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
-use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, auto_task_tag};
-use serde_json::{Value, json};
-
 use super::support::{Fixture, error_code, isolated, json_ok, write_json};
 
 const URL: &str = "/api/auto-tasks?workspace=ws_http_fixture";
+
+const DELETE_URL: &str = "/api/auto-tasks/delete?workspace=ws_http_fixture";
 
 fn definition(fixture: &Fixture, name: &str) {
     seed_auto_task_with_schedule(fixture, name, AutoTaskSchedule::every_minutes(60));
@@ -24,9 +27,9 @@ pub(super) fn seed_auto_task_with_schedule(
     name: &str,
     schedule: AutoTaskSchedule,
 ) {
-    fixture
-        .runtime
-        .auto_task_add(AutoTaskAddParams {
+    orbit_core::app::auto_task::auto_task_add(
+        &fixture.runtime,
+        AutoTaskAddParams {
             name: name.into(),
             description: "HTTP instance projection fixture".into(),
             schedule,
@@ -44,8 +47,9 @@ pub(super) fn seed_auto_task_with_schedule(
                 status: TaskStatus::Backlog,
             },
             dedupe: DedupePolicy::SkipIfOpen,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
@@ -239,9 +243,7 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
             }
             cursors.get_mut("cursor-only").unwrap()["last_task_id"] = json!(cursor_id);
             write_json(
-                &orbit_core::application::auto_tasks::cursor_state_path(
-                    &fixture.runtime.paths().state_dir,
-                ),
+                &orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir),
                 json!({"definitions":cursors}),
             );
             expected.insert("empty".into(), (None, None, false));
@@ -256,13 +258,14 @@ fn instance_projection_preserves_status_order_cursor_and_scheduler_dedupe() {
                 assert_eq!(row["open_duplicate"], json!(open), "{name}");
                 assert_eq!(row["may_create_open_duplicate"], json!(open), "{name}");
                 assert_eq!(
-                    fixture
-                        .runtime
-                        .open_auto_task_instance(
-                            &fixture.runtime.auto_task_show(name).unwrap().unwrap()
-                        )
-                        .unwrap()
-                        .is_some(),
+                    orbit_core::app::auto_task::open_auto_task_instance(
+                        &fixture.runtime,
+                        &orbit_core::app::auto_task::auto_task_show(&fixture.runtime, name)
+                            .unwrap()
+                            .unwrap()
+                    )
+                    .unwrap()
+                    .is_some(),
                     *open,
                     "dashboard and scheduler must agree"
                 );
@@ -323,11 +326,14 @@ fn list_reports_effective_enabled_and_the_ownership_skip() {
                 .unwrap();
                 seed_auto_task_with_schedule(&fixture, name, schedule);
             }
-            fixture.runtime.auto_task_toggle("elsewhere", true).unwrap();
-            fixture
-                .runtime
-                .auto_task_toggle("delivery-code-review", true)
+            orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "elsewhere", true)
                 .unwrap();
+            orbit_core::app::auto_task::auto_task_toggle(
+                &fixture.runtime,
+                "delivery-code-review",
+                true,
+            )
+            .unwrap();
 
             let server = fixture.server(false);
             let listed = json_ok(server.get(URL));
@@ -361,6 +367,34 @@ fn list_reports_effective_enabled_and_the_ownership_skip() {
     );
 }
 
+#[test]
+fn list_marks_only_orbit_shipped_defaults_as_orbit_default() {
+    isolated(
+        "auto_tasks::list_marks_only_orbit_shipped_defaults_as_orbit_default",
+        || {
+            let fixture = Fixture::new();
+            seed_auto_task_with_schedule(
+                &fixture,
+                "code-review",
+                AutoTaskSchedule::every_minutes(60),
+            );
+            seed_auto_task_with_schedule(
+                &fixture,
+                "workspace-sweep",
+                AutoTaskSchedule::every_minutes(60),
+            );
+
+            let server = fixture.server(false);
+            let listed = json_ok(server.get(URL));
+            let rows = listed["definitions"].as_array().unwrap();
+            let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+
+            assert_eq!(row("code-review")["orbit_default"], true);
+            assert_eq!(row("workspace-sweep")["orbit_default"], false);
+        },
+    );
+}
+
 fn deliveries(owner: Option<&str>) -> AutoTaskSchedule {
     serde_json::from_value(json!({"deliveries_landed": {
         "owner_machine": owner, "branch": "agent-main", "threshold": 1,
@@ -385,7 +419,8 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 ("inactive", Some("hm_elsewhere"), true),
             ] {
                 seed_auto_task_with_schedule(&fixture, name, deliveries(owner));
-                fixture.runtime.auto_task_toggle(name, enabled).unwrap();
+                orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, name, enabled)
+                    .unwrap();
             }
             definition(&fixture, "interval");
             seed_auto_task_with_schedule(&fixture, "cron", AutoTaskSchedule::cron("* * * * *"));
@@ -397,9 +432,8 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
                 format!("# provenance: plugin:fixture-missing@1.0.0\n{body}"),
             )
             .unwrap();
-            let cursor = orbit_core::application::auto_tasks::cursor_state_path(
-                &fixture.runtime.paths().state_dir,
-            );
+            let cursor =
+                orbit_core::app::auto_task::cursor_state_path(&fixture.runtime.paths().state_dir);
             fs::create_dir_all(cursor.parent().unwrap()).unwrap();
             fs::write(&cursor, "{broken").unwrap();
 
@@ -455,17 +489,14 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
 
             // Malformed trigger state is independent of malformed time cursors.
             for name in ["delivery", "disabled"] {
-                let consumer = orbit_core::application::automation::consumer_key(
-                    &fixture.runtime,
-                    "auto-task",
-                    name,
-                )
-                .unwrap();
+                let consumer =
+                    orbit_core::app::automation::consumer_key(&fixture.runtime, "auto-task", name)
+                        .unwrap();
                 fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute(
                         "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",
                         [consumer.as_str(), "{broken-trigger"],
-                    ).map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                    ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 }).unwrap();
             }
@@ -586,8 +617,6 @@ fn newest_cursor_id(fixture: &Fixture) -> String {
     instance(fixture, vec!["cursor-reference".into()], TaskStatus::Done).id
 }
 
-const DELETE_URL: &str = "/api/auto-tasks/delete?workspace=ws_http_fixture";
-
 fn listed_names(server: &super::support::Server) -> Vec<String> {
     json_ok(server.get(URL))["definitions"]
         .as_array()
@@ -597,18 +626,20 @@ fn listed_names(server: &super::support::Server) -> Vec<String> {
         .collect()
 }
 
-fn delete_audits(fixture: &Fixture, status: AuditEventStatus) -> Vec<orbit_core::AuditEvent> {
-    fixture
-        .runtime
-        .list_audit_events_with_kind(
-            None,
-            None,
-            Some("auto_task.delete".into()),
-            Some(status),
-            None,
-            20,
-        )
-        .unwrap()
+fn delete_audits(
+    fixture: &Fixture,
+    status: AuditEventStatus,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events_with_kind(
+        &fixture.runtime,
+        None,
+        None,
+        Some("auto_task.delete".into()),
+        Some(status),
+        None,
+        20,
+    )
+    .unwrap()
 }
 
 /// Authorized delete, the open minted-task refusal, and an operator denial,
@@ -640,9 +671,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 );
                 assert_eq!(denied["operation"], json!("auto_task.delete"), "{denied}");
                 assert!(
-                    fixture
-                        .runtime
-                        .auto_task_show("retire-me")
+                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
                         .unwrap()
                         .is_some(),
                     "a denied delete must leave the definition"
@@ -681,9 +710,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{refused}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .auto_task_show("held-open")
+                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
                     .unwrap()
                     .is_some()
             );
@@ -721,9 +748,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{forced}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .auto_task_show("held-open")
+                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "held-open")
                     .unwrap()
                     .is_none()
             );
@@ -745,9 +770,7 @@ fn delete_audits_authorized_removal_open_task_refusal_and_operator_denial() {
                 "{deleted}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .auto_task_show("retire-me")
+                orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "retire-me")
                     .unwrap()
                     .is_none()
             );
@@ -833,9 +856,7 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
                 ),
             ] {
                 definitions.push(
-                    fixture
-                        .runtime
-                        .auto_task_add(AutoTaskAddParams {
+                    orbit_core::app::auto_task::auto_task_add(&fixture.runtime, AutoTaskAddParams {
                             name: name.into(),
                             description: raw.clone(),
                             schedule,
@@ -890,6 +911,7 @@ fn listing_profile_preserves_http_fields_and_condition_presence() {
                         "name",
                         "next_evaluation",
                         "open_duplicate",
+                        "orbit_default",
                         "plugin_inactive",
                         "schedule",
                         "schedule_summary",

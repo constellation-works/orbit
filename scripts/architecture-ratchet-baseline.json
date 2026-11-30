@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "counts": {
+    "application_port_methods": 0,
+    "env_global_accessor_calls": 50,
+    "env_process_env_method_calls": 502,
+    "from_kernel_ref_uses": 0,
+    "impl_orbit_runtime_files": 90,
+    "orbit_runtime_ref_param_fns": 2397,
+    "runtime_top_level_modules_outside_layers": 2,
+    "worker_or_owner_reads": 18
+  }
+}

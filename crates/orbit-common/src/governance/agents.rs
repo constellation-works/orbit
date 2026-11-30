@@ -2,27 +2,13 @@
 //! `orbit.agents.*` tools: one role's ranking by crew and model, one row's
 //! terms with the tasks behind each count, and the required-check failures
 //! recorded by cause that the model ranking reads.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
-operation_registry! {
-    noun: AGENTS;
-    /// The agent scorecard verbs.
-    pub enum AgentsVerb;
-    /// Agent scorecard operations in declaration order.
-    pub const AGENTS_OPERATIONS;
-    {
-        /// One role's scorecard rows.
-        Scorecard => SCORECARD,
-        /// One row with the tasks behind each count.
-        Show => SHOW,
-        /// Required-check failures on candidate heads, recorded by cause.
-        CiFailures => CI_FAILURES,
-    }
-}
 
 /// The agents noun's shared declaration.
 pub const AGENTS: NounSpec<AgentsVerb> = NounSpec {
@@ -253,7 +239,7 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     verb: AgentsVerb::CiFailures,
     cli_path: &["ci-failures"],
     tool_name: "orbit.agents.ci_failures",
-    tool_description: "Required-check failures on candidate heads, one record per head and check with the task, the run that produced the head, the check, its error signature and its cause class (code, flaky, infrastructure or unknown), newest first, with per-class counts. Each record lists the audited class changes later evidence made. Filter by window, task and class.",
+    tool_description: "List required-check failures on candidate heads newest first, with cause classes and counts. Fields and filters: the orbit skill's tool-surface-scorecards.md reference, section `CI failures by cause`.",
     cli_about: "List required-check failures on candidate heads by cause",
     cli_help: CliHelp {
         long_about: None,
@@ -271,3 +257,19 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+operation_registry! {
+    noun: AGENTS;
+    /// The agent scorecard verbs.
+    pub enum AgentsVerb;
+    /// Agent scorecard operations in declaration order.
+    pub const AGENTS_OPERATIONS;
+    {
+        /// One role's scorecard rows.
+        Scorecard => SCORECARD,
+        /// One row with the tasks behind each count.
+        Show => SHOW,
+        /// Required-check failures on candidate heads, recorded by cause.
+        CiFailures => CI_FAILURES,
+    }
+}

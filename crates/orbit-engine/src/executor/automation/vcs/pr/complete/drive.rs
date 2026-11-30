@@ -1,11 +1,8 @@
 //! Driving a pull request to a verified merge.
 
 use orbit_common::OrbitError;
-use serde_json::Value;
-
-use crate::context::RuntimeHost;
-
 use orbit_types::workflow::CompletionHold;
+use serde_json::Value;
 
 use super::super::super::super::ci::bounded_u64;
 use super::super::super::super::input::input_string_field;
@@ -20,6 +17,10 @@ use super::absent_check_runs::AbsentCheckRuns;
 use super::ci_rerun_hold::CiRerunHold;
 use super::drive_phases::PollDriver;
 use super::reviewed::reviewed_head_sha;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
@@ -54,28 +55,30 @@ pub(super) enum Delivery {
     Held(CompletionHold),
 }
 
+/// The poll driver's inputs: the step input, the pull request and its
+/// owner tasks, the auto-fix admission and the completion hold rules.
+pub(super) struct CompletionDrive<'a> {
+    pub(super) input: &'a Value,
+    pub(super) workspace_path: &'a str,
+    pub(super) pr_number: &'a str,
+    pub(super) task_ids: &'a [String],
+    pub(super) auto_fix: Option<&'a AutoFix>,
+    pub(super) hold_check: Option<&'a CompletionHoldCheck>,
+    pub(super) exact_review_required: bool,
+}
+
 /// Poll GitHub until the PR is verifiably merged, requesting the merge (or
 /// auto-merge) as its reported state allows.
-pub(super) fn drive_pr_to_merged<H: RuntimeHost + ?Sized>(
+pub(super) fn drive_pr_to_merged<H>(
     host: &H,
-    input: &Value,
-    workspace_path: &str,
-    pr_number: &str,
-    task_ids: &[String],
-    auto_fix: Option<&AutoFix>,
-    hold_check: Option<&CompletionHoldCheck>,
-) -> Result<Delivery, OrbitError> {
+    drive: CompletionDrive<'_>,
+) -> Result<Delivery, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
     let mut diagnostic = None;
-    let result = drive_pr_to_merged_observed(
-        host,
-        input,
-        workspace_path,
-        pr_number,
-        task_ids,
-        auto_fix,
-        hold_check,
-        &mut diagnostic,
-    );
+    let auto_fix = drive.auto_fix;
+    let result = drive_pr_to_merged_observed(host, drive, &mut diagnostic);
     let result = result.map_err(|error| {
         super::super::super::checks::rerun_diagnostic::append_ci_rerun_diagnostic(
             error,
@@ -93,18 +96,23 @@ pub(super) fn drive_pr_to_merged<H: RuntimeHost + ?Sized>(
     result
 }
 
-// One argument per poll-driver input; the public entry keeps its own list.
-#[allow(clippy::too_many_arguments)]
-fn drive_pr_to_merged_observed<H: RuntimeHost + ?Sized>(
+fn drive_pr_to_merged_observed<H>(
     host: &H,
-    input: &Value,
-    workspace_path: &str,
-    pr_number: &str,
-    task_ids: &[String],
-    auto_fix: Option<&AutoFix>,
-    hold_check: Option<&CompletionHoldCheck>,
+    drive: CompletionDrive<'_>,
     diagnostic: &mut Option<super::super::super::checks::rerun_diagnostic::CiRerunDiagnostic>,
-) -> Result<Delivery, OrbitError> {
+) -> Result<Delivery, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
+    let CompletionDrive {
+        input,
+        workspace_path,
+        pr_number,
+        task_ids,
+        auto_fix,
+        hold_check,
+        exact_review_required,
+    } = drive;
     let max_wait_seconds = bounded_u64(
         input,
         "max_wait_seconds",
@@ -161,7 +169,7 @@ fn drive_pr_to_merged_observed<H: RuntimeHost + ?Sized>(
     // through authenticated repair publications, or when bounded conflict
     // repair rewrites and lease-pushes the same branch.
     let mut pin = DeliveryPin::from_input(input);
-    let head_lag = HeadLag::new(max_wait_seconds, poll_interval_seconds);
+    let head_lag = HeadLag::new(host.process_env(), max_wait_seconds, poll_interval_seconds);
     let base_candidate = None;
     let base_adopted = false;
     let watch_only = auto_fix.is_some_and(AutoFix::watch_only);
@@ -215,7 +223,9 @@ fn drive_pr_to_merged_observed<H: RuntimeHost + ?Sized>(
         head_lag,
         base_candidate,
         base_adopted,
+        audited_refresh_adopted: false,
         reviewed_head_sha,
+        exact_review_required,
         watch_only,
         unsettled_polls,
         unreported,

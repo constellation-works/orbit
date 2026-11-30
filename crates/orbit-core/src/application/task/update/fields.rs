@@ -1,9 +1,10 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_types::task::{
-    CrewSource, GRANTED_TOOLS_FIELD, LIGHT_DELIVERY_TAGS, REQUIRES_LABELS_FIELD, Task, TaskStatus,
-    is_system_identity_tag, is_valid_orb_task_id, normalize_host_labels, normalize_required_tools,
-    normalize_task_dependencies, normalize_task_tags, validate_os_tags,
+    CrewSource, GRANTED_TOOLS_FIELD, LIGHT_DELIVERY_TAGS, REQUIRES_LABELS_FIELD,
+    SECURITY_STATE_REVIEW_TAG, Task, TaskStatus, is_system_identity_tag, is_valid_orb_task_id,
+    normalize_host_labels, normalize_required_tools, normalize_task_dependencies,
+    normalize_task_tags, requires_security_state_review, validate_os_tags,
     validate_task_dependencies_with,
 };
 
@@ -67,7 +68,8 @@ impl OrbitRuntime {
         // boundary, including CLI/dashboard callers that bypass tool-host
         // sanitization. Scrub prose before it enters a bundle or write journal.
         if let Some(comment) = &params.comment {
-            self.refuse_resident_comment_needing_redaction(comment)?;
+            crate::app::port::TaskResident(self)
+                .refuse_resident_comment_needing_redaction(comment)?;
         }
         for value in [
             &mut params.title,
@@ -124,6 +126,14 @@ impl OrbitRuntime {
             })?;
             params.dependencies = Some(normalized_dependencies);
         }
+        if let Some(hold) = &mut params.hold {
+            if let orbit_types::task::TaskHoldInput::Set(text) = hold {
+                text.validate()?;
+                text.reason = orbit_common::security::redaction::redact_all(&text.reason);
+                text.until = orbit_common::security::redaction::redact_all(&text.until);
+            }
+            params.tags = hold.resolve_tags(params.tags.take(), &task.tags)?;
+        }
         if let Some(tags) = params.tags.take() {
             let tags = normalize_task_tags(tags);
             validate_os_tags(&tags)?;
@@ -163,9 +173,17 @@ impl OrbitRuntime {
                      or an operator update sets it"
                 )));
             }
+            if writer == TaskFieldWriter::Agent
+                && requires_security_state_review(&task.tags)
+                && !requires_security_state_review(&tags)
+            {
+                return Err(OrbitError::CapabilityDenied(format!(
+                    "an agent cannot remove `{SECURITY_STATE_REVIEW_TAG}`"
+                )));
+            }
             // [ORB-21238] `no-pilot` on an assessed or preparing task
             // bypasses the pilot gate: an operator decision.
-            self.refuse_unauthorized_pilot_skip(task, &tags, writer)?;
+            crate::app::task::pilot::refuse_unauthorized_pilot_skip(self, task, &tags, writer)?;
             // [ORB-25084] The readiness waiver lifts admission gates: an
             // operator act. Removing it stays open to every writer.
             super::super::readiness_waiver::refuse_unauthorized_readiness_waiver(
@@ -217,7 +235,7 @@ impl OrbitRuntime {
         if let Some(crew) = &mut params.crew {
             *crew = self.canonical_task_crew_name(crew.as_deref())?;
             if crew.is_none() {
-                crew_assignment = self.creation_crew(
+                crew_assignment = crate::app::port::TaskJob(self).creation_crew(
                     params.complexity.or(task.complexity),
                     None,
                     params.tags.as_deref().unwrap_or(&task.tags),
@@ -229,7 +247,7 @@ impl OrbitRuntime {
                         .context_files
                         .as_deref()
                         .unwrap_or(&task.context_files),
-                    &mut || self.random_crew_draw_ticket(),
+                    &mut || crate::app::port::TaskJob(self).random_crew_draw_ticket(),
                 )?;
                 *crew = crew_assignment
                     .as_ref()
@@ -273,7 +291,8 @@ impl OrbitRuntime {
             if let Some(context_files) = &params.context_files {
                 rerated.context_files.clone_from(context_files);
             }
-            crew_redraw_history = self.rerated_crew(&mut rerated, complexity)?;
+            crew_redraw_history =
+                crate::app::port::TaskJob(self).rerated_crew(&mut rerated, complexity)?;
             if crew_redraw_history.is_some() {
                 params.crew = Some(rerated.crew);
                 crew_source = Some(rerated.crew_source);

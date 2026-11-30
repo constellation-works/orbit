@@ -9,6 +9,7 @@ use super::handoff_requeue::{
 use super::published_owner::{next, save_run};
 use super::*;
 use orbit_core::application::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::{
     ACCEPT_FINDINGS_ANSWER_ID, CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionBinding,
     DecisionGate, DecisionRequest, DecisionRewrite, FINDING_ACCEPTANCE_EVENT,
@@ -74,7 +75,7 @@ pub(super) fn raise_block_triage(f: &Fixture) -> DecisionRequest {
         "block_triage".to_string(),
         Utc::now().max(blocked_at),
     );
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -86,20 +87,20 @@ pub(super) fn raise_block_triage(f: &Fixture) -> DecisionRequest {
     request
 }
 
-fn answer(
+pub(super) fn answer(
     f: &Fixture,
     request: &DecisionRequest,
     option: &str,
-) -> Result<(), orbit_core::OrbitError> {
-    f.runtime
-        .answer_decision_request_as_human(
-            &request.id,
-            option,
-            None,
-            "human:operator".to_string(),
-            Some("cli".to_string()),
-        )
-        .map(|_| ())
+) -> Result<(), orbit_common::OrbitError> {
+    orbit_core::app::task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        option,
+        None,
+        "human:operator".to_string(),
+        Some("cli".to_string()),
+    )
+    .map(|_| ())
 }
 
 /// The incident: the option's rewrite changed the specification the failure
@@ -144,8 +145,7 @@ fn a_rewrite_answer_discards_the_candidate_it_invalidates() {
         "the discarded candidate's pull request is closed"
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -209,7 +209,7 @@ fn a_remaining_refusal_names_a_route_the_answering_surface_has() {
     assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
 }
 
-fn recorded_by_anyone(f: &Fixture, event: &str) -> usize {
+pub(super) fn recorded_by_anyone(f: &Fixture, event: &str) -> usize {
     f.runtime
         .get_task_history(&f.task)
         .unwrap()
@@ -222,8 +222,9 @@ const FOLLOW_UP_TITLE: &str = "Migrate the stored totals";
 
 /// Leave the fixture's publishing run in `state`. `decision_hold` records the
 /// before-landing review step that ends a delivery `held` instead of `failed`.
-fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.state = state;
     if state.is_terminal() {
         run.pid = None;
@@ -236,11 +237,10 @@ fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
     }
     save_run(f, &run);
     if decision_hold {
-        let recorded = f
-            .runtime
+        let recorded = orbit_core::test_support::EngineHost::new(&f.runtime)
             .complete_job_run_step(
                 &run.run_id,
-                &orbit_store::contracts::JobRunStepParams {
+                &orbit_store::contract::JobRunStepParams {
                     step_index: 40,
                     target_type: orbit_types::workflow::JobTargetType::Activity,
                     target_id: "review_gate_settle".into(),
@@ -263,7 +263,7 @@ fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
             .unwrap();
         assert!(recorded, "the review-decision step was recorded");
     }
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
 }
 
 /// A block-triage request whose first option splits out a follow-up and, when
@@ -307,7 +307,7 @@ fn raise_split(f: &Fixture, rewrite_criteria: bool) -> DecisionRequest {
         "block_triage".to_string(),
         Utc::now().max(blocked_at),
     );
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -354,8 +354,7 @@ fn a_held_review_decision_split_applies_the_rewrite() {
         follow_up.relations
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -429,8 +428,7 @@ fn a_running_delivery_refuses_the_split_without_filing_it() {
     assert_eq!(task.acceptance_criteria, criteria);
     assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -477,12 +475,78 @@ fn a_held_run_without_a_review_decision_refuses_the_split() {
         ["Continue the same PR"]
     );
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
         DecisionRequestState::Open
+    );
+}
+
+/// A held review-decision run whose pull request now conflicts with its base,
+/// with its block-triage request still open: the requeue answer is refused for
+/// the conflict, and the refusal names the source repair that works. That
+/// repair supersedes the request and starts a run on the kept candidate.
+fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
+    let (mut f, _, _) = escalated_completion_fixture();
+    let forge = super::escalated_publication::green_forge(&mut f);
+    park_source(&mut f, JobRunState::Held, true);
+    let request = raise_block_triage(&f);
+    forge.set_conflicting(true);
+    let history = f.runtime.get_task_history(&f.task).unwrap().len();
+
+    let error = answer(&f, &request, "2").unwrap_err().to_string();
+
+    assert!(
+        error.contains("conflicts with its base")
+            && error.contains("explicit source repair")
+            && error.contains(&f.source.run_id)
+            && error.contains("`orbit.run` action `resume`"),
+        "the refusal names the source repair route for the run: {error}"
+    );
+    assert!(
+        !error.contains("requeue again when they pass"),
+        "the refusal does not send the operator back to a requeue the conflict refuses: {error}"
+    );
+    assert!(
+        error.contains("--discard-candidate"),
+        "the discard route stays named: {error}"
+    );
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
+
+    // Rework fields are refused on a held source, and the refusal says to
+    // resubmit without them.
+    let binding = f.inspect();
+    let mut with_rework = f.submit(binding.clone());
+    with_rework["source_repair"]["request_key"] = json!("repair-2");
+    with_rework["source_repair"]["unmet_acceptance"] = json!("the PR conflicts with its base");
+    with_rework["source_repair"]["policy_digest"] = json!("policy");
+    let refusal = f
+        .runtime
+        .run_tool_as_human("orbit.workflow.run.resume", with_rework)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refusal.contains("do not authorize this source state")
+            && refusal.contains("resubmit without unmet_acceptance and policy_digest"),
+        "the refusal names the route that works: {refusal}"
+    );
+
+    // The named route: inspect, then submit without rework fields.
+    let admitted = f
+        .runtime
+        .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
+        .unwrap();
+    assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
+    assert_eq!(status(&f), TaskStatus::InProgress);
+    assert_eq!(
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Superseded,
+        "the started repair supersedes the open requeue request"
     );
 }
 
@@ -503,7 +567,7 @@ fn plant_open_low_finding(f: &Fixture) {
             line: "`low-1` [low, open] one low finding remains open".into(),
         }],
     };
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             orbit_engine::TaskAutomationUpdate {
@@ -515,8 +579,7 @@ fn plant_open_low_finding(f: &Fixture) {
 }
 
 fn offered(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
-    f.runtime
-        .get_task_decision_requests(&f.task)
+    orbit_core::app::task::get_task_decision_requests(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .find(|candidate| candidate.id == request.id)
@@ -714,8 +777,7 @@ fn a_running_handoff_rewrite_refuses_because_the_run_is_live() {
     assert_eq!(task.description, description);
     assert_eq!(f.runtime.get_task_history(&f.task).unwrap().len(), history);
     assert_eq!(
-        f.runtime
-            .get_decision_request(&request.id)
+        orbit_core::app::task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap()
             .state,
@@ -736,5 +798,6 @@ crate::scenario_table!(
     an_open_finding_on_a_green_pipeline_publication_is_accepted_and_the_candidate_resumes,
     a_rewrite_of_a_red_pipeline_publication_discards_instead_of_refusing,
     a_rewrite_of_a_held_handoff_discards_instead_of_refusing_on_the_specification,
-    a_running_handoff_rewrite_refuses_because_the_run_is_live
+    a_running_handoff_rewrite_refuses_because_the_run_is_live,
+    a_conflicting_held_pull_request_is_repaired_through_source_repair
 );

@@ -1,11 +1,13 @@
 //! Public entry point for CLI backend dispatch.
-use super::super::super::audit_writer::V2AuditWriter;
-use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
-use super::continuation::run_cli_backend_for_step;
-use crate::context::RuntimeHost;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
 use std::sync::Arc;
+
+use super::super::super::audit_writer::V2AuditWriter;
+use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
+use super::continuation::run_cli_backend_for_step;
+use super::dispatch::CliDispatchContext;
+use crate::context::RuntimeHost;
 
 pub fn run_cli_backend(
     host: &dyn RuntimeHost,
@@ -17,14 +19,16 @@ pub fn run_cli_backend(
     fs_profile: Option<&str>,
 ) -> Result<DispatchOutcome, DispatchError> {
     run_cli_backend_for_step(
-        host,
-        spec,
-        activity_name,
-        activity_name,
-        run_id,
-        audit,
-        input,
-        fs_profile,
+        CliDispatchContext {
+            host,
+            spec,
+            step_id: activity_name,
+            activity_name,
+            run_id,
+            audit: &audit,
+            input,
+            fs_profile,
+        },
         None,
     )
 }

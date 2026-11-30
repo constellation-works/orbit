@@ -7,11 +7,10 @@
 //! in `json`/`ndjson` mode the error is one JSON object; a command failure —
 //! a missing record included — exits `1`, and a usage error exits `2`.
 
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 const MISSING_TASK: &str = "ORB-99999999";
@@ -86,6 +85,9 @@ impl Fixture {
         run_orbit_with_unwritable_stdout(&self.work, &self.home, args, env)
     }
 }
+
+/// An argv clap rejects, and the environment it runs under.
+type UsageCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 
 fn orbit_command(
     cwd: &Path,
@@ -406,9 +408,6 @@ fn friction_mutations_with_malformed_id_or_invalid_field_return_invalid_input_an
         assert_eq!(error["code"], "invalid_input", "{args:?}: {error}");
     }
 }
-
-/// An argv clap rejects, and the environment it runs under.
-type UsageCase<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
 
 #[test]
 fn a_usage_error_in_json_mode_is_a_json_object_and_exits_2() {

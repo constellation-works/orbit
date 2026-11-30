@@ -21,6 +21,10 @@ pub enum DeliveryRefusal {
     TaskNotPromotable,
     /// Owner landing requires a freshly validated conflict repair.
     LandingConflict,
+    /// Completion found the pull request's branch in merge conflict and no
+    /// authorized repair is admitted: the run has no recovery checkpoint, or
+    /// its one conflict refresh already ran. The task stays in review.
+    CompletionConflict,
     /// Required reviews or checks remain unsatisfied, without a red check.
     RequirementsUnsatisfied,
     /// Failed checks require the base's own result before candidate recovery.
@@ -29,6 +33,12 @@ pub enum DeliveryRefusal {
     /// unmerged. The task stays in review; the PR may have merged since, through
     /// auto-merge or another actor, so the forge is authoritative.
     CompletionBudgetExpired,
+    /// GitHub already has a merge in flight. Landing took its allowed
+    /// read-only observations and did not see the pinned head merged. The run
+    /// holds and does not send another merge.
+    MergeInProgress,
+    /// The local GitHub quota guard refused a merge or auto-merge before dispatch.
+    MergeQuotaUnsent,
     /// Completion followed a moving base as many times as one run permits.
     /// Keep its certified recovery and resume on the next authorized owner
     /// drain pass, with a fresh per-run chase budget.
@@ -45,6 +55,12 @@ pub enum DeliveryRefusal {
     /// after transport recovers. A task already in progress follows ordinary
     /// run failure handling, or claim settlement for a claimed leaf, instead.
     OriginUnavailable,
+    /// `worktree_setup` found a `done` dependency whose commits exist only on
+    /// other refs, not in the base the run is cut from, while every task being
+    /// admitted was still in backlog. They remain there; admission admits them
+    /// once the dependency's commits reach the base. A task already in
+    /// progress follows ordinary run failure handling instead.
+    DependencyNotDelivered,
     /// An in-budget `--auto-fix` check repair was admitted, and the job has
     /// no `step_failure_recovery` to run it. The run holds; the repair stays
     /// uncommitted. Spending the repair budget is still a failure.
@@ -62,7 +78,8 @@ pub enum DeliveryRefusal {
     ReviewBudgetExhausted,
     /// `candidate_resume` refused a published candidate that an operator must
     /// either repair explicitly or discard. The refusal message is unchanged.
-    /// Integrity and authority refusals stay failures.
+    /// A pushed head that is not the reviewed publication head is held here
+    /// [ORB-29909]; other integrity and authority refusals stay failures.
     SourceRepairDecision,
     /// `worktree_setup` found an existing branch or registered checkout whose
     /// tip does not match the freshly resolved base. Setup leaves the branch
@@ -89,13 +106,17 @@ impl DeliveryRefusal {
             Self::PullRequestClosed => "delivery_pr_closed",
             Self::TaskNotPromotable => "delivery_task_not_promotable",
             Self::LandingConflict => "delivery_landing_conflict",
+            Self::CompletionConflict => "delivery_completion_conflict",
             Self::RequirementsUnsatisfied => "delivery_requirements_unsatisfied",
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
+            Self::MergeInProgress => "delivery_merge_in_progress",
+            Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
             Self::BaseChaseExhausted => "base_chase_exhausted",
             Self::CheckEvidenceInconclusive => "delivery_check_evidence_inconclusive",
             Self::ForgeObservationUnavailable => "delivery_forge_observation_unavailable",
             Self::OriginUnavailable => "delivery_origin_unavailable",
+            Self::DependencyNotDelivered => "delivery_dependency_not_delivered",
             Self::VisualNotEstablished => "delivery_visual_not_established",
             Self::VisualReviewUnresolved => "delivery_visual_review_unresolved",
             Self::CheckRepairActivityAbsent => "delivery_check_repair_activity_absent",
@@ -118,13 +139,17 @@ impl DeliveryRefusal {
             "delivery_pr_closed" => Some(Self::PullRequestClosed),
             "delivery_task_not_promotable" => Some(Self::TaskNotPromotable),
             "delivery_landing_conflict" => Some(Self::LandingConflict),
+            "delivery_completion_conflict" => Some(Self::CompletionConflict),
             "delivery_requirements_unsatisfied" => Some(Self::RequirementsUnsatisfied),
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
+            "delivery_merge_in_progress" => Some(Self::MergeInProgress),
+            "delivery_merge_quota_unsent" => Some(Self::MergeQuotaUnsent),
             "base_chase_exhausted" => Some(Self::BaseChaseExhausted),
             "delivery_check_evidence_inconclusive" => Some(Self::CheckEvidenceInconclusive),
             "delivery_forge_observation_unavailable" => Some(Self::ForgeObservationUnavailable),
             "delivery_origin_unavailable" => Some(Self::OriginUnavailable),
+            "delivery_dependency_not_delivered" => Some(Self::DependencyNotDelivered),
             "delivery_visual_not_established" => Some(Self::VisualNotEstablished),
             "delivery_visual_review_unresolved" => Some(Self::VisualReviewUnresolved),
             "delivery_check_repair_activity_absent" => Some(Self::CheckRepairActivityAbsent),
@@ -138,8 +163,8 @@ impl DeliveryRefusal {
     }
 
     /// The operator's next step for this refusal, as the delivery-refusal
-    /// reference states it. `run_id` fills the resume command for a forge
-    /// observation hold; other refusals do not resume the held run.
+    /// reference states it. `run_id` fills the command for completion holds
+    /// that resume the held run.
     #[must_use]
     pub fn operator_next_step(self, run_id: &str) -> String {
         match self {
@@ -164,6 +189,13 @@ impl DeliveryRefusal {
             Self::LandingConflict => {
                 "Repair the conflict, revalidate, and hand off again.".into()
             }
+            Self::CompletionConflict => {
+                concat!(
+                    "Repair the conflict on the pull request's branch, or rebase it onto its ",
+                    "base and push, then start a new delivery attempt. The task stays in review."
+                )
+                .into()
+            }
             Self::RequirementsUnsatisfied => {
                 "Satisfy the named gate. A stopped authorized owner landing with typed waiting_gate evidence resumes automatically after a fresh observation confirms the gate cleared, for at most three retries with 60/120/240-second minimum backoffs; explicit retries count toward that ceiling. Use Retry landing or orbit task retry-handoff for other stops and after the automatic retry budget is exhausted. Other deliveries need a new attempt.".into()
             }
@@ -173,6 +205,15 @@ impl DeliveryRefusal {
             Self::CompletionBudgetExpired => {
                 "Check the forge for the current pull-request state, then start a new delivery attempt.".into()
             }
+            Self::MergeInProgress => concat!(
+                "Check the pull request on the forge. If it has merged, retry landing ",
+                "so that merged evidence can complete the handoff. Do not send another ",
+                "merge while the forge still reports one in progress."
+            )
+            .into(),
+            Self::MergeQuotaUnsent => format!(
+                "After GitHub quota resets and capacity is available, run `orbit job resume {run_id}` to recheck the pull request and its gates."
+            ),
             Self::BaseChaseExhausted => {
                 "Resume on the next authorized owner drain pass. This run keeps its certified recovery and a fresh per-run chase budget.".into()
             }
@@ -184,6 +225,15 @@ impl DeliveryRefusal {
             ),
             Self::OriginUnavailable => {
                 "Wait for the origin to recover; a later normal admission retries the work. A task already in progress follows ordinary run failure handling instead.".into()
+            }
+            Self::DependencyNotDelivered => {
+                concat!(
+                    "Merge or land the dependency's pull request into the base; a later normal ",
+                    "admission then runs the task. Use `--ignore-dependency-delivery` only when ",
+                    "the dependency's work reached the base under another commit message. A task ",
+                    "already in progress follows ordinary run failure handling instead."
+                )
+                .into()
             }
             Self::CheckRepairActivityAbsent => {
                 "Configure step_failure_recovery and start a new authorized delivery run on the same head to admit another repair attempt while per-PR budget remains (this held run is terminal), or repair and publish a new head, then start a new delivery attempt. Exhausting the per-PR budget fails the run.".into()
@@ -201,7 +251,7 @@ impl DeliveryRefusal {
                 "Inspect explicit source repair for the publishing run, or discard the candidate (orbit task update <task-id> --status backlog --discard-candidate) so the next run implements fresh. The task is unchanged; do not resume this held run.".into()
             }
             Self::StaleBranch => {
-                "Inspect the retained branch or worktree, then move the branch aside or delete it only after confirming no retained work is needed; retrying setup without that recovery will refuse again.".into()
+                "For a retained branch or worktree, inspect it, then move the branch aside or delete it only after confirming no retained work is needed. For an owner base that a checkout holds, preserve that checkout's tracked changes and unpushed commits, reconcile it with origin, and do not delete it. For a diverged owner base that no checkout holds, keep its commits and reconcile the branch itself: check it out in a temporary worktree (`git worktree add <dir> <branch>`), merge origin/<base> into it, then remove that worktree; do not delete the branch. Then start a new delivery attempt. Retrying without that recovery will refuse again.".into()
             }
             Self::VisualNotEstablished | Self::VisualReviewUnresolved => {
                 "Inspect the held run. This refusal is no longer raised.".into()

@@ -5,20 +5,19 @@
 //! [`RoutedSessionPool`], or opens one, and parks it again after an intact
 //! answer; see [`super::pool`] for what that reuse may and may not carry.
 
-use std::process::{Child, Stdio};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
-use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};
 use super::discovery::unreachable;
 use super::local::crews_arguments;
 use super::pool::{RoutedSessionKey, RoutedSessionPool};
 use super::session::DestinationSession;
-use crate::remote::McpSessionAuthority;
+use crate::federated::config::Destination;
+use crate::remote::{McpSessionAuthority, SshConnection};
 
 /// The production probe: SSH-hosted MCP sessions, fresh per listing and
 /// pooled per destination for routed calls.
@@ -28,6 +27,7 @@ pub struct SshDestinationProbe {
     caller_machine_id: String,
     probe_timeout: Duration,
     delivery_timeout: Duration,
+    internal_drain_deadline: Option<Instant>,
     /// The mux's orchestrator attribution default, carried into each
     /// destination's own argv [ORB-11313]. A routed session forwards no
     /// session context of its own, so this travels the same way the caller
@@ -59,10 +59,18 @@ impl SshDestinationProbe {
             caller_machine_id,
             probe_timeout,
             delivery_timeout,
+            internal_drain_deadline: None,
             orchestrator,
             authority,
             pool: RoutedSessionPool::default(),
         }
+    }
+
+    /// Use a fresh SSH session for each internal drain call and cap both
+    /// routing and delivery by the same caller-supplied absolute deadline.
+    pub fn with_internal_drain_deadline(mut self, deadline: Instant) -> Self {
+        self.internal_drain_deadline = Some(deadline);
+        self
     }
 
     /// Park routed sessions in `pool` instead of a pool of this probe's own,
@@ -102,26 +110,53 @@ impl SshDestinationProbe {
 }
 
 impl DestinationProbe for SshDestinationProbe {
+    /// The implicit local destination has no SSH target, so this probe cannot
+    /// open it: the attention fan-out leaves it out by this answer [ORB-28043].
+    fn serves_local(&self) -> bool {
+        false
+    }
+
     fn open_internal_drain_route(
         &self,
         destination: &Destination,
     ) -> Result<Box<dyn RoutedSession>, OrbitError> {
-        Ok(Box::new(self.open_pooled_route(
-            destination,
-            SessionShape {
-                binding: None,
-                authority: McpSessionAuthority::Agent,
-                internal: true,
-                host_call: false,
-            },
-        )?))
+        let shape = SessionShape {
+            binding: None,
+            authority: McpSessionAuthority::Agent,
+            internal: true,
+            host_call: false,
+            origin_session_id: None,
+            origin_client_name: None,
+            self_reported_actor: None,
+            write_surface: None,
+            write_caller: None,
+        };
+        let session = match self.internal_drain_deadline {
+            Some(deadline) => {
+                let session = self.start_shaped_session(destination, shape, Some(deadline))?;
+                SshRoutedSession::new(session, self.delivery_timeout)
+            }
+            None => self.open_pooled_route(destination, shape)?,
+        };
+        Ok(Box::new(session))
     }
+
     fn open_worker_route(
         &self,
         destination: &Destination,
         context: &ToolSessionContext,
     ) -> Result<Box<dyn RoutedSession>, OrbitError> {
         let binding = context.worker_invocation.as_ref();
+        let write_surface = Some(
+            context
+                .write_surface
+                .unwrap_or(orbit_types::task::TaskWriteSurface::Mcp),
+        );
+        let write_caller = context
+            .write_caller
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         Ok(Box::new(self.open_pooled_route(
             destination,
             SessionShape {
@@ -129,6 +164,11 @@ impl DestinationProbe for SshDestinationProbe {
                 authority: self.session_authority(binding),
                 internal: false,
                 host_call: context.worker_host_call,
+                origin_session_id: context.origin_session_id.as_deref(),
+                origin_client_name: context.mcp_client_name.as_deref(),
+                self_reported_actor: context.self_reported_actor.as_deref(),
+                write_surface,
+                write_caller,
             },
         )?))
     }
@@ -154,19 +194,29 @@ impl DestinationProbe for SshDestinationProbe {
                 authority: self.authority,
                 internal: false,
                 host_call: false,
+                origin_session_id: None,
+                origin_client_name: None,
+                self_reported_actor: None,
+                write_surface: Some(orbit_types::task::TaskWriteSurface::Mcp),
+                write_caller: None,
             },
         )?))
     }
 }
 
 /// What a session asks of its destination: the argv flags `ssh` passes and
-/// the worker binding its handshake sends.
+/// the worker binding and caller provenance its handshake sends.
 #[derive(Clone, Copy)]
 struct SessionShape<'a> {
     binding: Option<&'a orbit_types::tool::WorkerInvocation>,
     authority: McpSessionAuthority,
     internal: bool,
     host_call: bool,
+    origin_session_id: Option<&'a str>,
+    origin_client_name: Option<&'a str>,
+    self_reported_actor: Option<&'a str>,
+    write_surface: Option<orbit_types::task::TaskWriteSurface>,
+    write_caller: Option<&'a str>,
 }
 
 impl SshDestinationProbe {
@@ -179,10 +229,15 @@ impl SshDestinationProbe {
             authority: self.authority,
             internal: false,
             host_call: false,
+            origin_session_id: None,
+            origin_client_name: None,
+            self_reported_actor: None,
+            write_surface: None,
+            write_caller: None,
         };
         self.pool
             .close_idle_for_destination(&self.pool_key(destination, shape));
-        self.start_shaped_session(destination, shape)
+        self.start_shaped_session(destination, shape, None)
     }
 
     /// A worker-bound session asks only for agent authority.
@@ -201,19 +256,41 @@ impl SshDestinationProbe {
         &self,
         destination: &Destination,
         shape: SessionShape<'_>,
+        deadline: Option<Instant>,
     ) -> Result<DestinationSession, OrbitError> {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(unreachable(
+                destination,
+                "the owner probe deadline expired before connecting".into(),
+            ));
+        }
         let child = spawn_destination_session(
             destination,
             &self.caller_machine_id,
             self.orchestrator.as_deref(),
-            shape.authority,
-            shape.internal,
-            shape.host_call,
+            shape,
+            if deadline.is_some() {
+                SshConnection::Dedicated
+            } else {
+                SshConnection::Shared
+            },
         )?;
         // The session is one process; the guard ends it on every path,
         // including the timeout path where the child is still mid-answer.
         let mut session = self.session_from_child(destination, child)?;
-        session.handshake_with_worker(shape.binding)?;
+        if let Some(deadline) = deadline {
+            session.bound_owner_probe(deadline);
+        }
+        session.handshake_with_provenance(
+            shape.binding,
+            super::session::HandshakeProvenance {
+                origin_session_id: shape.origin_session_id,
+                origin_client_name: shape.origin_client_name,
+                self_reported_actor: shape.self_reported_actor,
+                write_surface: shape.write_surface,
+                write_caller: shape.write_caller,
+            },
+        )?;
         Ok(session)
     }
 
@@ -231,6 +308,11 @@ impl SshDestinationProbe {
             internal: shape.internal,
             worker_host: shape.host_call,
             worker_invocation: shape.binding.cloned(),
+            origin_session_id: shape.origin_session_id.map(ToOwned::to_owned),
+            origin_client_name: shape.origin_client_name.map(ToOwned::to_owned),
+            self_reported_actor: shape.self_reported_actor.map(ToOwned::to_owned),
+            write_surface: shape.write_surface,
+            write_caller: shape.write_caller.map(ToOwned::to_owned),
             line_cap,
         }
     }
@@ -284,7 +366,7 @@ impl SshDestinationProbe {
             drop(session);
         }
         self.pool.close_idle_for_destination(&key);
-        let session = self.start_shaped_session(destination, shape)?;
+        let session = self.start_shaped_session(destination, shape, None)?;
         Ok(SshRoutedSession::new(session, self.delivery_timeout)
             .returning_to(self.pool.clone(), key))
     }
@@ -455,9 +537,8 @@ fn spawn_destination_session(
     destination: &Destination,
     caller_machine_id: &str,
     orchestrator: Option<&str>,
-    authority: McpSessionAuthority,
-    internal: bool,
-    worker_host: bool,
+    shape: SessionShape<'_>,
+    connection: SshConnection,
 ) -> Result<Child, OrbitError> {
     let ssh = destination.ssh_target().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
@@ -466,14 +547,14 @@ fn spawn_destination_session(
         ))
     })?;
     let mut remote =
-        crate::remote::remote_serve_command(caller_machine_id, orchestrator, authority);
-    if internal {
+        crate::remote::remote_serve_command(caller_machine_id, orchestrator, shape.authority);
+    if shape.internal {
         remote.push_str(" --internal-drain");
     }
-    if worker_host {
+    if shape.host_call {
         remote.push_str(" --worker-host");
     }
-    crate::remote::ssh_command(ssh)?
+    crate::remote::ssh_command(ssh, connection)?
         .arg(remote)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

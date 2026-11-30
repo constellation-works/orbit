@@ -14,6 +14,7 @@ mod worktree_failure;
 use orbit_agent::loop_engine::InMemorySink;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, JobOutcome, ReviewerInvocationRequest, V2AuditWriter, V2DispatchInput,
     V2SqliteSink, dispatch_v2_activity, execute_job_with_resume,
@@ -32,6 +33,414 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+macro_rules! runtime_contracts {
+    ($name:ident: $($row:ident),+ $(,)?) => {
+        #[test]
+        fn $name() {
+            crate::git_fixture::isolated(module_path!(), stringify!($name), || {
+                crate::git_fixture::run_scenarios(&[$((stringify!($row), $row as fn())),+]);
+            });
+        }
+    };
+}
+
+pub(crate) const REVIEWER: &str = "agent_review_repair";
+pub(crate) const RECOVERY: &str = "step_failure_recovery";
+
+struct GraphRun {
+    host: GraphHost,
+    result: Result<JobOutcome, DispatchError>,
+    events: Vec<V2AuditEvent>,
+}
+impl GraphRun {
+    fn succeeded(&self) -> bool {
+        matches!(&self.result, Ok(outcome) if outcome.success)
+    }
+    fn outcome(&self) -> &JobOutcome {
+        self.result.as_ref().expect("job ran to an outcome")
+    }
+    fn loop_iteration_ends(&self) -> Vec<(u32, bool)> {
+        let mut ends = Vec::new();
+        for event in &self.events {
+            if let V2AuditEventKind::LoopIterationEnd {
+                iteration, broke, ..
+            } = &event.kind
+            {
+                ends.push((*iteration, *broke));
+            }
+        }
+        ends
+    }
+    fn did_not_converge(&self) -> bool {
+        has_event(&self.events, |kind| {
+            matches!(kind, V2AuditEventKind::LoopDidNotConverge { .. })
+        })
+    }
+    fn step_join_outcomes(&self, step_id: &str, mode: &str) -> Option<Vec<(String, String)>> {
+        for event in &self.events {
+            if let V2AuditEventKind::StepJoin {
+                step_id: id,
+                mode: m,
+                branch_outcomes,
+            } = &event.kind
+                && id == step_id
+                && m == mode
+            {
+                let mut outcomes = Vec::new();
+                for branch in branch_outcomes {
+                    outcomes.push((branch.branch_id.clone(), branch.outcome.clone()));
+                }
+                return Some(outcomes);
+            }
+        }
+        None
+    }
+    fn fanout_dispatched(&self, step_id: &str, count: u32) -> bool {
+        has_event(&self.events, |kind| {
+            matches!(kind, V2AuditEventKind::FanoutDispatched { step_id: id, worker_count }
+                if id == step_id && *worker_count == count)
+        })
+    }
+    fn fanin_joined(&self, collected: u32, failed: u32) -> bool {
+        has_event(&self.events, |kind| {
+            matches!(kind, V2AuditEventKind::FaninJoined { collected: c, failed: f, .. }
+                if *c == collected && *f == failed)
+        })
+    }
+    fn step_skipped(&self, step_id: &str) -> bool {
+        has_event(
+            &self.events,
+            |kind| matches!(kind, V2AuditEventKind::StepSkipped { step_id: id, .. } if id == step_id),
+        )
+    }
+    fn has_worker_state(&self) -> bool {
+        has_event(&self.events, |kind| {
+            matches!(kind, V2AuditEventKind::WorkerState { .. })
+        })
+    }
+}
+
+/// Runs the `probe` action: sleep `sleep_ms`, then panic, fail or echo the input back.
+#[derive(Default)]
+struct GraphHost {
+    calls: Mutex<Vec<Value>>,
+    checkpoints: Mutex<BTreeMap<u32, Value>>,
+    compound_outputs: Mutex<BTreeMap<u32, BTreeMap<String, Value>>>,
+    in_flight: AtomicUsize,
+    peak_in_flight: AtomicUsize,
+}
+impl GraphHost {
+    fn calls(&self) -> Vec<Value> {
+        self.calls.lock().expect("call log").clone()
+    }
+    fn labels(&self) -> Vec<String> {
+        let mut labels = Vec::new();
+        for input in self.calls() {
+            labels.push(input["label"].as_str().unwrap_or_default().to_string());
+        }
+        labels
+    }
+    fn peak_in_flight(&self) -> usize {
+        self.peak_in_flight.load(Ordering::SeqCst)
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for GraphHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            assert_eq!(action, "probe", "graph fixtures dispatch only `probe`");
+            self.calls.lock().expect("call log").push(input.clone());
+            let in_flight = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            self.peak_in_flight.fetch_max(in_flight, Ordering::SeqCst);
+            let flag = |name: &str| input[name] == json!(true) || input[name] == json!("true");
+            let sleep_ms = input["sleep_ms"]
+                .as_u64()
+                .or_else(|| input["sleep_ms"].as_str().and_then(|ms| ms.parse().ok()))
+                .unwrap_or(0);
+            std::thread::sleep(Duration::from_millis(sleep_ms));
+            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            assert!(!flag("panic"), "probe panicked for {}", input["label"]);
+            if flag("fail") {
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: format!("probe failed for {}", input["label"]),
+                });
+            }
+            Ok(input.clone())
+        }
+    }
+}
+
+impl_test_host! { impl HostEnvironment for GraphHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for GraphHost {} }
+
+impl_test_host! { impl RunLifecycle for GraphHost {} }
+
+impl_test_host! {
+    impl Recovery for GraphHost {
+        fn checkpoint_step(
+            &self,
+            _run_id: &str,
+            step_index: u32,
+            _step_id: &str,
+            output: &Value,
+            compound_outputs: &BTreeMap<String, Value>,
+            _: &std::collections::BTreeMap<
+                String,
+                orbit_types::workflow::activity_job::ScriptOutputSet,
+            >,
+        ) -> Result<(), DispatchError> {
+            let mut compounds = self.compound_outputs.lock().unwrap();
+            compounds.insert(step_index, compound_outputs.clone());
+            let mut checkpoints = self.checkpoints.lock().expect("checkpoints");
+            checkpoints.insert(step_index, output.clone());
+            Ok(())
+        }
+    }
+}
+
+impl_test_host! { impl ReviewGate for GraphHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for GraphHost {}
+}
+
+/// A host that records every action and answers with `respond`.
+struct StubHost<F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync> {
+    calls: Mutex<Vec<String>>,
+    respond: F,
+}
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] Dispatch for StubHost<F> {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _: &Value,
+            input: &Value,
+            _: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            self.calls.lock().unwrap().push(action.to_string());
+            (self.respond)(action, input)
+        }
+    }
+}
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] HostEnvironment for StubHost<F> {}
+}
+
+impl_test_host! { impl[
+    <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+] RuntimeHostRunSettings for StubHost<F> {} }
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] RunLifecycle for StubHost<F> {}
+}
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] Recovery for StubHost<F> {}
+}
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] ReviewGate for StubHost<F> {}
+}
+
+impl_test_host! {
+    impl [
+        <F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
+    ] RuntimeHostProcessEnvironment for StubHost<F> {}
+}
+
+struct ScriptedHost {
+    implement_output: Value,
+    calls: Mutex<Vec<(String, Value)>>,
+}
+impl ScriptedHost {
+    fn new(implement_output: Value) -> Self {
+        Self {
+            implement_output,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+    fn preserve_call(&self) -> Value {
+        for (action, input) in self.calls.lock().expect("call log").iter() {
+            if action == "preserve_candidate" {
+                return input.clone();
+            }
+        }
+        panic!("failure activity ran")
+    }
+    fn expect_actions(&self, expected: &[&str], case: &str) {
+        let actions = self.actions();
+        let refs: Vec<&str> = actions.iter().map(String::as_str).collect();
+        assert_eq!(refs, expected, "{case}: dispatch sequence");
+    }
+    fn actions(&self) -> Vec<String> {
+        let mut actions = Vec::new();
+        for (action, _) in self.calls.lock().expect("call log").iter() {
+            actions.push(action.clone());
+        }
+        actions
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for ScriptedHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _: &Value,
+            input: &Value,
+            _: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            self.calls
+                .lock()
+                .expect("call log")
+                .push((action.to_string(), input.clone()));
+            if action == "implement" {
+                Ok(self.implement_output.clone())
+            } else {
+                Ok(json!({}))
+            }
+        }
+    }
+}
+
+impl_test_host! { impl HostEnvironment for ScriptedHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for ScriptedHost {} }
+
+impl_test_host! { impl RunLifecycle for ScriptedHost {} }
+
+impl_test_host! { impl Recovery for ScriptedHost {} }
+
+impl_test_host! { impl ReviewGate for ScriptedHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for ScriptedHost {}
+}
+
+/// Serves the stub gate steps, a reviewer that fails its first `failures`
+/// dispatches like an unavailable provider, and a recovery that succeeds.
+struct ReviewerHost {
+    failures_left: Mutex<usize>,
+    calls: Mutex<Vec<&'static str>>,
+    invocations: Mutex<Vec<ReviewerInvocationRequest>>,
+}
+impl ReviewerHost {
+    fn failing(failures: usize) -> Self {
+        Self {
+            failures_left: Mutex::new(failures),
+            calls: Mutex::default(),
+            invocations: Mutex::default(),
+        }
+    }
+    fn calls(&self) -> Vec<&'static str> {
+        self.calls.lock().expect("call log").clone()
+    }
+    fn invocations(&self) -> Vec<ReviewerInvocationRequest> {
+        self.invocations.lock().expect("invocations").clone()
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for ReviewerHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            _input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            match action {
+                "worktree" => Ok(
+                    json!({"job_run_id": "review-run", "workspace_path": "/worktrees/review-run"}),
+                ),
+                "review_gate_admit" => Ok(
+                    json!({
+                        "applies": true,
+                        "decision": "admitted",
+                        "first_task_id": "T-1",
+                        "attempt_id": "rvw-1",
+                        "lineage_key": "lineage-1",
+                        "manifest_artifact": "review-manifest.json",
+                        "report_artifact": "review-report.json",
+                        "reviewer": {"crew": "reviewers"},
+                    }),
+                ),
+                REVIEWER => {
+                    self.calls.lock().expect("call log").push(REVIEWER);
+                    let mut failures_left = self.failures_left.lock().expect("failures");
+                    if *failures_left == 0 {
+                        return Ok(json!({ "summary": "reviewed", "verdict": "accept" }));
+                    }
+                    *failures_left = failures_left.saturating_sub(1);
+                    Err(DispatchError::CliInvocationFailed(
+                        "provider overloaded".to_string(),
+                    ))
+                }
+                RECOVERY => {
+                    self.calls.lock().expect("call log").push(RECOVERY);
+                    Ok(json!({ "recovered": true }))
+                }
+                other => panic!("unexpected action `{other}`"),
+            }
+        }
+    }
+}
+
+impl_test_host! { impl HostEnvironment for ReviewerHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for ReviewerHost {} }
+
+impl_test_host! { impl RunLifecycle for ReviewerHost {} }
+
+impl_test_host! {
+    impl Recovery for ReviewerHost {
+        fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+            Ok(None)
+        }
+    }
+}
+
+impl_test_host! {
+    impl ReviewGate for ReviewerHost {
+        fn record_reviewer_invocation(
+            &self,
+            request: &ReviewerInvocationRequest,
+        ) -> Result<Option<u64>, OrbitError> {
+            self.invocations
+                .lock()
+                .expect("invocations")
+                .push(request.clone());
+            Ok(None)
+        }
+    }
+}
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for ReviewerHost {}
+}
+
 /// [ORB-13115] A deterministic step's binding comes from the dispatch, not its tool arguments.
 fn a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_args() {
     use orbit_agent::loop_engine::audit::{AuditSink, NullSink};
@@ -40,32 +449,52 @@ fn a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_ar
     struct BindingHost {
         seen: Mutex<Option<ToolContext>>,
     }
-    impl orbit_engine::test_support::NullRuntimeHost for BindingHost {
-        fn tool_context_for_activity(
-            &self,
-            run_id: Option<&str>,
-            _: Option<&str>,
-            _: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
-            _: Option<&[String]>,
-        ) -> ToolContext {
-            ToolContext {
-                activity_binding: run_id.map(|job_run_id| ActivityBinding {
-                    job_run_id: job_run_id.to_string(),
-                    task_id: None,
-                }),
-                ..ToolContext::default()
+
+    impl_test_host! {
+        impl Dispatch for BindingHost {
+            fn run_deterministic(
+                &self,
+                _: &str,
+                _: &Value,
+                _: &Value,
+                tool_context: ToolContext,
+            ) -> Result<Value, DispatchError> {
+                *self.seen.lock().expect("seen") = Some(tool_context);
+                Ok(json!({}))
             }
         }
-        fn run_deterministic(
-            &self,
-            _: &str,
-            _: &Value,
-            _: &Value,
-            tool_context: ToolContext,
-        ) -> Result<Value, DispatchError> {
-            *self.seen.lock().expect("seen") = Some(tool_context);
-            Ok(json!({}))
+    }
+
+    impl_test_host! { impl HostEnvironment for BindingHost {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for BindingHost {} }
+
+    impl_test_host! { impl RunLifecycle for BindingHost {} }
+
+    impl_test_host! {
+        impl Recovery for BindingHost {
+            fn tool_context_for_activity(
+                &self,
+                run_id: Option<&str>,
+                _: Option<&str>,
+                _: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
+                _: Option<&[String]>,
+            ) -> ToolContext {
+                ToolContext {
+                    activity_binding: run_id.map(|job_run_id| ActivityBinding {
+                        job_run_id: job_run_id.to_string(),
+                        task_id: None,
+                    }),
+                    ..ToolContext::default()
+                }
+            }
         }
+    }
+
+    impl_test_host! { impl ReviewGate for BindingHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for BindingHost {}
     }
     let spec = scripted_activity("plugin.tool_call").spec;
     let sink: Arc<dyn AuditSink> = Arc::new(NullSink);
@@ -106,7 +535,7 @@ pub(crate) fn build_writer_and_sinks(
     let _ = std::fs::create_dir_all(&blob_dir);
     let inner = Arc::new(InMemorySink::new(blob_dir));
     let envelope = Arc::new(V2SqliteSink::for_audit_root(
-        Arc::new(orbit_store::Store::open_in_memory().expect("open sqlite sink")),
+        orbit_store::Store::open_in_memory().expect("open sqlite sink"),
         "ws_smoke",
         run_id,
         audit_root,
@@ -286,6 +715,116 @@ fn loop_iterates_until_break_failure_or_budget() {
             assert!(no_calls, "{case}: refused before iterating");
         }
     }
+}
+/// `fail_when_exhausted` fails a loop that spends its ceiling without `break_when`; the default, an early break and a spent time budget keep success.
+fn a_loop_opting_in_fails_when_it_exhausts_its_ceiling() {
+    let counting_loop = |opt_in: Option<bool>, stop: bool, timeout: Option<&str>| {
+        let mut block = json!({"max_iterations": 3, "break_when": "{{ steps.body.output.stop }} == true",
+            "steps": [probe_step("body", json!({"label": "tick", "stop": stop, "fail": false, "panic": false, "sleep_ms": 0}))]});
+        if let Some(opt_in) = opt_in {
+            block["fail_when_exhausted"] = json!(opt_in);
+        }
+        if let Some(timeout) = timeout {
+            block["timeout_seconds"] = json!(timeout);
+        }
+        job_asset(json!([{"id": "spin", "loop": block}]))
+    };
+    // (case, opt-in, body stops, timeout, success, iterations, broke, not_converged)
+    let cases = [
+        (
+            "opted in, never breaks",
+            Some(true),
+            false,
+            None,
+            false,
+            3,
+            false,
+            true,
+        ),
+        ("default exhausts", None, false, None, true, 3, false, true),
+        (
+            "explicit false exhausts",
+            Some(false),
+            false,
+            None,
+            true,
+            3,
+            false,
+            true,
+        ),
+        (
+            "opted in, breaks early",
+            Some(true),
+            true,
+            None,
+            true,
+            1,
+            true,
+            false,
+        ),
+        (
+            "opted in, budget spent",
+            Some(true),
+            false,
+            Some("0"),
+            true,
+            0,
+            false,
+            true,
+        ),
+    ];
+    for (case, opt_in, stop, timeout, success, iterations, broke, not_converged) in cases {
+        let run = run_graph_job(&counting_loop(opt_in, stop, timeout), json!({}));
+        assert_eq!(run.succeeded(), success, "{case}: {:?}", run.result);
+        assert_eq!(run.did_not_converge(), not_converged, "{case}");
+        assert_eq!(run.host.calls().len(), iterations, "{case}: body runs");
+        let outcome = run.outcome();
+        if success {
+            let spin = &outcome.pipeline["spin"];
+            assert_eq!(spin["iterations"], json!(iterations), "{case}");
+            assert_eq!(spin["broke"], json!(broke), "{case}");
+            assert!(outcome.failure_code.is_none(), "{case}");
+        } else {
+            let code = outcome.failure_code.as_ref().map(|code| code.as_str());
+            assert_eq!(code, Some("loop_exhausted"), "{case}");
+            let message = outcome.message.as_deref().unwrap_or_default();
+            assert!(
+                message.contains("`spin`")
+                    && message.contains("exhausted 3 iterations")
+                    && message.contains("max_iterations 3"),
+                "{case}: {message}"
+            );
+        }
+    }
+    // Existing jobs serialize unchanged: the field appears only when set.
+    for (opt_in, present) in [(None, false), (Some(false), false), (Some(true), true)] {
+        let serialized =
+            serde_json::to_value(counting_loop(opt_in, false, None)).expect("job serializes");
+        let text = serialized.to_string();
+        assert_eq!(
+            text.contains("fail_when_exhausted"),
+            present,
+            "{opt_in:?}: {text}"
+        );
+    }
+}
+/// The shipped pull drain fails closed when it spends its ceiling.
+fn the_shipped_pull_drain_loop_fails_when_exhausted() {
+    use orbit_types::workflow::activity_job::JobV2StepBody;
+    let path = workspace_root().join("crates/orbit-core/assets/jobs/workspace_pull_pipeline.yaml");
+    let yaml = std::fs::read_to_string(path).expect("read the shipped pull pipeline");
+    let job = load_job_asset(&yaml)
+        .expect("the shipped pull pipeline loads")
+        .spec;
+    let drain = job
+        .steps
+        .iter()
+        .find(|step| step.id == "drain")
+        .expect("drain step");
+    let JobV2StepBody::Loop { loop_ } = &drain.body else {
+        panic!("drain is a loop");
+    };
+    assert!(loop_.fail_when_exhausted && loop_.break_when.is_some());
 }
 /// Non-array JSON items fail naming `fan_out.items`/`loop.items`; arrays and bare `A, B` still parse.
 fn items_expression_rejects_non_array_json() {
@@ -514,78 +1053,6 @@ fn assert_no_retry_or_recovery(events: &[V2AuditEvent], case: &str) {
     );
 }
 
-struct GraphRun {
-    host: GraphHost,
-    result: Result<JobOutcome, DispatchError>,
-    events: Vec<V2AuditEvent>,
-}
-impl GraphRun {
-    fn succeeded(&self) -> bool {
-        matches!(&self.result, Ok(outcome) if outcome.success)
-    }
-    fn outcome(&self) -> &JobOutcome {
-        self.result.as_ref().expect("job ran to an outcome")
-    }
-    fn loop_iteration_ends(&self) -> Vec<(u32, bool)> {
-        let mut ends = Vec::new();
-        for event in &self.events {
-            if let V2AuditEventKind::LoopIterationEnd {
-                iteration, broke, ..
-            } = &event.kind
-            {
-                ends.push((*iteration, *broke));
-            }
-        }
-        ends
-    }
-    fn did_not_converge(&self) -> bool {
-        has_event(&self.events, |kind| {
-            matches!(kind, V2AuditEventKind::LoopDidNotConverge { .. })
-        })
-    }
-    fn step_join_outcomes(&self, step_id: &str, mode: &str) -> Option<Vec<(String, String)>> {
-        for event in &self.events {
-            if let V2AuditEventKind::StepJoin {
-                step_id: id,
-                mode: m,
-                branch_outcomes,
-            } = &event.kind
-                && id == step_id
-                && m == mode
-            {
-                let mut outcomes = Vec::new();
-                for branch in branch_outcomes {
-                    outcomes.push((branch.branch_id.clone(), branch.outcome.clone()));
-                }
-                return Some(outcomes);
-            }
-        }
-        None
-    }
-    fn fanout_dispatched(&self, step_id: &str, count: u32) -> bool {
-        has_event(&self.events, |kind| {
-            matches!(kind, V2AuditEventKind::FanoutDispatched { step_id: id, worker_count }
-                if id == step_id && *worker_count == count)
-        })
-    }
-    fn fanin_joined(&self, collected: u32, failed: u32) -> bool {
-        has_event(&self.events, |kind| {
-            matches!(kind, V2AuditEventKind::FaninJoined { collected: c, failed: f, .. }
-                if *c == collected && *f == failed)
-        })
-    }
-    fn step_skipped(&self, step_id: &str) -> bool {
-        has_event(
-            &self.events,
-            |kind| matches!(kind, V2AuditEventKind::StepSkipped { step_id: id, .. } if id == step_id),
-        )
-    }
-    fn has_worker_state(&self) -> bool {
-        has_event(&self.events, |kind| {
-            matches!(kind, V2AuditEventKind::WorkerState { .. })
-        })
-    }
-}
 fn run_graph_job(job: &orbit_types::workflow::JobV2, input: Value) -> GraphRun {
     run_graph_job_with_resume(job, input, None)
 }
@@ -643,53 +1110,74 @@ fn incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpo
             self.calls.lock().unwrap().clone()
         }
     }
-    impl orbit_engine::test_support::NullRuntimeHost for DiagnosticHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _: &Value,
-            _: &Value,
-            _: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            self.calls.lock().unwrap().push(action.to_string());
-            match action {
-                "probe_rebase" => match self.conflict.lock().unwrap().take() {
-                    Some(conflict) => {
-                        Err(DispatchError::RecoverableVcsConflict(Box::new(conflict)))
-                    }
-                    None => Ok(json!({"rebased": true})),
-                },
-                "resolve_conflict" => Ok(json!({})),
-                _ => panic!("unexpected action {action}"),
+
+    impl_test_host! {
+        impl Dispatch for DiagnosticHost {
+            fn run_deterministic(
+                &self,
+                action: &str,
+                _: &Value,
+                _: &Value,
+                _: orbit_tools::ToolContext,
+            ) -> Result<Value, DispatchError> {
+                self.calls.lock().unwrap().push(action.to_string());
+                match action {
+                    "probe_rebase" => match self.conflict.lock().unwrap().take() {
+                        Some(conflict) => {
+                            Err(DispatchError::RecoverableVcsConflict(Box::new(conflict)))
+                        }
+                        None => Ok(json!({"rebased": true})),
+                    },
+                    "resolve_conflict" => Ok(json!({})),
+                    _ => panic!("unexpected action {action}"),
+                }
             }
         }
-        fn checkpoint_step_diagnostic(
-            &self,
-            _: &str,
-            step_id: &str,
-            output: &Value,
-        ) -> Result<(), DispatchError> {
-            let mut state = self.state.lock().unwrap();
-            state.record_pipeline_output(step_id, output.clone());
-            Ok(())
+    }
+
+    impl_test_host! { impl HostEnvironment for DiagnosticHost {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for DiagnosticHost {} }
+
+    impl_test_host! { impl RunLifecycle for DiagnosticHost {} }
+
+    impl_test_host! {
+        impl Recovery for DiagnosticHost {
+            fn checkpoint_step_diagnostic(
+                &self,
+                _: &str,
+                step_id: &str,
+                output: &Value,
+            ) -> Result<(), DispatchError> {
+                let mut state = self.state.lock().unwrap();
+                state.record_pipeline_output(step_id, output.clone());
+                Ok(())
+            }
+
+            fn checkpoint_step(
+                &self,
+                _: &str,
+                index: u32,
+                step_id: &str,
+                output: &Value,
+                _: &BTreeMap<String, Value>,
+                _: &std::collections::BTreeMap<
+                    String,
+                    orbit_types::workflow::activity_job::ScriptOutputSet,
+                >,
+            ) -> Result<(), DispatchError> {
+                let mut state = self.state.lock().unwrap();
+                state.record_step(index, JobRunState::Success, Some(output.clone()), None);
+                state.record_pipeline_output(step_id, output.clone());
+                Ok(())
+            }
         }
-        fn checkpoint_step(
-            &self,
-            _: &str,
-            index: u32,
-            step_id: &str,
-            output: &Value,
-            _: &BTreeMap<String, Value>,
-            _: &std::collections::BTreeMap<
-                String,
-                orbit_types::workflow::activity_job::ScriptOutputSet,
-            >,
-        ) -> Result<(), DispatchError> {
-            let mut state = self.state.lock().unwrap();
-            state.record_step(index, JobRunState::Success, Some(output.clone()), None);
-            state.record_pipeline_output(step_id, output.clone());
-            Ok(())
-        }
+    }
+
+    impl_test_host! { impl ReviewGate for DiagnosticHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for DiagnosticHost {}
     }
     let conflict = |path: &str, resolvable: bool| RecoverableVcsConflict {
         operation: "git_rebase".into(),
@@ -772,77 +1260,7 @@ fn incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpo
         )));
     }
 }
-/// Runs the `probe` action: sleep `sleep_ms`, then panic, fail or echo the input back.
-#[derive(Default)]
-struct GraphHost {
-    calls: Mutex<Vec<Value>>,
-    checkpoints: Mutex<BTreeMap<u32, Value>>,
-    compound_outputs: Mutex<BTreeMap<u32, BTreeMap<String, Value>>>,
-    in_flight: AtomicUsize,
-    peak_in_flight: AtomicUsize,
-}
-impl GraphHost {
-    fn calls(&self) -> Vec<Value> {
-        self.calls.lock().expect("call log").clone()
-    }
-    fn labels(&self) -> Vec<String> {
-        let mut labels = Vec::new();
-        for input in self.calls() {
-            labels.push(input["label"].as_str().unwrap_or_default().to_string());
-        }
-        labels
-    }
-    fn peak_in_flight(&self) -> usize {
-        self.peak_in_flight.load(Ordering::SeqCst)
-    }
-}
-impl orbit_engine::test_support::NullRuntimeHost for GraphHost {
-    fn checkpoint_step(
-        &self,
-        _run_id: &str,
-        step_index: u32,
-        _step_id: &str,
-        output: &Value,
-        compound_outputs: &BTreeMap<String, Value>,
-        _: &std::collections::BTreeMap<
-            String,
-            orbit_types::workflow::activity_job::ScriptOutputSet,
-        >,
-    ) -> Result<(), DispatchError> {
-        let mut compounds = self.compound_outputs.lock().unwrap();
-        compounds.insert(step_index, compound_outputs.clone());
-        let mut checkpoints = self.checkpoints.lock().expect("checkpoints");
-        checkpoints.insert(step_index, output.clone());
-        Ok(())
-    }
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _config: &Value,
-        input: &Value,
-        _tool_context: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        assert_eq!(action, "probe", "graph fixtures dispatch only `probe`");
-        self.calls.lock().expect("call log").push(input.clone());
-        let in_flight = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-        self.peak_in_flight.fetch_max(in_flight, Ordering::SeqCst);
-        let flag = |name: &str| input[name] == json!(true) || input[name] == json!("true");
-        let sleep_ms = input["sleep_ms"]
-            .as_u64()
-            .or_else(|| input["sleep_ms"].as_str().and_then(|ms| ms.parse().ok()))
-            .unwrap_or(0);
-        std::thread::sleep(Duration::from_millis(sleep_ms));
-        self.in_flight.fetch_sub(1, Ordering::SeqCst);
-        assert!(!flag("panic"), "probe panicked for {}", input["label"]);
-        if flag("fail") {
-            return Err(DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: format!("probe failed for {}", input["label"]),
-            });
-        }
-        Ok(input.clone())
-    }
-}
+
 /// The shipped `review` step retries, then recovers, a fault-injected reviewer; only reviewer dispatches report invocation start/end.
 fn the_shipped_review_step_retries_then_recovers_a_failing_reviewer() {
     for (failures, succeeds, expected_calls) in [
@@ -895,8 +1313,7 @@ fn the_shipped_review_step_retries_then_recovers_a_failing_reviewer() {
         }
     }
 }
-pub(crate) const REVIEWER: &str = "agent_review_repair";
-pub(crate) const RECOVERY: &str = "step_failure_recovery";
+
 /// Provider-unavailable dispatch errors bypass recovery (the CLI-outcome case lives in v2_cli_agent).
 fn provider_unavailable_dispatch_errors_do_not_attempt_recovery() {
     let host = StubHost {
@@ -1194,76 +1611,7 @@ fn malformed_regression_from_fails_implement_one_before_delivery() {
         assert_valid_output_delivers(output);
     }
 }
-/// A host that records every action and answers with `respond`.
-struct StubHost<F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync> {
-    calls: Mutex<Vec<String>>,
-    respond: F,
-}
-impl<F: Fn(&str, &Value) -> Result<Value, DispatchError> + Send + Sync>
-    orbit_engine::test_support::NullRuntimeHost for StubHost<F>
-{
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _: &Value,
-        input: &Value,
-        _: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        self.calls.lock().unwrap().push(action.to_string());
-        (self.respond)(action, input)
-    }
-}
-struct ScriptedHost {
-    implement_output: Value,
-    calls: Mutex<Vec<(String, Value)>>,
-}
-impl ScriptedHost {
-    fn new(implement_output: Value) -> Self {
-        Self {
-            implement_output,
-            calls: Mutex::new(Vec::new()),
-        }
-    }
-    fn preserve_call(&self) -> Value {
-        for (action, input) in self.calls.lock().expect("call log").iter() {
-            if action == "preserve_candidate" {
-                return input.clone();
-            }
-        }
-        panic!("failure activity ran")
-    }
-    fn expect_actions(&self, expected: &[&str], case: &str) {
-        let actions = self.actions();
-        let refs: Vec<&str> = actions.iter().map(String::as_str).collect();
-        assert_eq!(refs, expected, "{case}: dispatch sequence");
-    }
-    fn actions(&self) -> Vec<String> {
-        let mut actions = Vec::new();
-        for (action, _) in self.calls.lock().expect("call log").iter() {
-            actions.push(action.clone());
-        }
-        actions
-    }
-}
-impl orbit_engine::test_support::NullRuntimeHost for ScriptedHost {
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _: &Value,
-        input: &Value,
-        _: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        self.calls
-            .lock()
-            .expect("call log")
-            .push((action.to_string(), input.clone()));
-        if action == "implement" {
-            Ok(self.implement_output.clone())
-        } else {
-            Ok(json!({}))
-        }
-    }
-}
+
 /// One retrying, recovering `implement` step, optionally resolved under a
 /// catalog activity name (as the shipped resolver sets for
 /// `target: activity:agent_implement`).
@@ -1311,7 +1659,7 @@ fn run_job_resume(
     job: &orbit_types::workflow::JobV2,
     input: Value,
     run_id: &str,
-    host: &impl orbit_engine::test_support::NullRuntimeHost,
+    host: &impl orbit_engine::RuntimeHost,
     resume: Option<&PipelineState>,
 ) -> (Result<JobOutcome, DispatchError>, Vec<V2AuditEvent>) {
     let audit = tempfile::tempdir().expect("audit tempdir");
@@ -1416,75 +1764,7 @@ fn shipped_review_step_job() -> orbit_types::workflow::JobV2 {
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).expect("resolve the review step");
     job
 }
-/// Serves the stub gate steps, a reviewer that fails its first `failures`
-/// dispatches like an unavailable provider, and a recovery that succeeds.
-struct ReviewerHost {
-    failures_left: Mutex<usize>,
-    calls: Mutex<Vec<&'static str>>,
-    invocations: Mutex<Vec<ReviewerInvocationRequest>>,
-}
-impl ReviewerHost {
-    fn failing(failures: usize) -> Self {
-        Self {
-            failures_left: Mutex::new(failures),
-            calls: Mutex::default(),
-            invocations: Mutex::default(),
-        }
-    }
-    fn calls(&self) -> Vec<&'static str> {
-        self.calls.lock().expect("call log").clone()
-    }
-    fn invocations(&self) -> Vec<ReviewerInvocationRequest> {
-        self.invocations.lock().expect("invocations").clone()
-    }
-}
-impl orbit_engine::test_support::NullRuntimeHost for ReviewerHost {
-    fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
-        Ok(None)
-    }
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _config: &Value,
-        _input: &Value,
-        _tool_context: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        match action {
-            "worktree" => {
-                Ok(json!({"job_run_id": "review-run", "workspace_path": "/worktrees/review-run"}))
-            }
-            "review_gate_admit" => Ok(
-                json!({"applies": true, "decision": "admitted", "first_task_id": "T-1", "attempt_id": "rvw-1", "lineage_key": "lineage-1", "manifest_artifact": "review-manifest.json", "report_artifact": "review-report.json", "reviewer": {"crew": "reviewers"}}),
-            ),
-            REVIEWER => {
-                self.calls.lock().expect("call log").push(REVIEWER);
-                let mut failures_left = self.failures_left.lock().expect("failures");
-                if *failures_left == 0 {
-                    return Ok(json!({ "summary": "reviewed", "verdict": "accept" }));
-                }
-                *failures_left = failures_left.saturating_sub(1);
-                Err(DispatchError::CliInvocationFailed(
-                    "provider overloaded".to_string(),
-                ))
-            }
-            RECOVERY => {
-                self.calls.lock().expect("call log").push(RECOVERY);
-                Ok(json!({ "recovered": true }))
-            }
-            other => panic!("unexpected action `{other}`"),
-        }
-    }
-    fn record_reviewer_invocation(
-        &self,
-        request: &ReviewerInvocationRequest,
-    ) -> Result<Option<u64>, OrbitError> {
-        self.invocations
-            .lock()
-            .expect("invocations")
-            .push(request.clone());
-        Ok(None)
-    }
-}
+
 /// An admission refusal in the shipped prefix stops the graph before `implement_one`.
 fn exhausted_review_preflight_stops_the_shipped_pipeline_before_implementation() {
     let shipped = shipped_pipeline();
@@ -1598,41 +1878,58 @@ fn leaf_completion_records_file_and_store_waits_without_leaking_between_steps() 
         let refusal = acquire_exclusive_file_lock(&path, "fixture waiter", opts).unwrap_err();
         assert_eq!(refusal.kind(), std::io::ErrorKind::TimedOut);
     }
-    impl orbit_engine::test_support::NullRuntimeHost for WaitHost {
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _: &Value,
-            _: &Value,
-            _: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            match action {
-                "file_wait" | "failed_wait" => {
-                    file_wait_times_out(&self.root);
-                    if action == "failed_wait" {
-                        return Err(DispatchError::DeterministicActionFailed {
-                            action: action.into(),
-                            message: "injected refusal".into(),
-                        });
+
+    impl_test_host! {
+        impl Dispatch for WaitHost {
+            fn run_deterministic(
+                &self,
+                action: &str,
+                _: &Value,
+                _: &Value,
+                _: orbit_tools::ToolContext,
+            ) -> Result<Value, DispatchError> {
+                match action {
+                    "file_wait" | "failed_wait" => {
+                        file_wait_times_out(&self.root);
+                        if action == "failed_wait" {
+                            return Err(DispatchError::DeterministicActionFailed {
+                                action: action.into(),
+                                message: "injected refusal".into(),
+                            });
+                        }
                     }
+                    "store_wait" => {
+                        let connection = self.store.connection();
+                        let barrier = Arc::new(std::sync::Barrier::new(2));
+                        let held = barrier.clone();
+                        let holder = std::thread::spawn(move || {
+                            let _held = connection.lock().unwrap();
+                            held.wait();
+                            std::thread::sleep(Duration::from_millis(25));
+                        });
+                        barrier.wait();
+                        self.store.with_transaction(|_| Ok(())).unwrap();
+                        holder.join().unwrap();
+                    }
+                    _ => {}
                 }
-                "store_wait" => {
-                    let connection = self.store.connection();
-                    let barrier = Arc::new(std::sync::Barrier::new(2));
-                    let held = barrier.clone();
-                    let holder = std::thread::spawn(move || {
-                        let _held = connection.lock().unwrap();
-                        held.wait();
-                        std::thread::sleep(Duration::from_millis(25));
-                    });
-                    barrier.wait();
-                    self.store.with_transaction(|_| Ok(())).unwrap();
-                    holder.join().unwrap();
-                }
-                _ => {}
+                Ok(json!({}))
             }
-            Ok(json!({}))
         }
+    }
+
+    impl_test_host! { impl HostEnvironment for WaitHost {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for WaitHost {} }
+
+    impl_test_host! { impl RunLifecycle for WaitHost {} }
+
+    impl_test_host! { impl Recovery for WaitHost {} }
+
+    impl_test_host! { impl ReviewGate for WaitHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for WaitHost {}
     }
     for fail in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -1692,71 +1989,383 @@ fn nested_fan_out_is_rejected_before_any_worker_runs() {
         assert!(run.host.calls().is_empty(), "no worker runs");
     }
 }
-macro_rules! runtime_contracts {
-    ($name:ident: $($row:ident),+ $(,)?) => {
-        #[test]
-        fn $name() {
-            crate::git_fixture::isolated(module_path!(), stringify!($name), || {
-                crate::git_fixture::run_scenarios(&[$((stringify!($row), $row as fn())),+]);
-            });
-        }
-    };
-}
+
 runtime_contracts!(runtime_contracts_1: a_deterministic_step_binds_its_task_and_run_from_the_dispatch_not_the_tool_args, parallel_join_policy_decides_the_block_from_its_branches, fan_out_collects_outputs_in_item_order_within_the_worker_cap);
-runtime_contracts!(runtime_contracts_2: fan_in_join_policy_decides_the_block_from_its_workers, loop_iterates_until_break_failure_or_budget, items_expression_rejects_non_array_json, when_false_step_skips_log_below_warn_and_other_skips_keep_warn);
+runtime_contracts!(runtime_contracts_2: fan_in_join_policy_decides_the_block_from_its_workers, loop_iterates_until_break_failure_or_budget, a_loop_opting_in_fails_when_it_exhausts_its_ceiling, the_shipped_pull_drain_loop_fails_when_exhausted, items_expression_rejects_non_array_json, when_false_step_skips_log_below_warn_and_other_skips_keep_warn);
 runtime_contracts!(runtime_contracts_3: incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpoint, the_shipped_review_step_retries_then_recovers_a_failing_reviewer, provider_unavailable_dispatch_errors_do_not_attempt_recovery, an_implementer_blocker_ends_implement_one_without_recovery);
 runtime_contracts!(runtime_contracts_4: an_upgrade_refusal_blocker_ends_the_step_as_upgrade_pending, an_upgrade_refusal_ends_any_step_but_a_task_blocker_only_the_implementers, a_malformed_blocker_is_not_a_stop_and_the_catalog_name_is, a_blocker_quoting_another_unrepairable_marker_is_not_retried, malformed_unfiled_findings_fail_implement_one_before_delivery, malformed_claimed_artifacts_fail_implement_one_before_delivery, malformed_regression_from_fails_implement_one_before_delivery);
 runtime_contracts!(runtime_contracts_5: exhausted_review_preflight_stops_the_shipped_pipeline_before_implementation, fan_in_retains_position_aligned_errors_through_successful_join_and_resume, a_skipped_fan_out_does_not_overwrite_a_siblings_collection_on_resume, leaf_completion_records_file_and_store_waits_without_leaking_between_steps);
 
 #[test]
 fn null_runtime_host_forwards_capability_overrides() {
-    use orbit_engine::RuntimeHost;
+    use orbit_engine::{Dispatch, Recovery, RuntimeHostRunSettings};
     struct OverrideHost;
-    impl orbit_engine::test_support::NullRuntimeHost for OverrideHost {
-        fn validation_build_output_env(&self) -> Vec<String> {
-            vec!["override".into()]
+
+    impl_test_host! {
+        impl Dispatch for OverrideHost {
+            fn mid_run_steering_enabled(&self) -> bool {
+                true
+            }
+
+            fn record_resident_continuity_rebuilt(&self, _: &str) -> Result<(), OrbitError> {
+                Err(OrbitError::Execution("override".into()))
+            }
         }
-        fn mid_run_steering_enabled(&self) -> bool {
-            true
+    }
+
+    impl_test_host! {
+        impl HostEnvironment for OverrideHost {
         }
-        fn record_resident_continuity_rebuilt(&self, _: &str) -> Result<(), OrbitError> {
-            Err(OrbitError::Execution("override".into()))
+    }
+
+    impl_test_host! {
+        impl RuntimeHostRunSettings for OverrideHost {
+            fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+                std::sync::Arc::new(orbit_engine::RunSettings {
+                    validation_build_output_env: vec!["override".into()],
+                    ..orbit_engine::RunSettings::default()
+                })
+            }
         }
-        fn completion_deadline(&self, _: &str, _: &str, _: u64) -> Result<u64, OrbitError> {
-            Ok(42)
+    }
+
+    impl_test_host! { impl RunLifecycle for OverrideHost {} }
+
+    impl_test_host! {
+        impl Recovery for OverrideHost {
+            fn completion_deadline(&self, _: &str, _: &str, _: u64) -> Result<u64, OrbitError> {
+                Ok(42)
+            }
+
+            fn completion_policy_digest(
+                &self,
+                _: &str,
+                _: &[String],
+            ) -> Result<Option<String>, OrbitError> {
+                Ok(Some("override".into()))
+            }
+
+            fn authenticate_completion_tail(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+            ) -> Result<bool, OrbitError> {
+                Ok(true)
+            }
         }
-        fn completion_policy_digest(
-            &self,
-            _: &str,
-            _: &[String],
-        ) -> Result<Option<String>, OrbitError> {
-            Ok(Some("override".into()))
-        }
-        fn authenticate_completion_tail(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-        ) -> Result<bool, OrbitError> {
-            Ok(true)
-        }
+    }
+
+    impl_test_host! { impl ReviewGate for OverrideHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for OverrideHost {}
     }
     let host = OverrideHost;
     assert_eq!(
-        RuntimeHost::validation_build_output_env(&host),
+        RuntimeHostRunSettings::run_settings(&host).validation_build_output_env,
         ["override"]
     );
-    assert!(RuntimeHost::mid_run_steering_enabled(&host));
-    assert!(RuntimeHost::record_resident_continuity_rebuilt(&host, "run").is_err());
+    assert!(Dispatch::mid_run_steering_enabled(&host));
+    assert!(Dispatch::record_resident_continuity_rebuilt(&host, "run").is_err());
     assert_eq!(
-        RuntimeHost::completion_deadline(&host, "run", "pr", 1).unwrap(),
+        Recovery::completion_deadline(&host, "run", "pr", 1).unwrap(),
         42
     );
     assert_eq!(
-        RuntimeHost::completion_policy_digest(&host, "run", &[])
+        Recovery::completion_policy_digest(&host, "run", &[])
             .unwrap()
             .as_deref(),
         Some("override")
     );
-    assert!(RuntimeHost::authenticate_completion_tail(&host, "run", "task", "step").unwrap());
+    assert!(Recovery::authenticate_completion_tail(&host, "run", "task", "step").unwrap());
+}
+
+#[test]
+fn step_recovery_footprint_unavailable_bypasses_final_recovery_and_failure_handoff() {
+    use orbit_common::RecoverableVcsConflict;
+    use orbit_engine::activity_job::load_job_asset;
+    use orbit_engine::{
+        FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, execute_job_with_resume,
+        resolve_job_catalog_refs_for_execution,
+    };
+    use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
+    use orbit_types::workflow::{
+        ActivityV2, PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY,
+    };
+
+    enum FootprintResponse {
+        Ok,
+        WaitExpired(String),
+        RunStopped(String),
+    }
+
+    struct RecoveryHost {
+        footprint: FootprintResponse,
+        fail_with_conflict: bool,
+        workspace_path: std::path::PathBuf,
+        deterministic_calls: Mutex<Vec<String>>,
+        final_recovery_calls: Mutex<usize>,
+    }
+
+    impl_test_host! {
+        impl Dispatch for RecoveryHost {
+            fn acquire_deferred_footprint(
+                &self,
+                _run_id: &str,
+                activity_name: &str,
+            ) -> Result<(), DispatchError> {
+                match &self.footprint {
+                    FootprintResponse::Ok => Ok(()),
+                    FootprintResponse::WaitExpired(holder) => {
+                        Err(DispatchError::FootprintUnavailable(format!(
+                            "footprint_unavailable: `{activity_name}` may edit the resumed published delivery only once its context locks are free, and after 0s they are still held: {holder}"
+                        )))
+                    }
+                    FootprintResponse::RunStopped(message) => {
+                        Err(DispatchError::CliInvocationPermanent(message.clone()))
+                    }
+                }
+            }
+
+            fn run_deterministic(
+                &self,
+                action: &str,
+                _config: &Value,
+                _input: &Value,
+                _tool_context: orbit_tools::ToolContext,
+            ) -> Result<Value, DispatchError> {
+                self.deterministic_calls
+                    .lock()
+                    .unwrap()
+                    .push(action.to_string());
+                if action == "setup" {
+                    return Ok(json!({
+                        "workspace_path": self.workspace_path,
+                        "base_ref": "main",
+                    }));
+                }
+                if self.fail_with_conflict {
+                    return Err(DispatchError::RecoverableVcsConflict(Box::new(
+                        RecoverableVcsConflict {
+                            operation: "git_rebase".to_string(),
+                            original_base_sha: "orig".to_string(),
+                            target_base_sha: "target".to_string(),
+                            conflicting_paths: vec!["feature.txt".to_string()],
+                            conflicting_files: Vec::new(),
+                            diagnostic: "conflict".to_string(),
+                        },
+                    )));
+                }
+                Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: "original validation failure".to_string(),
+                })
+            }
+        }
+    }
+
+    impl_test_host! { impl HostEnvironment for RecoveryHost {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost {} }
+
+    impl_test_host! { impl RunLifecycle for RecoveryHost {} }
+
+    impl_test_host! {
+        impl Recovery for RecoveryHost {
+            fn admit_final_recovery(
+                &self,
+                _run_id: &str,
+                _request: &FinalRecoveryAdmissionRequest,
+            ) -> Result<FinalRecoveryAdmission, OrbitError> {
+                *self.final_recovery_calls.lock().unwrap() += 1;
+                Ok(FinalRecoveryAdmission::Admitted)
+            }
+
+            fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+                Ok(None)
+            }
+        }
+    }
+
+    impl_test_host! { impl ReviewGate for RecoveryHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for RecoveryHost {}
+    }
+
+    let deterministic_activity = |action: &str| ActivityV2 {
+        description: String::new(),
+        input_schema_json: Value::Null,
+        output_schema_json: Value::Null,
+        fs_profile: None,
+        spec: ActivityV2Spec::Deterministic(DeterministicSpec {
+            action: action.to_string(),
+            config: json!({}),
+        }),
+    };
+
+    let build_job = |recovery_activity: &str, workspace_path: &std::path::Path| {
+        let step_id = if recovery_activity == PR_CONFLICT_RECOVERY_ACTIVITY {
+            "sync_base"
+        } else {
+            "work"
+        };
+        let mut job = load_job_asset(
+            &json!({
+                "schemaVersion": 2,
+                "kind": "Job",
+                "metadata": { "name": "recovery_unit_fixture" },
+                "spec": {
+                    "state": "enabled",
+                    "kind": "workflow",
+                    "failure_activity": "pr_failure_handoff",
+                    "final_recovery_activity": "final_recovery",
+                    "steps": [
+                        {
+                            "id": "setup",
+                            "spec": { "type": "deterministic", "action": "setup", "config": {} },
+                        },
+                        {
+                            "id": step_id,
+                            "recovery_activity": recovery_activity,
+                            "spec": { "type": "deterministic", "action": "work", "config": {} },
+                            "default_input": {
+                                "task_id": "ORB-1",
+                                "workspace_path": workspace_path,
+                                "repo_root": workspace_path,
+                            },
+                        },
+                    ],
+                },
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .spec;
+
+        let mut catalog = V2ActivityCatalog::new();
+        catalog.insert(
+            recovery_activity.to_string(),
+            ActivityV2 {
+                description: String::new(),
+                input_schema_json: Value::Null,
+                output_schema_json: Value::Null,
+                fs_profile: None,
+                spec: ActivityV2Spec::AgentLoop(AgentLoopSpec::for_provider(
+                    "recover".to_string(),
+                    Provider::Codex,
+                    10,
+                )),
+            },
+        );
+        catalog.insert(
+            "pr_failure_handoff".to_string(),
+            deterministic_activity("pr_failure_handoff"),
+        );
+        catalog.insert(
+            "final_recovery".to_string(),
+            deterministic_activity("final_recovery"),
+        );
+        resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
+        job
+    };
+
+    let run_with =
+        |footprint: FootprintResponse, fail_with_conflict: bool, recovery_activity: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let (audit, _, _) = build_writer_and_sinks(dir.path(), "run-recovery");
+            let host = RecoveryHost {
+                footprint,
+                fail_with_conflict,
+                workspace_path: dir.path().to_path_buf(),
+                deterministic_calls: Mutex::new(Vec::new()),
+                final_recovery_calls: Mutex::new(0),
+            };
+            let result = execute_job_with_resume(
+                &build_job(recovery_activity, dir.path()),
+                json!({ "task_ids": ["ORB-1"] }),
+                "run-recovery",
+                audit.clone(),
+                &host,
+                None,
+            );
+            let events = audit.events_snapshot().unwrap();
+            let final_recovery_calls = *host.final_recovery_calls.lock().unwrap();
+            let deterministic_calls = host.deterministic_calls.lock().unwrap().clone();
+            (result, events, final_recovery_calls, deterministic_calls)
+        };
+
+    for (activity, conflict) in [
+        (PR_CONFLICT_RECOVERY_ACTIVITY, true),
+        (STEP_FAILURE_RECOVERY_ACTIVITY, false),
+    ] {
+        let (result, events, final_recovery_calls, deterministic_calls) = run_with(
+            FootprintResponse::WaitExpired("ORB-2".to_string()),
+            conflict,
+            activity,
+        );
+        let err = result.unwrap_err();
+        assert!(
+            matches!(err, DispatchError::FootprintUnavailable(ref msg) if msg.contains("ORB-2")),
+            "{activity}: expected FootprintUnavailable, got {err:?} events={events:?}"
+        );
+        assert!(
+            has_event(&events, |kind| matches!(
+                kind,
+                V2AuditEventKind::StepRecoveryAttempted {
+                    recovery_activity,
+                    recovery_succeeded: false,
+                    failure_phase: Some(phase),
+                    error_message: Some(message),
+                    ..
+                } if recovery_activity == activity
+                    && phase == "dispatch"
+                    && message.contains("footprint_unavailable")
+            )),
+            "{activity}: expected StepRecoveryAttempted dispatch hold in {events:?}"
+        );
+        assert_eq!(
+            final_recovery_calls, 0,
+            "{activity}: final_recovery must not be admitted"
+        );
+        assert_eq!(
+            deterministic_calls,
+            ["setup", "work"],
+            "{activity}: pr_failure_handoff must not run"
+        );
+    }
+
+    let (result, _, final_recovery_calls, deterministic_calls) = run_with(
+        FootprintResponse::RunStopped(
+            "footprint_unavailable: run stopped while `pr_conflict_recovery` waited for its context locks"
+                .to_string(),
+        ),
+        true,
+        PR_CONFLICT_RECOVERY_ACTIVITY,
+    );
+    let err = result.unwrap_err();
+    assert!(
+        matches!(err, DispatchError::RecoverableVcsConflict(_)),
+        "run-stopped refusal must keep the original conflict error, got {err:?}"
+    );
+    assert_eq!(
+        final_recovery_calls, 1,
+        "final_recovery still runs for non-hold recovery failures"
+    );
+    assert_eq!(
+        deterministic_calls,
+        ["setup", "work", "final_recovery"],
+        "final_recovery still runs for non-hold recovery failures"
+    );
+
+    let (result, _, final_recovery_calls, deterministic_calls) =
+        run_with(FootprintResponse::Ok, false, STEP_FAILURE_RECOVERY_ACTIVITY);
+    let err = result.unwrap_err();
+    assert!(
+        matches!(err, DispatchError::DeterministicActionFailed { .. }),
+        "ordinary recovery dispatch error (no CLI executor) must keep the original error, got {err:?}"
+    );
+    assert_eq!(final_recovery_calls, 1);
+    assert_eq!(deterministic_calls, ["setup", "work", "final_recovery"]);
 }

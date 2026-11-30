@@ -1,32 +1,17 @@
+use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
+use orbit_common::Env;
+use orbit_common::OrbitError;
+use orbit_core::app::workspace;
+use orbit_types::workspace::WorkspaceCheckoutRole;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
-use orbit_core::OrbitError;
-use orbit_types::workspace::WorkspaceCheckoutRole;
-use serde_json::{Value, json};
-
-use super::super::support::{manages_checkout_local_orbit_files, orbit_gitignore_path};
 use super::WorkspaceInitResult;
 use super::browser_kit::{BrowserKitOutcome, browser_kit_json, browser_kit_line};
 
 const ONBOARDING_FINALIZE_GUIDANCE: &str = "review the managed `.gitignore` entry (Orbit ignores `.orbit/` as per-user state and does not auto-commit or discard operator changes)";
 const RELOCATED_ROOT_ONBOARDING_GUIDANCE: &str = "review generated Orbit definitions in the configured Orbit root before local workflows (Orbit does not auto-commit or discard operator changes)";
-
-fn onboarding_finalize_guidance(workspace_root: &Path, orbit_dir: &Path) -> &'static str {
-    if manages_checkout_local_orbit_files(workspace_root, orbit_dir) {
-        ONBOARDING_FINALIZE_GUIDANCE
-    } else {
-        RELOCATED_ROOT_ONBOARDING_GUIDANCE
-    }
-}
-
-fn render_task_id_start(task_prefix: Option<&str>, next: u32) -> String {
-    match task_prefix {
-        Some(task_prefix) => format!("{task_prefix}-{next:05}"),
-        None => format!("{next:05}"),
-    }
-}
 
 pub(super) struct WorkspaceInitReport {
     id: String,
@@ -54,6 +39,15 @@ pub(super) struct AppliedPresetOutcome {
     pub(super) enabled: Vec<String>,
 }
 
+/// Post-registration setup flags and outcomes folded into [`WorkspaceInitReport`].
+pub(super) struct InitReportOptions {
+    pub(super) task_id_start: Option<u32>,
+    pub(super) mcp: bool,
+    pub(super) inject_rules: bool,
+    pub(super) browser_kit: BrowserKitOutcome,
+    pub(super) preset: Option<AppliedPresetOutcome>,
+}
+
 enum AllocatorOutcome {
     Skipped,
     Ran { next: String, changed: bool },
@@ -75,24 +69,39 @@ struct RuleFileOutcome {
     action: InjectionAction,
 }
 
+fn onboarding_finalize_guidance(workspace_root: &Path, orbit_dir: &Path) -> &'static str {
+    if workspace::manages_checkout_local_orbit_files(workspace_root, orbit_dir) {
+        ONBOARDING_FINALIZE_GUIDANCE
+    } else {
+        RELOCATED_ROOT_ONBOARDING_GUIDANCE
+    }
+}
+
+fn render_task_id_start(task_prefix: Option<&str>, next: u32) -> String {
+    match task_prefix {
+        Some(task_prefix) => format!("{task_prefix}-{next:05}"),
+        None => format!("{next:05}"),
+    }
+}
+
 pub(super) fn collect_init_report(
     init_result: WorkspaceInitResult,
     global_root: &Path,
-    task_id_start: Option<u32>,
-    mcp: bool,
-    inject_rules: bool,
-    browser_kit: BrowserKitOutcome,
-    preset: Option<AppliedPresetOutcome>,
+    global_orbit_dir: Option<&Path>,
+    options: InitReportOptions,
+    env: &Env,
 ) -> Result<WorkspaceInitReport, OrbitError> {
     let onboarding = onboarding_finalize_guidance(&init_result.root, &init_result.orbit_dir);
     let mut checkout_files = BTreeSet::new();
-    if let Some(gitignore) = orbit_gitignore_path(&init_result.root, &init_result.orbit_dir) {
+    if let Some(gitignore) =
+        workspace::orbit_gitignore_path(&init_result.root, &init_result.orbit_dir)
+    {
         checkout_files.insert(checkout_file_label(&init_result.root, &gitignore));
     }
 
-    let allocator = match task_id_start {
+    let allocator = match options.task_id_start {
         Some(start) => {
-            let outcome = orbit_core::bootstrap::task_migration::seed_task_id_start(
+            let outcome = orbit_core::app::workspace::seed_task_id_start(
                 global_root,
                 init_result.task_prefix.as_deref(),
                 start,
@@ -105,11 +114,13 @@ pub(super) fn collect_init_report(
         None => AllocatorOutcome::Skipped,
     };
 
-    let mcp_outcome = if mcp {
+    let mcp_outcome = if options.mcp {
         let (providers, files) = crate::command::mcp::init_auto_for_workspace(
             &init_result.root,
             &init_result.orbit_dir,
             &init_result.id,
+            global_orbit_dir,
+            env,
         )?;
         for file in files {
             checkout_files.insert(checkout_file_label(&init_result.root, &file));
@@ -123,7 +134,7 @@ pub(super) fn collect_init_report(
         McpOutcome::Skipped
     };
 
-    let rules_outcome = if inject_rules {
+    let rules_outcome = if options.inject_rules {
         let outcome = inject_agent_rules(&init_result.root)?;
         for entry in &outcome.outcomes {
             checkout_files.insert(checkout_file_label(&init_result.root, &entry.path));
@@ -156,8 +167,8 @@ pub(super) fn collect_init_report(
         allocator,
         mcp: mcp_outcome,
         rules: rules_outcome,
-        browser_kit,
-        preset,
+        browser_kit: options.browser_kit,
+        preset: options.preset,
     })
 }
 

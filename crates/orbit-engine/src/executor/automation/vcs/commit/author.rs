@@ -2,10 +2,9 @@
 //! `orbit[<model>] <<role>@orbit.invalid>` (`orbit <<role>@orbit.invalid>`
 //! without a model), from [`orbit_types::workflow::orbit_identity`].
 
-use std::collections::BTreeSet;
-
 use orbit_types::task::Task;
 use orbit_types::workflow::{CommitRole, Trailer, TrailerKey};
+use std::collections::BTreeSet;
 
 use super::message::role_author;
 

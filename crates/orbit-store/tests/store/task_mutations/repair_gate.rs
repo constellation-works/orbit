@@ -1,5 +1,6 @@
-use super::*;
 use orbit_types::task::{TaskRelation, TaskRelationType};
+
+use super::*;
 const WORKSPACE: &str = "orbit-test-123456";
 const RETIRED_WORKSPACE: &str = "orbit-test-654321";
 const FOREIGN_TARGET: &str = "ZZZ-00001";

@@ -1,9 +1,5 @@
 //! One bounded delivery evaluator shared by task and job consumers.
 
-use crate::AutomationError;
-use chrono::{DateTime, Utc};
-use orbit_types::workflow::automation::*;
-
 pub mod adopt;
 mod digest;
 mod evaluate;
@@ -15,11 +11,21 @@ pub mod reset;
 pub mod stall;
 mod waiver;
 
+use chrono::{DateTime, Utc};
+use orbit_types::workflow::automation::*;
+
+use crate::AutomationError;
+
 pub(crate) use digest::json_definition_epoch;
 pub use digest::{definition_epoch, digest, input_digest};
 pub use evaluate::evaluate;
 pub use reconcile::{ActionLiveness, action_liveness};
 pub use waiver::waive;
+
+/// An edited definition the evaluator may not adopt on its own pauses new
+/// admission until it is restored or recovered. Hosts that layer their own
+/// reasons over this one report it ahead of theirs.
+pub const DEFINITION_CHANGED: &str = "definition_changed";
 
 /// Authority/source owner, implemented by Core. It never decides coverage rules.
 pub trait DeliveryHost {
@@ -123,11 +129,6 @@ pub enum ActionOutcome {
         reason: String,
     },
 }
-
-/// An edited definition the evaluator may not adopt on its own pauses new
-/// admission until it is restored or recovered. Hosts that layer their own
-/// reasons over this one report it ahead of theirs.
-pub const DEFINITION_CHANGED: &str = "definition_changed";
 
 /// Inputs supplied by the existing sweep clock.
 #[derive(Clone, Copy)]

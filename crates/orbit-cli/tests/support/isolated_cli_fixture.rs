@@ -3,13 +3,12 @@
 //! The default crew is pinned to the usable fixture crew (`fixture_crew::configure_sol`), so the
 //! fixture does not depend on which agent CLIs the host has.
 
-use std::fs;
-use std::io::Write;
-use std::path::PathBuf;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::io::Write;
+use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
 
 pub(crate) struct Fixture {
@@ -22,11 +21,14 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn new() -> Self {
         let temp = tempdir().unwrap();
+        let home = temp.path().join("home");
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("state");
         let fixture = Self {
-            home: temp.path().join("home"),
-            repo: temp.path().join("repo"),
-            root: temp.path().join("state"),
             _temp: temp,
+            home,
+            repo,
+            root,
         };
         fs::create_dir_all(&fixture.home).unwrap();
         fs::create_dir_all(&fixture.repo).unwrap();

@@ -178,10 +178,16 @@ spec:
     # carries the candidate its stopped landing preserved, handed to the
     # implementer as a `conflict` or `landing` repair; the leaf then commits,
     # rebases, revalidates and hands off again under the same task. The
-    # implementer always runs: the handoff carries its summary, and
-    # `validate` judges the result. [ORB-15308] A resumed candidate the
-    # earlier claim published with a pull request moves this leaf onto its
-    # branch (`reused_branch`), or says why not (`branch_reuse_refused`).
+    # implementer runs: the handoff carries its summary, and `validate`
+    # judges the result. [ORB-15308] A resumed candidate the earlier claim
+    # published with a pull request moves this leaf onto its branch
+    # (`reused_branch`), or says why not (`branch_reuse_refused`). A
+    # candidate whose stop came at completion (`complete_pr` or later) resumes
+    # as a clean `continuation` like any other: `implement_bundle` runs, and
+    # the leaf's `validate` judges the result. When this leaf adopted its
+    # branch while that pull request was still open at exactly its head,
+    # `pr_open` reuses it and the leaf republishes through that same pull
+    # request.
     - id: resume_candidate
       target: activity:candidate_resume
       default_input:
@@ -195,6 +201,7 @@ spec:
 
     - id: implement_bundle
       stage: { id: implement, label: Implement }
+      when: "{{ steps.resume_candidate.output.implement }} == true"
       loop:
         items: "{{ input.task_ids }}"
         max_iterations: 256

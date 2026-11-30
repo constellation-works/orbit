@@ -6,13 +6,14 @@
 //! load) share that cache. Bundle reads are observed through the public
 //! `task_bundle_lightweight_read` tracing span, not a private counter.
 
-use super::*;
-use orbit_store::contracts::{
+use orbit_store::contract::{
     TaskDocumentUpdateParams, TaskListFilter, TaskListHydration, TaskPage, TaskRow,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
+
+use super::*;
 
 /// Counts `task_bundle_lightweight_read` spans opened on this thread.
 struct LightweightReads(std::sync::Arc<AtomicUsize>);

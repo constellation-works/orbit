@@ -1,12 +1,14 @@
 //! Drain readiness shows every provider reading's age and the authentication
 //! failures that no success of that provider on that host has cleared. A
-//! success clears a failure only when it started after the failure.
+//! success clears a failure only for the same account, and only when it started
+//! after the failure. These cases all use the provider's default login, so
+//! credentials for other accounts are not covered here.
 
 use chrono::{Duration, Utc};
-use orbit_core::{JobRun, JobRunState};
 use orbit_types::task::ExecutionLocation;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{ActivityCrewDraw, JobRunStep, JobTargetType, PipelineState};
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -328,11 +330,13 @@ fn readiness_counts_recorded_draws_instead_of_the_task_crew() {
                         .runtime
                         .sqlite_store()
                         .unwrap()
-                        .upsert_job_run_for_workspace(
-                            &fixture.runtime.workspace_id().unwrap(),
-                            &run,
-                            Some(&state),
-                        )
+                        .write(|tx| {
+                            tx.job_run().put(
+                                &fixture.runtime.workspace_id().unwrap(),
+                                &run,
+                                Some(&state),
+                            )
+                        })
                         .unwrap();
                     let readiness = json_ok(server.get(&uri));
                     let standing = readiness["provider_auth_failures"]
@@ -461,7 +465,10 @@ fn save_failed(
         .runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_step_for_workspace(&fixture.runtime.workspace_id().unwrap(), run_id, &step)
+        .write(|tx| {
+            tx.job_run()
+                .put_step(&fixture.runtime.workspace_id().unwrap(), run_id, &step)
+        })
         .unwrap();
 }
 

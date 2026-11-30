@@ -21,16 +21,19 @@
 //! window (30 days) and partner cap (10) come from the shared related
 //! selection, which also keys that cache entry.
 
-use std::sync::Arc;
-
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::application::codebase::{self, CodebaseQuery, RegressionFilter};
+use orbit_core::app::codebase::{self as codebase_app, Command, Outcome};
+use orbit_core::app::codebase::{CodebaseFacts, RelatedQuery};
+use orbit_core::app::codebase::{CodebaseQuery, RegressionFilter};
 use serde::Deserialize;
+use std::sync::Arc;
 
-use super::{bad_request, map_runtime_error};
-use crate::runtime_memo::{CODEBASE_ANALYTICS_STALE_LIMIT, CODEBASE_ANALYTICS_TTL};
-use crate::state::{DashboardState, Ws};
+use super::{bad_request, blocking_join, map_runtime_error};
+#[cfg(doc)]
+use crate::runtime_memo::CODEBASE_ANALYTICS_STALE_LIMIT;
+use crate::runtime_memo::CODEBASE_ANALYTICS_TTL;
+use crate::state::{CodebaseWs, DashboardState};
 
 /// Query string for `GET /api/codebase/analytics` and `/show`.
 #[derive(Debug, Default, Deserialize)]
@@ -66,7 +69,7 @@ pub(super) struct CodebaseAnalyticsQuery {
 /// Query string for `GET /api/codebase/related`.
 ///
 /// Rollup and regression filters are not parameters. An omitted window or
-/// `top` is resolved by [`orbit_core::application::codebase::RelatedQuery`].
+/// `top` is resolved by [`orbit_core::app::codebase::RelatedQuery`].
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct CodebaseRelatedQuery {
     /// `7d`, `30d`, `90d` or `all`.
@@ -86,9 +89,13 @@ pub(super) struct CodebaseRelatedQuery {
 /// The validated selection of an analytics or show query; a layer is checked
 /// against the workspace's `workflow.regression_layers`.
 fn codebase_selection(
-    runtime: &orbit_core::OrbitRuntime,
+    core: &orbit_core::Core,
     query: &CodebaseAnalyticsQuery,
 ) -> Result<CodebaseQuery, Box<Response>> {
+    let layers = || match codebase_app::exec(core, Command::RegressionLayers)? {
+        Outcome::RegressionLayers(layers) => Ok(layers),
+        Outcome::Value(_) | Outcome::Facts(_) => Err(mismatched("regression layers")),
+    };
     let selection = CodebaseQuery::parse(
         query.window.as_deref(),
         query.min_support,
@@ -100,12 +107,12 @@ fn codebase_selection(
             query.escape.as_deref(),
             query.layer.as_deref(),
             query.detected_by.as_deref(),
-            runtime.regression_layers(),
+            &layers()?,
         )?))
     });
     selection.map_err(|error| {
         Box::new(match error {
-            orbit_core::OrbitError::InvalidInput(message) => bad_request(message),
+            orbit_common::OrbitError::InvalidInput(message) => bad_request(message),
             error => map_runtime_error(error),
         })
     })
@@ -115,106 +122,137 @@ fn codebase_selection(
 /// analytics payload, with its `Age` header.
 async fn cached_codebase_scan(
     state: &DashboardState,
-    runtime: &Arc<orbit_core::OrbitRuntime>,
-) -> Result<crate::runtime_memo::Served<codebase::CodebaseFacts>, Box<Response>> {
-    let scan_runtime = Arc::clone(runtime);
-    state
-        .codebase_memo()
-        .get_or_refresh(
-            runtime,
-            None,
-            CODEBASE_ANALYTICS_TTL,
-            CODEBASE_ANALYTICS_STALE_LIMIT,
-            move || scan_runtime.codebase_scan(),
-        )
+    ws: &CodebaseWs,
+) -> Result<crate::runtime_memo::Served<CodebaseFacts>, Box<Response>> {
+    let core = Arc::clone(&ws.core);
+    ws.cached_scan(state, move || facts(&core, Command::Scan))
         .await
         .map_err(|error| Box::new(map_runtime_error(error)))
 }
 
+/// The codebase app's answer to a read, which is always the model it was
+/// asked for.
+fn mismatched(read: &str) -> orbit_common::OrbitError {
+    orbit_common::OrbitError::Execution(format!(
+        "the codebase {read} read answered with another model"
+    ))
+}
+
+/// The scan a scan read answers with.
+fn facts(
+    core: &orbit_core::Core,
+    command: Command,
+) -> Result<CodebaseFacts, orbit_common::OrbitError> {
+    match codebase_app::exec(core, command)? {
+        Outcome::Facts(facts) => Ok(facts),
+        Outcome::Value(_) | Outcome::RegressionLayers(_) => Err(mismatched("scan")),
+    }
+}
+
 pub(super) async fn codebase_analytics(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    ws: CodebaseWs,
     Query(query): Query<CodebaseAnalyticsQuery>,
 ) -> Response {
-    let query = match codebase_selection(&runtime, &query) {
+    let query = match codebase_selection(&ws.core, &query) {
         Ok(query) => query,
         Err(response) => return *response,
     };
-    let served = match cached_codebase_scan(&state, &runtime).await {
+    let served = match cached_codebase_scan(&state, &ws).await {
         Ok(served) => served,
         Err(response) => return *response,
     };
-    (
-        served.age_header(),
-        Json(codebase::codebase_analytics(
-            &served.body,
-            &query,
-            CODEBASE_ANALYTICS_TTL,
-        )),
-    )
-        .into_response()
+    // File rollup marks each ranked path with checkout existence at query
+    // time (`canonicalize`), which is blocking filesystem I/O. The scan
+    // itself is already off the executor via the memo; run the slicing and
+    // its checkout lookups on the blocking pool as well so a slow checkout
+    // never parks the async worker serving the request, on a miss or a hit.
+    let age = served.age_header();
+    let facts = Arc::clone(&served.body);
+    let payload = match blocking_join("codebase analytics", move || {
+        codebase_app::codebase_analytics(&facts, &query, CODEBASE_ANALYTICS_TTL)
+    })
+    .await
+    {
+        Ok(payload) => payload,
+        Err(response) => return *response,
+    };
+    (age, Json(payload)).into_response()
 }
 
 /// One path's standing in every ranking, as `orbit codebase show` reports
 /// it; a path nothing in the window touched or sited is a 400.
 pub(super) async fn codebase_show(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    ws: CodebaseWs,
     Query(query): Query<CodebaseAnalyticsQuery>,
 ) -> Response {
-    let selection = match codebase_selection(&runtime, &query) {
+    let selection = match codebase_selection(&ws.core, &query) {
         Ok(selection) => selection,
         Err(response) => return *response,
     };
     let Some(path) = query.path.as_deref().filter(|path| !path.trim().is_empty()) else {
         return bad_request("path is required".into());
     };
-    let served = match cached_codebase_scan(&state, &runtime).await {
+    let served = match cached_codebase_scan(&state, &ws).await {
         Ok(served) => served,
         Err(response) => return *response,
     };
-    match codebase::codebase_path_detail(&served.body, &selection, path) {
-        Ok(value) => (served.age_header(), Json(value)).into_response(),
-        Err(orbit_core::OrbitError::InvalidInput(message)) => bad_request(message),
+    // Same blocking boundary as analytics: the detail's checkout lookup must
+    // not run on the request worker, including when the scan is a memo hit.
+    // `blocking_join` preserves the typed error so the 400/500 mapping below
+    // is unchanged; only a join panic becomes a 500.
+    let age = served.age_header();
+    let facts = Arc::clone(&served.body);
+    let path = path.to_owned();
+    let detail = match blocking_join("codebase path detail", move || {
+        codebase_app::codebase_path_detail(&facts, &selection, &path)
+    })
+    .await
+    {
+        Ok(detail) => detail,
+        Err(response) => return *response,
+    };
+    match detail {
+        Ok(value) => (age, Json(value)).into_response(),
+        Err(orbit_common::OrbitError::InvalidInput(message)) => bad_request(message),
         Err(error) => map_runtime_error(error),
     }
 }
 
 pub(super) async fn codebase_related(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    ws: CodebaseWs,
     Query(query): Query<CodebaseRelatedQuery>,
 ) -> Response {
-    let selection = match codebase::RelatedQuery::parse(
-        query.window.as_deref(),
-        query.min_support,
-        query.top,
-    ) {
+    let selection = match RelatedQuery::parse(query.window.as_deref(), query.min_support, query.top)
+    {
         Ok(selection) => selection,
-        Err(orbit_core::OrbitError::InvalidInput(message)) => return bad_request(message),
+        Err(orbit_common::OrbitError::InvalidInput(message)) => return bad_request(message),
         Err(error) => return map_runtime_error(error),
     };
     let Some(path) = query.path else {
         return bad_request("path is required".into());
     };
-    let scan_runtime = Arc::clone(&runtime);
+    let core = Arc::clone(&ws.core);
     let scan_query = selection.codebase_query();
-    let facts = match state
-        .codebase_memo()
-        .get_or_compute(
-            &runtime,
-            Some(selection.window().to_owned()),
-            CODEBASE_ANALYTICS_TTL,
-            move || scan_runtime.codebase_related_scan(&scan_query),
-        )
+    let facts = match ws
+        .cached_related_scan(&state, selection.window().to_owned(), move || {
+            facts(&core, Command::RelatedScan(scan_query))
+        })
         .await
     {
         Ok(served) => served.body,
         Err(error) => return map_runtime_error(error),
     };
-    match codebase::codebase_related(&facts, &selection.codebase_query(), &path, selection.top()) {
+    match codebase_app::codebase_related(
+        &facts,
+        &selection.codebase_query(),
+        &path,
+        selection.top(),
+    ) {
         Ok(value) => Json(value).into_response(),
-        Err(orbit_core::OrbitError::InvalidInput(message)) => bad_request(message),
+        Err(orbit_common::OrbitError::InvalidInput(message)) => bad_request(message),
         Err(error) => map_runtime_error(error),
     }
 }

@@ -3,9 +3,8 @@
 //! grants, bound to the digest it reviewed, or answers a `script_grant`
 //! request.
 
-use std::fs;
-
 use serde_json::json;
+use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
 
@@ -27,9 +26,11 @@ fn script_fixture(fixture: &Fixture) {
     )
     .unwrap();
     // The refused step raises the open grant request the view shows.
-    let _ = fixture
-        .runtime
-        .run_job_v2_from_yaml(&repo.join("sweep.yaml"), json!({}));
+    let _ = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &repo.join("sweep.yaml"),
+        json!({}),
+    );
 }
 
 #[test]

@@ -5,9 +5,8 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
-use crate::application::task::{BlockCause, TaskRow, classify_block};
-
 use super::super::helpers::SYSTEM_ACTOR_LABEL;
+use crate::application::task::{BlockCause, TaskRow, classify_block};
 
 pub(super) fn is_escalation(entry: &TaskHistoryEntry) -> bool {
     entry.event == "final_recovery_escalated"

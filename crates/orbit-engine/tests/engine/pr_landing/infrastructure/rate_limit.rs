@@ -8,8 +8,9 @@
 //! being read again with a fresh count.
 //! [ORB-25938] With the host guard on, completion's reset lookup shares the
 //! admission probe's refresh interval.
-use super::*;
 use std::{cell::Cell, cell::RefCell, rc::Rc};
+
+use super::*;
 
 /// Run `pr_complete` on a logical clock starting at 1000 s, returning its
 /// result and every fixed wait it took, in milliseconds.

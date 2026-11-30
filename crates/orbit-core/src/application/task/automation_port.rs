@@ -7,22 +7,21 @@
 //! reserve pilot tasks inside the commit boundary and read Git under a
 //! shared bounded command budget. `automation` owns all of that, and it also
 //! drives these steps, so a direct call from here would close a cycle. This
-//! port is the way in: `automation` implements it on
-//! [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds it.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! port is the way in: `app::automation` implements it on its `TaskPort`,
+//! bound in `app::port`.
 
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskPilotState};
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::contracts::{PilotFingerprints, PilotTaskReservation};
 
 /// One bounded Git reader pass whose commands share a single time and output
 /// budget, implemented by `automation`'s `Source`.
-pub(in crate::application) trait SourceGit {
+pub(crate) trait SourceGit {
     /// Run `git` with `args` under the pass's shared budget, trimming stdout.
     fn git(&self, args: &[&str]) -> Result<String, AutomationError>;
 
@@ -36,7 +35,10 @@ pub(in crate::application) trait SourceGit {
 
 /// The state-scheduler operations task steps call, implemented by
 /// `automation`.
-pub(in crate::application) trait TaskAutomationPort {
+pub(crate) trait TaskAutomationPort {
+    /// The versioned preparation routine setting used in backlog readiness.
+    fn task_pilot_state(&self) -> TaskPilotState;
+
     /// Open one bounded Git reader on the workspace repository root whose
     /// commands share a single deadline.
     fn bounded_source(&self) -> Box<dyn SourceGit + '_>;

@@ -1,14 +1,15 @@
 //! `GET /api/fleet/drains`: one readiness row per registered workspace.
 
-use std::collections::{BTreeMap, HashSet};
-
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::FleetReadinessFacts;
+use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::workspace::FleetReadinessFacts;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 use super::super::blocking;
 use super::fan_out::fan_out;
+use crate::state::run_read;
 use crate::state::{DashboardState, Pinned};
 
 /// `GET /api/fleet/drains` — one observational readiness row per registered
@@ -24,14 +25,14 @@ pub(in crate::api) async fn list_fleet_drains(State(state): State<DashboardState
             .iter()
             .filter(|entry| entry.active)
             .find_map(|entry| pinned.runtime_for(&entry.id).ok())
-            .map(|runtime| runtime.fleet_readiness_facts())
+            .and_then(|runtime| run_read(&runtime, RunCommand::fleet_readiness_facts()).ok())
             .unwrap_or_default();
         // One readiness snapshot per workspace, computed concurrently: the
         // row order stays the pinned entries' order.
         let items = fan_out(entries.len(), |index| {
             fleet_drain_row(&pinned, &entries[index], &facts)
         });
-        Ok::<_, orbit_core::OrbitError>(json!({"items": items}))
+        Ok::<_, orbit_common::OrbitError>(json!({"items": items}))
     })
     .await
     {
@@ -64,10 +65,12 @@ fn fleet_drain_row(
     let readiness = if entry.active {
         pinned
             .runtime_for(&entry.id)
-            .map_err(|error| orbit_core::OrbitError::Execution(format!("{error:?}")))
+            .map_err(|error| orbit_common::OrbitError::Execution(format!("{error:?}")))
             .and_then(|runtime| {
-                let mut payload = runtime.workspace_fleet_readiness(facts)?;
-                payload["owner_machine_id"] = json!(runtime.replica_owner_machine());
+                let (payload, owner_machine) =
+                    run_read(&runtime, RunCommand::fleet_readiness(facts))?;
+                let mut payload = payload?;
+                payload["owner_machine_id"] = json!(owner_machine);
                 Ok(payload)
             })
     } else {

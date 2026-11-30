@@ -2,21 +2,19 @@
 //! ends and retained through the existing trusted validation artifact boundary.
 //! These bytes never decide coverage, a command result or baseline equivalence.
 
+use orbit_common::OrbitError;
+use orbit_common::security::{redaction::redact_all, release::sha256_hex};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
 
-use orbit_common::OrbitError;
-use orbit_common::security::{redaction::redact_all, release::sha256_hex};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use crate::context::ReviewGate;
 
-use crate::context::RuntimeHost;
-
-pub(in crate::executor::automation::vcs) const DIRECTORY_ENV: &str = "ORBIT_COMMAND_EVIDENCE_DIR";
-pub(in crate::executor::automation::vcs) const INVOCATION_ENV: &str =
-    "ORBIT_COMMAND_EVIDENCE_INVOCATION";
+pub(in crate::executor::automation::vcs) use orbit_common::env_vars::ORBIT_COMMAND_EVIDENCE_DIR as DIRECTORY_ENV;
+pub(in crate::executor::automation::vcs) use orbit_common::env_vars::ORBIT_COMMAND_EVIDENCE_INVOCATION as INVOCATION_ENV;
 // Use the existing inline read ceiling for the entire invocation, not per file.
 const MAX_BYTES: usize = orbit_types::task::MAX_TASK_ARTIFACT_CONTENT_BYTES as usize;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024;
@@ -198,7 +196,7 @@ pub(in crate::executor::automation::vcs) fn capture(
 /// Attach every chunk before publishing a manifest that names it. Any failed
 /// or unknown write is recorded as incomplete; there is no retry or successful completeness
 /// claim when attachment did not conclusively complete.
-pub(in crate::executor::automation::vcs) fn retain<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn retain<H: ReviewGate + ?Sized>(
     host: &H,
     task_ids: &[String],
     run_id: &str,
@@ -334,7 +332,7 @@ pub(in crate::executor::automation::vcs) fn retain<H: RuntimeHost + ?Sized>(
     serde_json::to_vec(&log).map_err(|error| OrbitError::Execution(error.to_string()))
 }
 
-fn attach<H: RuntimeHost + ?Sized>(
+fn attach<H: ReviewGate + ?Sized>(
     host: &H,
     task_ids: &[String],
     run_id: &str,

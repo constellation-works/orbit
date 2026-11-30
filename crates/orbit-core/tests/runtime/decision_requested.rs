@@ -4,15 +4,18 @@
 //! superseded. Member state persisted before the variant existed still
 //! loads and runs.
 
+use orbit_core::app::task;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use orbit_core::application::automation::{consumer_key, evaluate_routine};
+use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-use orbit_core::{ActorIdentity, OrbitRuntime};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::automation::members::MemberState;
 use orbit_types::workflow::{JobRunState, RoutineDefinition};
@@ -24,7 +27,7 @@ struct Fixture {
     global: PathBuf,
     repo: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     runs: std::cell::Cell<u32>,
 }
 
@@ -61,7 +64,7 @@ fn fixture() -> Fixture {
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -153,7 +156,7 @@ impl Fixture {
 
     /// The one open decision request `escalate` raised on `task`'s episode.
     fn raise_request(&self, task: &str) -> orbit_types::task::DecisionRequest {
-        let requests = self.runtime.get_task_decision_requests(task).unwrap();
+        let requests = task::get_task_decision_requests(&self.runtime, task).unwrap();
         assert_eq!(requests.len(), 1, "{requests:?}");
         assert_eq!(
             requests[0].state,
@@ -188,9 +191,10 @@ impl Fixture {
         )
         .unwrap();
         self.runtime
-            .automation_store()
+            .sqlite_store()
             .unwrap()
-            .automation_state(&consumer)
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
             .unwrap()
             .unwrap()
     }
@@ -219,7 +223,7 @@ fn decision_routine() -> RoutineDefinition {
 /// worker is spawned). Returns the run id.
 fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     use orbit_automation::delivery::digest;
-    use orbit_store::contracts::KeyedJobRunAdmission;
+    use orbit_store::contract::KeyedJobRunAdmission;
     use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
     let runtime = fx.automation_runtime();
     let routine = decision_routine();
@@ -235,7 +239,7 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     assert_eq!(due.batch.len(), 1, "{due:?}");
     assert_eq!(due.batch[0].task_ids, vec![task.to_string()]);
 
-    let store = fx.runtime.automation_store().unwrap();
+    let store = fx.runtime.sqlite_store().unwrap();
     let state = fx.routine_state();
     let member = state.members.as_ref().unwrap().pending[task].clone();
     let id = digest(format!("attempt:{task}").as_bytes());
@@ -257,7 +261,11 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     let mut claimed = state.clone();
     claimed.generation += 1;
     claimed.members.as_mut().unwrap().active = Some(attempt.clone());
-    assert!(store.automation_commit(&state, &claimed, None).unwrap());
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &claimed, None))
+            .unwrap()
+    );
     let KeyedJobRunAdmission::Admitted(run) = fx
         .jobs
         .insert_automation_job_run(
@@ -275,7 +283,12 @@ fn fire(fx: &Fixture, task: &str, now: chrono::DateTime<Utc>) -> String {
     acknowledged.members.as_mut().unwrap().active = Some(attempt);
     assert!(
         store
-            .automation_commit(&claimed, &acknowledged, None)
+            .write(|tx| orbit_automation::checkpoint::commit_state(
+                tx,
+                &claimed,
+                &acknowledged,
+                None
+            ))
             .unwrap()
     );
     run.run_id
@@ -390,7 +403,7 @@ fn a_member_settles_when_its_request_is_superseded_before_it_fires() {
         )
         .unwrap();
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Superseded
     );
     evaluate_routine(
@@ -414,8 +427,8 @@ fn an_active_member_settles_when_its_request_is_answered() {
     let now = Utc::now();
     fire(&fx, &task, now);
 
-    RuntimeHost::apply_task_automation_update(
-        &fx.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &task,
         TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -432,19 +445,22 @@ fn an_active_member_settles_when_its_request_is_answered() {
                     precedent: None,
                     model: None,
                     confirmation: None,
+                    apply: None,
                 })
                 .ok(),
                 from_status: None,
                 to_status: None,
                 operation_id: Some(request.id.clone()),
                 decision: None,
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(
-        fx.runtime.get_task_decision_requests(&task).unwrap()[0].state,
+        task::get_task_decision_requests(&fx.runtime, &task).unwrap()[0].state,
         orbit_types::task::DecisionRequestState::Answered
     );
 
@@ -551,8 +567,12 @@ fn member_state_from_before_the_variant_still_loads_and_runs() {
     let mut next = state.clone();
     next.generation += 1;
     next.members = Some(old);
-    let store = fx.runtime.automation_store().unwrap();
-    assert!(store.automation_commit(&state, &next, None).unwrap());
+    let store = fx.runtime.sqlite_store().unwrap();
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &next, None))
+            .unwrap()
+    );
 
     // The old pending member's task is gone, so evaluation runs and the
     // member retires instead of erroring or firing.

@@ -11,7 +11,11 @@ Gate time is a finite budget. Optimize the suite for the critical failures it ca
 
 ## Quality and the 400-second budget
 
-The complete **Check / Clippy / Test** CI job must finish in **at most 400 seconds of elapsed wall time at p90 over PR runs**. Measure from the job's start to completion, including setup, compilation, checks, linting, tests and required capability checks. Report queue wait separately: the wait before the Check job starts, and the part of its elapsed time the awaited jobs spent queued after it started. The workspace tests run in separate jobs (a test build and parallel nextest shards, [DEVELOPMENT.md](../DEVELOPMENT.md#hosted-ci)) that the Check job waits for, so its elapsed time covers them, including their runners' queue wait. Its `ci-await:` lines give each awaited job's start and completion. A pull request run tests only the affected crates and the always-run security and recovery crates ([PR test selection](../DEVELOPMENT.md#pr-test-selection)); the `agent-main` push run after the merge tests every crate. A local filtered run, a smaller test count or a sum of parallel testcase durations does not establish that the hosted job meets this budget. This is an acceptance requirement; documenting it does not claim the current suite already meets it.
+The complete **Check / Clippy / Test** CI job must finish in **at most 400 seconds of elapsed wall time at p90 over PR runs**. Measure from the job's start to completion, including setup, compilation, checks, linting, tests and required capability checks. Report queue wait separately: the wait before the Check job starts, and the part of its elapsed time the awaited jobs spent queued after it started. The workspace tests run in separate jobs (a test build and parallel nextest shards, [development reference](../development/hosted-ci.md#hosted-ci)) that the Check job waits for, so its elapsed time covers them, including their runners' queue wait. Its `ci-await:` lines give each awaited job's start and completion.
+
+A pull request usually tests only the affected crates and the always-run security and recovery crates, but the classifier selects `full` and tests every crate when affected selection cannot establish coverage, such as for workspace-level or otherwise unclassified paths, an incomplete file listing or a selection error ([PR test selection](../development/hosted-ci.md#pr-test-selection)). After a merge, the `agent-main` push runs the full suite unless it can reuse existing proof: it skips tests only when the pushed tree exactly matches the merged PR head and that head's successful `Check / Clippy / Test` run selected `full`. A Markdown-only delta from a successfully checked `before` commit may separately use the docs-guards mode. An affected-only PR result, a changed merge tree or missing full-coverage evidence makes the post-merge push run the full suite ([change-scope modes](../development/hosted-ci.md#hosted-ci)).
+
+A local filtered run, a smaller test count or a sum of parallel testcase durations does not establish that the hosted job meets this budget. This is an acceptance requirement; documenting it does not claim the current suite already meets it.
 
 Every test must protect a named observable guarantee. Prioritize severity and likelihood of failure, the uniqueness of the test's coverage, and its diagnostic value relative to runtime. Prove behavior through the public boundary callers use, retain meaningful negative cases, and use deterministic fault injection where a failure or race cannot be reached reliably otherwise. The current agent guide governs admission of new tests; the historical unit-test admission records below do not authorize new tests of private implementation functions.
 
@@ -58,7 +62,7 @@ The signed-release update fixtures share throwaway signing material while keepin
 
 The reserved base-refresh completion fixture and accepted-handoff expiry fixture give native provider/Git subprocesses a finite 30-second allowance and advance their scoped prerequisite clocks beyond the persisted reservation deadline for expired resume. Poll waits use the existing no-wait hook. The completion fixture's eight isolated outcome rows preserve the same reservation and exactly one provider update across initial execution, replay and expiry; the handoff fixture proves the initial update and reservation before externally completing the merge and settling after expiry. Diagnostics retain the action error, bounded provider-call tail and reservation state before reading mutation markers. One two-second provider read in each fixture's unapplied or pending row is a controlled regression case for the former one-second subprocess allowance, not a retry or a host-load simulation.
 
-Some suite waits are deadlines inside a debug `orbit` or dashboard child, where a thread-local clock does not apply. Those children read a debug-only environment variable and ignore it in a release build: `ORBIT_TEST_HOST_FORWARD_ATTACH_TIMEOUT_MS` shortens only the host-forward attach budget, `ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS` shortens only the stdio lifecycle tick, and `ORBIT_TEST_PIPELINE_WAIT_VIRTUAL=1` advances a pipeline wait by each poll instead of sleeping. Each one still runs the real child and the real reap. The quiet-deadline fixture injects its bound through `run_child_test_within` and keeps the child's progress loop long enough that silence would still kill it.
+Some suite waits are deadlines inside a debug `orbit` or dashboard child, where a thread-local clock does not apply. Those children read test-only environment variables, each honoured only in a debug build with the `test-support` feature or in a unit-test binary, and ignored by any other build: `ORBIT_TEST_HOST_FORWARD_ATTACH_TIMEOUT_MS` shortens only the host-forward attach budget, `ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS` shortens only the stdio lifecycle tick, and `ORBIT_TEST_PIPELINE_WAIT_VIRTUAL=1` advances a pipeline wait by each poll instead of sleeping. Any other build ignores all three and uses the production timings. Each one still runs the real child and the real reap. The quiet-deadline fixture injects its bound through `run_child_test_within` and keeps the child's progress loop long enough that silence would still kill it.
 
 Use timings and failure evidence to find the actual bottleneck: runner setup, compilation, linting, test execution, fixture startup, serial groups or teardown. Compare the same source selection, runner/build settings and cache conditions; retain failed and slow runs as evidence. Measure the full hosted job after changes as well as focused before/after costs. Fix flakes and hangs at their cause. Retries, artificial sleeps, hidden skips, weaker assertions, zero-test selections and omitted required checks cannot satisfy the budget.
 
@@ -179,7 +183,7 @@ The mean total fell from 387 to 337 s, about 13%. Three more candidate runs that
 
 A fourth pass on 2026-10-18 split the test gate across runners. The base Check job took 770 s on a hosted runner (run 39119665438): setup about 48 s, then guardrails 714 s, of which formatting 8, workflow test build 221 and nextest 480 at 95.5% CPU busy. Production Clippy, doctests and documentation overlapped nextest. The tests were CPU-bound on one runner, so the change runs them on several:
 
-- `Test build` compiles once and archives the test binaries. `Test shard 1/3` to `3/3` each run one nextest count partition from that archive. The Check job runs the checks without the test build and waits for those jobs ([DEVELOPMENT.md](../DEVELOPMENT.md#hosted-ci)). A partition guard in the build job fails unless the three shards together select every test the full list selects, each exactly once. No test was retired, skipped, ignored, retried or weakened, and no time bound changed.
+- `Test build` compiles once and archives the test binaries. `Test shard 1/3` to `3/3` each run one nextest count partition from that archive. The Check job runs the checks without the test build and waits for those jobs ([development reference](../development/hosted-ci.md#hosted-ci)). A partition guard in the build job fails unless the three shards together select every test the full list selects, each exactly once. No test was retired, skipped, ignored, retried or weakened, and no time bound changed.
 - nextest's count partitioning assigns tests round-robin within each binary, so the shards stay balanced as tests are added: 844, 828 and 817 tests, 433, 484 and 467 summed seconds in the sample below.
 
 The local samples ran on one host pinned to four cores (`taskset -c 0-3`, `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, nextest profile `ci`). Other jobs shared the host. The full suite took 216 s of nextest wall time in one process: 2489 tests passed in 1259.6 summed seconds. From the archive, each shard ran alone on the same four cores in 72, 86 and 78 s, and all 2489 tests passed. The archive took 1–2 s after the folded build and the partition guard 12 s. On the same four cores, `ci-guardrails.sh --checks` took 273 s from a cold target. Formatting took 5 s. The guard pool and exclusive lane took 104 s, beside the idle-priority chain of production Clippy (155 s), doctests (103 s) and documentation (10 s). That sandbox could not lock the advisory database, so the supply-chain gate did not run there. Without the folded test build, the doctests compile the workspace libraries themselves. So the Check job's own chain, rather than the build and its shards, may set its elapsed time on some runners. If it does, the doctests are the next phase to move. The hosted after column is owed by the pull request and the following `agent-main` runs. Each shard uploads its JUnit report as `nextest-junit-k`, so the hosted per-test durations can be read from the run.
@@ -219,7 +223,7 @@ The 30 slowest tests of the full run, with their durations in the sharded run, i
 | 29 | `orbit-mcp::boundary` | `ssh_reuse::ssh_transports_reuse_private_bounded_sockets_and_respect_native_config` | 4.93 | 5.08 | 2 |
 | 30 | `orbit-cli::process` | `update::local_candidate::local_candidate_contracts_1` | 4.89 | 6.88 | 2 |
 
-Per-test durations did not fall, and none was trimmed. The sharded run's per-test sum was 10% higher than the full run's. Other jobs shared the host, and individual tests moved both ways between the two runs. The slowest tests are scenario tables and process-lifecycle contracts. Their time goes to per-row fixtures (runtime roots, Git checkouts and remotes), real detached workers, and production budgets they wait out on purpose, such as the owner-store busy budget and signal-forwarding bounds. Row profiles show no fixed wait to remove. For example, the slowest row of `published_completion_scenarios` takes 4.4 s across its drift cases, and the slowest row of `same_pr_publication_scenarios` takes 5.7 s across 18 fixture cases whose retry wait is already substituted. Under sharding, no single test bounds a shard: the slowest takes 19 s of an 86 s shard. Each shard kept all six slots busy until its last 0.5–6.3 s. The 6.3 s tail is `replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker`, whose job sleeps longer than the HTTP client's five-second timeout by design ([DEVELOPMENT.md](../DEVELOPMENT.md)). It guards a known incident and was left unchanged.
+Per-test durations did not fall, and none was trimmed. The sharded run's per-test sum was 10% higher than the full run's. Other jobs shared the host, and individual tests moved both ways between the two runs. The slowest tests are scenario tables and process-lifecycle contracts. Their time goes to per-row fixtures (runtime roots, Git checkouts and remotes), real detached workers, and production budgets they wait out on purpose, such as the owner-store busy budget and signal-forwarding bounds. Row profiles show no fixed wait to remove. For example, the slowest row of `published_completion_scenarios` takes 4.4 s across its drift cases, and the slowest row of `same_pr_publication_scenarios` takes 5.7 s across 18 fixture cases whose retry wait is already substituted. Under sharding, no single test bounds a shard: the slowest takes 19 s of an 86 s shard. Each shard kept all six slots busy until its last 0.5–6.3 s. The 6.3 s tail is `replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker`, whose job sleeps longer than the HTTP client's five-second timeout by design ([development reference](../development/README.md)). It guards a known incident and was left unchanged.
 
 The split costs runner time for wall time. A pull request run now uses seven jobs instead of three. The shards set up while the build runs and then wait for it, and the build job keeps its own Rust dependency cache beside the Check job's.
 
@@ -232,7 +236,7 @@ The critical path was the test build, then the slowest shard. The build job took
 
 Applied to each baseline run's last shard, these changes project a p90 of 539 s with queue wait and 450 s without, and a p50 of 419 s. The projection is not a measurement. The hosted after column is owed by the pull request and the next 10 PR runs, which must show p90 at most 600 s.
 
-The compiler-object cache contributed nothing on PRs: both jobs restored a 4 KiB weekly snapshot and reported 0 compile requests, because the rust-cache archives already hold the dependencies and sccache does not cache the clippy-driver calls that build the workspace members. It has since been removed, and pull requests restore the rust-cache archives without saving them ([compiler-cache runbook](../runbooks/compiler-cache.md#ordinary-linux-ci)). Locally the folded Clippy lint added about 4 s to an 85 s workspace test build, so moving it to the Check job would save little. No test was retired, consolidated, skipped, retried or weakened, and the shard count and job names are unchanged. Count partitioning still leaves shard 1 about 10 s behind the others; rebalancing it from the shards' `nextest-junit-k` per-test durations is the next lever if the hosted sample misses the budget.
+The compiler-object cache contributed nothing on PRs: both jobs restored a 4 KiB weekly snapshot and reported 0 compile requests, because the rust-cache archives already hold the dependencies and sccache does not cache the clippy-driver calls that build the workspace members. It has since been removed, and pull requests restore the rust-cache archives without saving them ([compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci)). Locally the folded Clippy lint added about 4 s to an 85 s workspace test build, so moving it to the Check job would save little. No test was retired, consolidated, skipped, retried or weakened, and the shard count and job names are unchanged. Count partitioning still leaves shard 1 about 10 s behind the others; rebalancing it from the shards' `nextest-junit-k` per-test durations is the next lever if the hosted sample misses the budget.
 
 A sixth pass on 2026-10-24 repaired a PR p90 of 626 s (16 executed Checks, two over 600 s: 626 s and 642 s). Guardrails (184–244 s) and nextest Summary times (114–216 s) had not grown. Across 8 sampled runs, the time over budget sat between the build's upload and each shard's nextest start. Uploading the 448 MB transfer took about 6 s, but downloading it took one shard 4–18 s on most runners and 33–155 s on others, in the same run (153, 44 and 6 s for the three shards of the 626 s run; 111, 155 and 33 s in the 642 s run). The pack before the upload took 17–33 s, because Ubuntu 24.04's zstd compresses on one thread unless asked. Locally, four threads cut the same level-6, 512 MiB-window encode from 14.2 s to 4.9 s, with identical output size. Two changes shortened that path, with no change to what runs:
 
@@ -255,7 +259,7 @@ An eighth pass on 2026-10-31 repaired a PR p90 of 664 s after the seventh pass l
 - The partition guard extracts the archive once and lists all six selections from that extraction's `--binaries-metadata` and `--cargo-metadata`, as the shard-1 sandbox gate does. The listings still execute the archive's own test binaries, and a failed extraction fails the guard.
 - `NEXTEST_PARTITIONS` is 5. A new `Test extra partition` job runs the shard steps on a fourth runner with partition 5, so each of the five test runners takes a fifth of the list instead of a quarter. It is not a `Test shard k/N` job, so `NEXTEST_SHARDS`, the shard names and the agent-main ruleset are unchanged. The Check job awaits it like a shard, so its failure fails the required check. The sandbox gate still runs only in shard 1. A PR run uses one more runner, and nothing is added to its critical path except the runner's own queue wait. The test jobs started with the Check job in this cohort.
 
-For each run, the projection replaced the observed binding end with the latest of: each shard's end minus a fifth of its nextest time; the build's end minus the guard saving (32 s down to about 11 s) and a fifth of its nextest time; a fourth runner starting like the slowest shard, with the run's mean shard overhead and 0.8 times the slowest partition's nextest time; and the Check guardrails' end. It projects the cohort's p90 from 664 to 629 s (median 562 to 525 s). Over the 16 cache-hit runs it projects p90 from 646 to 570 s, and the slowest from 664 to 588 s. The two cache-miss runs still bind the cohort (629 s on the Check job's own guardrails, 642 s on a shard), so the next lever is the cold rust-cache after a root `Cargo.toml` change, which this pass does not change ([compiler-cache runbook](../runbooks/compiler-cache.md#ordinary-linux-ci)). This is a projection from one cohort's step timings, not a measurement. The after column is owed by the pull request and the following PR runs: `scripts/ci-p90.py` over the latest 20 completed PR workflow runs, with executed, skipped and cancelled counts and the nearest-rank p90. Ten PR runs must show p90 at most 600 s. No test was retired, consolidated, skipped, retried or weakened. The shard-1 sandbox gate, the partition guard's exact-once proof and digest verification are unchanged.
+For each run, the projection replaced the observed binding end with the latest of: each shard's end minus a fifth of its nextest time; the build's end minus the guard saving (32 s down to about 11 s) and a fifth of its nextest time; a fourth runner starting like the slowest shard, with the run's mean shard overhead and 0.8 times the slowest partition's nextest time; and the Check guardrails' end. It projects the cohort's p90 from 664 to 629 s (median 562 to 525 s). Over the 16 cache-hit runs it projects p90 from 646 to 570 s, and the slowest from 664 to 588 s. The two cache-miss runs still bind the cohort (629 s on the Check job's own guardrails, 642 s on a shard), so the next lever is the cold rust-cache after a root `Cargo.toml` change, which this pass does not change ([compiler-cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci)). This is a projection from one cohort's step timings, not a measurement. The after column is owed by the pull request and the following PR runs: `scripts/ci-p90.py` over the latest 20 completed PR workflow runs, with executed, skipped and cancelled counts and the nearest-rank p90. Ten PR runs must show p90 at most 600 s. No test was retired, consolidated, skipped, retried or weakened. The shard-1 sandbox gate, the partition guard's exact-once proof and digest verification are unchanged.
 
 A ninth pass on 2026-10-31 (ORB-20394) lowered the budget from 600 to 400 seconds and restructured the gate to reach it, without retiring a test. Before: over the 2553 executed (successful or failed) PR Check jobs from 2026-10-01 to 2026-10-31, p50 was 491 s and nearest-rank p90 814 s. Over the 377 successful ones from 2026-10-28 12:19 to 2026-10-31 04:49 UTC, p50 was 559 s and p90 674 s (push runs: 603 and 669 s). Step timings of six of those runs (41169473523 to 41169784003) located two lanes of equal length. The Check job's `Run CI guardrails` took 371–460 s, set by the guard pool and exclusive lane (374–445 s: `test-qa-full-sweep.py` 191–227 s, `test-check-dependency-direction.py` 80–99 s, `test-ci-download-verified.py` 87–91 s) beside production Clippy (98–123 s) and documentation (32–40 s). The test lane was the folded build (207–271 s), upload, then each partition's nextest (121–209 s). In a 40-run sample of `Change scope`, 18 PRs ran in full only because they touched a path outside `crates/` (9 under `plugin/skills/`, 4 `scripts/qa-full-sweep-inventory.json`), and every `affected:` run still tested its feature anchors (`orbit-core`, `orbit-mcp`, `orbit-web`), so an `orbit-cli`-only PR ran about 72% of the suite's test time. Changes:
 
@@ -458,7 +462,7 @@ Hosted busy time was 88.7% and no cause beyond breadth was confirmed, so no buil
 partition change has evidence behind it yet.
 
 Operator handoff: after merge, once runs carry this revision, follow the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff) for the latest
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) for the latest
 20 completed `pull_request` `ci.yml` runs with
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Retain full SHAs, run
 IDs and raw job and step timestamps; report executed, skipped, cancelled and missing
@@ -531,7 +535,7 @@ measured no wall gain from removing that crate's self dev-dependency, and splitt
 could not be read here (no authenticated artifact download on this lane), so whether the
 hosted 220–288 s full list-builds have the same shape is still an inference. The p90 after
 merge is the operator's measurement under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff): the latest 20
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff): the latest 20
 completed `pull_request` `ci.yml` runs with `python3 scripts/ci-p90.py --limit 20
 --budget-seconds 400`. Report the full Check job wall time; executed, failed, skipped,
 cancelled and missing runs separately; the queue before Check and the awaited jobs' queue
@@ -542,9 +546,8 @@ A seventeenth pass (ORB-22688) made the first structural cut of the serial `orbi
 library that the sixteenth pass named. The host's sweep clock (`routines/clock`: unit
 rendering and install, pause and resume, cadence, convergence, inspection and health), its
 `clock.toml` settings, the tick budget `TICK_DEADLINE` and the three unit templates moved
-into a new `orbit-clock` crate. It names only `orbit-common`. Core re-exports it at
-`application::routines::clock` and the settings through `application::contracts`, so no
-consumer changed. `orbit-automation` re-exports the tick budget, so the constant still has
+into a new `orbit-clock` crate. It names only `orbit-common`. Core re-exports the clock operations through
+`app::routine` and shared settings through `application::contracts`. `orbit-automation` re-exports the tick budget, so the constant still has
 one definition. The 19 clock unit tests moved with their code, unchanged.
 
 Conditions: base `edadacb73` against the same tree with this change, the full selection
@@ -595,7 +598,7 @@ runner remains an operator decision, not part of this leaf.
 
 Operator handoff: after merge, once runs carry this revision, measure the latest 20
 completed `pull_request` `ci.yml` runs under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff) with
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`:
 
 - Report the full Check job elapsed time, with the nearest-rank p90 against 400 s, the
@@ -652,7 +655,7 @@ claims the budget is restored.
 
 Operator handoff: after merge, once runs carry this revision, measure the latest 20
 completed `pull_request` `ci.yml` runs under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff) with
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Report executed, failed,
 skipped, cancelled and missing runs separately, the nearest-rank p90 against 400 s,
 which runs executed the self-tests, and the cache, scope and CPU strata. That
@@ -727,7 +730,7 @@ all five count partitions, digest verification, namespace preparation and
 the shard-1 sandbox gate retain their existing guarantees.
 
 After merge the operator owns a fresh hosted measurement; see
-[hosted CI measurement](../DEVELOPMENT.md#hosted-ci-budget-handoff). A rolling
+[hosted CI measurement](../development/hosted-ci.md#hosted-ci-budget-handoff). A rolling
 sample containing old workflow revisions cannot establish the candidate's
 p90. Report exact run/head identities, executed/skipped/cancelled/missing
 counts, failures, queue gaps and the nearest-rank p90 against **400 s**.
@@ -811,7 +814,7 @@ Cargo still checks dependencies, compiler, features and environment. A real
 Cargo fixture proves both reuse and changed-output rebuilding. Folded
 all-targets Clippy, production Clippy, examples, test binaries and doctests
 retain their existing commands. Cache misses use the original build. See
-[the cache runbook](../runbooks/compiler-cache.md#ordinary-linux-ci) for
+[the cache runbook](../runbooks/RB-05-compiler-cache.md#ordinary-linux-ci) for
 provenance, first-seed behavior, quota and transfer costs.
 
 The 21 published-completion rows retain their bodies, assertions and private
@@ -1014,7 +1017,7 @@ repair and ineffective core self-dependency/lint experiments are not repeated.
 Runner class, cost and setup overlap remain unchanged. After publication,
 once the latest 20 completed PR `ci.yml` runs carry this candidate, the
 operator should run `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`
-under the [hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff).
+under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff).
 Retain full heads, run IDs and job timestamps; report full-job nearest-rank
 p90, median, maximum, failures and skipped/cancelled/missing Checks, plus
 pre-Check delay and awaited-job queue delay separately. Preserve unavailable
@@ -1079,7 +1082,7 @@ test-tail lever is uneven count partitions, and the larger one is still the
 build. **The 400 s budget is not restored by this pass.** After publication,
 once the latest 20 completed PR `ci.yml` runs carry this revision, the
 operator runs `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`
-under the [hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff),
+under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff),
 reporting coverage, gaps (skipped, cancelled, missing) and queue time
 separately.
 
@@ -1165,7 +1168,7 @@ open.** The largest measured lever is still the `orbit-core` chain above.
 After publication, once the latest 20 completed PR `ci.yml` runs carry this
 revision, the operator runs
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff). They
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing counts, nearest-rank
 p90, median and maximum, and Check's queue wait and awaited jobs' queue
 overlap separately from elapsed time. They also report each `Test build` run's
@@ -1268,7 +1271,7 @@ partition remain outside this change.
 **Hosted compliance remains open.** After publication, once the latest 20 completed
 PR `ci.yml` runs carry this revision, the operator runs
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff). They
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing Check counts, nearest-rank
 p90, median and maximum, the CI guardrails job's elapsed time and the tally of runs
 in which it was the last awaited job, which runs executed the self-tests, and the
@@ -1342,7 +1345,7 @@ of 0.113 s and 0.236 s; the change adds no step, sleep or transfer.
 stalled-attempt cost; it claims no restored budget. After publication, once the latest 20
 completed PR `ci.yml` runs carry this revision, the operator runs
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff), and reads each
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reads each
 shard's first-download step elapsed against the 31.8 s maximum above: a first attempt
 that times out at one minute while healthy would show as repeated attempts.
 
@@ -1453,7 +1456,7 @@ designed to do. Nothing avoidable was found, and the cache identity is
 unchanged. The list-build now prints
 `check-ci-macos: workspace units rebuilt=N fresh=M rebuilt_packages=…`
 from Cargo's JSON messages, so the next watch can attribute list-build time
-per run ([DEVELOPMENT.md](../DEVELOPMENT.md)).
+per run ([development reference](../development/README.md)).
 
 No test, check, assertion or required check name changed, and none was
 retired. The shard-1 sandbox gate, the always-run set, the archive digest
@@ -1465,7 +1468,7 @@ selections. **The 400 s budget is not restored by this pass.** After
 publication, once the latest 20 completed PR `ci.yml` runs carry this
 revision, the operator runs
 `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` under the
-[hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff). They
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff). They
 report executed, failed, skipped, cancelled and missing Check counts,
 nearest-rank p90, median and maximum, queue wait separately, the tally of
 last-awaited jobs (now including `Test partition 13`), the `rebuilt=` lines
@@ -1599,13 +1602,367 @@ the operator runs:
 python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
 ```
 
-under the [hosted CI budget handoff](../DEVELOPMENT.md#hosted-ci-budget-handoff),
+under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff),
 reporting executed, failed, skipped, cancelled and missing Check counts,
 nearest-rank p90, median and maximum, pre-Check and awaited-job queue wait
 separately from elapsed time, cache (`hit`/`miss`), scope (`full`/`affected`),
 and runner CPU strata, plus `nextest-repack: mode=extract` `write_ops=` and
 extraction wall times from the shard logs. Hosted compliance is **not run, owed
 after publication**.
+
+### Four-tier carrier starts early (2026-11-23)
+
+ORB-27481 read the latest 20 completed `pull_request` `ci.yml` runs (45143640074 to 45151396598, created 09:03–09:55 UTC on 2026-11-23). Seventeen executed Check, all succeeded; two skipped (docs scope); one was cancelled. Executed Check durations were 302, 320, 395, 443, 444, 472, 474, 479, 493, 502, 505, 508, 522, 530, 559, 562 and 620 s. Nearest-rank p90 (rank 16) is **562 s**, median 493 s, and 14 of 17 exceeded 400 s. Every Test build was a cache hit. Partition 12 was the last awaited job in 14 of 17 runs. Its `agents_implementers::four_tier_sub_grid_excess_keeps_its_score_sign` (the ORB-26791 guard for the +3.3e-10 sub-grid score sign) took 98.6–99.8 s in runs 45147214119, 45148597228 and 45150485047, where it completed as the 259th of 259 tests. Across the 16 runs whose partition-12 log carried it, it took 39.9–112.7 s.
+
+**Change.** `.config/nextest.toml` adds the test to the `profile.ci` priority-100 override, so it starts before the ordinary queue. This is scheduling only: the test body, the fixture, the count partitions, applicability and group caps are unchanged, and no other carrier was added. No assertion, row, retry, skip or required check changed.
+
+**Fixture cost, not reduced.** The four tier counts fix the work: 1,260 landed tasks plus 627 rated-regression tasks, all created through the public `add_task` path. A local decomposition from temporary timers (reverted before the timed series) showed landed `add_task` at 2.8 ms per call, flat across the run (2.90 ms for the first 100 calls, 2.71 ms for the last 100), totalling about 3.0–3.5 s of a 6.6–7.8 s run. `implementation_run` took 0.43–0.56 s, the two history `append`s per task 0.32–0.51 s, the scorecard GET 0.67–0.79 s and server start about 0.1 s. The regression creations share the `add_task` path and were not timed separately. Removing rows or helper writes would change the recorded attempt history or the sub-grid inputs, and the create path is product code. So no fixture change was made.
+
+**Local timing (criterion 1).** Command, after `scripts/build-budget.py -- cargo nextest run --locked --profile ci --no-run` with the same filter: `/usr/bin/time -f 'elapsed_seconds=%e' cargo nextest run --locked --profile ci --test-threads 1 -p orbit-cli -p orbit-web -E 'package(=orbit-web) & binary(=http_api) & test(=agents_implementers::four_tier_sub_grid_excess_keeps_its_score_sign)'`. One Linux worktree and its own `target/`, Rust 1.98.1, nextest 0.9.136, the default test profile (debuginfo on, unlike CI's `CARGO_PROFILE_TEST_DEBUG=0`), serial, one untimed warmup per series. Each sample ran and passed exactly one test.
+
+| Series (revision, diff hash) | Samples (s) | Median | Range | Load (1-min, before → after) |
+|---|---|---|---|---|
+| baseline (`86456d27a`, empty diff) | 7.77, 8.02, 8.05, 7.95, 7.79 | 7.95 | 7.77–8.05 | 10.8 → 12.7 |
+| control (same build) | 7.47, 7.58, 7.51, 7.71, 6.93 | 7.51 | 6.93–7.71 | 13.7 → 12.6 |
+| candidate (priority change, `282bf92e`) | 7.33, 7.35, 7.31, 6.93, 7.19 | 7.31 | 6.93–7.35 | 19.1 → 15.0 |
+
+Warmups (excluded): baseline 9.26 s, candidate 7.23 s; the control series ran without one. The noise bound is the full range of the ten unchanged-build observations, 6.93–8.05 s (1.12 s). The candidate's median change is −0.64 s against the baseline median and −0.20 s against the control median, both inside that bound, so the timing is **inconclusive**. The expected result: a priority change does not shorten a single run. The host is shared; its one-minute load ran 10.8–19.1 on 32 cores, and no series was interrupted by admission. These local figures cannot establish a hosted change, since they run about 13 times faster than the hosted samples.
+
+**Verification.** `cargo nextest show-config test-groups --profile ci` parses the config (exit 0). `scripts/check-nextest-partitions.py --shards 13 -- cargo nextest list --workspace --locked --profile ci` reports 4,383 tests, each selected exactly once. `cargo nextest run --locked --profile ci -p orbit-cli -p orbit-web -E 'package(=orbit-web) & binary(=http_api) & test(/^agents_implementers::/)'` passes 13 of 13.
+
+**Hosted compliance is not restored by this change, and is owed after merge.** The operator runs `python3 scripts/ci-p90.py --limit 20 --budget-seconds 400` once the latest 20 completed PR `ci.yml` runs carry this revision, under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reports executed, skipped, cancelled and missing counts separately from elapsed time.
+
+### Direct fixture lookups and smaller Test build cache (2026-11-24)
+
+The ORB-27903 watch measured the latest 20 completed `pull_request`
+`ci.yml` runs (45360158620 through 45367310348). Check executed and
+succeeded 15 times, skipped five times, and had zero cancelled or missing
+runs. Elapsed p90 was **562 s** (rank 14 of 15), median 472 s, with 13 runs
+over the 400 s budget. The four-tier case took 62.8–172.6 s on 14 hosted
+runs. It dominated partition 12, which finished last on 11 runs. Test build
+had a 298 s median, including 53 s for warm workspace cache restore and
+188 s for the folded build and archive step.
+
+#### Four-tier fixture
+
+The fixture writes two history events for each of 1,260 landed tasks. Its
+helper found each event file by recursively opening directories under the
+fixture root, including bundles for other tasks. It now uses the runtime's
+task-store partition and the supplied task ID to build the path directly.
+Task creation, regression relations, implementation runs, event rows and the
+HTTP scorecard lookup all still run. The 252/307, 149/311, 150/313 and 70/317
+peer rates, the approximately +3.3e-10 escaped-regression contribution and
+the exact positive zero for the other terms still have their original
+assertions.
+
+A separate `strace -f -c -e trace=openat,getdents64,newfstatat,statx` diagnostic
+counted 6,218,234 directory reads before the base fixture's five-minute
+child deadline killed the traced process. The candidate completed under
+the same tracing options with 11,632 directory reads. These counts identify
+avoidable fixture work on the actual path. The trace is excluded from the
+timing series.
+
+Measurements used one Linux checkout and host (AMD Ryzen AI Max+ 395,
+32 logical CPUs, affinity 0–3), Rust 1.98.1, nextest 0.9.136 and the default
+Cargo test build profile.
+Base revision `b1377192ed4a605cec161c38ab87dee8e096e2b3` had no fixture edits.
+The uncommitted candidate at that HEAD used Git blobs `d3d18108cb7e`
+(`agents.rs`) and `85974c67bdd1` (`agents_reviewers.rs`). Each source
+snapshot was restored with its original mtimes before each run and selected
+its own warm target via `CARGO_TARGET_DIR`. Both arms used the same
+scratch filesystem for fixture temporary directories. After one build per
+arm, the commands were:
+
+```sh
+filter='test(=agents_implementers::four_tier_sub_grid_excess_keeps_its_score_sign)'
+scripts/build-budget.py -- cargo nextest run --profile ci -p orbit-web --test http_api -E "$filter" --no-run
+cargo nextest run --profile ci -p orbit-web --test http_api -E "$filter"
+```
+
+The build ran outside the timed samples. The test command alternated base
+then candidate five times, followed by five unchanged-base controls.
+Each invocation passed exactly one test and reused the warm build. Load is
+the host's one-minute load average before and after the invocation.
+
+| Sample | Base wall s | Base load | Candidate wall s | Candidate load | Control wall s | Control load |
+|---|---:|---|---:|---|---:|---|
+| 1 | 81.079 | 7.02 → 4.24 | 8.738 | 4.24 → 3.90 | 73.894 | 1.47 → 2.35 |
+| 2 | 78.570 | 3.90 → 2.61 | 8.686 | 2.61 → 2.36 | 78.230 | 2.35 → 2.98 |
+| 3 | 69.765 | 2.36 → 1.56 | 8.580 | 1.56 → 1.52 | 80.424 | 2.98 → 2.46 |
+| 4 | 72.617 | 1.52 → 1.48 | 8.679 | 1.48 → 1.48 | 83.169 | 2.46 → 1.86 |
+| 5 | 70.538 | 1.48 → 1.51 | 8.623 | 1.51 → 1.47 | 74.271 | 1.86 → 3.14 |
+
+Median and range in seconds were **72.617 (69.765–81.079)** on the base,
+**8.679 (8.580–8.738)** on the candidate and **78.230 (73.894–83.169)**
+on the unchanged base. The **63.938 s** drop in medians exceeds the
+**9.275 s** control spread. Cache, archive, lint and workflow validation used
+other pinned CPUs during portions of the series. The hosted 62.8–172.6 s
+baseline still applies. The local replay identifies the repeated directory
+walk and quantifies its cost on this host. Per-test hosted resource traces
+would be needed to attribute the full variation across runners.
+
+#### Test build
+
+The p90 run's build log shows 41 rebuilt workspace units, 17 fresh units,
+231 s in the folded compile and test listing, and 12 s creating the
+archive. The cache restored about 2.14 GB and contained 24 changed source
+inputs by the time the source manifest was verified. Cargo still needs to
+rebuild the affected units and run the same lint and list checks.
+[Hosted Test build log](https://github.com/constellation-works/orbit/actions/runs/45364572719/job/138343010562)
+
+The v2 workspace cache precompresses `target/` with
+`tar -cf - target | zstd -q -c -3 --long=29 -T0` on protected pushes. A
+cache-action miss in v2 tries the legacy format. On v2 hits,
+`zstd -q -dc -M512MB ARCHIVE | tar -xf -` unpacks the target before the
+same source manifest verification. PRs omit manifest capture because they
+only read the cache.
+
+The restore replay used the same 5 GiB warm CI-profile target for both
+formats, Linux CPUs 4–7, and Zstandard 1.5.7. The base used
+`tar -cf - target | zstd -q -3 -T0`; the candidate used the packed target
+inside a default-compression cache-action tar stream. Both used
+`tar --use-compress-program=unzstd -xf` on the outer stream and the
+candidate also ran its unpack command. The run order was base, packed,
+packed, base. The unpacked target tar streams had the same SHA-256.
+Replaying the workflow steps also preserved the source mtime, executable
+mode and hard links, including when replacing a previously packed entry
+on a push.
+
+| Workspace restore replay | Base | Candidate |
+|---|---:|---:|
+| Cache payload bytes | 1,317,239,167 | 1,031,685,082 |
+| Local unpack wall samples (s) | 3.93, 3.20 | 3.78, 3.89 |
+| Inner producer pack wall (s) | 4.59 | 7.94 |
+| Peak local unpack RSS (MiB) | about 8 | about 517 |
+
+The payload fell by 21.7%. The candidate's local unpack times fall within
+the original spread. The larger history costs memory and push-side
+packing time. The replay measures local extraction and bytes, so the
+hosted download and restore wall are owed in the next cohort.
+
+The native test archive used by the partition proof now uses
+`--zstd-level=-7`. On Linux CPUs 4–7, after warming the workspace through
+`ci-guardrails.sh --test-archive` with CI's strip, debug and incremental
+settings, the same warm target ran
+`scripts/with-test-build-lint.sh cargo nextest archive --locked --workspace --bins --tests --zstd-level=LEVEL --archive-file PATH`
+at levels 0, −7, −7, 0. Each invocation reused all compilation. The next
+command for each archive was
+`python3 scripts/ci-repack-nextest.py pack PATH TRANSFER --parts 4`.
+One-minute loads at invocation start were 2.12, 2.56, 2.76 and 3.42.
+
+| Archive replay | Level 0 | Level −7 |
+|---|---:|---:|
+| Archive wall samples (s) | 2.80, 2.73 | 1.99, 2.03 |
+| Repack wall samples (s) | 5.282, 5.293 | 5.308, 5.237 |
+| Archive + repack medians (s) | 8.05 | 7.28 |
+| Native file size (GB, approximate) | 0.88 | 1.61 |
+| Total transfer size (MB, approximate) | 658 | 658 |
+
+The size increase stays on the build runner. All 346 archive member names,
+types, modes, link targets and content hashes match. The original partition
+proof covers all 4,431 tests exactly once across 13 count partitions with
+both compression levels. Required job names, the shard-1 sandbox gates and
+download digest verification retain their existing workflow steps. Both
+transfers selected 302 portable enforcement tests, two ignored Bubblewrap
+tests and three Landlock ruleset tests from the extracted metadata.
+
+**Operator handoff after merge.** Once the latest 20 completed
+`pull_request` runs of `ci.yml` carry the merged revision, run
+`python3 scripts/ci-p90.py --limit 20 --budget-seconds 400`. Report executed,
+skipped, cancelled and missing counts separately along with nearest-rank
+p90 for Check elapsed, which must be at most 400 s. Report queue wait
+separately, Test build cache version and restore time (including v2
+unpack), the folded build and archive times, and the shard timing. Hosted
+compliance is pending that measurement.
+
+### Shard toolchain install overlaps checkout and download (2026-11-25)
+
+ORB-28513 read the latest 20 completed `pull_request` `ci.yml` runs: 15 Check
+executed, p90 **539 s** (nearest rank), median 434 s, maximum 559 s. ORB-28514
+profiled the Test build and partition path of the two slow successes from that
+cohort, runs 45578312611 (Test build 390 s, partition 11 162 s) and
+45583145947 (build 321 s, partition 11 158 s), from the per-step spans
+(`github.run.view`) and the job logs (`github.run.logs`, byte windows).
+
+**Profile.**
+
+- *Build.* The build is CPU-bound compile. The critical chain in a local
+  `cargo-timing` report is the `orbit-core` library (52.8 s), then its test
+  build (54.7 s), then the `runtime` test binary (46 s). A cold local build on four
+  pinned cores took 4 m 09 s. The workspace-only rebuild (dependencies warm)
+  took 145–149 s. The hosted compile step ran 222–319 s.
+- *Pack and extract.* Local pack ran 7.1 s against 13 s hosted, and local
+  extract 2.5 s against 12 s hosted. Nextest listing costs about 0.4 s.
+- *Partitions.* A partition's nextest wall is its summed test seconds divided by
+  about 5.9 busy slots (six threads on a four-vCPU runner). It is set by load,
+  not by order, and the slowest partition ends within 5 s of that figure. A priority
+  override or a rebalance cannot shorten a saturated partition.
+- *Shard setup.* Before this change, each of the 13 test jobs ran the checkout
+  and the workflow-CI helper checkout first, then `dtolnay/rust-toolchain` as a
+  blocking step, then the cargo-nextest, ripgrep and uv installs, the Bubblewrap
+  probe and the archive download. Both cited runs show that order for the shard
+  steps. Across 26 jobs the toolchain step spanned 6.4–9.9 s (median 7.5 s)
+  while checkout and the download needed no cargo.
+
+**Change.** In the shared shard steps, "Start the pinned toolchain install" runs
+`rustup toolchain install` and `rustup default` for the `rust-toolchain.toml`
+channel in the background, holding an fd-9 `flock` and writing its exit status
+and output under `$RUNNER_TEMP`, the same pattern as the coverage proof in the
+build job. The install is now the first shard step after the test-build gate,
+so the checkout and the download steps run beside it. "Finish the pinned
+toolchain install" takes the lock, prints the output, fails the step on a
+nonzero or missing status and prints `rustc --version --verbose` before
+anything that
+needs cargo (nextest install, extraction, the run). The job names, the three
+download attempts and their retry bound, digest verification, the partition
+count and the sandbox gate are unchanged. The `test-build` job and the other
+workflows keep `dtolnay/rust-toolchain`.
+`scripts/test-pr-state-workflows.py` pins the step order, the absence of the
+action in the shard jobs and the channel, and runs the two steps against a stub
+`rustup`: start returns while the install is still running, finish waits and
+exits 0, a failed install (exit 7) fails the finish step, and a lost status
+fails it with its own message.
+
+**Expected saving, not measured on hosted runners.** The overlap hides the toolchain
+span behind the checkout and download, so the projection is about 7.5 s per
+shard job at the median (6.4–9.9 s). It lowers shard start only. It does not
+change the Test build, and the partition and Check path through the build
+stays. The figure comes from the recorded spans, not from a hosted run of this
+revision.
+
+**Levers rejected, with the reason.**
+
+| Lever | Why not |
+|---|---|
+| Refresh priority lists or rebalance partitions | Tails are already within 5 s of sum/6 |
+| `codegen-units=16` for the test build | Slower locally: 160–165 s against 145–149 s |
+| Parallel listing | Listing is about 0.4 s |
+| Extract only the needed binaries | About 12% fewer bytes written |
+| Merge the nextest, rg and uv cache steps | About 3 s |
+| One upload instead of four | Loses the four-stream download |
+| More test threads per partition | Flake risk on shared runners |
+| Merge test binaries | About 2–3 s for a high-risk change |
+
+No test, assertion, retry, sleep, skip, required check name, partition
+coverage proof, runner class or cache policy changed, and no test was retired.
+The remaining large levers are operator decisions: a larger Test build runner,
+or starting the shard setup beside the build again, which ORB-24733 gave up for
+runner-minute cost.
+
+**Limits.** Hosted timings vary with the workspace cache (`hit` against `miss`),
+the runner CPU (AMD EPYC 7763 and 9V74 against Intel Xeon 6975P-C), the runner
+image and the selected workload (`full` against `affected`). The profile rests
+on two slow runs and 26 shard-job spans, and the local figures run about 13 times faster
+than hosted for the same step, so they identify the work and cannot predict a
+hosted wall.
+
+**Hosted compliance is not restored by this change, and is owed after merge.**
+Once the latest 20 completed `pull_request` runs of `ci.yml` carry the merged
+revision, the operator runs:
+
+```bash
+python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
+```
+
+under the [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff).
+The result is the nearest-rank Check p90 over those 20 runs against the 400 s
+budget. Report executed, failed, skipped, cancelled and missing counts
+separately (the coverage gap: skipped and cancelled runs carry no Check
+duration, so the p90 covers only executed runs), pre-Check and awaited-job
+queue wait apart from elapsed time, cache hit or miss, scope, runner CPU strata,
+and the "Finish the pinned toolchain install" and download step spans from the
+shard logs against the 6.4–9.9 s baseline. Hosted compliance is **not run, owed
+after publication**.
+
+### Guard-baseline scope narrowing and build-proof overlap (2026-11-26)
+
+In the 2026-11-26 rolling 20-PR measurement, all 20 completed `ci.yml` PR runs
+executed `Check / Clippy / Test`, with nearest-rank p90 `541 s`, median
+`457.5 s`, and maximum `592 s` against the `400 s` budget. Across the 10
+downloaded run records (runs `45780267006`–`45793911881`), `Check`'s own
+checks finished in `184–265 s` and `CI guardrails` in `91–436 s`, so the
+binding critical path was `Test build` (`299–423 s`) plus the slowest
+`Test partition` (`133–169 s`; `Test partition 6` in 6 of 10 runs, `Test
+partition 12` at `151 s` in the p90 run `45788714126`). Baseline-ratchet PRs
+such as `45783111706` (`592 s`, STD-02 §R51 gate) and `45787828869` (`480 s`,
+`orbit-web` parameter-count cleanup touching `scripts/too-many-arguments-baseline.json`)
+were forced into `full` 20-crate builds and suites because `FILE_READERS` did
+not declare those guard baselines.
+
+**Changes implemented:**
+
+1. **Declare 8 guard baselines and allowlists with `()` readers (`scripts/ci-test-affected.py`).**
+   Adds `scripts/too-many-arguments-baseline.json`,
+   `scripts/rust-source-order-baseline.tsv`,
+   `scripts/architecture-ratchet-baseline.json`,
+   `scripts/test-child-runner-allowlist.json`,
+   `scripts/test-shell-waits-allowlist.json`,
+   `scripts/dashboard-css-literals-baseline.json`,
+   `scripts/removed-dashboard-labels-allowlist.json`, and
+   `scripts/removed-code-identifiers-allowlist.json` to `FILE_READERS` with
+   empty Cargo test readers. All 8 are verified unread by Cargo tests and
+   remain enforced unconditionally by `ci-guardrails.sh --guards-core`.
+   `ALWAYS_RUN` security/recovery crates (`orbit-auth`, `orbit-exec`,
+   `orbit-policy`, `orbit-store`) and Linux sandbox gates are unchanged.
+   For a ratchet PR like `45787828869`, `Change scope` now returns
+   `affected:` (12 crates, `feature anchors: none`, `3,215` of `4,486` archive
+   tests; `Partition 6` drops from `347` to `249` tests) instead of `full`.
+   **Expected hosted effect (not measured live):** reduces `Test build` compile
+   targets (`20 -> 12` crates, omitting `orbit-engine`) and all shard runtimes
+   on non-workspace baseline-ratchet PRs; does not change `full`-scope PRs.
+2. **Start the shard coverage proof before transfer repack (`.github/workflows/ci.yml`).**
+   Moves `Start the shard coverage proof` ahead of `Pack nextest archive for
+   transfer` in `Test build` (and updates `docs/DEVELOPMENT.md`), because
+   `ci-repack-nextest.py pack` leaves `$RUNNER_TEMP/nextest-archive.tar.zst`
+   intact. Hosted logs show `Pack` takes `11.7–15.0 s`, `Upload` parts `1..4`
+   take `~8–10 s`, and the background proof takes `10.5–12.6 s` (previously
+   trailing `Upload 4/4` by `3–5 s`). **Expected hosted effect (not measured
+   live):** lets the proof overlap both `Pack` and `Upload`, moving downstream
+   `Test partition` start earlier by `~3–5 s` without changing the proof itself.
+
+**Local AC 2 replay evidence:**
+
+Replayed sequentially on `dk-server-2` pinned to `taskset -c 0,1,16,17` with no
+concurrent task build, using disposable checkouts and target/temp dirs under
+`.orbit/tmp` from base commit `be2bcfec0caa9e97cec61461bfe4a076bf5721d9` and
+candidate code tree `e6986014dea6b2e2a7435cd4e67249b5708a058e` (`.orbit/tmp/run_ac2_replay.py`
+and `.orbit/tmp/run_ac2_followup.py`), pre-warmed archive `.orbit/tmp/diag-archive-warm.tar.zst`
+(`1.6G`), `.github/workflows/ci.yml` env (`CARGO_INCREMENTAL=0`,
+`NEXTEST_PARTITIONS=13`, `NEXTEST_ARCHIVE_PARTS=4`), discarding 1 warmup per
+arm before 3 alternating base/candidate samples plus a 3-pair base-against-base
+control:
+
+| Phase (replayed `ci.yml` command) | Warmups (base, cand, ctl a, ctl b) | Base samples (s) | Cand samples (s) | Control samples (s) | Median delta | Control spread |
+|---|---|---|---|---|---|---|
+| `Start` + `Pack` + `Wait` (staged archive + `sync`) | 15.633, 13.074, 14.581, 12.288 | 15.656, 14.312, 12.849 (`14.312`) | 10.987, 15.837, 10.095 (`10.987`) | ctl\_a: 14.563, 12.738, 14.076; ctl\_b: 12.456, 13.655, 15.198 | **-3.325 s** | `2.742 s` (pass) |
+| `Partition 6` (`count:6/13`) with `Change scope` on PR `45787828869` paths | 77.705, 50.263, 75.972, 69.484 | 75.578, 73.919, 86.979 (`75.578`, `full`) | 47.053, 57.102, 53.003 (`53.003`, `affected:12`) | ctl\_a: 74.374, 69.506, 70.339; ctl\_b: 69.840, 72.410, 70.036 | **-22.575 s** | `4.868 s` (pass) |
+
+An earlier `Pack+Proof` pass that copied the `1.6 GiB` archive inside each
+iteration had a dirty-writeback stall on `ctl_a[0]` (`28.361 s`, median delta
+`4.354 s`, control spread `14.479 s`); staging `$RUNNER_TEMP/nextest-archive.tar.zst`
+once per checkout (matching `Test build`) and syncing between iterations
+removed the copy artifact. `Change scope` (`scripts/ci-test-affected.py --pull-request-scope`)
+itself stayed flat (`0.1771, 0.1780, 0.1769 s` vs `0.1807, 0.1853, 0.1887 s`).
+
+**Alternatives tested and rejected/reverted:**
+
+| Option | Measured local result | Outcome |
+|---|---|---|
+| `.config/nextest.toml` `priority = 100` for 16 `>10 s` Partition 6/12/1 tests | Warmup 101.709, 85.797; base `[84.104, 78.888, 80.306]` (`80.306 s`) vs cand `[80.102, 78.807, 79.387]` (`79.387 s`), delta `-0.919 s`, control spread `17.415 s` | Reverted (failed AC 2 bound under shared-host contention) |
+| `zstd -1 --long=29` in `ci-repack-nextest.py pack` | Pack `-1.69 s` (`9.18 -> 7.49 s`), archive `+46.6 MB` (`669.5 -> 716.1 MB`), downstream extract `+50%` (`6.46 -> 9.80 s`) | Rejected |
+| Moving `--all-targets` `clippy-driver` out of `Test build` | `cargo check --workspace --all-targets` `135.50 s` vs warm `clippy-driver` overhead `12.58 s` (`234.97 s` vs `222.39 s`) | Rejected |
+
+**Retirements and limits:** No test, assertion, retry (`retries` stays 0), sleep,
+skip, required check name, or partition proof changed, and no test was retired.
+Measured local reductions apply on `4`-thread `taskset` slices for ratchet-PR
+shard scope and `Test build` proof overlap; hosted `400 s` `Check` p90
+restoration is **not run, owed after publication**. Once 20 completed PR CI
+runs carry the merged revision, the operator measures compliance under the
+[hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff) with:
+
+```bash
+python3 scripts/ci-p90.py --limit 20 --budget-seconds 400
+```
 
 ## Why
 
@@ -1677,12 +2034,12 @@ and its child exits in 0.41s. With the match restored, a debug run spends
 
 Admitted unit tests:
 
-- `crates/orbit-core/src/application/job/tests/exec.rs::code_only_hold_is_audited_held_and_finalizes_held` (criterion 1, hold classification). A `JobOutcome` whose only hold signal is `failure_code` `owner_signoff_required`, and a remote-tool error whose only hold signal is code `baseline_red`, are audited `held`. Their messages do not contain the text tokens the classifier also accepts. The same outcome is finalized and the stored run is `Held`. A real job's error text usually embeds those tokens, so a crate-root run would not fail before the audit label used the typed code (ORB-24799, from ORB-18579).
+- `crates/orbit-core/src/app/run/tests/exec.rs::code_only_hold_is_audited_held_and_finalizes_held` (criterion 1, hold classification). A `JobOutcome` whose only hold signal is `failure_code` `owner_signoff_required`, and a remote-tool error whose only hold signal is code `baseline_red`, are audited `held`. Their messages do not contain the text tokens the classifier also accepts. The same outcome is finalized and the stored run is `Held`. A real job's error text usually embeds those tokens, so a crate-root run would not fail before the audit label used the typed code (ORB-24799, from ORB-18579).
 
-- `crates/orbit-core/src/application/job/tests/exec.rs::detached_worker_persists_unrecognized_audit_step_outcomes_as_failed` (criterion 1, audit-step state mapping). A detached worker's audit trail with a finished step whose outcome is not a run state, a finished step whose outcome is the projection's `finished` alias, and a step that only started, is persisted as failed, succeeded and failed. An unrecognized or missing outcome used to be stored as succeeded. The mapper is private to job execution, and this persist path runs only after an overall-success finalize, so the crate-root suites that drive failed runs do not reach a garbled per-step outcome (ORB-24799, from ORB-12255).
+- `crates/orbit-core/src/app/run/tests/exec.rs::detached_worker_persists_unrecognized_audit_step_outcomes_as_failed` (criterion 1, audit-step state mapping). A detached worker's audit trail with a finished step whose outcome is not a run state, a finished step whose outcome is the projection's `finished` alias, and a step that only started, is persisted as failed, succeeded and failed. An unrecognized or missing outcome used to be stored as succeeded. The mapper is private to job execution, and this persist path runs only after an overall-success finalize, so the crate-root suites that drive failed runs do not reach a garbled per-step outcome (ORB-24799, from ORB-12255).
 
 - `orbit-store`'s
-  `repository/task/coordination/tests/claim_index.rs::a_task_write_and_a_footprint_guard_decode_only_live_claims`
+  `boundary/coordination/tests/claim_index.rs::a_task_write_and_a_footprint_guard_decode_only_live_claims`
   is the ORB-24411 acceptance check (criterion 1). It seeds one thousand
   settled claims and two live ones, then counts `ExecutionClaim` decodes
   through the `#[cfg(test)]` counter on the indexed claim reads. One
@@ -1693,6 +2050,18 @@ Admitted unit tests:
   and the statement are crate-private, so a crate-root test cannot observe
   the decode bound. The pre-change read decoded every claim payload, so
   the count does not hold there.
+
+- `orbit-store`'s
+  `boundary/coordination/tests/observation.rs::display_reads_answer_the_settled_snapshot_while_a_writer_holds_the_partition`
+  is a criterion 2 regression for ORB-29157. A second writer holds the task-commit
+  partition inside `with_admission` until the test releases it, so the race between
+  that writer and each display read is forced rather than timed. Every observational
+  read (board pages, detail, listed row, labels, statuses and the tag set) answers the
+  settled snapshot with no lock wait, recovery or index repair, while the coordinated
+  control reads fail on the held partition. After the writer commits, the next
+  observation equals the coordinated reads. Holding the partition and capturing its
+  lock events need crate-private seams (the commit boundary, `lock_events_observed`),
+  so a crate-root test cannot drive the same interleaving.
 
 - `orbit-engine`'s `executor/automation/vcs/operations/tests/push_retry.rs` cases
   `timed_out_evidence_push_lands_when_the_ref_names_the_commit`,
@@ -1714,7 +2083,7 @@ Admitted unit tests:
   production timeout.
 
 - `orbit-core`'s
-  `application/agents/tests/api.rs::reviewer_interval_resamples_review_units_not_task_groups`
+  `app/agent/tests/api.rs::reviewer_interval_resamples_review_units_not_task_groups`
   is a criterion 1 regression for ORB-23843. It drives the public
   `agent_scorecard` API with synthetic facts to prove two reviewer settlements
   on one task resample as two row units, matching the same settlements on two
@@ -1727,7 +2096,7 @@ Admitted unit tests:
   `filing_refuses_an_unliftable_disallowed_required_tool`,
   `filing_accepts_an_allowed_required_tool` and
   `filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift`, and
-  `application/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding`
+  `app/task/pilot/tests/prepare.rs::unliftable_required_tool_is_a_blocking_pilot_finding`
   (criteria 2 and 3, ORB-23342 regressing ORB-23331). They drive public
   `add_task` and `prepare_task_pilot`. Filing refuses a disallowed mutating
   required tool and names the activity and the operator remedy, accepts an
@@ -1806,15 +2175,15 @@ Admitted unit tests:
   scenarios retain normal dependency creation, completion and replay coverage;
   the existing covered-edge/done promotion check remains unchanged.
 
-- `crates/orbit-core/src/application/automation/tests/source.rs::replay_moves_a_retained_exclusion_onto_its_canonical_commit` (criterion 3, fail-closed replay identity). A real Git divergence is replayed through the source adapter, using a provider lookup that panics. The test proves that a retained certificate exclusion is restated from its own record, so no fresh provider proof is needed. The store then accepts it onto its canonical commit with the certificate intact. The public `auto-task recover --replay-history` path cannot swap in that lookup without a live GitHub provider. The evaluator and store outcomes are covered at the public boundary in `crates/orbit-automation/tests/scheduling/delivery_recovery.rs`.
+- `crates/orbit-core/src/app/automation/tests/source.rs::replay_moves_a_retained_exclusion_onto_its_canonical_commit` (criterion 3, fail-closed replay identity). A real Git divergence is replayed through the source adapter, using a provider lookup that panics. The test proves that a retained certificate exclusion is restated from its own record, so no fresh provider proof is needed. The store then accepts it onto its canonical commit with the certificate intact. The public `auto-task recover --replay-history` path cannot swap in that lookup without a live GitHub provider. The evaluator and store outcomes are covered at the public boundary in `crates/orbit-automation/tests/scheduling/delivery_recovery.rs`.
 
-- `crates/orbit-core/src/application/job/tests/pipeline/admission.rs::a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew` (criterion 3, fail-closed task write). A keyed automation resubmission of a delivery is refused as a changed key, because admission stamps fresh timestamps into the stored input. The test proves the refused draw writes nothing to its task. A redrawn keyed submission has no public boundary: `submit_automation_pipeline_run` is reached only from automation claims, whose setup dwarfs the invariant. It fails on the base, where the crew write-back landed before the refusal (ORB-19485).
+- `crates/orbit-core/src/app/run/tests/pipeline/admission.rs::a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew` (criterion 3, fail-closed task write). A keyed automation resubmission of a delivery is refused as a changed key, because admission stamps fresh timestamps into the stored input. The test proves the refused draw writes nothing to its task. A redrawn keyed submission has no public boundary: `submit_automation_pipeline_run` is reached only from automation claims, whose setup dwarfs the invariant. It fails on the base, where the crew write-back landed before the refusal (ORB-19485).
 
-- `crates/orbit-core/src/application/agents/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
+- `crates/orbit-core/src/app/agent/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
 
 - `crates/orbit-core/src/application/tests/vision_probe.rs::successful_run_without_the_code_is_image_not_seen_and_a_returned_code_is_seen` (criterion 1, probe-report mapping). A finished image-input probe whose canary check did not see the code is reported `image_not_seen` for that crew, and a returned code is reported seen, including when the probe run itself succeeded. The same table keeps a failed delivery that still carries the marker as `image_not_seen`, and a failure after a seen check as a failure. `classify` is `pub(super)`, so the engine dispatch test cannot call it. That dispatch test proves the probe step stays successful and a delivery step still fails; it cannot assemble a successful pipeline wait beside a chosen check. The old mapping treated every successful run as seen and ignored the check (ORB-21365).
 
-- `crates/orbit-core/src/application/pull_drain/tests/drain.rs::claimed_leaf_settlement_carries_its_review_ledger` and `claimed_review_import_keeps_an_operator_decision` (criterion 3, durable review-state safety). The first exercises the production settlement path and proves an exhausted follower ledger reaches the owner under the claim lineage; the public escalation-and-requeue scenario starts from a prepared settlement and cannot prove that producer path. The second replays exhausted claim evidence after an operator reset and proves it cannot erase the reset decision; the public command scenario covers the escalation's requeue, not a later stale receipt.
+- `crates/orbit-core/src/unit/pull_drain/tests/drain.rs::claimed_leaf_settlement_carries_its_review_ledger` and `claimed_review_import_keeps_an_operator_decision` (criterion 3, durable review-state safety). The first exercises the production settlement path and proves an exhausted follower ledger reaches the owner under the claim lineage; the public escalation-and-requeue scenario starts from a prepared settlement and cannot prove that producer path. The second replays exhausted claim evidence after an operator reset and proves it cannot erase the reset decision; the public command scenario covers the escalation's requeue, not a later stale receipt.
 
 - `orbit-common/src/process/tests/ancestry.rs::native_tree_cpu_counts_reaped_descendants_once`
   is a criterion 4 native macOS regression check for reaped-descendant CPU
@@ -1846,7 +2215,7 @@ Admitted unit tests:
   single CI run.
 
 - `orbit-exec` retains six corrected security-seam admissions from the
-  [applied audit](../dev/reviews/unit-test-audit-orbit-exec-applied-2026-10-12.md).
+  [applied audit](../agents/records/reviews/unit-test-audit-orbit-exec-applied-2026-10-12.md).
   `build_sandbox/tests/supervise.rs` checks host process-group reaping before
   Bubblewrap changes PID identity and isolates the fetch TCP ruleset from
   filesystem/namespace restrictions (criterion 3). The credential alias test
@@ -1908,7 +2277,7 @@ Admitted unit tests:
 
 - `crates/orbit-engine/src/activity_job/cli_runner/orchestrator/completion/tests/failure.rs::a_stalled_provider_fails_transient_without_a_wall_clock_timeout` (criterion 1, terminal-outcome mapping) checks the stalled and wall-clock-timeout rows through completion projection. It preserves the distinct `stalled` and `timed_out` outputs, transient marker, step error code and claim retry class without running another provider process; the supervisor test above covers the actual stall detection.
 
-The [orbit-config audit delivery](../dev/reviews/unit-test-audit-orbit-config-delivery.md) maps the retired and relocated identities to their public boundaries. Config loading, compatibility warnings, environment projection, plugin toggles and store admission live in the existing crate-root integration binaries. The malformed-pool grammar table remains admitted under criterion 1; ordinary pool loading uses the public loader.
+The [orbit-config audit delivery](../agents/records/reviews/unit-test-audit-orbit-config-delivery.md) maps the retired and relocated identities to their public boundaries. Config loading, compatibility warnings, environment projection, plugin toggles and store admission live in the existing crate-root integration binaries. The malformed-pool grammar table remains admitted under criterion 1; ordinary pool loading uses the public loader.
 
 - `crates/orbit-config/src/tests/seed.rs`: `every_family_combination_seeds_valid_defaults_pools_and_enabled_flags` (criterion 1, combinatorial seed rendering) checks all detected-family subsets in memory: defaults name enabled crews, pools parse and reference enabled crews, and each crew's enabled flag follows its provider availability. It avoids filesystem setup for every subset. `rendering_refuses_a_pool_entry_the_seed_does_not_write_enabled` (criterion 2, fault injection) removes or disables a dynamically selected pool member in the private renderer's crew map; the public seeder always constructs that map itself. Neither test fixes crew choices, models or weights as policy.
 
@@ -1918,27 +2287,27 @@ The [orbit-config audit delivery](../dev/reviews/unit-test-audit-orbit-config-de
 
 - `crates/orbit-web/src/lease/tests/intake.rs`: `oversized_read_responses_are_bounded_errors_and_other_connections_still_work` and `token_grant_answers_fit_the_frame_without_compensating_release` (criterion 3, bounded protocol frames and grant safety, ORB-18638, ORB-18776). Both exercise bounded responses through the real Unix socket and public intake client. The read table covers list, show and check, continued framing on the same connection, and small requests on another connection; the grant case verifies a fitting overlap prefix leaves a real active lease and an answer that cannot fit is refused before any lease or notice is written. The test listener and dashboard state are crate-private, so a crate-root integration fixture would require widening production visibility.
 
-- The four [worker log sibling tests](../../crates/orbit-core/src/application/job/pipeline/worker/tests/log.rs) — `appends_after_the_size_snapshot_are_excluded_from_the_bounded_read`, `empty_short_and_exact_limit_logs_keep_their_expected_content`, `long_logs_report_the_snapshot_window_and_return_only_its_tail`, and `shrink_after_the_size_snapshot_reports_only_bytes_still_available` (criterion 2, deterministic interleaving). A captured size is passed through the same bounded reader used by the audit and supervisor callers; the append case proves bytes written after that snapshot cannot exceed the 16 KiB window, while controls cover empty, short, exact-limit, long and shrinking files. The callers do not lock out the append-oriented worker, and an integration test cannot force the metadata/read order reproducibly [ORB-15610].
-- `crates/orbit-core/src/application/job/pipeline/worker/tests/supervisor.rs`: `store_read_faults_retain_supervision_and_reap_in_a_live_parent` (criterion 2, fault injection). A SQLite store wrapper injects unreadable and missing startup records and a post-exit read fault while a socket rendezvous bounds a real child. The isolated parent asserts fresh-state settlement and OS reaping before it exits; the public runtime cannot inject these observer reads.
-- The [admissions-stop regressions](../../crates/orbit-core/src/application/job/run/tests/admissions_stop.rs) and `crates/orbit-core/src/application/job/run/tests/drain_cancel.rs`: initialization races (criterion 2, deterministic interleaving). One-shot seams after `NoState` force a worker's first checkpoint and child dispatch, or terminalization with and without that checkpoint, before control initialization. They verify preserved progress and lineage, a merged control for a live drain, and no new effective control for a terminal drain. Crate-root integration tests cannot force this transaction ordering [ORB-15611].
+- The four [worker log sibling tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/log.rs) — `appends_after_the_size_snapshot_are_excluded_from_the_bounded_read`, `empty_short_and_exact_limit_logs_keep_their_expected_content`, `long_logs_report_the_snapshot_window_and_return_only_its_tail`, and `shrink_after_the_size_snapshot_reports_only_bytes_still_available` (criterion 2, deterministic interleaving). A captured size is passed through the same bounded reader used by the audit and supervisor callers; the append case proves bytes written after that snapshot cannot exceed the 16 KiB window, while controls cover empty, short, exact-limit, long and shrinking files. The callers do not lock out the append-oriented worker, and an integration test cannot force the metadata/read order reproducibly [ORB-15610].
+- `crates/orbit-core/src/app/run/pipeline/worker/tests/supervisor.rs`: `store_read_faults_retain_supervision_and_reap_in_a_live_parent` (criterion 2, fault injection). A SQLite store wrapper injects unreadable and missing startup records and a post-exit read fault while a socket rendezvous bounds a real child. The isolated parent asserts fresh-state settlement and OS reaping before it exits; the public runtime cannot inject these observer reads.
+- The [admissions-stop regressions](../../crates/orbit-core/src/app/run/record/tests/admissions_stop.rs) and `crates/orbit-core/src/app/run/record/tests/drain_cancel.rs`: initialization races (criterion 2, deterministic interleaving). One-shot seams after `NoState` force a worker's first checkpoint and child dispatch, or terminalization with and without that checkpoint, before control initialization. They verify preserved progress and lineage, a merged control for a live drain, and no new effective control for a terminal drain. Crate-root integration tests cannot force this transaction ordering [ORB-15611].
 - `crates/orbit-cli/src/entry/tests/output_args.rs`: `every_assembled_leaf_accepts_json_and_lists_domain_input_exclusions` (criterion 1). It walks the assembled command tree, including hidden and plugin-derived leaves that help goldens cannot enumerate, and asserts that every leaf accepts `--json`. The only exclusion is a plugin tool input named `json`.
 - `crates/orbit-cli/src/entry/tests/discover.rs`: `decision_submit_cli_preserves_signed_raw_message` (criteria 1 and 3, parser edge case and signed-content integrity). The observed submission defect (ORB-18396) trimmed the signed final body space and CRLF. This test feeds the same independently signed fixture as the governed runtime regression through the complete production argv parser and compares the forwarded tool input byte-for-byte. The binary-only CLI has no parser library for crate-root integration tests; a subprocess success fixture would need control of the host's DNS. Help goldens cannot observe input bytes. This test changes no state and calls no private projection helper.
-- `crates/orbit-cmd/src/doctor/tests/worker_token.rs`: `clock_file_is_ready_only_when_it_holds_a_credential_the_workspace_admits` (criterion 1). It is a table over every pairing of clock-file credential names with the workspace's effective pass, asserting that the clock is ready only when an admitted credential is held, and that a held credential the pass omits is named and warned. The boundary needs an installed launchd or systemd clock to reach this classification. `absent_empty_refused_and_mismatched_clock_files_stay_distinct` (criterion 1) pins that absent, empty, refused and mismatched files stay distinct states.
+- `crates/orbit-core/src/app/doctor/tests/worker_token.rs`: `clock_file_is_ready_only_when_it_holds_a_credential_the_workspace_admits` (criterion 1). It is a table over every pairing of clock-file credential names with the workspace's effective pass, asserting that the clock is ready only when an admitted credential is held, and that a held credential the pass omits is named and warned. The boundary needs an installed launchd or systemd clock to reach this classification. `absent_empty_refused_and_mismatched_clock_files_stay_distinct` (criterion 1) pins that absent, empty, refused and mismatched files stay distinct states.
 - Orbit-core's missing-directory and relative-path disk cases now run through the exported native host-resource probe in `tests/runtime/admission_audit/disk_probe.rs`. The private platform tests retain the injected CPU counter/time/wait matrices below.
 
-- `crates/orbit-runtime/src/host_resource/tests/platform.rs`: `cpu_window_reuses_advancing_or_repeated_ticks_without_refreshing_the_baseline`, `cpu_window_missing_stale_future_or_identical_baselines_take_a_real_window`, `cpu_window_native_failures_clock_reversal_and_stalls_remain_unknown`, and `cpu_window_handles_tick_wrap_and_the_freshness_boundary` (criteria 1 and 2). Injected counters, timestamps and waits cover XNU cache plateaus, expiry endpoints, failed reads, clock jumps and counter wrap deterministically without generating host load or waiting for a real wrap. The macOS CLI integration test covers actual cross-process history reuse and cold-start recovery.
-- `crates/orbit-runtime/src/host_resource/profile/tests/cache.rs`: `no_diff_tag_edit_reclassifies_a_cached_template` (criterion 1, state transitions of the profile cache's hit path). Freshness, bounds and crew models stay fixed while a template's `no-diff-expected` tag is added and then removed. An untouched cache still returns the same profiles, and the next pass after a tag edit classifies the template under its new base class, with no sampled run finishing in between. It fails on the base, where a hit returned the old class [ORB-19555]. The composed path is guarded at the public boundary by `no_diff_tag_edit_reclassifies_a_template_on_the_next_read` in [`resource_profiles.rs`](../../crates/orbit-core/tests/runtime/resource_profiles.rs), which edits the tag through `update_task_with_identity`; this unit case stays the cheaper guard of the cache's hit transition.
-- `crates/orbit-store/src/driver/sqlite/task_registry/tests/mod.rs`: `fresh_open_through_symlinked_root_matches_reopen_by_canonical_root` (criterion 3). It guards symlink confinement of the registry root: a fresh open through a symlinked root and a later open of the canonical root must key one `workspaces_dir`, because the repair gate keys its attempt budget on that path. `workspaces_dir` is crate-private, so no public-surface test can observe the split.
-- `crates/orbit-store/src/repository/task/coordination/tests/admission.rs`: `a_grant_never_takes_a_footprint_the_owner_wave_admitted_before_its_section` and `an_owner_wave_after_a_grant_refuses_the_claimed_footprint` (criterion 2, deterministic interleaving). The first admits an owner drain wave through the crate-private `after_selection` seam, between a pull grant's selection and its exclusive section, and asserts the grant neither takes the admitted task nor one overlapping its footprint. The second commits the grant first and asserts the wave's section refuses the claimed footprint even though the wave's snapshot predates the claim. At the runtime boundary the claim's task is already `in-progress` before any later drain snapshot, and nothing can land a grant between a wave's snapshot and its section, so neither ordering is reachable there.
-- `crates/orbit-store/src/repository/task/coordination/tests/claim_section.rs`: `a_claim_mutation_section_decodes_its_own_claim_and_syncs_only_its_commit` and `a_slow_claim_apply_holds_its_bundle_and_not_its_partition` (criterion 2, fault injection). The first counts, through the crate-private section probe, the claim-lifecycle rows decoded and the durability syncs requested inside a bind's and a budgeted release's exclusive section among other bound claims, asserts both stay under the pre-change baseline, and asserts an exact retry takes no exclusive section. The second holds a claim commit's apply, which runs after its admission section, on a release channel through a `#[cfg(test)]` seam. While it is held, another real admission proves partition release and an envelope read sees the decided bind. Hold reports may wait for the retained bundle lock to close before emission [ORB-19458]. A full task read waits on the task's bundle lock: the test waits for that read's contention diagnostic (the bundle lock's default 3 s warning) before releasing the writer, proves the read has not returned while the bind is half-applied, and checks the bind and its history after release. Reader assertions use channel ordering and load-tolerant hang guards, with no sleep or cross-thread completion-time bounds [ORB-15820]. Neither the counters nor the stall seam exist in the build the crate-root tests compile against [ORB-15797]. `exclusive_claim_sections_stay_short_under_concurrent_durable_mutations` is `#[ignore]`d and run on demand: it measures exclusive admission hold p50/p95 for concurrent claim mutations on a real disk with real syncs, and asserts those sections request no durability syncs [ORB-16389]. `a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the_index` holds the same apply seam and asserts a listing that meets the held bundle takes no index fallback and returns the decided state [ORB-22425].
-- `crates/orbit-store/src/repository/task/coordination/tests/read_latency.rs`: `slow_release_reports_do_not_hold_task_boundaries` reproduces synchronous release-report I/O retaining both boundary locks (ORB-19458). An isolated child parks a subscriber after an 80 ms admission and probes both locks through the public acquisition API, then verifies full task and search results through `TaskStoreBackend` while the report is parked. It fails on the original guard drop order and passes after descriptor release and report deferral (focused candidate: 0.14 s). The private fixture only sets the hold-warning threshold; the assertions exercise public APIs. `task_read_report_latency_probe` uses the same fixture for ten sequential task reads and ten searches, with a 2.2 s sink stall per sample and eight representative bundles. This explicitly ignored experiment emits JSON timings and phase diagnostics, takes about 46 s per build, and runs only on demand; the regular regression has no performance deadline. The production boundary's 2 s warning threshold cannot place a report after a critical-section operation bounded to 100 ms, so the fixture needs the existing private threshold seam.
-- `crates/orbit-store/src/repository/task/coordination/tests/commit_replay.rs`: `a_bind_interrupted_after_its_decision_converges_to_the_committed_state` and `opening_a_boundary_replays_a_decision_whose_lease_was_lost` (criterion 2, fault injection). A `#[cfg(test)]` seam makes a decided bind's apply die before it starts or after only its history, dropping its lease and bundle lock as a dead process would. The first asserts the bundle refuses readers and writers until the next store read replays it, and that the replay matches an uninterrupted bind's history exactly once, settles the journal, clears the lease and keeps the receipt replay. The second removes the dead lease, as a host crash may, and asserts that opening the boundary replays the decision. A real crash cannot be placed between the decision and the apply from a crate-root test [ORB-16389].
-- `crates/orbit-store/src/repository/task/coordination/tests/commit_replay.rs::journal_retention_keeps_an_interrupted_decision_for_its_replay` (criterion 2, fault injection; explicitly required journal-retention recovery coverage). The existing `BeforeApply` seam interrupts a decided claim bind. After aging its committed journal row beyond the applied rows and pruning through `StoreRetentionBackend`, a task-store read must still replay the decision, settle the journal and preserve both the interrupted claim's receipt and a pruned claim's receipt. The seam is available only under `#[cfg(test)]`, so a crate-root integration test cannot force this crash point. This extends the existing replay fixture with the retention safety guarantee; it does not test a private implementation function.
-- `crates/orbit-store/src/repository/task/coordination/tests/sidecar_reads.rs`: `a_settled_history_read_does_not_wait_for_a_partition_section` (criterion 2, deterministic interleaving) and `a_history_read_settles_an_interrupted_commit_or_write_first` (criterion 2, fault injection). The first holds the partition's admission section exclusively and asserts that a history and comments read through `TaskHistoryStoreBackend` completes during the hold, under a load-tolerant hang guard. The second interrupts a decided bind after its history with the existing apply seam, then has a bundle write die after appending whole, valid event and comment rows. It asserts that the next read replays the bind exactly once, settling its journal and lease, and never exposes the unfinished write's rows. Neither a held partition section nor either crash point can be placed from a crate-root test. A codebase scan's lock-free history reads are what these guard [ORB-16938].
+- `crates/orbit-runtime/src/host/resource/tests/platform.rs`: `cpu_window_reuses_advancing_or_repeated_ticks_without_refreshing_the_baseline`, `cpu_window_missing_stale_future_or_identical_baselines_take_a_real_window`, `cpu_window_native_failures_clock_reversal_and_stalls_remain_unknown`, and `cpu_window_handles_tick_wrap_and_the_freshness_boundary` (criteria 1 and 2). Injected counters, timestamps and waits cover XNU cache plateaus, expiry endpoints, failed reads, clock jumps and counter wrap deterministically without generating host load or waiting for a real wrap. The macOS CLI integration test covers actual cross-process history reuse and cold-start recovery.
+- `crates/orbit-runtime/src/host/resource/profile/tests/cache.rs`: `no_diff_tag_edit_reclassifies_a_cached_template` (criterion 1, state transitions of the profile cache's hit path). Freshness, bounds and crew models stay fixed while a template's `no-diff-expected` tag is added and then removed. An untouched cache still returns the same profiles, and the next pass after a tag edit classifies the template under its new base class, with no sampled run finishing in between. It fails on the base, where a hit returned the old class [ORB-19555]. The composed path is guarded at the public boundary by `no_diff_tag_edit_reclassifies_a_template_on_the_next_read` in [`resource_profiles.rs`](../../crates/orbit-core/tests/runtime/resource_profiles.rs), which edits the tag through `update_task_with_identity`; this unit case stays the cheaper guard of the cache's hit transition.
+- `crates/orbit-store/src/repository/task_index/tests/task_index.rs`: `fresh_open_through_symlinked_root_matches_reopen_by_canonical_root` (criterion 3). It guards symlink confinement of the registry root: a fresh open through a symlinked root and a later open of the canonical root must key one `workspaces_dir`, because the repair gate keys its attempt budget on that path. `workspaces_dir` is crate-private, so no public-surface test can observe the split.
+- `crates/orbit-store/src/boundary/coordination/tests/admission.rs`: `a_grant_never_takes_a_footprint_the_owner_wave_admitted_before_its_section` and `an_owner_wave_after_a_grant_refuses_the_claimed_footprint` (criterion 2, deterministic interleaving). The first admits an owner drain wave through the crate-private `after_selection` seam, between a pull grant's selection and its exclusive section, and asserts the grant neither takes the admitted task nor one overlapping its footprint. The second commits the grant first and asserts the wave's section refuses the claimed footprint even though the wave's snapshot predates the claim. At the runtime boundary the claim's task is already `in-progress` before any later drain snapshot, and nothing can land a grant between a wave's snapshot and its section, so neither ordering is reachable there.
+- `crates/orbit-store/src/boundary/coordination/tests/claim_section.rs`: `a_claim_mutation_section_decodes_its_own_claim_and_syncs_only_its_commit` and `a_slow_claim_apply_holds_its_bundle_and_not_its_partition` (criterion 2, fault injection). The first counts, through the crate-private section probe, the claim-lifecycle rows decoded and the durability syncs requested inside a bind's and a budgeted release's exclusive section among other bound claims, asserts both stay under the pre-change baseline, and asserts an exact retry takes no exclusive section. The second holds a claim commit's apply, which runs after its admission section, on a release channel through a `#[cfg(test)]` seam. While it is held, another real admission proves partition release and an envelope read sees the decided bind. Hold reports may wait for the retained bundle lock to close before emission [ORB-19458]. A full task read waits on the task's bundle lock: the test waits for that read's contention diagnostic (the bundle lock's default 3 s warning) before releasing the writer, proves the read has not returned while the bind is half-applied, and checks the bind and its history after release. Reader assertions use channel ordering and load-tolerant hang guards, with no sleep or cross-thread completion-time bounds [ORB-15820]. Neither the counters nor the stall seam exist in the build the crate-root tests compile against [ORB-15797]. `exclusive_claim_sections_stay_short_under_concurrent_durable_mutations` is `#[ignore]`d and run on demand: it measures exclusive admission hold p50/p95 for concurrent claim mutations on a real disk with real syncs, and asserts those sections request no durability syncs [ORB-16389]. `a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the_index` holds the same apply seam and asserts a listing that meets the held bundle takes no index fallback and returns the decided state [ORB-22425].
+- `crates/orbit-store/src/boundary/coordination/tests/read_latency.rs`: `slow_release_reports_do_not_hold_task_boundaries` reproduces synchronous release-report I/O retaining both boundary locks (ORB-19458). An isolated child parks a subscriber after an 80 ms admission and probes both locks through the public acquisition API, then verifies full task and search results through `TaskV2Store` while the report is parked. It fails on the original guard drop order and passes after descriptor release and report deferral (focused candidate: 0.14 s). The private fixture only sets the hold-warning threshold; the assertions exercise public APIs. `task_read_report_latency_probe` uses the same fixture for ten sequential task reads and ten searches, with a 2.2 s sink stall per sample and eight representative bundles. This explicitly ignored experiment emits JSON timings and phase diagnostics, takes about 46 s per build, and runs only on demand; the regular regression has no performance deadline. The production boundary's 2 s warning threshold cannot place a report after a critical-section operation bounded to 100 ms, so the fixture needs the existing private threshold seam.
+- `crates/orbit-store/src/boundary/coordination/tests/commit_replay.rs`: `a_bind_interrupted_after_its_decision_converges_to_the_committed_state` and `opening_a_boundary_replays_a_decision_whose_lease_was_lost` (criterion 2, fault injection). A `#[cfg(test)]` seam makes a decided bind's apply die before it starts or after only its history, dropping its lease and bundle lock as a dead process would. The first asserts the bundle refuses readers and writers until the next store read replays it, and that the replay matches an uninterrupted bind's history exactly once, settles the journal, clears the lease and keeps the receipt replay. The second removes the dead lease, as a host crash may, and asserts that opening the boundary replays the decision. A real crash cannot be placed between the decision and the apply from a crate-root test [ORB-16389].
+- `crates/orbit-store/src/boundary/coordination/tests/commit_replay.rs::journal_retention_keeps_an_interrupted_decision_for_its_replay` (criterion 2, fault injection; explicitly required journal-retention recovery coverage). The existing `BeforeApply` seam interrupts a decided claim bind. After aging its committed journal row beyond the applied rows and pruning through the retention repository, a task-store read must still replay the decision, settle the journal and preserve both the interrupted claim's receipt and a pruned claim's receipt. The seam is available only under `#[cfg(test)]`, so a crate-root integration test cannot force this crash point. This extends the existing replay fixture with the retention safety guarantee; it does not test a private implementation function.
+- `crates/orbit-store/src/boundary/coordination/tests/sidecar_reads.rs`: `a_settled_history_read_does_not_wait_for_a_partition_section` (criterion 2, deterministic interleaving) and `a_history_read_settles_an_interrupted_commit_or_write_first` (criterion 2, fault injection). The first holds the partition's admission section exclusively and asserts that a history and comments read through `TaskHistoryRepository` completes during the hold, under a load-tolerant hang guard. The second interrupts a decided bind after its history with the existing apply seam, then has a bundle write die after appending whole, valid event and comment rows. It asserts that the next read replays the bind exactly once, settling its journal and lease, and never exposes the unfinished write's rows. Neither a held partition section nor either crash point can be placed from a crate-root test. A codebase scan's lock-free history reads are what these guard [ORB-16938].
 - `crates/orbit-engine/src/executor/automation/vcs/base/tests/claim.rs`: `a_candidate_rerun_stopped_at_the_reserve_still_attributes_its_failures_to_the_base` (criterion 2, fault injection). It stops a candidate rerun that hangs after its failures are printed, using a replay budget of seconds, and asserts that settlement still replays only the printed failing tests on the base and names the cut. The boundary sets the budget in whole review minutes, so reaching the cut there would cost a quarter of a minute or more of wall time per run.
 - `crates/orbit-engine/src/executor/automation/vcs/base/tests/claim.rs`: `supervisor_stops_never_classify_partial_failures_as_known_red` (criterion 2, fault injection). In an isolated child, a lowered capture ceiling forces an actual output-capture stop with only 2 KiB of output; a self-signalled run and a completed run are controls. It checks that the shared known-red predicate rejects supervisor stops and base-claim classification refuses them before replay. The settlement boundary covers the signal, but cannot reach the shared predicate after the early refusal [ORB-15590].
 - `crates/orbit-common/src/fs/generation/tests/handoff.rs`: `a_probe_that_times_out_is_retried_at_the_next_boundary` and `a_completed_refusal_is_not_probed_again` (criterion 2, fault injection). A candidate's first exec can be held past the probe bound by the OS, which the boundary cannot reproduce on demand, and the process-wide refusal cache is keyed by the replaced image of the running test binary. The first holds a probe past a short timeout against a script that stalls, asserts the timeout is not cached, then answers under a longer budget and asserts that answering call probes exactly once; the second asserts that wrong-contract, missing-capability and non-zero-exit answers are probed once. Both answering probes get the longer budget, so neither passing assertion waits on a short window.
-- `crates/orbit-core/src/application/task/pilot/tests/persist.rs`: `overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge` (criterion 2, deterministic interleaving). Two task-pilot applications whose proposed edges close a dependency cycle only together run on separate threads, ordered by a `#[cfg(test)]` seam at the two points of the apply lock protocol: the second discovers its graph before the first takes its locks and locks after. It asserts that neither waits out a file-lock timeout, the second rediscovers the grown graph, its edge is refused by the cycle check, and the persisted graph stays acyclic. The crate-root integration tests compile without `cfg(test)`, so they cannot reach the seam, and unforced timing would not choose this interleaving reliably [ORB-15408].
+- `crates/orbit-core/src/app/task/pilot/tests/persist.rs`: `overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge` (criterion 2, deterministic interleaving). Two task-pilot applications whose proposed edges close a dependency cycle only together run on separate threads, ordered by a `#[cfg(test)]` seam at the two points of the apply lock protocol: the second discovers its graph before the first takes its locks and locks after. It asserts that neither waits out a file-lock timeout, the second rediscovers the grown graph, its edge is refused by the cycle check, and the persisted graph stays acyclic. The crate-root integration tests compile without `cfg(test)`, so they cannot reach the seam, and unforced timing would not choose this interleaving reliably [ORB-15408].
 
 - [The plugin workspace lifecycle case](../../crates/orbit-core/tests/runtime/admission_audit/plugin_workspace.rs) now uses the exported enable API at the crate-root boundary. Its existing destination-file fault proves that failed seeding preserves a prior disabled toggle and a successful retry seeds definitions before enabling the workspace. An ordinary hostile destination needs no private seam, and the integration target reuses the isolated plugin fixture.
 
@@ -1951,14 +2320,14 @@ The [orbit-config audit delivery](../dev/reviews/unit-test-audit-orbit-config-de
 
 - [GC leftover tests](../../crates/orbit-engine/tests/engine/admission_audit/gc/leftovers.rs): `gc_keeps_trash_directory_when_deleter_pid_is_alive_and_within_timeout`, `gc_reclaims_trash_directory_when_deleter_pid_is_dead`, `gc_reclaims_trash_directory_when_age_exceeds_timeout`, and `gc_leaves_malformed_trash_directory_as_unrecognized` now call the exported `collect_worktrees` helper from the engine integration binary. Their temporary trash names and deleter PIDs reach the same parsing, age and liveness guarantees without real multi-minute deletion threads or private access [ORB-15702].
 
-- `crates/orbit-core/src/application/plugin/tests/lifecycle/remove.rs`: `a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it` (criterion 2, fault injection). A `#[cfg(test)]` seam fails the next delete of the namespace install tree or of its build log, as an unlink error partway through `remove_dir_all` would. The test asserts that the row, grant witness and build witness survive the failure, and that a retried `orbit plugin remove` deletes both trees and then the row. Permission bits would not force this failure under root-run tests, and the crate-root integration tests compile without `cfg(test)`, so they cannot reach the seam.
+- `crates/orbit-core/src/app/plugin/tests/lifecycle/remove.rs`: `a_failed_tree_delete_keeps_the_row_for_a_retry_that_finishes_it` (criterion 2, fault injection). A `#[cfg(test)]` seam fails the next delete of the namespace install tree or of its build log, as an unlink error partway through `remove_dir_all` would. The test asserts that the row, grant witness and build witness survive the failure, and that a retried `orbit plugin remove` deletes both trees and then the row. Permission bits would not force this failure under root-run tests, and the crate-root integration tests compile without `cfg(test)`, so they cannot reach the seam.
 
-- `crates/orbit-core/src/application/job/run/tests/owner.rs`: `provider_signalling_requires_a_verified_live_identity` (criteria 2 and 3). Injected unavailable, no-process and mismatched start-identity probes with conservative live observations must leave an owned child alive; a real matching probe is the positive teardown control. The public cancellation boundary cannot force unreadable kernel identity or the contradictory no-process-but-live outcome without changing host permissions or relying on PID reuse [ORB-15618].
+- `crates/orbit-core/src/app/run/record/tests/owner.rs`: `provider_signalling_requires_a_verified_live_identity` (criteria 2 and 3). Injected unavailable, no-process and mismatched start-identity probes with conservative live observations must leave an owned child alive; a real matching probe is the positive teardown control. The public cancellation boundary cannot force unreadable kernel identity or the contradictory no-process-but-live outcome without changing host permissions or relying on PID reuse [ORB-15618].
 - `crates/orbit-web/src/tests/ssh_tunnel.rs`: `paced_status_fragments_cannot_outlive_the_readiness_budget`, `cancel_during_a_paced_status_reaps_the_ssh_child`, and `oversized_status_line_is_refused_without_draining_the_flood` (criteria 2 and 4). A peer trickles a status line faster than the per-read socket timeout, or floods one with no newline, through the ssh stub's forward. `establish` and `ProbeLimit` are crate-private. Host forwarding starts the same readiness probe but fixes the attach/ready budgets at 5 s/30 s, hides direct probe completion and adds identity negotiation; it cannot inject these short deadlines or directly cancel the establish. `orbit web connect` also blocks on signals. The tests assert the attach and spawn budgets still end the attempt, cancellation reaps the owned ssh child, and a direct no-newline flood is refused before the probe deadline. `delayed_forward_bind_attaches_without_a_second_ssh` remains the healthy-attach control. `probes_verify_status_code_over_finite_peer` (criterion 2, fault injection [ORB-15675]) drives finite one-shot loopback peers through the production `healthz_ok` and `http_get_ok_body` probes: a non-200 status is refused even when its reason phrase contains `200`, and malformed versions, signed or non-three-digit codes, and missing or nonnumeric codes are refused.
 - `crates/orbit-web/src/tests/runtime_memo.rs`: `stale_entry_is_served_while_one_refresh_replaces_it` (criterion 2, deterministic interleaving). A memo entry past its TTL is read while the refresh it starts is held on a channel: the read returns the stale entry before the refresh can finish, a second stale read starts no other refresh, and a miss after the release waits on the refresh's gate and finds its result. The codebase and agent scans serve the dashboard this way; through the router, expiring an entry would cost the five-minute TTL in wall time and could not hold the refresh open [ORB-16939].
 - `crates/orbit-web/src/tests/host_tunnels.rs`: `a_paced_identity_body_cannot_outlive_its_deadline` (criteria 2 and 4). After a healthy attach, the identity body trickles faster than the socket timeout. The test asserts acquire fails inside the identity budget and the owned child is reaped. The router tests cannot pace that read or observe the child.
 
-- `crates/orbit-core/src/application/job/run/tests/owner.rs`: `owner_and_provider_never_escalate_against_a_replacement_identity` (criterion 2). A bound-target seam forces exit/reuse during verification, immediately before TERM, and during grace for both cancellation callers, with ordinary TERM/KILL controls. It captures the generation at binding and verifies that binding precedes both identity-bearing probes, even when the replacement token matches. Group preparation follows authorization, and an injected snapshot refusal must reach both callers before any signal. The runtime boundary cannot force these interleavings. `orbit-common`’s `process::signal` test `retained_signal_identity_never_targets_a_reused_numeric_pid` (criteria 2 and 4) binds a real process, reaps it, substitutes a live bystander's number, and verifies that retained Linux pidfd/macOS unique-id signals never reach the bystander. No PID exhaustion or host load is needed.
+- `crates/orbit-core/src/app/run/record/tests/owner.rs`: `owner_and_provider_never_escalate_against_a_replacement_identity` (criterion 2). A bound-target seam forces exit/reuse during verification, immediately before TERM, and during grace for both cancellation callers, with ordinary TERM/KILL controls. It captures the generation at binding and verifies that binding precedes both identity-bearing probes, even when the replacement token matches. Group preparation follows authorization, and an injected snapshot refusal must reach both callers before any signal. The runtime boundary cannot force these interleavings. `orbit-common`’s `process::signal` test `retained_signal_identity_never_targets_a_reused_numeric_pid` (criteria 2 and 4) binds a real process, reaps it, substitutes a live bystander's number, and verifies that retained Linux pidfd/macOS unique-id signals never reach the bystander. No PID exhaustion or host load is needed.
 - `crates/orbit-core/src/adapter/engine_host/actions/pipeline_actions/tests/invoke.rs`: `an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate` and `a_child_that_finishes_as_the_wait_expires_reports_its_own_outcome` (criterion 2, deterministic interleaving). An injected wait clock lets the gate's four-hour dispatch timeout pass at once and settles the child between two polls, after the wait's last look and before the parent acts on the deadline. The first asserts the expired wait cancels the running delivery child, keeps its candidate through the child's failure handoff, and returns its task to the backlog naming the timeout and that candidate; the second asserts a child that settled in that window reports its own outcome and is not cancelled. The boundary cannot place the settlement inside that window without waiting out a real deadline.
 
 - `crates/orbit-engine/src/activity_job/cli_runner/tests/inspection.rs::inspection_git_ignores_parent_locale_and_config` and `executor/automation/vcs/tests/git.rs::host_git_classifies_failures_in_the_c_locale` (criterion 3). These private Git boundaries must discard parent locale and Git configuration authority before classifying stderr. Isolated children supply hostile parent environments; the inspection shim queries real Git's effective fsmonitor setting before executing the command, and both runners classify real failures under C and German parent locale settings. Public provider dispatch cannot expose the host runner or cheaply inject an environment observer for every inspection command.
@@ -1968,30 +2337,30 @@ The [orbit-config audit delivery](../dev/reviews/unit-test-audit-orbit-config-de
 - `crates/orbit-core/src/application/task/final_recovery/tests/apply.rs::terminal_replay_finishes_side_effects_after_a_post_lock_read_failure` (criterion 2, fault injection). A one-shot read seam stops final recovery after its decision is durable and before resolves or PR closure. The isolated fixture verifies replay finishes done/rejected/archived effects, writes one decision, and leaves successful effects and a human-reopened friction alone on another retry. The public boundary cannot deterministically fail only that post-lock read.
 
 - `crates/orbit-core/src/application/task/desktop/tests/write.rs::completion_replay_finishes_side_effects_after_a_post_lock_read_failure` (criterion 2, fault injection). A one-shot read seam stops a desktop completion after its receipt commits and before resolves or PR closure. The isolated fixture verifies a same-request retry resolves the target and closes the stale PR, and that another retry leaves a human-reopened friction and a recorded PR closure alone. The public boundary cannot deterministically fail only that post-lock read.
-- The [worker resource-sampler tests](../../crates/orbit-core/src/application/job/pipeline/worker/tests/usage/sampler.rs): `sampler_records_one_row_per_minute_with_mean_cores_and_peak_memory`, `counter_intervals_credit_the_minutes_they_cover`, `memory_counts_shmem_but_not_page_cache` and `concurrent_workers_store_one_host_row_per_minute` (criteria 1 and 2). Fixture `cpu.stat`, `memory.current` and `memory.stat` files and a fixture `/proc` are rewritten between samples taken at injected times, so minutes of per-scope aggregation, the resume continuation, boundary-ending bursts, intervals crossing one or several minutes, and the page-cache/tmpfs split are checked in milliseconds without a systemd scope or host load. The third holds concurrent offers of one host minute at a barrier, through separate connections, and asserts exactly one insert wins. A boundary worker cannot choose its cgroup, its `/proc` or its clock.
-- The [process-tree sampler tests](../../crates/orbit-core/src/application/job/pipeline/worker/tests/usage/tree.rs): `tree_intervals_charge_deltas_and_new_processes_only` and `an_unreadable_tree_skips_that_sample_and_keeps_the_run` (criteria 1 and 2). One table drives injected snapshots through the same minute aggregator: a child that exits, a new child, a reused pid, a counter that steps backwards, and a missed read between two successes. The assertions pin non-negative cores, the full CPU of a process that appeared, the peak footprint, and that a miss adds no sample and does not move the baseline. A live tree cannot make a process exit on the sample boundary or refuse one read and then succeed. `macos_worker_records_a_spawned_child_tree` (criterion 4) spawns a child and grandchild that touch anonymous pages, then checks the stored minute covers that tree's footprint and CPU. It owns the child's process group from spawn, so a readiness failure or timeout still kills both, and teardown checks both identities are dead. `hold_child_tree` is the ignored re-exec those processes run; it is not a second invariant. `native_tree_attributes_a_build_like_workload` (criterion 4, native macOS kernel behavior; explicitly ignored) re-executes the worker in a fresh session, drives build-like processes through the production sampling interval, and compares the worker's session-tree CPU with each workload process's `getrusage` total. It asserts 85–110% attribution and emits the workload, tree-only, and host non-idle measurements as JSON. The host comparison is noisy on a shared machine, so this is run explicitly for native acceptance rather than as a recurring gate. The sampler is crate-private, and a boundary worker cannot substitute the tree it walks or reproduce launchd reparenting in another platform's integration test.
+- The [worker resource-sampler tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/usage/sampler.rs): `sampler_records_one_row_per_minute_with_mean_cores_and_peak_memory`, `counter_intervals_credit_the_minutes_they_cover`, `memory_counts_shmem_but_not_page_cache` and `concurrent_workers_store_one_host_row_per_minute` (criteria 1 and 2). Fixture `cpu.stat`, `memory.current` and `memory.stat` files and a fixture `/proc` are rewritten between samples taken at injected times, so minutes of per-scope aggregation, the resume continuation, boundary-ending bursts, intervals crossing one or several minutes, and the page-cache/tmpfs split are checked in milliseconds without a systemd scope or host load. The third holds concurrent offers of one host minute at a barrier, through separate connections, and asserts exactly one insert wins. A boundary worker cannot choose its cgroup, its `/proc` or its clock.
+- The [process-tree sampler tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs): `tree_intervals_charge_deltas_and_new_processes_only` and `an_unreadable_tree_skips_that_sample_and_keeps_the_run` (criteria 1 and 2). One table drives injected snapshots through the same minute aggregator: a child that exits, a new child, a reused pid, a counter that steps backwards, and a missed read between two successes. The assertions pin non-negative cores, the full CPU of a process that appeared, the peak footprint, and that a miss adds no sample and does not move the baseline. A live tree cannot make a process exit on the sample boundary or refuse one read and then succeed. `macos_worker_records_a_spawned_child_tree` (criterion 4) spawns a child and grandchild that touch anonymous pages, then checks the stored minute covers that tree's footprint and CPU. It owns the child's process group from spawn, so a readiness failure or timeout still kills both, and teardown checks both identities are dead. `hold_child_tree` is the ignored re-exec those processes run; it is not a second invariant. `native_tree_attributes_a_build_like_workload` (criterion 4, native macOS kernel behavior; explicitly ignored) re-executes the worker in a fresh session, drives build-like processes through the production sampling interval, and compares the worker's session-tree CPU with each workload process's `getrusage` total. It asserts 85–110% attribution and emits the workload, tree-only, and host non-idle measurements as JSON. The host comparison is noisy on a shared machine, so this is run explicitly for native acceptance rather than as a recurring gate. The sampler is crate-private, and a boundary worker cannot substitute the tree it walks or reproduce launchd reparenting in another platform's integration test.
 - `crates/orbit-common/src/process/tests/ancestry.rs::a_child_is_in_the_process_tree_until_it_exits` (criterion 4). It reads this process's libproc tree, checks the root's `ri_phys_footprint` against `proc_pid_rusage` (under the lifetime maximum, and nearer the footprint than resident size when those differ), then spawns `/bin/sleep`, waits until that pid is in the tree, reaps it, and checks it is gone. A sandbox that refuses the tree defers only when `ps` itself is denied. No other test walks `proc_listchildpids`.
 - `crates/orbit-common/src/process/tests/ancestry.rs::native_cpu_time_agrees_with_getrusage` (criterion 4, native macOS kernel accounting). This explicitly ignored calibration compares own CPU nanoseconds from the production process tree with `getrusage`, retaining the native Mach timebase and raw counters. An exact child of the existing test binary isolates `RUSAGE_SELF` from concurrent tests; the workload is bounded to 250 ms of wall time with a 5% plus 5 ms sampling tolerance. No integration test performs this native comparison, and another binary would duplicate the isolated platform harness for the task's one-time calibration. Run it explicitly for native evidence, never as a recurring gate. It guards the nonunit Mach-timebase undercount [ORB-15994].
 - `crates/orbit-common/src/process/tests/ancestry.rs::tree_walk_omits_reused_pids_and_reparented_children` (criterion 2, deterministic interleaving). Injected libproc reads replace or reparent a PID between its identity and usage reads, give a listed child another parent, replace a parent during its listing or before its queued child is checked, and refuse a read. A stable tree is kept whole; a replaced or reparented process and the children listed under a replacement are omitted, and a refused read or a replaced root yields no sample. A boundary test cannot force PID reuse at a kernel-call boundary without exhausting PIDs or generating host load.
 - `crates/orbit-common/src/process/tests/ancestry.rs::an_orphan_stays_in_the_session_tree_its_shell_led` (criterion 4, native macOS process-session behavior). A shell leads a fresh session, starts a background process and exits without waiting; launchd adopts the still-running process while its session remains owned by the tree. Through the public `SessionTree` API, the regression check verifies the orphan remains visible with no parent after the shell exits, while the parent-link-only walk loses it. A fixture-only tree cannot reproduce launchd's reparenting, and using the public native entry point avoids testing the private traversal helper directly.
 - `crates/orbit-common/src/process/tests/ancestry.rs::session_cpu_counts_a_child_once_when_orphaned_during_a_walk` (criterion 2, deterministic reparenting interleaving). Snapshot fixtures and the public `TreeCpuAccount::observe` identity callback reproduce an observed double charge: a child with 10 units of already charged CPU disappears during reparenting, then returns as an orphan with a lifetime of 20. The account must total 20, charge nothing during absent snapshots, and create no debt when launchd eventually reaps the orphan. This exercises the public accounting boundary without timing real processes or generating host load; native sampling cannot deterministically place reparenting between its kernel reads.
-- The [host usage reader tests](../../crates/orbit-runtime/src/host_resource/tests/usage.rs): `host_usage_is_tick_utilization_in_cores_and_unavailable_memory` and `malformed_proc_files_read_as_unknown` (criterion 1, parser edge cases). Fixture `/proc/stat` and `/proc/meminfo` files pin busy cores from tick deltas (not load average) and `MemTotal − MemAvailable`, and truncated, non-numeric or inconsistent files read as unknown rather than zero use. The reader is crate-private and the boundary reads the real `/proc`.
-- The [delivery work-class tests](../../crates/orbit-core/src/application/job/pipeline/worker/tests/delivery_class.rs): `work_class_prefers_template_then_no_diff_then_change` (criterion 1) is the class precedence table. `class_is_captured_once_per_delivery_and_survives_tag_edits` (criteria 1 and 3) walks the admission decision table: a child inherits its delivery's class after a tag edit, a fresh submission recaptures it and overwrites a caller-supplied class, and resumes, retry runs and adopted runs are marked resumed. Reaching each row at the boundary would need a full delivery pipeline per case. `worker_without_a_scope_records_nothing_and_logs_nothing` (criterion 2, fault injection) injects an absent scope and then a fixture scope into the sampler's start and asserts no rows and no warning, then one row; the boundary cannot choose whether a worker resolves a scope.
-- `crates/orbit-store/src/driver/sqlite/migration/tests/ledger/compatibility.rs`: `resource_minute_tables_keep_an_older_binary_writing` (persisted format with a migration; criterion 3). It applies the ledger through the resource-minute migrations, then opens the database with the registry that ends before them, and asserts the older binary still opens it writable. No test can build an older binary.
-- `crates/orbit-store/src/driver/sqlite/migration/tests/ledger/compatibility.rs::executor_census_keeps_an_older_binary_writing` (persisted format with an additive migration; criterion 3). It applies the executor-census migration, writes a census row, and opens the database with the older registry. It asserts that the older binary remains writable without changing the writer or reader floors and can still write a coordination receipt beside the census. The public store-open boundary always applies the latest registry, so it cannot exercise this rolling-upgrade compatibility path.
+- The [host usage reader tests](../../crates/orbit-runtime/src/host/resource/tests/usage.rs): `host_usage_is_tick_utilization_in_cores_and_unavailable_memory` and `malformed_proc_files_read_as_unknown` (criterion 1, parser edge cases). Fixture `/proc/stat` and `/proc/meminfo` files pin busy cores from tick deltas (not load average) and `MemTotal − MemAvailable`, and truncated, non-numeric or inconsistent files read as unknown rather than zero use. The reader is crate-private and the boundary reads the real `/proc`.
+- The [delivery work-class tests](../../crates/orbit-core/src/app/run/pipeline/worker/tests/class_capture.rs): `work_class_prefers_template_then_no_diff_then_change` (criterion 1) is the class precedence table. `class_is_captured_once_per_delivery_and_survives_tag_edits` (criteria 1 and 3) walks the admission decision table: a child inherits its delivery's class after a tag edit, a fresh submission recaptures it and overwrites a caller-supplied class, and resumes, retry runs and adopted runs are marked resumed. Reaching each row at the boundary would need a full delivery pipeline per case. `worker_without_a_scope_records_nothing_and_logs_nothing` (criterion 2, fault injection) injects an absent scope and then a fixture scope into the sampler's start and asserts no rows and no warning, then one row; the boundary cannot choose whether a worker resolves a scope.
+- `crates/orbit-store/src/driver/sqlite/host/schema/tests/ledger/compatibility.rs`: `resource_minute_tables_keep_an_older_binary_writing` (persisted format with a migration; criterion 3). It applies the ledger through the resource-minute migrations, then opens the database with the registry that ends before them, and asserts the older binary still opens it writable. No test can build an older binary.
+- `crates/orbit-store/src/driver/sqlite/host/schema/tests/ledger/compatibility.rs::executor_census_keeps_an_older_binary_writing` (persisted format with an additive migration; criterion 3). It applies the executor-census migration, writes a census row, and opens the database with the older registry. It asserts that the older binary remains writable without changing the writer or reader floors and can still write a coordination receipt beside the census. The public store-open boundary always applies the latest registry, so it cannot exercise this rolling-upgrade compatibility path.
 
-- `crates/orbit-store/src/driver/sqlite/migration/tests/ledger/registry.rs::store_schema_prefix_goldens` (criterion 3, persisted-schema safety): applies each shipped ledger prefix independently and compares its normalized SQLite schema with a lossless per-version golden. The public store-open boundary always applies the latest registry and cannot exercise historical prefixes without widening production visibility. The legacy recreation and actor data backfill cases use the public boundary in `tests/store/migration_freeze.rs`.
-- `crates/orbit-store/src/driver/sqlite/migration/tests/ledger/registry.rs::task_registry_schema_prefix_goldens` (criterion 3, persisted-schema safety): the same per-prefix golden for the task registry's own ledger (`task_registry/tests/registry_schema.golden`), a separate SQLite file the store-open boundary never builds. Adoption, the `user_version` fence and newer-registry decisions use the public registry boundary in `tests/store/task_registry_ledger.rs`.
+- `crates/orbit-store/src/driver/sqlite/host/schema/tests/ledger/registry.rs::store_schema_prefix_goldens` (criterion 3, persisted-schema safety): applies each shipped ledger prefix independently and compares its normalized SQLite schema with a lossless per-version golden. The public store-open boundary always applies the latest registry and cannot exercise historical prefixes without widening production visibility. The legacy recreation and actor data backfill cases use the public boundary in `tests/store/migration_freeze.rs`.
+- `crates/orbit-store/src/driver/sqlite/host/schema/tests/ledger/registry.rs::task_registry_schema_prefix_goldens` (criterion 3, persisted-schema safety): the same per-prefix golden for the task registry's own ledger (`task_index/schema/tests/registry_schema.golden`), a separate SQLite file the store-open boundary never builds. Adoption, the `user_version` fence and newer-registry decisions use the public registry boundary in `tests/store/task_registry_ledger.rs`.
 
-- `the_hold_includes_the_horizon_and_a_later_instant_admits` (criterion 1), beside `crates/orbit-runtime/src/host_signal.rs`. One table pins the horizon arithmetic: equality holds, one second later admits, and a past timestamp holds. The pull and local drain tests, and the sweep test below, place the schedule with `Utc::now()` at minute granularity, so they cannot pin the one-second boundary without a race [ORB-15796].
-- `crates/orbit-core/src/application/routines/tests/sweep.rs::a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires` (criterion 2). The public `test_support::run_sweep_at` hardcodes the default host-signal probe, so a crate-root test cannot place a shutdown on either side of the horizon. The test drives `pub(crate)` `run_sweep_at_with_providers_at` with an injected clock and a 30-minute horizon, and asserts the tick skips at the horizon and fires one minute past it. A hardcoded 180 would still hold that far side [ORB-15796].
+- `the_hold_includes_the_horizon_and_a_later_instant_admits` (criterion 1), beside `crates/orbit-runtime/src/host/signal.rs`. One table pins the horizon arithmetic: equality holds, one second later admits, and a past timestamp holds. The pull and local drain tests, and the sweep test below, place the schedule with `Utc::now()` at minute granularity, so they cannot pin the one-second boundary without a race [ORB-15796].
+- `crates/orbit-core/src/app/routine/tests/sweep.rs::a_shutdown_inside_the_hold_horizon_skips_the_sweep_and_one_beyond_it_fires` (criterion 2). The public `test_support::run_sweep_at` hardcodes the default host-signal probe, so a crate-root test cannot place a shutdown on either side of the horizon. The test drives `run_sweep_pass` with a `SweepContext` that injects the clock and a `FixedHostSignals` shutdown probe; it injects no horizon. The horizon is the fixed `HOST_SHUTDOWN_HOLD_MINUTES` (180). A shutdown 180 minutes after the tick is held. A shutdown 182 minutes after the tick baselines the routine, and a tick one minute later, with the shutdown 181 minutes away, fires it. These observations pin the horizon to exactly 180 minutes at minute granularity, so any other value fails the test, but the test cannot tell the constant from a literal 180 [ORB-15796].
 
-- `schema` in `crates/orbit-runtime/src/recovery_authority/tests/mod.rs` (criterion 3, persisted-authority safety): exercises adoption from a frozen pre-ledger SQL fixture across the shipped certificate and optional binding shapes, preserving each existing SQLite table definition and row, and checks newer-schema writer/read-only/refusal decisions and WAL sidecar retention after those opens close. Host authority is private and cannot be seeded or opened directly through the public leaf runtime API without weakening its trust boundary. Mutable cases re-execute in isolated children.
+- `schema` in `crates/orbit-runtime/src/stored/recovery_authority/tests/mod.rs` (criterion 3, persisted-authority safety): exercises adoption from a frozen pre-ledger SQL fixture across the shipped certificate and optional binding shapes, preserving each existing SQLite table definition and row, and checks newer-schema writer/read-only/refusal decisions and WAL sidecar retention after those opens close. Host authority is private and cannot be seeded or opened directly through the public leaf runtime API without weakening its trust boundary. Mutable cases re-execute in isolated children.
 
 - `crates/orbit-tools/src/plugin/tests/callback/mod.rs::a_failed_credential_open_removes_the_minted_record` (criterion 2, fault injection). Opening the credential fails only under descriptor exhaustion, or on a host with no inherited descriptors, so the test supplies a failing opener through the crate-private `mint_with` seam and proves the unowned `pid: 0` record is removed, since the sweep skips it forever.
   `crates/orbit-tools/src/plugin/tests/line_queue.rs::a_reader_stays_blocked_until_the_consumer_drains_bytes` and `dropping_the_consumer_releases_a_blocked_reader` (criterion 2, deterministic interleaving). A plugin MCP server's stdout reader may queue at most `MAX_QUEUED_BYTES` ahead of the consumer. A boundary test would need 64 MiB lines and a memory probe, so the tests drive the crate-private queue with a 10-byte budget: the reader cannot run more than one line ahead, and dropping the consumer releases a reader blocked on the budget.
 
-- `crates/orbit-core/src/application/plugin/tests/seed.rs::plugin_auto_task_colliding_with_shipped_default_is_refused` and `non_colliding_plugin_auto_task_seeds_as_before` (criterion 3, fail-closed plugin seed validation for ORB-23050). They drive the public `seed_plugin_definitions` entry point the enable/sync paths use, with a fixture plugin whose `code` + `review` resolves to the shipped default `code-review`. The colliding test proves a typed refusal with and without `--force` and that no routine is left behind; the non-colliding test proves an ordinary name still seeds `Created` then `Unchanged`. The crate-root `plugin_workspace` integration boundary covers generic seed-failure toggle preservation but cannot choose the crafted namespace/name collision or the force matrix without a full install per case.
+- `crates/orbit-core/src/app/plugin/tests/seed.rs::plugin_auto_task_colliding_with_shipped_default_is_refused` and `non_colliding_plugin_auto_task_seeds_as_before` (criterion 3, fail-closed plugin seed validation for ORB-23050). They drive the public `seed_plugin_definitions` entry point the enable/sync paths use, with a fixture plugin whose `code` + `review` resolves to the shipped default `code-review`. The colliding test proves a typed refusal with and without `--force` and that no routine is left behind; the non-colliding test proves an ordinary name still seeds `Created` then `Unchanged`. The crate-root `plugin_workspace` integration boundary covers generic seed-failure toggle preservation but cannot choose the crafted namespace/name collision or the force matrix without a full install per case.
 
 ## Goldens
 
@@ -2006,8 +2375,8 @@ Cargo links each top-level `crates/<crate>/tests/<name>.rs` file and each `crate
 - Add a new case to an existing area binary, or a new module to it for a new surface.
 - Start a new binary only for a genuinely separate area, or for a test that must own its process because it installs signal handlers or mutates the environment outside `orbit_common::test_env`'s lock. Say why in its header.
 - A test that re-runs itself as a child (`current_exe()` with `--exact <name>`) must pass the module-qualified name, run the child through `orbit_common::test_env::run_child_test` (a load-tolerant hang guard that reports the child's output on overrun), and verify execution with `orbit_common::test_env::assert_child_test_passed`, which rejects libtest's successful zero-test exit. For children intentionally killed or kept alive, use `assert_child_test_exists` before spawning and verify the child's readiness sentinel or handshake. Select ignored child entry points with `--ignored`.
-- Fixtures that mutate Orbit state still run in an isolated child process ([DEVELOPMENT.md](../DEVELOPMENT.md#safe-mutable-cli-fixtures)).
-- Waits and process guards follow STD-03 §R17 to §R20. Size them for a loaded host, not an idle one ([DEVELOPMENT.md](../DEVELOPMENT.md#fixtures-on-a-loaded-host)).
+- Fixtures that mutate Orbit state still run in an isolated child process ([development reference](../development/qa.md#safe-mutable-cli-fixtures)).
+- Waits and process guards follow STD-03 §R17 to §R20. Size them for a loaded host, not an idle one ([development reference](../development/testing.md#fixtures-on-a-loaded-host)).
 - Shell fixtures must not poll markers by forking `sleep` in `while`/`until` loops. Use a FIFO/pipe handshake or an in-process wait with a deadline. `make ci-fast` scans Rust strings in test paths, including scripts assembled across literals. A necessary bounded exception belongs in `test-shell-waits-allowlist.json` in the scripts directory with its path, exact loop header and a reason; unused exceptions fail the guard.
 - A test that builds a `Command` from `std::env::current_exe()` or `env!("CARGO_BIN_EXE_*")` and waits with `.output()`, `.status()`, `.spawn()`, `.wait()`, or `.wait_with_output()` must use `orbit_common::test_env::run_child_test` (or `run_child_test_within`). `make ci-guards` scans Rust test sources for that raw wait. A necessary exception belongs in `scripts/test-child-runner-allowlist.json` with its path, function, call, ordinal and a reason; unused exceptions fail the guard.
 - A refusal fixture asserts the exact authorization cause, such as the refusal kind and the tool, grant or ceiling it names. A bare failure lets a bootstrap or sandbox error pass as the policy refusal.
@@ -2206,7 +2575,7 @@ The 15 originally admitted `orbit-cmd` tests remain. Their update fixture is
 trimmed to the restore-callback fault injection, and the stale-lock holder
 helpers sit beside the one test that uses them.
 
-`update/tests/converge.rs::probe_timeouts_tear_down_descendants_before_and_after_parent_exit`
+`app/update/tests/converge.rs::probe_timeouts_tear_down_descendants_before_and_after_parent_exit`
 is admitted under criterion 2 (deadline fault injection). Its four rows call the
 version probe and the private admission-contract probe, with the leader either
 alive or exited while a descendant holds its output pipes. A readiness-triggered
@@ -2272,7 +2641,7 @@ do not need a private `LexicalStore` or migration seam.
 
 ## Orbit-core audit reconciliation
 
-The [delivery reconciliation](../dev/reviews/unit-test-admission-orbit-core-2026-10-13.json)
+The [delivery reconciliation](../agents/records/reviews/unit-test-admission-orbit-core-2026-10-13.json)
 accounts for all 208 non-admitted identities in the pinned orbit-core audit:
 130 cases move to the existing crate-root runtime target, six retirements remove
 policy/redundant controls, four retired allowances were already absent, and 68
@@ -2365,7 +2734,7 @@ SSH proxy argv seam in `remote/tests/proxy.rs`.
 
 ## Orbit-engine audit reconciliation
 
-The [per-identity delivery record](../dev/reviews/unit-test-admission-orbit-engine-2026-10-13.json)
+The [per-identity delivery record](../agents/records/reviews/unit-test-admission-orbit-engine-2026-10-13.json)
 accounts for all 85 owned decisions: 39 cases move to the existing `engine`
 integration binary, eight identities retire through consolidation, and 38 moves
 are corrected to admissions at specific private seams. The audit's 29 admitted
@@ -2399,7 +2768,7 @@ collector cases, including the formerly admitted trash cases, use the exported
 collector independently of those final-removal seams. No production visibility
 is widened and no implementation is copied into a boundary fixture.
 
-The [orbit-store per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-store-2026-10-13.json)
+The [orbit-store per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-store-2026-10-13.json)
 checks the pinned audit against the current export surface. Twenty-nine existing
 cases now use crate-root boundaries in `tests/store/main.rs`: catalog and
 definition composition in `file_store.rs`, task/history/document mutations in
@@ -2452,7 +2821,7 @@ as one of the five retirements, not as a current private-seam keep.
 
 ## Orbit-web admission audit boundary
 
-The [per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-web-2026-10-13.json)
+The [per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-web-2026-10-13.json)
 moves 32 existing cases into the `http_api` integration binary. Real HTTP responses
 cover origin/operator guards, artifact confinement and media types, task lifecycle
 and readiness, claim summaries, cancellation, aggregate paging and security headers.
@@ -2497,7 +2866,7 @@ security and platform cases. No production visibility or behavior changes.
 
 ## Reconciliation during a cancellation admission
 
-`crates/orbit-core/src/application/job/run/tests/reconcile.rs::reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller`
+`crates/orbit-core/src/app/run/record/tests/reconcile.rs::reconciling_a_reaped_worker_mid_cancel_leaves_the_outcome_to_the_canceller`
 (criterion 2, deterministic interleaving) reproduces ORB-21876. The private
 signal seam of the public cancel path places a reconciling `show_job_run` read
 after a real owner is signalled and reaped and before the canceller reads the
@@ -2505,7 +2874,7 @@ run again, the gap in which retained production cancels ended `interrupted`.
 No public entry point can stop between those two steps without timing. It also
 shows that a bystander process survives and the task returns to the backlog.
 
-`crates/orbit-core/src/application/job/run/tests/reconcile.rs::reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish`
+`crates/orbit-core/src/app/run/record/tests/reconcile.rs::reconciliation_interrupts_a_dead_owner_once_its_cancellation_cannot_finish`
 (criterion 2, crash mid-operation) covers the two exits from that deferral: a
 canceller that reported failure and one that vanished without reporting. A
 crash between request and completion cannot be produced through a public entry
@@ -2513,7 +2882,7 @@ point, so the fixture records that durable state directly.
 
 ## Landing-review gate verdict parse admission
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::abandoned_landing_review_settle_reports_abandoned_verdict`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::abandoned_landing_review_settle_reports_abandoned_verdict`
 and `blocked_landing_review_settle_still_parses_verdict_and_count` (criterion 1,
 parser edge cases) guard the verdict parse in `landing_review_gate_facts` for
 the observed ORB-18242 mislabel: an abandoned landing-review settlement records
@@ -2527,7 +2896,7 @@ either settlement at a boundary would need a full blocked-task delivery run
 through the landing-review settle step, so a boundary fixture cannot prove
 this two-token parse economically.
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::blocked_settlement_quoting_abandoned_marker_still_parses_verdict_and_count`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::blocked_settlement_quoting_abandoned_marker_still_parses_verdict_and_count`
 (criterion 1, parser edge case) guards the ORB-18244 mislabel: a blocked
 settlement embeds the reviewers free-text escalation verbatim, so the
 escalation may quote the `review_abandoned:` marker, which the `contains`
@@ -2535,7 +2904,7 @@ check misread as an abandoned settlement. The test drives the public
 `landing_review_gate_facts` entry point with a blocked message whose
 escalation quotes the marker, asserting verdict `reject` with finding count 2.
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::abandoned_landing_review_settle_step_error_reports_abandoned_verdict`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::abandoned_landing_review_settle_step_error_reports_abandoned_verdict`
 (criterion 1, parser edge case) guards the recorded shape of an abandoned settlement.
 The step error is the refusal's `Display`, which prefixes the settlement with the
 refused action (`deterministic action \`review_gate_settle\` refused: review_abandoned: ...`).
@@ -2552,3 +2921,14 @@ benign, while a stationary source path outside those records and outside
 with real fingerprints, proving both the benign and the still-drift rows plus
 that the guard stages, commits, resets, or cleans nothing. A full pipeline
 with linked worktrees and a provider run cannot prove this guard cheaply.
+
+### Dashboard allowlist core selection (2026-11-27)
+
+A change to the removed dashboard labels allowlist previously selected every core
+fixture suite. The live label guard still runs on every core job, and the owning
+fixture cases in `test-ci-fast-guards.py` still run for that allowlist. Other
+changed self-test inputs retain the all-suite fallback, and the QA and full push
+routes are unchanged. This narrows PR fixture selection; it retires no coverage.
+After merge, the operator must run `python3 scripts/ci-p90.py --limit 20
+--budget-seconds 400` on the rolling hosted PR cohort. Local replay does not
+establish hosted budget compliance.

@@ -5,6 +5,8 @@
 
 use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, revision};
 use super::*;
+use orbit_engine::HostEnvironment;
+use orbit_engine::{Recovery, RunLifecycle};
 
 use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
@@ -51,7 +53,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
         );
         // Exercise the real compound-step checkpoint boundary, which puts
         // implement_one in the run state before review admission.
-        leaf.bound
+        orbit_core::test_support::EngineHost::new(&leaf.bound)
             .checkpoint_step(
                 &leaf.leaf,
                 0,
@@ -182,8 +184,7 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let stages = || {
-        pair.follower
-            .pull_drain_claimed_leaves(&drain)
+        orbit_core::unit::distributed::pull_drain_claimed_leaves(&pair.follower, &drain)
             .expect("claimed leaves")
             .into_iter()
             .map(|leaf| (leaf.leaf_run_id, leaf.stage))
@@ -199,16 +200,14 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
 
     // The leaf's `landing_review_gate_admit` step checkpoints that its
     // before-landing review applies.
-    let mut state = pair
-        .follower
-        .read_run_state(&leaf)
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
         .unwrap()
         .expect("leaf state");
     state.record_pipeline_output(
         "landing_review_gate_admit",
         crate::review_admission_shape::admitted_review("landing-attempt", "lineage", "HEAD"),
     );
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     assert_eq!(stages(), vec![(leaf.clone(), ClaimedLeafStage::Reviewing)]);
 
     let replacement = pair.queued_leaf(&drain, 1);
@@ -292,15 +291,15 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
     .unwrap();
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let task = backlog_task(owner, &leaf.pair.owner_repo, "src/own.rs", None);
-    let own = owner
-        .submit_pipeline_run(
-            "task_pr_pipeline",
-            json!({"task_ids": [task]}),
-            None,
-            Some("test"),
-        )
-        .expect("the owner submits its own delivery");
-    let input = owner
+    let own = orbit_core::app::run::submit_pipeline_run(
+        owner,
+        "task_pr_pipeline",
+        json!({"task_ids": [task]}),
+        None,
+        Some("test"),
+    )
+    .expect("the owner submits its own delivery");
+    let input = orbit_core::test_support::EngineHost::new(owner)
         .get_job_run(&own.run_id)
         .unwrap()
         .unwrap()
@@ -330,7 +329,7 @@ fn a_review_pool_owner_captures_one_reviewer_crew_per_claim() {
         assert_eq!(probe["admits"], true, "{probe}");
         assert_eq!(
             probe["protocol_fingerprint"],
-            orbit_store::contracts::distributed_drain_protocol_fingerprint(),
+            orbit_store::contract::distributed_drain_protocol_fingerprint(),
             "{probe}"
         );
         let crew = probe["ship"]["review"]["crew"].as_str().unwrap_or_default();
@@ -361,12 +360,12 @@ fn a_review_pool_owner_captures_one_reviewer_crew_per_claim() {
 
 /// The owner's probe as `machine`'s trusted SSH session asks it.
 fn probe_as(owner: &OrbitRuntime, machine: &str) -> Value {
-    owner
+    orbit_core::test_support::EngineHost::new(owner)
         .run_tool_with_context(
             "orbit.drain.probe",
             json!({
-                "caller_version": orbit_core::application::distributed::owner_binary_version(),
-                "caller_schema": orbit_store::contracts::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
+                "caller_version": orbit_core::unit::distributed::owner_binary_version(),
+                "caller_schema": orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
             }),
             ToolContext {
                 session_context: ToolSessionContext {

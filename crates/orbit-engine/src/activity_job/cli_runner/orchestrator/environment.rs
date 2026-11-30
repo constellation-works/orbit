@@ -1,7 +1,5 @@
 //! Provider credentials, deadlines and child environment composition.
-use super::super::super::dispatcher::DispatchError;
-use super::super::spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
-use crate::context::RuntimeHost;
+use orbit_common::env_vars;
 use orbit_common::security::child_env::{
     ACTIVITY_DEADLINE_ENV, CLAUDE_CREDENTIAL_ENV, crew_env_file_problem,
 };
@@ -9,6 +7,10 @@ use orbit_types::identity::CrewEnvVar;
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::super::super::dispatcher::DispatchError;
+use super::super::spawn::{CODEX_CA_CERTIFICATE_ENV, SSL_CERT_FILE_ENV};
+use crate::context::HostEnvironment;
 
 /// How to supply a worker credential, the remediation a refused Claude activity
 /// and a drain's submission both name [ORB-16663].
@@ -49,9 +51,9 @@ pub(super) fn codex_home(env: &[(String, String)]) -> Option<PathBuf> {
             .find(|(key, value)| key == name && !value.is_empty())
             .map(|(_, value)| value.as_str())
     };
-    value("CODEX_HOME")
+    value(env_vars::CODEX_HOME)
         .map(PathBuf::from)
-        .or_else(|| value("HOME").map(|home| Path::new(home).join(".codex")))
+        .or_else(|| value(env_vars::HOME).map(|home| Path::new(home).join(".codex")))
 }
 
 /// Refuse to start `claude` on a host where the Claude Desktop app's shared
@@ -61,12 +63,12 @@ pub(super) fn codex_home(env: &[(String, String)]) -> Option<PathBuf> {
 /// with a 401 part-way through. Failing here names the variable and where to
 /// set it instead. Only the names are inspected, never the values.
 pub(super) fn require_claude_worker_credential(
-    host: &dyn RuntimeHost,
+    host: &(impl HostEnvironment + ?Sized),
     provider: &str,
     child_env: &[(String, String)],
 ) -> Result<(), DispatchError> {
     if provider != "claude"
-        || !host.requires_claude_worker_credential()
+        || !host.run_settings().requires_claude_worker_credential
         || claude_worker_credential_held(child_env)
     {
         return Ok(());
@@ -85,6 +87,7 @@ pub(super) fn require_claude_worker_credential(
 /// provider falls back to, which is exactly what the crew's entry exists to
 /// avoid. Names only, never values.
 pub(super) fn require_crew_env(
+    process_env: &orbit_common::Env,
     crew_env: &[CrewEnvVar],
     child_env: &[(String, String)],
 ) -> Result<(), DispatchError> {
@@ -95,7 +98,7 @@ pub(super) fn require_crew_env(
                 .iter()
                 .any(|(key, value)| key == &entry.name && !value.is_empty())
         })
-        .map(|entry| match crew_env_file_problem(entry) {
+        .map(|entry| match crew_env_file_problem(process_env, entry) {
             Some(problem) => format!("{} (from {}: {problem})", entry.name, entry.source),
             None if entry.is_mapped() => format!("{} (from {})", entry.name, entry.source),
             None => entry.name.clone(),
@@ -121,7 +124,7 @@ pub(super) fn require_crew_env(
 /// The macOS spawn layer supplies a public system bundle only when neither
 /// explicit value is present.
 pub(crate) fn provider_child_environment(
-    host: &dyn RuntimeHost,
+    host: &(impl HostEnvironment + ?Sized),
     provider: &str,
     sandbox: Option<&super::super::super::dispatcher::ResolvedSandbox>,
     crew_env: &[CrewEnvVar],
@@ -154,7 +157,7 @@ pub(super) fn add_browser_kit_env(child_env: &mut Vec<(String, String)>) {
     let Some(home) = child_env
         .iter()
         .rev()
-        .find(|(key, value)| key == "HOME" && !value.is_empty())
+        .find(|(key, value)| key == env_vars::HOME && !value.is_empty())
         .map(|(_, home)| PathBuf::from(home))
     else {
         return;

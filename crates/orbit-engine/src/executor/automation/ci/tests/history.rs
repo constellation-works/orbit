@@ -1,7 +1,6 @@
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
-
-use serde_json::json;
 
 use super::super::history::{RetryableHistory, history_path, load, save};
 

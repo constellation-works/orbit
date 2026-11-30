@@ -20,8 +20,6 @@
 //!
 //! Runs under `cargo nextest run -p orbit-engine --test engine -E 'test(/^v2_name_resolution::/)'`.
 
-use std::path::PathBuf;
-
 use orbit_engine::activity_job::{
     ResolveError, V2ActivityCatalog, V2ScriptCatalog, load_job_asset, resolve_job_target_refs,
 };
@@ -33,6 +31,7 @@ use orbit_types::workflow::activity_job::{
     ActivityV2, ActivityV2Spec, FanInSpec, FanOutBlock, JobKind, JobV2, JobV2Step, JobV2StepBody,
     JoinMode, LoopBlock, ParallelBlock, TargetRef, TargetStep,
 };
+use std::path::PathBuf;
 
 fn name_resolution_regressions() -> Result<(), Box<dyn std::error::Error>> {
     scenario_a_catalog_loads_new_activities()?;
@@ -458,6 +457,7 @@ fn validation_loop(
                 items: None,
                 max_iterations: 1,
                 break_when: break_when.map(str::to_string),
+                fail_when_exhausted: false,
                 steps,
             },
         },

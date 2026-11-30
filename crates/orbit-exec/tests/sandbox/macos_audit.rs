@@ -1,9 +1,59 @@
 #[cfg(target_os = "macos")]
-use super::macos_audit_support::*;
-#[cfg(target_os = "macos")]
 use orbit_exec::compile_macos_sandbox_profile;
 use orbit_exec::{MacosLoginKeychainAccess, macos_login_keychain_access};
 use orbit_types::policy::ResolvedFsProfile;
+
+#[cfg(target_os = "macos")]
+use super::macos_audit_support::*;
+
+/// A disposable `$HOME` holding a stand-in login keychain, so keychain tests
+/// exercise the real clause set without touching operator credentials.
+#[cfg(target_os = "macos")]
+struct SyntheticKeychainHome {
+    // Declaration order is drop order: the tempdir must go before the guard
+    // that removes its parent.
+    home: tempfile::TempDir,
+    _cleanup: tempfile::TempDir,
+    credential: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl SyntheticKeychainHome {
+    fn create(label: &str) -> Self {
+        let _cleanup = super::macos_sandbox::fixture_root_outside_profile_write_grants();
+        let parent = _cleanup.path().to_path_buf();
+        let home = tempfile::Builder::new()
+            .prefix(&format!("synthetic-home-{label}-"))
+            .tempdir_in(&parent)
+            .expect("synthetic home tempdir");
+        let keychains = home.path().join("Library/Keychains");
+        std::fs::create_dir_all(&keychains).expect("synthetic keychain dir");
+        let credential = keychains.join("login.keychain-db");
+        std::fs::write(&credential, b"synthetic-credential").expect("write synthetic credential");
+        Self {
+            home,
+            _cleanup,
+            credential,
+        }
+    }
+
+    fn home_text(&self) -> String {
+        self.home.path().to_string_lossy().into_owned()
+    }
+
+    fn credential_readable(&self, resolved: &ResolvedFsProfile, provider: &str) -> bool {
+        let home = self.home_text();
+        let profile_text = compile_with_env(
+            resolved,
+            provider,
+            EnvOverrides {
+                home: Some(&home),
+                ..Default::default()
+            },
+        );
+        can_read_under_profile(&profile_text, &self.credential)
+    }
+}
 
 #[test]
 fn keychain_access_diagnostic_grants_antigravity_and_keeps_unknown_providers_denied() {
@@ -35,6 +85,7 @@ fn keychain_access_diagnostic_grants_antigravity_and_keeps_unknown_providers_den
 #[test]
 fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_providers() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_providers",
     ) {
         return;
@@ -98,6 +149,7 @@ fn compiled_profile_honors_an_activity_keychain_deny_for_keychain_backed_provide
 #[test]
 fn compiled_profile_keeps_unknown_provider_keychain_access_denied() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "compiled_profile_keeps_unknown_provider_keychain_access_denied",
     ) {
         return;
@@ -134,6 +186,7 @@ fn compiled_profile_keeps_unknown_provider_keychain_access_denied() {
 #[test]
 fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "compiled_codex_profile_reads_public_ca_material_but_not_private_credentials",
     ) {
         return;
@@ -204,55 +257,6 @@ fn compiled_codex_profile_reads_public_ca_material_but_not_private_credentials()
     );
 }
 
-/// A disposable `$HOME` holding a stand-in login keychain, so keychain tests
-/// exercise the real clause set without touching operator credentials.
-#[cfg(target_os = "macos")]
-struct SyntheticKeychainHome {
-    // Declaration order is drop order: the tempdir must go before the guard
-    // that removes its parent.
-    home: tempfile::TempDir,
-    _cleanup: tempfile::TempDir,
-    credential: std::path::PathBuf,
-}
-
-#[cfg(target_os = "macos")]
-impl SyntheticKeychainHome {
-    fn create(label: &str) -> Self {
-        let _cleanup = super::macos_sandbox::fixture_root_outside_profile_write_grants();
-        let parent = _cleanup.path().to_path_buf();
-        let home = tempfile::Builder::new()
-            .prefix(&format!("synthetic-home-{label}-"))
-            .tempdir_in(&parent)
-            .expect("synthetic home tempdir");
-        let keychains = home.path().join("Library/Keychains");
-        std::fs::create_dir_all(&keychains).expect("synthetic keychain dir");
-        let credential = keychains.join("login.keychain-db");
-        std::fs::write(&credential, b"synthetic-credential").expect("write synthetic credential");
-        Self {
-            home,
-            _cleanup,
-            credential,
-        }
-    }
-
-    fn home_text(&self) -> String {
-        self.home.path().to_string_lossy().into_owned()
-    }
-
-    fn credential_readable(&self, resolved: &ResolvedFsProfile, provider: &str) -> bool {
-        let home = self.home_text();
-        let profile_text = compile_with_env(
-            resolved,
-            provider,
-            EnvOverrides {
-                home: Some(&home),
-                ..Default::default()
-            },
-        );
-        can_read_under_profile(&profile_text, &self.credential)
-    }
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
@@ -266,6 +270,7 @@ fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
     use std::process::Command;
 
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec",
     ) {
         return;
@@ -286,7 +291,8 @@ fn compiled_profile_with_mid_path_glob_rule_is_accepted_by_sandbox_exec() {
         ],
     };
     let profile_text =
-        compile_macos_sandbox_profile(&resolved, NEUTRAL_PROVIDER).expect("compile sbpl");
+        compile_macos_sandbox_profile(&orbit_common::Env::capture(), &resolved, NEUTRAL_PROVIDER)
+            .expect("compile sbpl");
     assert!(
         !profile_text.contains("(?i)"),
         "compiled profile must not contain the unsupported (?i) inline flag: {profile_text}"
@@ -334,6 +340,7 @@ fn compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_
     use std::process::Command;
 
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_token",
     ) {
         return;
@@ -454,6 +461,7 @@ fn compiled_profile_makes_the_cargo_download_caches_writable_but_not_bin_or_the_
 #[test]
 fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec",
     ) {
         return;
@@ -515,7 +523,10 @@ fn read_boundary_keeps_a_sibling_state_namespace_unreadable_under_sandbox_exec()
 #[cfg(target_os = "macos")]
 #[test]
 fn subpath_mask_hides_the_tree_from_a_sandboxed_child() {
-    if !orbit_exec::macos_sandbox_test_guard("subpath_mask_hides_the_tree_from_a_sandboxed_child") {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "subpath_mask_hides_the_tree_from_a_sandboxed_child",
+    ) {
         return;
     }
     if super::audit_support::run_isolated(

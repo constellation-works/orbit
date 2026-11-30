@@ -7,13 +7,12 @@ mod query;
 mod systemd;
 
 pub use doctor::doctor_clock_not_running_issue;
-pub use query::clock_status;
-
 pub(super) use launchd::{LaunchdHealthProbe, launchd_health_issue, launchd_reports_not_loaded};
 pub(super) use manager_error::{
     clock_manager_probe_error, clock_manager_unavailable_error, manager_command_error,
     manager_probe_failure, systemd_unschedulable_error,
 };
+pub use query::clock_status;
 pub(super) use query::clock_status_with;
 pub(super) use query::{clock_status_from, launchd_manager_probe_command, manager_status_command};
 pub(super) use systemd::{

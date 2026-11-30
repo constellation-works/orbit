@@ -1,14 +1,17 @@
+use clap::{Args, ValueEnum};
+use orbit_cmd::mcp_clients::{McpClient, McpClientScope};
+use orbit_common::Env;
+use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use clap::{Args, ValueEnum};
-use orbit_cmd::mcp_clients::{McpClient, McpClientScope};
-use orbit_core::OrbitError;
-
-use super::dispatch::{ConfigTarget, action_payload, auto_detected_providers, run_action};
+use super::dispatch::{
+    ConfigTarget, McpActionContext, action_payload, auto_detected_providers, run_action,
+};
 use super::providers::ServerLaunch;
 use super::workspace::{WorkspaceLayout, env_home_dir, resolve_workspace_layout};
 use crate::command::CommandOut;
+use crate::entry::resolved::Resolved;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum ScopeArg {
@@ -211,8 +214,20 @@ pub struct InitArgs {
 }
 
 impl InitArgs {
-    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
-        let layout = federated_layout(self.federated, self.scope, root_override)?;
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
+        let global_orbit_dir = resolved.global_orbit_dir().ok();
+        let layout = federated_layout(
+            self.federated,
+            self.scope,
+            root_override,
+            global_orbit_dir,
+            env,
+        )?;
         // New entries use agent authority. Provider reconciliation retains an
         // existing operator launch; removing it first explicitly resets it.
         // The operator flag explicitly selects operator authority.
@@ -223,14 +238,18 @@ impl InitArgs {
         } else {
             ServerLaunch::local(self.operator, layout_workspace_id(layout.as_ref()))
         };
-        let home_dir = env_home_dir();
+        let home_dir = env_home_dir(env);
         let providers = run_action(
             McpAction::Init(launch),
-            layout.as_ref().map(|layout| layout.repo_root.as_path()),
-            layout_orbit_root(layout.as_ref()),
             self.providers.resolve_mode()?,
-            home_dir.clone(),
-            self.scope,
+            &McpActionContext {
+                repo_root: layout.as_ref().map(|layout| layout.repo_root.as_path()),
+                orbit_root: layout_orbit_root(layout.as_ref()),
+                home_dir: home_dir.as_deref(),
+                scope: self.scope,
+                global_orbit_dir,
+            },
+            env,
         )?;
         action_payload(
             McpAction::Init(launch),
@@ -239,6 +258,7 @@ impl InitArgs {
             home_dir.as_deref(),
             self.scope,
             reported_workspace_id(self.federated, layout.as_ref()),
+            env,
         )
     }
 }
@@ -258,21 +278,37 @@ pub struct RemoveArgs {
 }
 
 impl RemoveArgs {
-    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
-        let layout = federated_layout(self.federated, self.scope, root_override)?;
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
+        let global_orbit_dir = resolved.global_orbit_dir().ok();
+        let layout = federated_layout(
+            self.federated,
+            self.scope,
+            root_override,
+            global_orbit_dir,
+            env,
+        )?;
         let action = if self.federated {
             McpAction::RemoveFederated
         } else {
             McpAction::Remove
         };
-        let home_dir = env_home_dir();
+        let home_dir = env_home_dir(env);
         let providers = run_action(
             action,
-            layout.as_ref().map(|layout| layout.repo_root.as_path()),
-            layout_orbit_root(layout.as_ref()),
             self.providers.resolve_mode()?,
-            home_dir.clone(),
-            self.scope,
+            &McpActionContext {
+                repo_root: layout.as_ref().map(|layout| layout.repo_root.as_path()),
+                orbit_root: layout_orbit_root(layout.as_ref()),
+                home_dir: home_dir.as_deref(),
+                scope: self.scope,
+                global_orbit_dir,
+            },
+            env,
         )?;
         action_payload(
             action,
@@ -281,6 +317,7 @@ impl RemoveArgs {
             home_dir.as_deref(),
             self.scope,
             reported_workspace_id(self.federated, layout.as_ref()),
+            env,
         )
     }
 }
@@ -293,11 +330,13 @@ fn federated_layout(
     federated: bool,
     scope: ScopeArg,
     root_override: Option<&Path>,
+    global_orbit_dir: Option<&Path>,
+    env: &Env,
 ) -> Result<Option<WorkspaceLayout>, OrbitError> {
     if federated && scope == ScopeArg::Home {
         return Ok(None);
     }
-    resolve_workspace_layout(root_override).map(Some)
+    resolve_workspace_layout(root_override, global_orbit_dir, env).map(Some)
 }
 
 fn layout_workspace_id(layout: Option<&WorkspaceLayout>) -> Option<&str> {
@@ -322,6 +361,8 @@ pub(crate) fn init_auto_for_workspace(
     repo_root: &Path,
     orbit_root: &Path,
     workspace_id: &str,
+    global_orbit_dir: Option<&Path>,
+    env: &Env,
 ) -> Result<(Vec<String>, Vec<PathBuf>), OrbitError> {
     // `orbit workspace init` is a per-workspace setup, so its auto-MCP path
     // writes repo-local files. `orbit mcp init` defaults to workspace scope
@@ -334,7 +375,7 @@ pub(crate) fn init_auto_for_workspace(
     //
     // The workspace being registered is known here, so the generated server is
     // bound to it directly rather than re-derived from the checkout.
-    let home_dir = env_home_dir();
+    let home_dir = env_home_dir(env);
     let providers = auto_detected_providers(Some(repo_root), home_dir.as_deref());
     let mut files = BTreeSet::new();
     let mut legacy_before = Vec::new();
@@ -344,6 +385,7 @@ pub(crate) fn init_auto_for_workspace(
             provider,
             Some(repo_root),
             home_dir.as_deref(),
+            env,
         )?;
         files.insert(target.mcp_path);
         if let Some(settings_path) = target.settings_path {
@@ -361,11 +403,15 @@ pub(crate) fn init_auto_for_workspace(
     }
     let configured = run_action(
         McpAction::Init(ServerLaunch::local(true, Some(workspace_id))),
-        Some(repo_root),
-        orbit_root,
         ProviderSelectionMode::Explicit(providers),
-        home_dir,
-        ScopeArg::Workspace,
+        &McpActionContext {
+            repo_root: Some(repo_root),
+            orbit_root,
+            home_dir: home_dir.as_deref(),
+            scope: ScopeArg::Workspace,
+            global_orbit_dir,
+        },
+        env,
     )?;
     // Legacy paths are reported only when reconciliation actually changed a
     // surviving file. A deleted Orbit-only file is no longer a checkout file.

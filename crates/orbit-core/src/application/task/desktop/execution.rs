@@ -8,16 +8,17 @@
 //! the same id in this machine's own store is a different run and proves
 //! nothing about it.
 use orbit_common::OrbitError;
-use orbit_engine::{PullRequestStatus, RuntimeHost};
-use orbit_store::contracts::{ClaimInspection, ClaimRun, ClaimSettlementKind, ExecutionClaimPhase};
+use orbit_engine::HostEnvironment;
+use orbit_engine::PullRequestStatus;
+use orbit_store::contract::{ClaimInspection, ClaimRun, ClaimSettlementKind, ExecutionClaimPhase};
 use orbit_types::{
     task::Task,
     workflow::handoff::{AcceptedHandoff, HandoffDelivery},
 };
 
-use crate::OrbitRuntime;
-
 use super::validation::invalid;
+use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 
 /// A linked run another machine executed, with the owner's evidence for it.
 pub(crate) struct ForeignExecution {
@@ -164,6 +165,7 @@ impl OrbitRuntime {
         selector: &str,
     ) -> Result<PullRequestStatus, OrbitError> {
         let response = self
+            .engine_host()
             .run_private_vcs_operation(
                 "pr.status",
                 serde_json::json!({

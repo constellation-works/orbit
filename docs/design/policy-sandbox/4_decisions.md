@@ -3,7 +3,8 @@ summary: "Policy & Sandboxing — Decisions"
 type: design
 title: "Policy & Sandboxing — Decisions"
 owner: claude
-last_updated: 2026-11-02
+created_date: 2026-04-26
+updated_date: 2026-11-02
 status: Draft
 feature: policy-sandbox
 doc_role: decisions
@@ -380,7 +381,7 @@ Derive Linux write-grant candidates at every provider spawn from the same ordere
 ## Keep checkout identity outside managed-agent write grants
 
 **Recorded:** 2026-09-06 · [ORB-11376]
-**Paths:** `crates/orbit-core/assets/policies/default.yaml`, `crates/orbit-cli/src/command/workspace/init/`, `docs/runbooks/state-and-backup.md`
+**Paths:** `crates/orbit-core/assets/policies/default.yaml`, `crates/orbit-cli/src/command/workspace/init/`, `docs/runbooks/RB-17-state-and-backup.md`
 
 ### Context
 
@@ -428,7 +429,7 @@ The macOS profile denies reads of `~/.ssh`, `~/.aws`, `~/.config/gh`, keychains,
 One platform-neutral list in `orbit-exec` is the single source of truth. The SBPL compiler emits each entry as a read deny, the brokered plugin backend reads it as exclusions, and the Linux plan masks each existing entry after every other mount: `--tmpfs` for a directory, `--ro-bind /dev/null` for a file. Absent paths are skipped. A masked path that is reachable through a second mount, or that contains a path the plan grants, refuses the plan instead of starting with the mask incomplete.
 
 ### Consequences
-- A Linux worker can no longer read the operator's SSH keys, cloud credentials, `gh` token or cargo publish token; SSH-authenticated `git` and a `gh` the worker runs itself do not work inside a confined worker, as on macOS. The read-only `github.*` tools (`github.auth.status`, `github.pr.list`, `github.run.list`, `github.run.view`, `github.run.logs`) are forwarded to the run's plugin broker, which runs `gh` on the host with the host's credentials; no credential enters the sandbox ([plugins/2_agent_call_broker.md](../plugins/2_agent_call_broker.md) §3) [ORB-14017].
+- A Linux worker can no longer read the operator's SSH keys, cloud credentials, `gh` token or cargo publish token; SSH-authenticated `git` and a `gh` the worker runs itself do not work inside a confined worker, as on macOS. The read-only `github.*` tools (`github.auth.status`, `github.pr.list`, `github.run.list`, `github.run.view`, `github.run.logs`) are forwarded to the run's plugin broker, which runs `gh` on the host with the host's credentials; no credential enters the sandbox ([plugins/specs/agent-call-broker.md](../plugins/specs/agent-call-broker.md) §3) [ORB-14017].
 - Adding a credential location is a one-line change that both platforms pick up.
 - Cost: a host that aliases a credential directory (for example a second bind mount of `$HOME`) fails dispatch with a named path until the alias is removed or the executor sandbox is explicitly turned off.
 - Reads outside this list stay delegated; general read-allowlist parity on Linux is still undecided.

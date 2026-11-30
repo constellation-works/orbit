@@ -5,20 +5,31 @@
 //! bounded nextest causal blocks, preserving diagnostics and explicit
 //! omissions even across oversized UTF-8 output [ORB-14086] [ORB-16045].
 
-use std::path::Path;
-
 use orbit_types::workflow::RequiredValidationFailureKind;
+use std::path::Path;
 use tempfile::TempDir;
 
 use super::super::command::{
     RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool, run_required_command,
 };
+use crate::test_support::impl_test_host;
 
 const DIAGNOSTIC: &str = "make: rg: No such file or directory";
+
 /// Larger than the 256 KiB capture cap, so a prefix-only capture drops the tail.
 const OVERSIZED_BYTES: usize = 400 * 1024;
 
 const EMPTY_PATH: &str = "/nonexistent-orbit-path";
+
+struct CaptureHost;
+
+impl_test_host! { impl HostEnvironment for CaptureHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for CaptureHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for CaptureHost {}
+}
 
 fn tool(exit_code: i32, output: &str) -> Option<Option<String>> {
     missing_tool(Some(exit_code), output, EMPTY_PATH).map(|missing| missing.tool)
@@ -92,10 +103,6 @@ fn shell_and_launcher_diagnostics_name_the_missing_tool() {
         assert!(missing_tool(Some(1), output, EMPTY_PATH).is_some());
     }
 }
-
-struct CaptureHost;
-
-impl crate::test_support::NullRuntimeHost for CaptureHost {}
 
 /// A stdout past 256 KiB used to fill the capture and delete stderr, so exit 2
 /// was classified `candidate` and repair read the middle of stdout

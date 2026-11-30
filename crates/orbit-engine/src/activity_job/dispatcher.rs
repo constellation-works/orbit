@@ -1,19 +1,17 @@
-use std::sync::Arc;
-
-use orbit_types::workflow::activity_job::V2AuditEventKind;
-use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, DeterministicSpec};
-
-use crate::context::RuntimeHost;
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_tools::{
     DeterministicStepPrograms, FsAuditLogger, FsCallEvent, FsCallEventKind, ToolCaller,
 };
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::DeterministicAction;
+use orbit_types::workflow::activity_job::V2AuditEventKind;
+use orbit_types::workflow::activity_job::{ActivityV2Spec, DeterministicSpec};
 use serde_json::Value;
+use std::sync::Arc;
 
 use super::audit_writer::V2AuditWriter;
-use super::cli_runner::{run_cli_backend_for_step, task_id_from_input};
+use super::cli_runner::{CliDispatchContext, run_cli_backend_for_step, task_id_from_input};
+use crate::context::RuntimeHost;
 
 // Compatibility paths for existing callers; migrate them before retiring this shim.
 pub use crate::context::dispatch_contract::{
@@ -34,6 +32,43 @@ pub struct V2DispatchInput<'a> {
     /// valid for callers that never dispatch a host-backed activity; host-backed
     /// specs return `DispatchError::HostRequired` when it is absent.
     pub host: Option<&'a dyn RuntimeHost>,
+}
+
+struct V2FsAuditLogger {
+    audit: Arc<V2AuditWriter>,
+}
+
+impl FsAuditLogger for V2FsAuditLogger {
+    fn emit(&self, event: FsCallEvent) -> Result<(), OrbitError> {
+        let kind = match event.kind {
+            FsCallEventKind::Request => V2AuditEventKind::FsCallRequest {
+                profile: event.profile,
+                op: event.op,
+                path: event.path,
+                allowed: event.allowed,
+                matched_rule: event.matched_rule,
+            },
+            FsCallEventKind::Result => V2AuditEventKind::FsCallResult {
+                profile: event.profile,
+                op: event.op,
+                path: event.path,
+                allowed: event.allowed,
+                matched_rule: event.matched_rule,
+            },
+            FsCallEventKind::Denied => V2AuditEventKind::FsCallDenied {
+                profile: event.profile,
+                op: event.op,
+                path: event.path,
+                allowed: event.allowed,
+                matched_rule: event.matched_rule,
+            },
+        };
+
+        self.audit
+            .emit(kind)
+            .map(|_| ())
+            .map_err(|error| OrbitError::Execution(format!("audit write failed: {error}")))
+    }
 }
 
 /// Dispatch a v2 activity by type. Emits §7 activity.started/finished
@@ -97,14 +132,16 @@ fn dispatch_v2_activity_inner(
     let result = match spec {
         ActivityV2Spec::AgentLoop(spec) => match input.host {
             Some(host) => run_agent_loop_activity(
-                host,
-                input.activity_name,
-                target_activity.unwrap_or(input.activity_name),
-                spec,
-                input.run_id,
-                input.audit.clone(),
-                &activity_input,
-                input.fs_profile,
+                CliDispatchContext {
+                    host,
+                    spec,
+                    step_id: input.activity_name,
+                    activity_name: target_activity.unwrap_or(input.activity_name),
+                    run_id: input.run_id,
+                    audit: &input.audit,
+                    input: &activity_input,
+                    fs_profile: input.fs_profile,
+                },
                 wall_clock_bound,
             ),
             None => Err(DispatchError::HostRequired("agent_loop")),
@@ -130,7 +167,9 @@ fn dispatch_v2_activity_inner(
         Err(
             DispatchError::ReviewEvidenceHold(_)
             | DispatchError::ForgeUnavailableHold(_)
+            | DispatchError::GitObjectLinkEscape(_)
             | DispatchError::DeliveryRefused { .. }
+            | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_),
         ) => "held",
         Err(DispatchError::ChildRunCancelled { .. }) => "cancelled",
@@ -247,54 +286,79 @@ fn run_deterministic(
                 input,
                 Some(&state_context),
             )
-            .map_err(|error| match error {
-                OrbitError::DeliveryRefused { refusal, message } => {
-                    DispatchError::DeliveryRefused {
-                        action: spec.action.clone(),
-                        refusal,
-                        message,
+            .map_err(|error| {
+                if let Some(failure) = error.private_vcs_failure()
+                    && let Some(hold) = failure
+                        .read_throttle
+                        .as_ref()
+                        .and_then(|throttle| throttle.local_core_hold.as_ref())
+                {
+                    if action == orbit_types::workflow::EngineDeterministicAction::PrComplete
+                        && input["completion"] == "done"
+                    {
+                        return DispatchError::CompletionCoreQuota {
+                            hold: hold.clone(),
+                            message: failure.message.clone(),
+                        };
+                    }
+                    if let Some(refusal) = hold.fallback {
+                        return DispatchError::DeliveryRefused {
+                            action: spec.action.clone(),
+                            refusal,
+                            message: failure.message.clone(),
+                        };
                     }
                 }
-                OrbitError::RecoverableVcsConflict(conflict) => {
-                    DispatchError::RecoverableVcsConflict(conflict)
-                }
-                OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
-                    message: format!(
-                        "deterministic action `{}` failed: execution failed: {candidate}",
-                        spec.action
-                    ),
-                    candidate,
-                },
-                OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
-                    DispatchError::TaskCompletionLiveRun { task_id, run_id }
-                }
-                OrbitError::ForgeUnavailable(failure) => {
-                    DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
-                }
-                error
-                    if error.private_vcs_failure().is_some_and(|failure| {
-                        failure.class == PrivateVcsFailureClass::CompletionObservationUnavailable
-                    }) =>
-                {
-                    DispatchError::CompletionObservationUnavailable {
+                match error {
+                    OrbitError::DeliveryRefused { refusal, message } => {
+                        DispatchError::DeliveryRefused {
+                            action: spec.action.clone(),
+                            refusal,
+                            message,
+                        }
+                    }
+                    OrbitError::RecoverableVcsConflict(conflict) => {
+                        DispatchError::RecoverableVcsConflict(conflict)
+                    }
+                    OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
+                        message: format!(
+                            "deterministic action `{}` failed: execution failed: {candidate}",
+                            spec.action
+                        ),
+                        candidate,
+                    },
+                    OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
+                        DispatchError::TaskCompletionLiveRun { task_id, run_id }
+                    }
+                    OrbitError::ForgeUnavailable(failure) => {
+                        DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
+                    }
+                    error
+                        if error.private_vcs_failure().is_some_and(|failure| {
+                            failure.class
+                                == PrivateVcsFailureClass::CompletionObservationUnavailable
+                        }) =>
+                    {
+                        DispatchError::CompletionObservationUnavailable {
+                            action: spec.action.clone(),
+                            message: error.to_string(),
+                        }
+                    }
+                    error
+                        if error
+                            .step_failure_code()
+                            .is_some_and(|code| code.is_owner_route_unavailable()) =>
+                    {
+                        DispatchError::OwnerRouteUnavailable {
+                            action: spec.action.clone(),
+                            message: error.to_string(),
+                        }
+                    }
+                    error => DispatchError::DeterministicActionFailed {
                         action: spec.action.clone(),
                         message: error.to_string(),
-                    }
+                    },
                 }
-                error
-                    if error
-                        .step_failure_code()
-                        .is_some_and(|code| code.is_owner_route_unavailable()) =>
-                {
-                    DispatchError::OwnerRouteUnavailable {
-                        action: spec.action.clone(),
-                        message: error.to_string(),
-                    }
-                }
-                error => DispatchError::DeterministicActionFailed {
-                    action: spec.action.clone(),
-                    message: error.to_string(),
-                },
             })?
         }
         Some(DeterministicAction::Core(_)) | None => host.run_deterministic(
@@ -313,30 +377,12 @@ fn run_deterministic(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_agent_loop_activity(
-    host: &dyn RuntimeHost,
-    step_id: &str,
-    target_activity: &str,
-    spec: &AgentLoopSpec,
-    run_id: &str,
-    audit: Arc<V2AuditWriter>,
-    input: &Value,
-    fs_profile: Option<&str>,
+    step: CliDispatchContext<'_>,
     wall_clock_bound: Option<u64>,
 ) -> Result<DispatchOutcome, DispatchError> {
-    run_cli_backend_for_step(
-        host,
-        spec,
-        step_id,
-        target_activity,
-        run_id,
-        audit,
-        input,
-        fs_profile,
-        wall_clock_bound,
-    )
-    .map(|outcome| label_failure_with_step(step_id, outcome))
+    run_cli_backend_for_step(step, wall_clock_bound)
+        .map(|outcome| label_failure_with_step(step.step_id, outcome))
 }
 
 /// [ORB-10449] Prefix a failing CLI agent-loop message with the step that
@@ -356,43 +402,6 @@ fn label_failure_with_step(activity_name: &str, mut outcome: DispatchOutcome) ->
         outcome.message = Some(format!("step `{activity_name}`: {message}"));
     }
     outcome
-}
-
-struct V2FsAuditLogger {
-    audit: Arc<V2AuditWriter>,
-}
-
-impl FsAuditLogger for V2FsAuditLogger {
-    fn emit(&self, event: FsCallEvent) -> Result<(), OrbitError> {
-        let kind = match event.kind {
-            FsCallEventKind::Request => V2AuditEventKind::FsCallRequest {
-                profile: event.profile,
-                op: event.op,
-                path: event.path,
-                allowed: event.allowed,
-                matched_rule: event.matched_rule,
-            },
-            FsCallEventKind::Result => V2AuditEventKind::FsCallResult {
-                profile: event.profile,
-                op: event.op,
-                path: event.path,
-                allowed: event.allowed,
-                matched_rule: event.matched_rule,
-            },
-            FsCallEventKind::Denied => V2AuditEventKind::FsCallDenied {
-                profile: event.profile,
-                op: event.op,
-                path: event.path,
-                allowed: event.allowed,
-                matched_rule: event.matched_rule,
-            },
-        };
-
-        self.audit
-            .emit(kind)
-            .map(|_| ())
-            .map_err(|error| OrbitError::Execution(format!("audit write failed: {error}")))
-    }
 }
 
 pub(crate) fn v2_fs_audit_logger(audit: Arc<V2AuditWriter>) -> Arc<dyn FsAuditLogger> {

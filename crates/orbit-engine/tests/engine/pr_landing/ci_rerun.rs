@@ -1,6 +1,37 @@
 //! First failures through the real producer, authenticated adapter and owner.
-use super::*;
+mod bounded;
+mod cancelled;
+mod dependency_class;
+mod diagnostic;
+mod handoff_step;
+mod hold;
+mod infrastructure;
+mod rate_limit;
+mod unreadable_log;
+
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{HostEnvironment, ReviewGate, RuntimeHostRunSettings};
 use orbit_types::workflow::{CI_RERUN_RESERVED_EVENT, CiRerunPlan, CiRerunRoot};
+
+use super::*;
+
+// Each case is refused under both the step-grouped and the raw
+// (timestamp-prefixed) log fallback, in its own fresh row. The 62 independent
+// rows were one serial carrier that alone set its CI partition's floor
+// (100-129 s hosted, ORB-25328). Thirteen carriers let nextest spread them
+// across slots and partitions; thirteen, one more than NEXTEST_PARTITIONS, so
+// every other test in this binary keeps its count partition.
+macro_rules! dependency_adapter_refusal_carriers {
+    ($($name:ident: [$($case:literal),+ $(,)?];)+) => {$(
+        #[test]
+        fn $name() {
+            assert_dependency_adapter_refusals(
+                concat!("ci_rerun::", stringify!($name)),
+                &[$($case),+],
+            );
+        }
+    )+};
+}
 
 const WORKFLOW: &str = r#"name: CI
 on: [push, pull_request]
@@ -41,6 +72,111 @@ jobs:
       - name: Tests
         run: echo independent check
 "#;
+
+struct ClaimedRetry<'a> {
+    inner: &'a DeliveryHost,
+    context: orbit_engine::HandoffLandingContext,
+    steps: Mutex<Vec<orbit_engine::HandoffLandingStep>>,
+    /// The host data root; empty keeps no completed-job log cache.
+    data_root: PathBuf,
+    waits: Mutex<Vec<Value>>,
+}
+
+impl_test_host! { impl Dispatch for ClaimedRetry<'_> {} }
+
+impl_test_host! {
+    impl HostEnvironment for ClaimedRetry<'_> {
+        fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            if operation == "pr.merge" {
+                assert_eq!(
+                    input["reviewed_head_sha"],
+                    self.context.candidate.candidate.commit
+                );
+                fs::write(
+                    self.inner.repo.parent().unwrap().join("forge/retry-merged"),
+                    b"merged",
+                )
+                .unwrap();
+                return Ok(json!({"landed_commit":self.context.candidate.candidate.commit}));
+            }
+            HostEnvironment::run_private_vcs_operation(self.inner, operation, input)
+        }
+    }
+}
+
+impl_test_host! {
+    impl RuntimeHostRunSettings for ClaimedRetry<'_> {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            std::sync::Arc::new(orbit_engine::RunSettings {
+                repo_root: Some(self.inner.repo.to_string_lossy().into_owned()),
+                data_root: self.data_root.clone(),
+                pr_config: RuntimeHostRunSettings::run_settings(self.inner).pr_config.clone(),
+                ..orbit_engine::RunSettings::default()
+            })
+        }
+    }
+}
+
+impl_test_host! {
+    impl RunLifecycle for ClaimedRetry<'_> {
+        fn get_task_history(&self, task: &str) -> Res<Vec<TaskHistoryEntry>> {
+            Ok(self.inner.history(task))
+        }
+    }
+}
+
+impl_test_host! { impl Recovery for ClaimedRetry<'_> {} }
+
+impl_test_host! {
+    impl ReviewGate for ClaimedRetry<'_> {
+        fn handoff_landing_context(&self, _: &str) -> Res<orbit_engine::HandoffLandingContext> {
+            Ok(self.context.clone())
+        }
+
+        fn record_handoff_landing(&self, update: &orbit_engine::HandoffLandingUpdate) -> Res<()> {
+            locked(&self.steps).push(update.step.clone());
+            Ok(())
+        }
+
+        fn record_handoff_landing_wait(&self, _: &str, note: &str) -> Res<()> {
+            locked(&self.waits).push(serde_json::from_str(note).unwrap_or(Value::Null));
+            Ok(())
+        }
+
+        fn record_handoff_landing_history(&self, _: &str, event: &str, note: &str) -> Res<()> {
+            locked(&self.inner.history)
+                .entry(TASK_ID.into())
+                .or_default()
+                .push(TaskHistoryEntry {
+                    at: Utc::now(),
+                    by: "system".into(),
+                    event: event.into(),
+                    note: Some(note.into()),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision: None,
+                    surface: None,
+                    caller: None,
+                });
+            Ok(())
+        }
+
+        fn admit_ci_rerun(
+            &self,
+            tasks: &[String],
+            handoff: Option<&str>,
+            plan: &CiRerunPlan,
+            now_ms: u64,
+        ) -> Res<orbit_types::workflow::CiRerunAdmission> {
+            ReviewGate::admit_ci_rerun(self.inner, tasks, handoff, plan, now_ms)
+        }
+    }
+}
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for ClaimedRetry<'_> {}
+}
 
 pub(super) fn fixture(row: &Path) -> (Fixture, DeliveryHost, Value) {
     fixture_with_source(row, WORKFLOW)
@@ -141,7 +277,9 @@ fn first_dependency_failure_repairs_without_owner_rerun() {
         "ci_rerun::first_dependency_failure_repairs_without_owner_rerun",
         |sandbox| {
             let (fx, host, request) = fixture(sandbox);
-            let plan = run_private_vcs_operation("ci.rerun_plan", &request).unwrap();
+            let plan =
+                run_private_vcs_operation(&orbit_common::Env::capture(), "ci.rerun_plan", &request)
+                    .unwrap();
             assert_eq!(plan["plan"]["failed_jobs"].as_array().unwrap().len(), 2);
             let mut input = fx.complete_ungated_input();
             input["auto_fix"] = json!(true);
@@ -175,34 +313,6 @@ fn first_dependency_failure_repairs_without_owner_rerun() {
             assert_eq!(pr_auto_fix_attempts(&host.history(TASK_ID), "42").len(), 1);
         },
     );
-}
-
-mod bounded;
-mod cancelled;
-mod dependency_class;
-mod diagnostic;
-mod handoff_step;
-mod hold;
-mod infrastructure;
-mod rate_limit;
-mod unreadable_log;
-
-// Each case is refused under both the step-grouped and the raw
-// (timestamp-prefixed) log fallback, in its own fresh row. The 62 independent
-// rows were one serial carrier that alone set its CI partition's floor
-// (100-129 s hosted, ORB-25328). Thirteen carriers let nextest spread them
-// across slots and partitions; thirteen, one more than NEXTEST_PARTITIONS, so
-// every other test in this binary keeps its count partition.
-macro_rules! dependency_adapter_refusal_carriers {
-    ($($name:ident: [$($case:literal),+ $(,)?];)+) => {$(
-        #[test]
-        fn $name() {
-            assert_dependency_adapter_refusals(
-                concat!("ci_rerun::", stringify!($name)),
-                &[$($case),+],
-            );
-        }
-    )+};
 }
 
 dependency_adapter_refusal_carriers! {
@@ -333,7 +443,12 @@ fn assert_dependency_adapter_refusals(test: &str, cases: &[&str]) {
                     .unwrap();
                     bounded::bounded_logs(&fx, raw);
                     assert!(
-                        run_private_vcs_operation("ci.rerun_plan", &request).is_err(),
+                        run_private_vcs_operation(
+                            &orbit_common::Env::capture(),
+                            "ci.rerun_plan",
+                            &request
+                        )
+                        .is_err(),
                         "{case}"
                     );
                     assert!(fx.forge_lines("retry-sends").is_empty(), "{case}");
@@ -390,95 +505,25 @@ fn reserved_owner_retry_never_resends_an_unknown_reply() {
     );
 }
 
-struct ClaimedRetry<'a> {
-    inner: &'a DeliveryHost,
-    context: orbit_engine::HandoffLandingContext,
-    steps: Mutex<Vec<orbit_engine::HandoffLandingStep>>,
-    /// The host data root; empty keeps no completed-job log cache.
-    data_root: PathBuf,
-    waits: Mutex<Vec<Value>>,
-}
-impl orbit_engine::test_support::NullRuntimeHost for ClaimedRetry<'_> {
-    fn data_root(&self) -> &Path {
-        &self.data_root
-    }
-    fn pr_config(&self) -> orbit_engine::PrConfig {
-        RuntimeHost::pr_config(self.inner)
-    }
-    fn repo_root(&self) -> Res<String> {
-        Ok(self.inner.repo.to_string_lossy().into_owned())
-    }
-    fn handoff_landing_context(&self, _: &str) -> Res<orbit_engine::HandoffLandingContext> {
-        Ok(self.context.clone())
-    }
-    fn record_handoff_landing(&self, update: &orbit_engine::HandoffLandingUpdate) -> Res<()> {
-        locked(&self.steps).push(update.step.clone());
-        Ok(())
-    }
-    fn record_handoff_landing_wait(&self, _: &str, note: &str) -> Res<()> {
-        locked(&self.waits).push(serde_json::from_str(note).unwrap_or(Value::Null));
-        Ok(())
-    }
-    fn record_handoff_landing_history(&self, _: &str, event: &str, note: &str) -> Res<()> {
-        locked(&self.inner.history)
-            .entry(TASK_ID.into())
-            .or_default()
-            .push(TaskHistoryEntry {
-                at: Utc::now(),
-                by: "system".into(),
-                event: event.into(),
-                note: Some(note.into()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-            });
-        Ok(())
-    }
-    fn get_task_history(&self, task: &str) -> Res<Vec<TaskHistoryEntry>> {
-        Ok(self.inner.history(task))
-    }
-    fn admit_ci_rerun(
-        &self,
-        tasks: &[String],
-        handoff: Option<&str>,
-        plan: &CiRerunPlan,
-        now_ms: u64,
-    ) -> Res<orbit_types::workflow::CiRerunAdmission> {
-        RuntimeHost::admit_ci_rerun(self.inner, tasks, handoff, plan, now_ms)
-    }
-    fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
-        if operation == "pr.merge" {
-            assert_eq!(
-                input["reviewed_head_sha"],
-                self.context.candidate.candidate.commit
-            );
-            fs::write(
-                self.inner.repo.parent().unwrap().join("forge/retry-merged"),
-                b"merged",
-            )
-            .unwrap();
-            return Ok(json!({"landed_commit":self.context.candidate.candidate.commit}));
-        }
-        RuntimeHost::run_private_vcs_operation(self.inner, operation, input)
-    }
-}
-
 fn claimed<'a>(fx: &Fixture, host: &'a DeliveryHost) -> ClaimedRetry<'a> {
     let mut candidate = orbit_engine::observe_candidate(
-        &fx.repo,
-        Some(BRANCH),
-        BASE,
-        BASE,
-        HandoffDelivery::PullRequest { number: 42 },
-        "ws_owner",
-        BaseSyncMode::Local,
+        &orbit_common::Env::capture(),
+        orbit_engine::CandidateCheckout {
+            workspace_path: &fx.repo,
+            source: Some(BRANCH),
+            base_branch: BASE,
+            landing_branch: BASE,
+            delivery: HandoffDelivery::PullRequest { number: 42 },
+            fallback_repository: "ws_owner",
+            base_sync: BaseSyncMode::Local,
+        },
     )
     .unwrap();
     candidate.repository = "orbit/test".into();
     ClaimedRetry {
         inner: host,
         context: orbit_engine::HandoffLandingContext {
+            security_state_review_required: false,
             handoff_id: "handoff-retry".into(),
             task_id: TASK_ID.into(),
             claim_id: "claim-retry".into(),

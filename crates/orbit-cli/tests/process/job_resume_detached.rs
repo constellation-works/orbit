@@ -4,9 +4,6 @@
 //! A CLI resume must hand ownership to a worker before its caller exits.
 
 #[cfg(unix)]
-use crate::fixture_crew;
-
-#[cfg(unix)]
 mod lifecycle;
 
 #[cfg(unix)]
@@ -23,22 +20,6 @@ mod unix {
     use tempfile::{TempDir, tempdir};
 
     use super::fixture_crew;
-
-    /// Run a freshly copied test binary, absorbing the parallel-fork `ETXTBSY`
-    /// race described in [`orbit_common::test_process`]. Other errors return
-    /// immediately. Non-Linux launches stay direct, matching `update::output_of`.
-    fn installed_output(
-        command: &mut assert_cmd::Command,
-    ) -> std::io::Result<std::process::Output> {
-        #[cfg(target_os = "linux")]
-        {
-            orbit_common::test_process::retry_executable_busy(|| command.output())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            command.output()
-        }
-    }
 
     pub(super) struct Fixture {
         _temp: TempDir,
@@ -167,19 +148,19 @@ mod unix {
             // Workers persist their own success/failed outcomes. Keep running
             // and interrupted reads on the CLI path, including SIGKILL repair.
             let observer = matches!(state, "success" | "failed").then(|| {
-                orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
+                orbit_cmd::test_support::open_resolved_roots(
                     orbit_core::runtime::OrbitRuntimeRoots {
                         global_root: self.home.join(".orbit"),
                         shared_root: self.repo.join(".orbit"),
                         local_root: self.repo.join(".orbit"),
                     },
                 )
+                .map(orbit_core::composition::Opening::into_runtime)
                 .expect("registered terminal observer")
             });
             loop {
                 if let Some(observer) = &observer {
-                    let shown = observer
-                        .show_job_run_observed(run_id)
+                    let shown = orbit_core::app::run::show_job_run_observed(observer, run_id)
                         .expect("observed run");
                     if shown.state.to_string() == state {
                         let shown = self.json(&["run", "show", run_id, "--json"]);
@@ -233,6 +214,22 @@ mod unix {
                 );
                 std::thread::sleep(Duration::from_millis(100));
             }
+        }
+    }
+
+    /// Run a freshly copied test binary, absorbing the parallel-fork `ETXTBSY`
+    /// race described in [`orbit_common::test_process`]. Other errors return
+    /// immediately. Non-Linux launches stay direct, matching `update::output_of`.
+    fn installed_output(
+        command: &mut assert_cmd::Command,
+    ) -> std::io::Result<std::process::Output> {
+        #[cfg(target_os = "linux")]
+        {
+            orbit_common::test_process::retry_executable_busy(|| command.output())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            command.output()
         }
     }
 
@@ -855,3 +852,6 @@ spec:
         }
     }
 }
+
+#[cfg(unix)]
+use crate::fixture_crew;

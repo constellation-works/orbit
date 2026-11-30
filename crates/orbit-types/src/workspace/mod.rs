@@ -1,10 +1,9 @@
-//! Domain contracts for this Orbit types module.
+//! Workspace registry, checkout role, path layout, and task-publication binding contracts; imports `identity` and `plugin` within `orbit-types` only (I/O-free).
 
 mod error;
 mod publication;
 mod registry;
 pub use error::WorkspaceError;
-
 pub use publication::{
     DEFAULT_PUBLICATION_BRANCH, WorkspacePublicationBinding, canonicalize_publication_branch,
     git_remote_identity, git_remote_network_host, git_remotes_equivalent, redact_git_remote,

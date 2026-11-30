@@ -1,7 +1,7 @@
 //! Admission under a provider failure hold [ORB-14266].
 //!
 //! Run finalization holds a task whose run its provider failed
-//! (`runtime::task::provider_hold`). While the hold stands, the task's crew is
+//! (`runtime::run::task_coupling::provider_hold`). While the hold stands, the task's crew is
 //! drawn from the crews it does not exclude: its own crew or pool first, then
 //! the other enabled members of its purpose pool, then its complexity pool,
 //! then the workspace default. When the hold excludes every one, the local
@@ -19,19 +19,25 @@
 //! reads the hold as the executor's machine sees it and leaves the owner's
 //! outages out: they are not the executor's.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::task::{CrewSource, RedrawReason, Task, TaskHistoryEntry};
 use orbit_types::workflow::{ProviderCrewOutage, ProviderFailureClass, ProviderFailureHold};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::application::contracts::CrewCandidate;
 use crate::application::task::{CrewPools, TaskJobPort};
-use crate::runtime::task::provider_hold::{same_provider, standing_provider_hold_from_history};
+use crate::runtime::run::task_coupling::provider_hold::{
+    same_provider, standing_provider_hold_from_history,
+};
+
+thread_local! {
+    static PROVIDER_PASS_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static PROVIDER_PASS: RefCell<Option<ProviderPassState>> = const { RefCell::new(None) };
+}
 
 /// The held draw, its standing hold, and the reason represented in its source.
 type HeldCandidates = (
@@ -46,11 +52,6 @@ type HeldCandidates = (
 struct ProviderPassState {
     outages: Vec<ProviderCrewOutage>,
     holds: BTreeMap<String, Option<ProviderFailureHold>>,
-}
-
-thread_local! {
-    static PROVIDER_PASS_DEPTH: Cell<u32> = const { Cell::new(0) };
-    static PROVIDER_PASS: RefCell<Option<ProviderPassState>> = const { RefCell::new(None) };
 }
 
 /// Keeps one `provider_crew_outages` query for every hold check in a backlog
@@ -96,69 +97,6 @@ impl Drop for AdmissionProviderPass {
             }
         });
     }
-}
-
-fn cached_admission_hold(id: &str) -> Option<Option<ProviderFailureHold>> {
-    if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
-        return None;
-    }
-    PROVIDER_PASS.with(|state| {
-        state
-            .borrow()
-            .as_ref()
-            .and_then(|pass| pass.holds.get(id).cloned())
-    })
-}
-
-fn pass_outages() -> Option<Vec<ProviderCrewOutage>> {
-    if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
-        return None;
-    }
-    PROVIDER_PASS.with(|state| state.borrow().as_ref().map(|pass| pass.outages.clone()))
-}
-
-/// Widen `hold` by `outages`. A hold that already excludes no crew is
-/// returned unchanged: it defers the task, so outages must not narrow it.
-fn widen_with_outages(
-    runtime: &OrbitRuntime,
-    hold: Option<ProviderFailureHold>,
-    outages: &[ProviderCrewOutage],
-) -> Option<ProviderFailureHold> {
-    if hold
-        .as_ref()
-        .is_some_and(|hold| hold.excluded_crews.is_empty())
-    {
-        return hold;
-    }
-    // A crew of the same name configured on another provider is not the
-    // one whose login failed.
-    let registry = runtime.context.settings().crews();
-    let mut matching = outages.iter().filter(|outage| {
-        outage.provider.is_none()
-            || orbit_types::identity::find_crew(&outage.crew, registry).is_none_or(|crew| {
-                same_provider(Some(&crew.assignment.provider), outage.provider.as_deref())
-            })
-    });
-    let Some(latest) = matching.next() else {
-        return hold;
-    };
-    let mut hold = hold.unwrap_or_else(|| ProviderFailureHold {
-        class: ProviderFailureClass::Unavailable,
-        provider: latest.provider.clone(),
-        account: None,
-        excluded_crews: Vec::new(),
-        machine: None,
-        carried_crews: Vec::new(),
-        not_before: latest.until,
-        run_id: latest.run_id.clone(),
-    });
-    for outage in std::iter::once(latest).chain(matching) {
-        hold.excluded_crews.push(outage.crew.clone());
-        hold.not_before = hold.not_before.max(outage.until);
-    }
-    hold.excluded_crews.sort();
-    hold.excluded_crews.dedup();
-    Some(hold)
 }
 
 impl OrbitRuntime {
@@ -263,14 +201,17 @@ impl OrbitRuntime {
         if matches!(
             CrewSource::parse(source),
             CrewSource::Purpose(_) | CrewSource::Type { .. }
-        ) && let Some((pool, pool_source)) = self.assigned_pool_candidates(task)?
+        ) && let Some((pool, pool_source)) =
+            crate::app::port::TaskJob(self).assigned_pool_candidates(task)?
         {
             let pool = permitted(&pool);
             if drawable(&pool) {
                 return Ok(Some((pool, held(&pool_source))));
             }
         }
-        if let Some((pool, pool_source)) = self.complexity_pool_members(task.complexity, pools)? {
+        if let Some((pool, pool_source)) =
+            crate::app::port::TaskJob(self).complexity_pool_members(task.complexity, pools)?
+        {
             let pool = permitted(&pool);
             if drawable(&pool) {
                 return Ok(Some((pool, held(&pool_source))));
@@ -294,7 +235,7 @@ impl OrbitRuntime {
     /// Why `task` waits out a provider failure hold at this admission:
     /// `Some` when the hold excludes every crew it could run as, `None` when
     /// no hold stands or another crew may take it.
-    pub(in crate::application) fn provider_backoff_deferral(
+    pub(crate) fn provider_backoff_deferral(
         &self,
         task: &Task,
         pools: &CrewPools,
@@ -305,7 +246,8 @@ impl OrbitRuntime {
         // A hold that excludes no crew has no draw to narrow, so it defers
         // whatever the task would otherwise draw, even when that draw fails.
         if !hold.excluded_crews.is_empty() {
-            let (candidates, source) = self.crew_candidates_before_holds(task, pools)?;
+            let (candidates, source) =
+                crate::app::port::TaskJob(self).crew_candidates_before_holds(task, pools)?;
             if self
                 .provider_held_candidates(task, pools, &hold, &candidates, &source)?
                 .is_some()
@@ -358,9 +300,9 @@ impl OrbitRuntime {
         claimed_leaf: bool,
     ) -> Result<HeldCandidates, OrbitError> {
         let (candidates, source) = if claimed_leaf {
-            self.claimed_leaf_candidates_before_holds(task, pools)?
+            crate::app::port::TaskJob(self).claimed_leaf_candidates_before_holds(task, pools)?
         } else {
-            self.crew_candidates_before_holds(task, pools)?
+            crate::app::port::TaskJob(self).crew_candidates_before_holds(task, pools)?
         };
         let Some(hold) = self.admission_provider_hold(task) else {
             return Ok((candidates, source, None, None));
@@ -370,4 +312,67 @@ impl OrbitRuntime {
         let (candidates, source) = held.unwrap_or((candidates, source));
         Ok((candidates, source, Some(hold), reason))
     }
+}
+
+fn cached_admission_hold(id: &str) -> Option<Option<ProviderFailureHold>> {
+    if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
+        return None;
+    }
+    PROVIDER_PASS.with(|state| {
+        state
+            .borrow()
+            .as_ref()
+            .and_then(|pass| pass.holds.get(id).cloned())
+    })
+}
+
+fn pass_outages() -> Option<Vec<ProviderCrewOutage>> {
+    if PROVIDER_PASS_DEPTH.with(|depth| depth.get()) == 0 {
+        return None;
+    }
+    PROVIDER_PASS.with(|state| state.borrow().as_ref().map(|pass| pass.outages.clone()))
+}
+
+/// Widen `hold` by `outages`. A hold that already excludes no crew is
+/// returned unchanged: it defers the task, so outages must not narrow it.
+fn widen_with_outages(
+    runtime: &OrbitRuntime,
+    hold: Option<ProviderFailureHold>,
+    outages: &[ProviderCrewOutage],
+) -> Option<ProviderFailureHold> {
+    if hold
+        .as_ref()
+        .is_some_and(|hold| hold.excluded_crews.is_empty())
+    {
+        return hold;
+    }
+    // A crew of the same name configured on another provider is not the
+    // one whose login failed.
+    let registry = runtime.settings().crews();
+    let mut matching = outages.iter().filter(|outage| {
+        outage.provider.is_none()
+            || orbit_types::identity::find_crew(&outage.crew, registry).is_none_or(|crew| {
+                same_provider(Some(&crew.assignment.provider), outage.provider.as_deref())
+            })
+    });
+    let Some(latest) = matching.next() else {
+        return hold;
+    };
+    let mut hold = hold.unwrap_or_else(|| ProviderFailureHold {
+        class: ProviderFailureClass::Unavailable,
+        provider: latest.provider.clone(),
+        account: None,
+        excluded_crews: Vec::new(),
+        machine: None,
+        carried_crews: Vec::new(),
+        not_before: latest.until,
+        run_id: latest.run_id.clone(),
+    });
+    for outage in std::iter::once(latest).chain(matching) {
+        hold.excluded_crews.push(outage.crew.clone());
+        hold.not_before = hold.not_before.max(outage.until);
+    }
+    hold.excluded_crews.sort();
+    hold.excluded_crews.dedup();
+    Some(hold)
 }

@@ -20,24 +20,28 @@
 //! the task keeps its provider failure hold, so the expired-login attempt is
 //! not counted as a failed run.
 
-use super::super::JobRunState;
-use super::DeliveryRefusal;
-use super::failure_classification_text;
 use serde::{Deserialize, Serialize};
 
+use super::DeliveryRefusal;
 use super::agent_blocker::{TASK_BLOCKED_BY_AGENT_ERROR_CODE, is_task_blocked_by_agent};
 use super::baseline::{BASELINE_RED_ERROR_CODE, is_baseline_red_failure};
+use super::failure_classification_text;
 use super::provider_hold::{ProviderFailureClass, ProviderLimitFailure, failed_provider};
 use super::state::{
-    FOOTPRINT_UNAVAILABLE_ERROR_CODE, OWNER_SIGNOFF_REQUIRED_ERROR_CODE,
-    PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE,
-    is_footprint_unavailable, is_owner_signoff_required, is_provider_limit,
+    CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE, FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+    OWNER_SIGNOFF_REQUIRED_ERROR_CODE, PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE,
+    PROVIDER_UNAVAILABLE_ERROR_CODE, is_footprint_unavailable, is_owner_signoff_required,
+    is_provider_limit,
 };
 use crate::workflow::review::REVIEW_LANDING_DECISION_PENDING;
+use crate::workflow::{JobRun, JobRunState};
 
 /// Error code a held run's diagnostic step records when a before-landing
 /// review refusal left its pull request open for a recorded decision.
 pub const REVIEW_DECISION_PENDING_ERROR_CODE: &str = "review_decision_pending";
+
+/// A pilot held before provider launch because Git object links escape the store.
+pub const GIT_OBJECT_LINK_ESCAPE_ERROR_CODE: &str = "git_object_link_escape";
 
 /// Error code of a blocking child its parent cancelled because the parent's
 /// wait on it expired. The child's failure handoff keeps its candidate under
@@ -52,13 +56,6 @@ pub const CHILD_TIMEOUT_ERROR_CODE: &str = "child_timeout";
 /// `interrupted` with that code. If reconciliation finalizes before
 /// the sender evidence is recorded, later evidence does not rewrite the state.
 pub const OPERATOR_STOPPED_ERROR_CODE: &str = "operator_stopped";
-
-/// Whether `state` and `error_code` record a host-manager stop: `held` under
-/// [`OPERATOR_STOPPED_ERROR_CODE`].
-#[must_use]
-pub fn is_operator_stopped(state: JobRunState, error_code: Option<&str>) -> bool {
-    state == JobRunState::Held && error_code == Some(OPERATOR_STOPPED_ERROR_CODE)
-}
 
 /// The leaf failure a cascaded parent failure echoes.
 ///
@@ -113,6 +110,12 @@ pub enum HeldFailure {
     /// published candidate was not judged; the task returns to admission
     /// and a later run retries once the locks clear.
     FootprintUnavailable,
+    /// A pilot's sandbox refused a verified Git object link outside the store.
+    /// Only the host's typed refusal sets this hold.
+    GitObjectLinkEscape,
+    /// A confined claimed leaf observed a primary commit move disjoint from
+    /// its unchanged assigned checkout. The owner can admit another attempt.
+    ClaimedPrimaryCheckoutMoved,
 }
 
 impl HeldFailure {
@@ -160,12 +163,15 @@ impl HeldFailure {
         })
     }
 
-    /// [`Self::of`] for a claimed leaf, which a provider usage limit holds
-    /// too: its owner keeps the task and the drain stops that provider until
-    /// the reset, so nothing about the work failed.
+    /// [`Self::of`] for a claimed leaf, which can also hold on a disjoint
+    /// primary checkout move or a provider usage limit.
     #[must_use]
     pub fn of_claimed_leaf(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
         Self::of(error_code, message)
+            .or_else(|| {
+                (error_code == Some(CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE))
+                    .then_some(Self::ClaimedPrimaryCheckoutMoved)
+            })
             .or_else(|| is_provider_limit(error_code, message).then_some(Self::ProviderLimit))
     }
 
@@ -182,6 +188,8 @@ impl HeldFailure {
             Self::ProviderUnavailable => PROVIDER_UNAVAILABLE_ERROR_CODE,
             Self::DeliveryRefused(refusal) => refusal.error_code(),
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            Self::GitObjectLinkEscape => GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
+            Self::ClaimedPrimaryCheckoutMoved => CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
         }
     }
 
@@ -215,4 +223,21 @@ impl HeldFailure {
             message.trim()
         )
     }
+}
+
+/// Whether this run recorded the host's Git object link escape hold.
+#[must_use]
+pub fn is_git_object_link_escape_held(run: &JobRun) -> bool {
+    run.state == JobRunState::Held
+        && run.steps.iter().any(|step| {
+            step.state == JobRunState::Held
+                && step.error_code.as_deref() == Some(GIT_OBJECT_LINK_ESCAPE_ERROR_CODE)
+        })
+}
+
+/// Whether `state` and `error_code` record a host-manager stop: `held` under
+/// [`OPERATOR_STOPPED_ERROR_CODE`].
+#[must_use]
+pub fn is_operator_stopped(state: JobRunState, error_code: Option<&str>) -> bool {
+    state == JobRunState::Held && error_code == Some(OPERATOR_STOPPED_ERROR_CODE)
 }

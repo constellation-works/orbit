@@ -8,10 +8,9 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde::Serialize;
 
+use super::readout::{blocking_run_id, current_block, is_escalation};
 use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
-
-use super::readout::{blocking_run_id, current_block, is_escalation};
 
 /// The status events a run failure records when it blocks a task.
 const RUN_BLOCK_EVENTS: [&str; 2] = ["workflow_run_failed", "workflow_run_interrupted"];
@@ -25,16 +24,6 @@ pub struct BlockedNextStep {
     pub resume_command: Option<String>,
     /// Returns the task to the queue for a fresh run.
     pub requeue_command: String,
-}
-
-fn is_resumable(run: &orbit_types::workflow::JobRun) -> bool {
-    matches!(
-        run.state,
-        JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
-    ) || orbit_types::workflow::is_operator_stopped(
-        run.state,
-        run.steps.last().and_then(|step| step.error_code.as_deref()),
-    )
 }
 
 impl OrbitRuntime {
@@ -60,16 +49,39 @@ impl OrbitRuntime {
         let live_cancel = requeue_override
             .as_deref()
             .is_some_and(|cmd| cmd.starts_with("orbit run cancel "));
+        // A delivery held on a read-only forge observation resumes the run
+        // that held, which may be a resume of the blocking run.
+        let held_resume = if live_cancel {
+            None
+        } else {
+            crate::app::port::TaskJob(self)
+                .held_forge_observation_resume(task)
+                .ok()
+                .flatten()
+        };
         let resumable = !live_cancel
             && self.task_run_is_local(task)
-            && self
+            && crate::app::port::TaskJob(self)
                 .observed_job_run(&run_id)
                 .is_ok_and(|run| is_resumable(&run));
+        let resume_command = held_resume
+            .map(|held| format!("orbit job resume {held}"))
+            .or_else(|| resumable.then(|| format!("orbit job resume {run_id}")));
         Some(BlockedNextStep {
-            resume_command: resumable.then(|| format!("orbit job resume {run_id}")),
+            run_id,
+            resume_command,
             requeue_command: requeue_override
                 .unwrap_or_else(|| format!("orbit task update {} --status backlog", task.id)),
-            run_id,
         })
     }
+}
+
+fn is_resumable(run: &orbit_types::workflow::JobRun) -> bool {
+    matches!(
+        run.state,
+        JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
+    ) || orbit_types::workflow::is_operator_stopped(
+        run.state,
+        run.steps.last().and_then(|step| step.error_code.as_deref()),
+    )
 }

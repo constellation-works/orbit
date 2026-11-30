@@ -1,14 +1,15 @@
 //! An active execution claim fences ordinary task commits, while settled
 //! phases keep the store's existing unscoped-write behavior.
 
+use orbit_store::contract::TaskDocumentUpdateParams;
+
 use super::*;
-use orbit_store::contracts::TaskDocumentUpdateParams;
 
 fn append_unscoped_history(owner: &Coordinated, task_id: &str) -> Result<(), OrbitError> {
     owner
         .backends
         .commit_boundary
-        .commit_task_transition(&orbit_store::contracts::TaskCoordinationCommitParams {
+        .commit_task_transition(&orbit_store::contract::TaskCoordinationCommitParams {
             task_id: task_id.into(),
             actor: "test".into(),
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -20,6 +21,8 @@ fn append_unscoped_history(owner: &Coordinated, task_id: &str) -> Result<(), Orb
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         })
@@ -437,6 +440,8 @@ fn landing_completion_hold_is_claim_scoped_while_handed_off() {
         to_status: None,
         operation_id: None,
         decision: None,
+        surface: None,
+        caller: None,
     };
     delivery
         .owner

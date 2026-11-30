@@ -1,16 +1,20 @@
 //! Provider failures through the public worker and its real run finalizer.
 //! A scripted CLI makes capacity, usage limits and the negative control
 //! deterministic without consuming provider quota or relying on host load.
+#![cfg(unix)]
 
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::job::{JobRunListParams, job_run_to_json};
+use orbit_core::app::run::ReliabilityWindow;
+use orbit_core::app::run::{JobRunListParams, job_run_to_json};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::metrics::reliability::ReliabilityWindow;
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_tools::ToolContext;
 use orbit_types::resource::ExecutorResource;
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
     ExecutorDef, ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState,
@@ -31,7 +35,7 @@ fn muse_model_refusal_routes_the_requeued_task_around_its_recorded_pool_assignme
         let global = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_WORKSPACE").unwrap();
         let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
-        runtime.execute_pipeline_run_worker(&run).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
     let fx = fixture(
@@ -136,8 +140,7 @@ model = "muse-spark-1.3"
         "medium_complexity_crews": ["wonder@high:1", "wonder-alias:3", "spark:1"],
         "crew_selection": {"task_id": task.id, "source": "pool:medium", "crew": "wonder@high"},
     });
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run(
             "task_local_pipeline",
             1,
@@ -146,13 +149,13 @@ model = "muse-spark-1.3"
             None,
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
-    fx.runtime
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -183,7 +186,7 @@ model = "muse-spark-1.3"
         &output.stdout,
         &output.stderr,
     );
-    let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
     assert_eq!(
         stored.steps.last().unwrap().error_code.as_deref(),
@@ -216,7 +219,7 @@ model = "muse-spark-1.3"
         OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
             .unwrap()
             .with_automation_machine_identity(Some("hm_model_access_fixture".into()));
-    let backlog = different_host
+    let backlog = orbit_core::test_support::EngineHost::new(&different_host)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -232,11 +235,9 @@ model = "muse-spark-1.3"
         "{backlog}"
     );
 
-    let replay = fx.runtime.replay_job_run(&run.run_id).unwrap();
+    let replay = orbit_core::app::run::replay_job_run(&fx.runtime, &run.run_id).unwrap();
     assert!(replay.success, "{replay:?}");
-    let admitted = fx
-        .runtime
-        .show_job_run(&replay.run_id)
+    let admitted = orbit_core::app::run::show_job_run(&fx.runtime, &replay.run_id)
         .unwrap()
         .input
         .unwrap();
@@ -252,7 +253,7 @@ model = "muse-spark-1.3"
         fx.exclusion(&task.id, &[])["reason"],
         "provider_model_access_hold"
     );
-    let replay = fx.runtime.replay_job_run(&run.run_id).unwrap();
+    let replay = orbit_core::app::run::replay_job_run(&fx.runtime, &run.run_id).unwrap();
     assert!(
         replay.success,
         "the completed answer cannot exclude Spark: {replay:?}"
@@ -270,7 +271,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     std::fs::write(&recovered, "").unwrap();
-    let replay = fx.runtime.replay_job_run(&run.run_id).unwrap();
+    let replay = orbit_core::app::run::replay_job_run(&fx.runtime, &run.run_id).unwrap();
     assert!(replay.success, "{replay:?}");
     assert_eq!(
         std::fs::read_to_string(launches).unwrap(),
@@ -294,14 +295,13 @@ model = "muse-spark-1.3"
     // The claimed delivery has the same provider diagnostic and failed run
     // outcome. Even on this fixture's host, it is a separate routing surface.
     std::fs::remove_file(recovered).unwrap();
-    let claimed = fx
-        .runtime
-        .run_job_v2_from_yaml(
-            &claimed_job_path,
-            json!({"task_ids": [task.id], "crew": "wonder@high"}),
-        )
-        .unwrap();
-    let recorded = fx.runtime.show_job_run(&claimed.run_id).unwrap();
+    let claimed = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &claimed_job_path,
+        json!({"task_ids": [task.id], "crew": "wonder@high"}),
+    )
+    .unwrap();
+    let recorded = orbit_core::app::run::show_job_run(&fx.runtime, &claimed.run_id).unwrap();
     assert_eq!(recorded.state, JobRunState::Failed);
     assert_eq!(
         recorded.steps.last().unwrap().error_code.as_deref(),
@@ -328,7 +328,7 @@ fn muse_model_refusal_shares_across_automatic_implementation_tasks() {
         let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref())
             .unwrap()
             .with_automation_machine_identity(Some(host));
-        runtime.execute_pipeline_run_worker(&run).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
     // Runs alone in its isolated child process.
@@ -473,8 +473,7 @@ model = "muse-spark-1.3"
         "medium_complexity_crews": ["wonder@high:1", "wonder-alias:3", "spark:1"],
         "crew_selection": {"task_id": task_a.id, "source": "pool:medium", "crew": "wonder@high"},
     });
-    let run_a = fx
-        .runtime
+    let run_a = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run(
             TASK_LOCAL_PIPELINE_JOB,
             1,
@@ -483,13 +482,13 @@ model = "muse-spark-1.3"
             None,
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run_a.run_id,
-            &PipelineState::new(run_a.run_id.clone(), run_a.job_id, input_a),
-        )
-        .unwrap();
-    fx.runtime
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run_a.run_id,
+        &PipelineState::new(run_a.run_id.clone(), run_a.job_id, input_a),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_a.id,
             TaskAutomationUpdate {
@@ -500,7 +499,7 @@ model = "muse-spark-1.3"
         )
         .unwrap();
     run_worker(&run_a.run_id);
-    let stored_a = fx.runtime.show_job_run(&run_a.run_id).unwrap();
+    let stored_a = orbit_core::app::run::show_job_run(&fx.runtime, &run_a.run_id).unwrap();
     assert_eq!(stored_a.state, JobRunState::Failed);
     assert_eq!(
         stored_a.steps.last().unwrap().error_code.as_deref(),
@@ -554,7 +553,7 @@ model = "muse-spark-1.3"
     let other_host = OrbitRuntime::from_roots(&fx.runtime.global_root(), &fx.repo.join(".orbit"))
         .unwrap()
         .with_automation_machine_identity(Some("hm_local_shared_model_access_other".into()));
-    let other_backlog = other_host
+    let other_backlog = orbit_core::test_support::EngineHost::new(&other_host)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -580,7 +579,8 @@ model = "muse-spark-1.3"
 
     // Public pipeline admission boundary: exhausted fresh task returns a typed hold,
     // alternative-bearing fresh task draws `spark`, and explicit run crew stays `wonder@high`.
-    match fx.runtime.submit_pipeline_run(
+    match orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
         TASK_LOCAL_PIPELINE_JOB,
         json!({"task_ids": [task_c.id]}),
         None,
@@ -594,16 +594,15 @@ model = "muse-spark-1.3"
 
     let release = fx.repo.join("release-workers");
     let mut owned_workers = super::worker_fixture::install_owned_workers(&release, fx.repo.clone());
-    let admitted_b = fx
-        .runtime
-        .submit_pipeline_run(
-            TASK_LOCAL_PIPELINE_JOB,
-            json!({"task_ids": [task_b.id]}),
-            None,
-            None,
-        )
-        .unwrap();
-    let run_b = fx.runtime.show_job_run(&admitted_b.run_id).unwrap();
+    let admitted_b = orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
+        TASK_LOCAL_PIPELINE_JOB,
+        json!({"task_ids": [task_b.id]}),
+        None,
+        None,
+    )
+    .unwrap();
+    let run_b = orbit_core::app::run::show_job_run(&fx.runtime, &admitted_b.run_id).unwrap();
     let input_b = run_b.input.unwrap();
     assert_eq!(input_b["crew"], "spark", "{input_b}");
     assert_eq!(
@@ -612,23 +611,22 @@ model = "muse-spark-1.3"
         "{input_b}"
     );
 
-    let admitted_explicit = fx
-        .runtime
-        .submit_pipeline_run(
-            TASK_LOCAL_PIPELINE_JOB,
-            json!({"task_ids": [task_c.id], "crew": "wonder@high"}),
-            None,
-            None,
-        )
-        .unwrap();
-    let run_explicit_input = fx.runtime.show_job_run(&admitted_explicit.run_id).unwrap();
+    let admitted_explicit = orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
+        TASK_LOCAL_PIPELINE_JOB,
+        json!({"task_ids": [task_c.id], "crew": "wonder@high"}),
+        None,
+        None,
+    )
+    .unwrap();
+    let run_explicit_input =
+        orbit_core::app::run::show_job_run(&fx.runtime, &admitted_explicit.run_id).unwrap();
     assert_eq!(run_explicit_input.input.unwrap()["crew"], "wonder@high");
 
     // A newer verified success on the same host and account clears the refusal across tasks.
     std::fs::write(&recovered, "").unwrap();
     let verify_input = json!({"task_ids": [task_explicit.id], "crew": "wonder@high"});
-    let verify_run = fx
-        .runtime
+    let verify_run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run(
             TASK_LOCAL_PIPELINE_JOB,
             1,
@@ -637,19 +635,21 @@ model = "muse-spark-1.3"
             None,
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &verify_run.run_id,
-            &PipelineState::new(verify_run.run_id.clone(), verify_run.job_id, verify_input),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &verify_run.run_id,
+        &PipelineState::new(verify_run.run_id.clone(), verify_run.job_id, verify_input),
+    )
+    .unwrap();
     // The substitute workers hold the single max_active_runs slot until they
     // are released; settle them before verify_run so it does not wait out the
     // 120-second release timeout.
     owned_workers.release_and_wait(&[admitted_b.run_id.clone(), admitted_explicit.run_id.clone()]);
     run_worker(&verify_run.run_id);
     assert_eq!(
-        fx.runtime.show_job_run(&verify_run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fx.runtime, &verify_run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     assert!(
@@ -664,8 +664,7 @@ model = "muse-spark-1.3"
     let seed_refusal_at = |task_id: &str, ago: Duration| {
         let at = Utc::now() - ago;
         let input = json!({"task_ids": [task_id]});
-        let run = expiry_fx
-            .runtime
+        let run = orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)
             .insert_job_run(TASK_LOCAL_PIPELINE_JOB, 1, at, Some(input.clone()), None)
             .unwrap();
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id, input);
@@ -681,16 +680,11 @@ model = "muse-spark-1.3"
                 .unwrap(),
             },
         });
-        expiry_fx
-            .runtime
-            .write_run_state(&run.run_id, &state)
-            .unwrap();
-        expiry_fx
-            .runtime
+        orbit_core::app::run::write_run_state(&expiry_fx.runtime, &run.run_id, &state).unwrap();
+        orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)
             .mark_job_run_running(&run.run_id, at, std::process::id())
             .unwrap();
-        expiry_fx
-            .runtime
+        orbit_core::test_support::EngineHost::new(&expiry_fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
             .unwrap();
     };
@@ -768,17 +762,16 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
 
     let task = fx.task("fixture");
     let input = json!({"task_ids": [task], "crew": "fixture"});
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
-    fx.runtime
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -789,8 +782,8 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         )
         .unwrap();
 
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
-    let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     let expected = if class.is_some() {
         JobRunState::Held
     } else {
@@ -823,21 +816,22 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         assert_eq!(hold.excluded_crews, ["fixture"]);
         assert_eq!(hold.run_id, run.run_id);
         assert!(hold.not_before > stored.finished_at.unwrap());
-        let deferred = fx
-            .runtime
-            .audit_failure_incidents(&orbit_store::contracts::FailureIncidentQuery::default())
-            .unwrap()
-            .incidents
-            .into_iter()
-            .filter(|incident| {
-                incident.surface == orbit_store::contracts::RUN_DEFERRED_SURFACE
-                    && incident.run_ids.contains(&run.run_id)
-            })
-            .map(|incident| incident.class)
-            .collect::<Vec<_>>();
-        assert_eq!(deferred, [orbit_store::contracts::FailureClass::Deferred]);
+        let deferred = orbit_core::app::audit::audit_failure_incidents(
+            &fx.runtime,
+            &orbit_store::contract::FailureIncidentQuery::default(),
+        )
+        .unwrap()
+        .incidents
+        .into_iter()
+        .filter(|incident| {
+            incident.surface == orbit_store::contract::RUN_DEFERRED_SURFACE
+                && incident.run_ids.contains(&run.run_id)
+        })
+        .map(|incident| incident.class)
+        .collect::<Vec<_>>();
+        assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
         let replay_count = fx.runtime.get_task_history(&task).unwrap().len();
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(
@@ -846,13 +840,17 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
             "held cleanup is idempotent"
         );
 
-        let waited = fx
-            .runtime
-            .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-            .unwrap();
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &fx.runtime,
+            std::slice::from_ref(&run.run_id),
+            1,
+            1,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             waited.results[0].status,
-            orbit_core::PipelineWaitStatus::Held
+            orbit_core::app::run::PipelineWaitStatus::Held
         );
         assert!(waited.results[0].error.is_none());
         let parent_path = jobs_dir.join("provider_hold_parent.yaml");
@@ -865,27 +863,34 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         })).unwrap()).unwrap();
         let mut child = serde_json::to_value(&waited.results[0]).unwrap();
         for _ in 0..2 {
-            let parent = fx
-                .runtime
-                .run_job_v2_from_yaml(&parent_path, json!({"result": child}))
-                .unwrap();
+            let parent = orbit_core::app::run::run_job_v2_from_yaml(
+                &fx.runtime,
+                &parent_path,
+                json!({"result": child}),
+            )
+            .unwrap();
             assert!(parent.success, "{:?}", parent.message);
             assert_eq!(
-                fx.runtime.show_job_run(&parent.run_id).unwrap().state,
+                orbit_core::app::run::show_job_run(&fx.runtime, &parent.run_id)
+                    .unwrap()
+                    .state,
                 JobRunState::Success
             );
             child = json!({"status": "success", "run_id": parent.run_id});
         }
     }
-    let history = fx
-        .runtime
-        .list_job_runs(JobRunListParams {
+    let history = orbit_core::app::run::list_job_runs(
+        &fx.runtime,
+        JobRunListParams {
             state: Some(expected),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert!(history.iter().any(|row| row.run_id == run.run_id));
-    let state = fx.runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         job_run_to_json(&stored, Some(&state))["state"],
         expected.to_string()
@@ -1002,17 +1007,16 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     std::fs::write(jobs.join("task_pr_pipeline.yaml"), json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "task_pr_pipeline"}, "spec": job}).to_string()).unwrap();
     let task = fx.task("fixture");
     let input = json!({"task_ids": [task], "crew": "fixture"});
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
-    fx.runtime
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -1022,8 +1026,8 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
             },
         )
         .unwrap();
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
-    let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
     let history = fx.runtime.get_task_history(&task).unwrap();
     assert!(
@@ -1049,34 +1053,42 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
             .unwrap()
             .contains("kind=operator_approval_required")
     );
-    let waited = fx
-        .runtime
-        .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-        .unwrap();
+    let waited = orbit_core::app::run::wait_pipeline_runs(
+        &fx.runtime,
+        std::slice::from_ref(&run.run_id),
+        1,
+        1,
+        None,
+    )
+    .unwrap();
     let parent = jobs.join("blocker_parent.yaml");
     std::fs::write(&parent, json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "blocker_parent"}, "spec": {"state": "enabled", "steps": [{"id": "guard", "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}, "default_input": {"result": "{{ input.result }}"}}]}}).to_string()).unwrap();
-    let result = fx
-        .runtime
-        .run_job_v2_from_yaml(&parent, json!({"result": waited.results[0]}))
-        .unwrap();
+    let result = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &parent,
+        json!({"result": waited.results[0]}),
+    )
+    .unwrap();
     assert!(result.success, "{:?}", result.message);
 
     let claimed = jobs.join("task_claimed_pr_pipeline.yaml");
     std::fs::write(&claimed, json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "task_claimed_pr_pipeline"}, "spec": job}).to_string()).unwrap();
-    let leaf = fx
-        .runtime
-        .run_job_v2_from_yaml(&claimed, json!({"crew": "fixture"}))
-        .unwrap();
-    let leaf_run = fx.runtime.show_job_run(&leaf.run_id).unwrap();
+    let leaf = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &claimed,
+        json!({"crew": "fixture"}),
+    )
+    .unwrap();
+    let leaf_run = orbit_core::app::run::show_job_run(&fx.runtime, &leaf.run_id).unwrap();
     assert_eq!(leaf_run.state, JobRunState::Held, "{:?}", leaf_run.steps);
-    let waited = fx
-        .runtime
-        .wait_pipeline_runs(&[leaf.run_id], 1, 1, None)
-        .unwrap();
-    let parent_result = fx
-        .runtime
-        .run_job_v2_from_yaml(&parent, json!({"result": waited.results[0]}))
-        .unwrap();
+    let waited =
+        orbit_core::app::run::wait_pipeline_runs(&fx.runtime, &[leaf.run_id], 1, 1, None).unwrap();
+    let parent_result = orbit_core::app::run::run_job_v2_from_yaml(
+        &fx.runtime,
+        &parent,
+        json!({"result": waited.results[0]}),
+    )
+    .unwrap();
     assert!(parent_result.success, "{:?}", parent_result.message);
 
     for result in [
@@ -1092,11 +1104,13 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
             ),
         )
         .unwrap();
-        let outcome = fx
-            .runtime
-            .run_job_v2_from_yaml(&claimed, json!({"crew": "fixture"}))
-            .unwrap();
-        let stored = fx.runtime.show_job_run(&outcome.run_id).unwrap();
+        let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+            &fx.runtime,
+            &claimed,
+            json!({"crew": "fixture"}),
+        )
+        .unwrap();
+        let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
         assert_eq!(
             stored.state,
             JobRunState::Failed,
@@ -1202,11 +1216,13 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         )
         .unwrap();
         let task = fx.task("fixture");
-        let outcome = fx
-            .runtime
-            .run_job_v2_from_yaml(&job, json!({"task_ids": [task], "crew": "fixture"}))
-            .unwrap();
-        let stored = fx.runtime.show_job_run(&outcome.run_id).unwrap();
+        let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+            &fx.runtime,
+            &job,
+            json!({"task_ids": [task], "crew": "fixture"}),
+        )
+        .unwrap();
+        let stored = orbit_core::app::run::show_job_run(&fx.runtime, &outcome.run_id).unwrap();
         (task, stored)
     };
 
@@ -1284,7 +1300,9 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         )),
         "{history:?}"
     );
-    let state = fx.runtime.read_run_state(&stored.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &stored.run_id)
+        .unwrap()
+        .unwrap();
     let handoff = state.failure_activity_checkpoint.as_ref().unwrap();
     assert_eq!(handoff.failed_step_id, "implement_one");
     assert_eq!(handoff.output["decision"], "blocked_by_agent");
@@ -1298,6 +1316,135 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         git(worktree, &["status", "--short", "--", "candidate.txt"]),
         "?? candidate.txt"
     );
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("candidate.txt")).unwrap(),
+        "partial candidate\n"
+    );
+
+    // The blocker comment points to the run. Its handoff retains the salvage route.
+    let branch = handoff.output["branch"].as_str().unwrap().to_string();
+    let worktree_text = worktree.display().to_string();
+    let retained_worktree = worktree.canonicalize().unwrap();
+    assert_eq!(handoff.output["worktree"], json!(retained_worktree));
+    assert_eq!(handoff.output["blocker_kind"], CODE);
+    let recovery = handoff.output["recovery"].as_str().unwrap();
+    for expected in [
+        retained_worktree.to_str().unwrap(),
+        "orbit task artifact put",
+        "orbit task requeue",
+    ] {
+        assert!(
+            recovery.contains(expected),
+            "{expected} missing: {recovery}"
+        );
+    }
+    let comment = fx
+        .runtime
+        .get_task_comments(&task)
+        .unwrap()
+        .into_iter()
+        .map(|comment| comment.message)
+        .find(|message| message.starts_with("Delivery stopped because an agent reported a blocker"))
+        .expect("the blocker comment");
+    assert_eq!(comment.lines().count(), 1);
+    assert!(comment.contains(&format!("orbit run show {} --json", stored.run_id)));
+    assert!(!comment.contains("resume the run"), "{comment}");
+
+    // The operator clears the blocker by returning the task to in-progress.
+    // Resume stays refused and names the same worktree, branch and route. It
+    // starts no run and leaves the candidate uncommitted and in place.
+    let runs_before = orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default())
+        .unwrap()
+        .len();
+    fx.runtime
+        .update_task_as_human(
+            &task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            "human:test".into(),
+        )
+        .unwrap();
+    let Err(refusal) = orbit_core::app::run::submit_resume_run(
+        &fx.runtime,
+        &stored.run_id,
+        Some("operator"),
+        None,
+    ) else {
+        panic!("a run held by an agent blocker must not resume");
+    };
+    let message = match refusal {
+        OrbitError::JobValidation(message) => message,
+        other => panic!("{other:?}"),
+    };
+    for expected in [
+        stored.run_id.as_str(),
+        worktree_text.as_str(),
+        branch.as_str(),
+        "agent's blocker",
+        "orbit task artifact put",
+        "orbit task requeue",
+        "add -A -- <paths>",
+        "--discard-candidate",
+    ] {
+        assert!(message.contains(expected), "{expected} missing: {message}");
+    }
+    assert_eq!(
+        orbit_core::app::run::show_job_run(&fx.runtime, &stored.run_id)
+            .unwrap()
+            .state,
+        JobRunState::Held
+    );
+    assert_eq!(
+        orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default())
+            .unwrap()
+            .len(),
+        runs_before,
+        "the refused resume inserts no run"
+    );
+    assert_eq!(fx.status(&task), TaskStatus::InProgress);
+    assert_eq!(
+        git(worktree, &["status", "--short", "--", "candidate.txt"]),
+        "?? candidate.txt"
+    );
+
+    // The salvage command the comment and refusal name captures the untracked
+    // candidate in the worktree's diff.
+    git(worktree, &["add", "-A"]);
+    let patch = git(worktree, &["diff", "--cached", "--binary", "HEAD"]);
+    assert!(
+        patch.contains("+++ b/candidate.txt") && patch.contains("+partial candidate"),
+        "{patch}"
+    );
+
+    // The salvage route ends with a requeue. Requeue waits until the held
+    // run's owner has stopped; this test process is that owner and is still
+    // running, so the requeue is refused and the task stays blocked with the
+    // candidate in place. The owner is the per-run worker, which exits once
+    // the run stops, so the requeue succeeds after that.
+    fx.runtime
+        .update_task_as_human(
+            &task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+            "human:test".into(),
+        )
+        .unwrap();
+    let Err(error) =
+        fx.runtime
+            .requeue_blocked_task(&task, "blocker cleared; candidate saved", false)
+    else {
+        panic!("requeue must wait while the held run's owner is still running");
+    };
+    let refusal = error.to_string();
+    assert!(
+        refusal.contains("has not conclusively stopped"),
+        "{refusal}"
+    );
+    assert_eq!(fx.status(&task), TaskStatus::Blocked);
     assert_eq!(
         std::fs::read_to_string(worktree.join("candidate.txt")).unwrap(),
         "partial candidate\n"

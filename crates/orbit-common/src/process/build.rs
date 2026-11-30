@@ -4,9 +4,8 @@
 //! A process that never registers reports unknown provenance: this package's
 //! version, no source commit, and `dirty: true`.
 
-use std::sync::OnceLock;
-
 use orbit_types::workflow::OrbitBuild;
+use std::sync::OnceLock;
 
 static REGISTERED_ORBIT_BUILD: OnceLock<OrbitBuild> = OnceLock::new();
 

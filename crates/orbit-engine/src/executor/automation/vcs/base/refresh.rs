@@ -1,10 +1,4 @@
 //! One owner-reserved base update for proven absent workflow emission.
-use super::super::pr_answers::{
-    CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,
-    read_pr_status_before,
-};
-use super::super::{completion_deadline::Deadline, operations};
-use crate::context::RuntimeHost;
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{
@@ -14,6 +8,13 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
+use super::super::pr_answers::{
+    CheckState, DeliveryPin, PrMergeState, PullRequestStatus, classify_pr_state,
+    read_pr_status_before,
+};
+use super::super::{completion_deadline::Deadline, operations};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+
 pub(in crate::executor::automation::vcs) enum RefreshStep {
     None,
     Wait,
@@ -21,21 +22,36 @@ pub(in crate::executor::automation::vcs) enum RefreshStep {
     Adopted { waiting: bool },
 }
 
+/// Who owns one base update: the checkout, the owner tasks and execution,
+/// the accepted candidate, and the handoff when a handoff reserves it
+/// instead of its tasks.
+pub(in crate::executor::automation::vcs) struct BaseRefreshOwner<'a> {
+    pub(in crate::executor::automation::vcs) workspace: &'a Path,
+    pub(in crate::executor::automation::vcs) tasks: &'a [String],
+    pub(in crate::executor::automation::vcs) execution: &'a str,
+    pub(in crate::executor::automation::vcs) candidate: &'a HandoffCandidate,
+    pub(in crate::executor::automation::vcs) handoff_id: Option<&'a str>,
+}
+
 /// Called only with captured auto-fix or accepted landing authority. The
 /// provider's status and adapter proof are re-read after reserving, before
 /// the single write. No caller-authored evidence reaches this operation.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::executor::automation::vcs) fn recover<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn recover<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
-    execution: &str,
-    candidate: &HandoffCandidate,
+    owner: BaseRefreshOwner<'_>,
     status: &PullRequestStatus,
     deadline_ms: u64,
     diagnose: bool,
-    handoff_id: Option<&str>,
 ) -> Result<RefreshStep, OrbitError> {
+    let BaseRefreshOwner {
+        workspace,
+        tasks,
+        execution,
+        candidate,
+        handoff_id,
+    } = owner;
     let primary = tasks.iter().min().ok_or_else(|| refused("no owner task"))?;
     let history = host.get_task_history(primary)?;
     let prior = pr_base_update_reservations(&history)
@@ -77,8 +93,14 @@ pub(in crate::executor::automation::vcs) fn recover<H: RuntimeHost + ?Sized>(
             }
             return Ok(RefreshStep::Changed);
         }
-        super::super::checks::verify_published_base_update(workspace, candidate, status)?;
+        super::super::checks::verify_published_base_update(
+            &host.process_env(),
+            workspace,
+            candidate,
+            status,
+        )?;
         let parents = super::super::git::git_output(
+            &host.process_env(),
             workspace,
             &[
                 "rev-list",
@@ -102,6 +124,7 @@ pub(in crate::executor::automation::vcs) fn recover<H: RuntimeHost + ?Sized>(
             ));
         }
         let tree = super::super::git::git_output(
+            &host.process_env(),
             workspace,
             &[
                 "rev-parse",
@@ -130,9 +153,12 @@ pub(in crate::executor::automation::vcs) fn recover<H: RuntimeHost + ?Sized>(
         || status.merge_state_status.as_deref() != Some("BLOCKED")
         || !matches!(classify_pr_state(status), PrMergeState::Blocked(_))
         || !status.status_checks.as_ref().is_some_and(|checks| {
-            checks
-                .iter()
-                .all(|check| check.state == Some(CheckState::Passed))
+            // [ORB-30362] An empty or null rollup has no passed check, so
+            // "every check passed" must not hold vacuously for it.
+            !checks.is_empty()
+                && checks
+                    .iter()
+                    .all(|check| check.state == Some(CheckState::Passed))
         })
     {
         return Ok(RefreshStep::None);
@@ -218,7 +244,10 @@ pub(in crate::executor::automation::vcs) fn recover<H: RuntimeHost + ?Sized>(
             let observed = read_pr_status_before(host, workspace, &number, deadline_ms)?;
             if observed.head_sha.as_deref() != Some(&request.head_sha) {
                 super::super::checks::verify_published_base_update(
-                    workspace, candidate, &observed,
+                    &host.process_env(),
+                    workspace,
+                    candidate,
+                    &observed,
                 )?;
                 return Ok(RefreshStep::Changed);
             }
@@ -236,6 +265,7 @@ fn refused(reason: &str) -> OrbitError {
 /// published/review pins still supply the candidate; Git supplies its base.
 /// Missing checkpoints leave recovery unavailable, never weaken those pins.
 pub(in crate::executor::automation::vcs) fn owner_candidate(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     input: &Value,
     pin: &DeliveryPin,
@@ -250,16 +280,19 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
         return Ok(None);
     };
     let base = base.strip_prefix("origin/").unwrap_or(base);
-    let origin = super::super::git::git_output(workspace, &["remote", "get-url", "origin"])?;
+    let origin =
+        super::super::git::git_output(process_env, workspace, &["remote", "get-url", "origin"])?;
     let Some(repository) = super::super::claim::slug(&origin) else {
         return Ok(None);
     };
     let base_ref = super::super::git::resolve_worktree_start_point(
+        process_env,
         workspace,
         base,
         super::super::git::base_sync_mode_from_input(input)?,
     )?;
-    let base = super::super::git::git_output(workspace, &["merge-base", head, &base_ref])?;
+    let base =
+        super::super::git::git_output(process_env, workspace, &["merge-base", head, &base_ref])?;
     Ok(Some(HandoffCandidate {
         repository,
         source_branch: branch.into(),
@@ -271,8 +304,8 @@ pub(in crate::executor::automation::vcs) fn owner_candidate(
             .base_branch
             .clone()
             .ok_or_else(|| refused("landing branch unavailable"))?,
-        candidate: super::super::review_gate::revision(workspace, head)?,
-        base: super::super::review_gate::revision(workspace, base.trim())?,
+        candidate: super::super::review_gate::revision(process_env, workspace, head)?,
+        base: super::super::review_gate::revision(process_env, workspace, base.trim())?,
         delivery: orbit_types::workflow::handoff::HandoffDelivery::PullRequest { number },
     }))
 }

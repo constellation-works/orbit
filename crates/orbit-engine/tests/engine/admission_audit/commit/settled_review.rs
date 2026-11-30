@@ -1,9 +1,8 @@
 #![cfg(unix)]
 
+use serde_json::json;
 use std::fs;
 use std::path::Path;
-
-use serde_json::json;
 
 use super::git_commit;
 use super::git_output;

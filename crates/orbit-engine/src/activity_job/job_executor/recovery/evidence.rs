@@ -1,8 +1,9 @@
 //! Bounded run evidence for built-in step and final recovery activities.
 
-use super::*;
 use orbit_types::identity::lower_hex;
 use sha2::{Digest, Sha256};
+
+use super::*;
 
 /// Project the current run's audit attempts and worker-log tail without
 /// granting an agent access to operator-only run observation.

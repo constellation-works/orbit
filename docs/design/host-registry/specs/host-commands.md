@@ -1,21 +1,21 @@
 ---
 type: design
 summary: "Spec: operator-registered remote hosts — the host file, orbit host add/list/show/rename/remove, dashboard Observe › Fleet, live identity probe, retired destinations file recovery"
-last_validated: 2026-10-20
+last_validated: 2026-11-29
 title: Spec — Host commands
 owner: opus
 status: Draft
 feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
-related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725]
-last_updated: 2026-10-26
+related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725, ORB-30351]
+last_updated: 2026-11-29
 ---
 
 # Spec: Host commands
 
 The operator registers each remote Orbit host once, with `orbit host add`. From then on the
-CLI-owned host file is the only record of remote membership. Federated MCP, pull drains,
+machine-global host file is the only record of remote membership. Federated MCP, pull drains,
 replica worktree GC and task-prefix routing ([host-routing](./host-routing.md)) all read it.
 An entry stores the operator's name for the host, its SSH target, and the host's stable
 `machine_id` and `task_prefix`. It may also store `host_os`, the operating system reported
@@ -25,6 +25,10 @@ The OS snapshot is not refreshed by probes; remove and add the host again to ref
 Operators manage entries from the CLI or from the dashboard's Observe › Fleet view. Status:
 the host file, `orbit host`, the envelope fields, the doctor row and retired-file recovery are
 implemented ([ORB-14448]), and so is the dashboard view ([ORB-14451]).
+
+`orbit-core::app::host` owns the shared operations. The CLI dispatches `orbit host` to its
+`run` entry, and the dashboard calls the same app operations. `orbit-cmd` supplies the app's
+federated probe, read-only pull-drain checkout inspection and registered-host routing adapters.
 
 ## Why This Exists
 
@@ -73,7 +77,7 @@ host_os = "macos" # optional; reported by the host during registration
 ### Invariants
 
 1. `schema_version` and each entry's `name`, `machine_id`, `ssh` and `task_prefix` are
-   required. The top-level `hosts` array and each entry's `host_os` are optional. Unknown
+   required. The top-level `hosts` array and each entry's `host_os` and `offline` are optional. Unknown
    keys and an unsupported `schema_version` fail the load and leave the file's bytes intact.
 2. `name` passes the `machine.name` validator. It is unique, compared case-insensitively,
    across all entries and the local `machine.name`.
@@ -93,6 +97,9 @@ host_os = "macos" # optional; reported by the host during registration
 8. Writes validate a clone, serialize canonically (entries sorted by `name`) and replace the
    file atomically. A refused mutation leaves the prior bytes. Hand edits are allowed and go
    through the same validation on load.
+9. An `offline` table records `reason`, `set_by` and `since`, with an optional `until`.
+   The mark expires when `until` is reached. Older Orbit builds refuse host files
+   containing this table. Clear the mark with `orbit host online` before downgrading.
 
 ## Identity probe
 
@@ -156,7 +163,7 @@ an entry for its owner, and the owner needs none for the follower.
 The local host comes first, marked `local` and read in-process. Then each entry, sorted by
 name. Each JSON row has name, machine_id, ssh, task_prefix, reachable, binary_version,
 protocol_fingerprint, optional `host_os`, a skew flag, and workspaces with their role on that
-host (`owner`, or `replica` of `<owner machine_id>`). A probed remote row prefers the live OS
+host (`owner`, or `replica` of `<owner machine_id>`), `base_branch` and effective `ship_mode`. A probed remote row prefers the live OS
 when the remote reports it; `--no-probe` uses the stored snapshot.
 
 - Hosts are probed in parallel, each within its own probe budget.
@@ -172,14 +179,33 @@ when the remote reports it; `--no-probe` uses the stored snapshot.
   have `reachable: null`; the local row stays `reachable: true`. A host that answers with
   another identity is reachable and carries `host_identity_mismatch` as its error.
   `error.message` does not repeat `error.code`.
+- The local row's `workspaces` is this machine's workspace catalog. A catalog file that does
+  not exist lists none, with no error: the catalog is readable and holds no membership for this host.
+  One that cannot be read or is malformed also lists none, but its row carries an `error` whose
+  `code` is `workspace_catalog_unreadable`, so the empty list means unknown, not absent. The
+  message names the cause: a malformed document, or a schema version newer than this build supports
+  (upgrade Orbit). A reader tells the two apart by checking the row's `error` before it takes an empty
+  `workspaces` list as no membership.
+- Fleet's dashboard treats this row as unknown, not absent. It keeps a registration receipt for the
+  serving host while the row carries an `error`, so the receipt is not retired as a lost registration.
+  That is Fleet's own handling and the scope of this statement. It does not show that other readers of
+  `orbit host list --json` make the same distinction; a reader that treats an empty list as an absence
+  must check `error` first.
+- With or without a probe, an active acknowledgement appears as `offline` in JSON
+  and as acknowledged offline with its reason in the table. A probe that confirms
+  the registered identity adds a responded indication. An unreachable probe on a
+  marked host carries no unreachable error.
 - Exit status is 0 when the file loads, whatever the hosts' reachability, because the
   command is a report. `orbit doctor` is the gate.
 
 ### `orbit host show <host>`
 
 One host, probed as in `list`. It also lists what on this machine depends on that host:
-local replica checkouts whose owner is the host, and running pull drains whose destination
-is the host. For the local host, it shows `[machine]` and the local workspaces.
+local replica checkouts whose owner is the host, and pull-drain runs whose destination is
+the host. Those runs are read as stored: `show` reports the `pending` and `running`
+pull-drain records without determining whether their process is alive, so a stale
+`pending` or `running` record may appear. For the local host, it shows `[machine]` and the
+local workspaces.
 
 ### `orbit host rename <host> <new-name>`
 
@@ -190,9 +216,31 @@ pointer to `orbit config set --global machine.name <value>`.
 ### `orbit host remove <host> [--force]`
 
 Refuses with `host_in_use` while a local replica checkout names the host as owner or a
-running `orbit run auto --pull` drain targets it. The error lists the dependents. `--force`
-removes the entry anyway and prints which dependents will lose their route. Removing the
-local host is `host_is_local`.
+`pending` or `running` `orbit run auto --pull` drain record targets it. Removal reads those
+records as stored, as `show` does, without determining process liveness, so a stale record
+can refuse removal. The error lists the dependents. `--force` removes the entry anyway and
+prints which dependents will lose their route. Removing the local host is `host_is_local`.
+
+### `orbit host offline <host> --reason <reason> [--until <timestamp>]`
+
+Acknowledges planned downtime for a registered remote host. The reason must be non-empty
+and on one line. The command records the OS login (or the local machine name when no login
+can be resolved) and the current time. Supply a future RFC 3339 timestamp to make the mark
+lapse automatically. Running the command again replaces the mark.
+
+`orbit host online <host>` clears the mark, including an expired one. If the mark is already
+clear, the command reports that and leaves the file alone. Both commands use the
+host's existing name or machine ID and write only the host file. The host keeps its SSH route,
+task prefix and other registered fields. Pull admission and lockstep still apply.
+
+Attention skips probing a marked host and reports it under `acknowledged`, once per read.
+`orbit doctor` and `orbit run readiness` also show the reason. Doctor can still detect that a
+marked host has responded, so the operator can clear the mark.
+
+Operators read the acknowledgement for the reason and deadline. Agents use it to recognize
+planned downtime. Each report adds at most one row per active mark and omits the field when
+there are no marks. A single outage contributes one row per poll (24 rows across 24 polls),
+with no history accumulated in the response.
 
 ## Dashboard
 
@@ -209,8 +257,9 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
 | `PATCH /api/hosts/:host` with `{name}` | `orbit host rename` |
 | `DELETE /api/hosts/:host[?force=true]` | `orbit host remove [--force]` |
 
-- Each route calls the orbit-cmd host operation the CLI calls. There is no second
-  implementation of validation or writes.
+- Each route calls the shared `orbit-core::app::host` operation used by the CLI. `orbit-cmd`
+  supplies its probe and pull-drain ports; there is no second implementation of validation or
+  writes.
 - Answers are the CLI's `--json` output, and so are the errors: `{error, code}` with the CLI's
   code. The HTTP status follows the code: `invalid_input` 400, `unknown_host` 404, a refusal
   about the file or its entries (`host_exists`, `host_name_conflict`, `task_prefix_conflict`,
@@ -221,7 +270,8 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
 - A body with a missing, mistyped or unknown field is `invalid_input`.
 - A `host_in_use` refusal also carries `dependents`, shaped as in `orbit host show`, so the
   view can list them beside its force confirmation.
-- The list adds three fields to the CLI shape: `host_edit` (below); `generation`, the
+- The list adds four fields to the CLI shape: `host_edit` (below); `workspace_register`, the
+  session's verdict for the replica registration below, in the same shape; `generation`, the
   host-file snapshot it was read from; and `load_error` (`{code, message}` or null), set when
   a newer file failed to load (see Freshness).
 - Mutating routes pass the existing origin guard (`api/origin.rs`) like every other dashboard
@@ -232,20 +282,77 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   them `authorization_denied` (403) before reading the body. The list reports the session's
   verdict as `host_edit` (`{authorized, reason}`), and the view is read-only when it is
   refused. `orbit host` from a terminal is not governed.
+- Each authorized add, rename or remove that reaches the host edit attempts to append a
+  `dashboard.operations` row (target type `host.edit`) to the machine's global store after the
+  mutation runs. The row records the host (the add's registered name on success, or the requested
+  one), operation arguments (`add`, `rename` or `remove`, with `force` for a remove), the outcome,
+  and the dashboard session id. Audit persistence is best effort: if resolving, opening or writing
+  the store fails, the server logs the failure and returns the mutation's original result, so an
+  edit can succeed or be refused without a persisted row. The audit stores the refusal's display
+  text, not the response code: invalid SSH input displays as `invalid input: …` while its response
+  code is `invalid_input`; registry refusals may include their code in the display text, such as
+  `host_in_use`. An authorization denial instead returns structured HTTP 403 JSON with code
+  `authorization_denied`; it creates no host-edit row or separate durable authorization-decision
+  record. Rejections before the edit also write no host-edit row: these include origin or request
+  extraction failures, invalid or missing JSON bodies, and failure to validate the global host
+  root. A valid body whose edit is refused, including an invalid SSH target, reaches the edit and
+  triggers an audit write attempt.
 - The `ssh` value is checked by the host-file `ssh` validator before any process starts: a
   leading `-`, whitespace and shell metacharacters are refused. The target is passed after
   `--`. No route accepts a command or extra ssh options.
 - Probes run off the async runtime, each within the federated probe budget, so one
   unreachable host never stalls other panels.
 
+### Replica registration and the owner's host entry
+
+`POST /api/workspaces` registers a checkout on the serving host as a replica
+([host onboarding §4](../../host-onboarding/2_design.md#4-the-register-action)). It runs the
+operation `orbit workspace init --role replica` runs, as the governed dashboard operation
+`workspace.register` (operator only, 403 before the body is read).
+
+| Field | Meaning |
+|---|---|
+| `root` | The checkout: absolute, or `~/…` under this host's home directory |
+| `owner` | The owner's `machine_id` |
+| `workspace` | `{id, name, base_branch, ship_mode, git_remote}` as the owner records them |
+| `owner_ssh` | Optional SSH target for a host entry for the owner |
+| `dry_run` | Validate and report; write nothing |
+| `role` | Optional; anything but `replica` is `role_not_replica` |
+
+- There is no `force`, and none of init's extras: an unknown field is `invalid_input`.
+- Every check runs before any write, and each refusal leaves the registry and the host file
+  untouched: `root_missing`, `not_git_work_tree` (not the top of a work tree),
+  `origin_missing`, `origin_mismatch` and `owner_is_local` answer 422; `path_registered` (the
+  path is registered with other values), `workspace_registered` (the workspace is
+  registered here at another path) and `identity_conflict` (the checkout's retained
+  `.orbit/config.yaml` names a different workspace, as after a registry-only removal) answer
+  409; `invalid_input` and `role_not_replica` 400.
+  `invalid_input` also covers a checkout `origin` that carries credentials and a workspace name
+  whose seeded routine names another workspace on this host already defines, so a dry run
+  refuses both before the host entry is written. A request that fails after adding the entry
+  still records `host_entry_added: true` in its row.
+- The answer names the `outcome` (`would_register`, `registered`, 201, or
+  `already_registered` for a request identical to the existing registration, which writes
+  nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,
+  `would_add` or `missing`) and `writes`, the list of what is or would be written.
+- **The host-entry exception.** This is the one dashboard route besides Settings › Hosts that
+  can change the host file, and only by adding. With `owner_ssh` and no entry for `owner`, it
+  runs `orbit host add` with a probe that refuses any answer other than `owner`
+  (`host_identity_mismatch`, 409): the entry is added only for the owner, and a refused probe
+  adds no entry and registers nothing. It never renames or removes an entry. Without
+  `owner_ssh` the registration still succeeds, and the replica readiness report's
+  `owner-host` row fails with `orbit host add <ssh-target>`.
+- Each request that reaches the operation writes one `dashboard.operations` row (target type
+  `workspace.register`) to the global store, a dry run and a refusal included. The row names
+  the forwarded caller, the workspace, the checkout path, the owner and `host_entry_added`; a
+  session refused before its body is read writes a `denied` row naming the caller.
+
 ### View
 
 The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize in place and retain host/workspace context.
 
-- It shows the local host first, labelled as the host this dashboard edits, followed by every
-  entry. Each row has reachability, version, protocol, the skew flag and workspace roles. An
-  unreachable host shows its error class and is never hidden.
-- Host cards open diagnostic dialogs with the full protocol, compatibility, workspace roles, health and probe errors. Add (SSH target, optional name), Rename and Remove open dialogs naming the serving registry. Local entries cannot be renamed or removed.
+- The **Hosts** tab includes the local host and every registered entry. Cards show identity and reachability; above six hosts the table puts unreachable hosts first. An unreachable host remains visible with its error state.
+- The **Workspaces** tab opens membership cells in drawers. The **Hosts** tab shows cards, or a table above six hosts; selecting a host opens its diagnostic drawer with protocol, compatibility, workspace roles, probe errors and drain diagnostics. Health readings stay in the list. Add (SSH target, optional name), Rename and Remove open editors naming the serving registry. Local entries cannot be renamed or removed.
 - A remove refused with `host_in_use` lists the dependents and offers an explicit force
   confirmation.
 - Keyboard and focus behave as in [user-interface 2_design §6](../../user-interface/2_design.md#6-top-level-navigation).
@@ -255,7 +362,10 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   network and SSH check and a Reload step; the probe diagnostic remains in the host dialog's failure disclosure. An add shows the new host as its identity probe found it.
   The dashboard's periodic refresh lists with `probe=false` and keeps each row's last probed
   fields, so identity discovery is not repeated in the background. A row marked not probed has not been
-  asked since the view opened.
+  asked since the view opened. A row probed while marked offline loses that reading once the mark clears,
+  because the reading is no answer for an unmarked host. Such a row shows reading unavailable for
+  Reachability and Unavailable for Protocol, with its membership unknown, until Reload or reopening the
+  view probes it again; it is never labelled not probed.
 - While the view is open, each refresh reads host resources and a single aggregate of every workspace's
   drain state through `/api/on/<host>/host/resources` and
   `/api/on/<host>/fleet/drains`. The selected host shares the topbar's in-flight
@@ -263,8 +373,7 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   Other hosts read resources independently, and every panel refresh rereads drain state.
   A missing workspace row shows drain unavailable rather than idle. Older remote
   hosts without the aggregate or its independent drain/pull fields retain the
-  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. Cards show CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic dialog retains drain state and the throttle verdict; Show switches the
-  dashboard to that host. Unreachable or unprobed hosts are not asked for health readings,
+  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
   and a failed reading is shown without suppressing other hosts. These readings remain view
   state and do not change the host file.
 
@@ -352,5 +461,6 @@ implementation in [ORB-14448] and [ORB-14451] (dashboard).
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
 - [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-30351] added the replica registration route and its owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -3,19 +3,18 @@
 
 //! Binary-level coverage for explicit workspace source-remote rebinding.
 
-use std::fs;
-use std::path::Path;
+mod publication_pairing;
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use predicates::prelude::*;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 use tempfile::tempdir;
 
 const OLD_REMOTE: &str = "git@github.com:example/orbit.git";
 const NEW_REMOTE: &str = "ssh://github.com/example/orbit-renamed.git";
-
-mod publication_pairing;
 
 fn force_init_binds_first_origin_and_preserves_task_partition_and_publication() {
     let home = tempdir().expect("home");

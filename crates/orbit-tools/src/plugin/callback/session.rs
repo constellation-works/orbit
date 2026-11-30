@@ -1,7 +1,18 @@
 use super::*;
 
 /// Informational namespace the backend already carries. Not the gate.
-pub const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
+pub use orbit_common::env_vars::ORBIT_PLUGIN as ORBIT_PLUGIN_ENV;
+/// Backend marker, accepted only as evidence to refuse a caller without the
+/// host-issued descriptor. Older hosts stamped their retired token here;
+/// current hosts stamp a non-secret marker that never authorizes a callback.
+pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK as ORBIT_PLUGIN_CALLBACK_ENV;
+/// Names the callback descriptor when it is not [`PLUGIN_CALLBACK_FD`].
+///
+/// Stamped by the host as information and as the seam a test uses; it is not
+/// the gate. A child that rewrites or drops it only changes which number is
+/// inspected, and a number holding anything but this host's own session
+/// record is no credential at all.
+pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK_FD as ORBIT_PLUGIN_CALLBACK_FD_ENV;
 
 /// The descriptor the host maps the session record onto in a backend child.
 ///
@@ -10,19 +21,6 @@ pub const ORBIT_PLUGIN_ENV: &str = "ORBIT_PLUGIN";
 /// therefore leave it alone: `exec 3<&-` throws the plugin's identity away
 /// and every callback the child or its descendants make is refused.
 pub const PLUGIN_CALLBACK_FD: i32 = 3;
-
-/// Names the callback descriptor when it is not [`PLUGIN_CALLBACK_FD`].
-///
-/// Stamped by the host as information and as the seam a test uses; it is not
-/// the gate. A child that rewrites or drops it only changes which number is
-/// inspected, and a number holding anything but this host's own session
-/// record is no credential at all.
-pub const ORBIT_PLUGIN_CALLBACK_FD_ENV: &str = "ORBIT_PLUGIN_CALLBACK_FD";
-
-/// Backend marker, accepted only as evidence to refuse a caller without the
-/// host-issued descriptor. Older hosts stamped their retired token here;
-/// current hosts stamp a non-secret marker that never authorizes a callback.
-pub const ORBIT_PLUGIN_CALLBACK_ENV: &str = "ORBIT_PLUGIN_CALLBACK";
 
 pub(super) const SESSION_DIR: &str = "state/plugin-callbacks";
 pub(super) const TOKEN_BYTES: usize = 32;
@@ -79,6 +77,14 @@ pub struct PluginCallbackSession {
 pub struct PluginCallbackIdentity {
     /// Workspace the host used to render the backend sandbox, when recorded.
     pub workspace_root: Option<PathBuf>,
+    /// Logical workspace the host dispatched this plugin for, when recorded.
+    pub workspace_id: Option<String>,
+    /// Writer label of the spawning caller, for provenance only.
+    pub requested_by: Option<String>,
+    /// The human answer this child applies, when the host spawned it for a
+    /// plugin decision request's apply step. Provenance only: it grants
+    /// nothing and is never the writer label of the child's callbacks.
+    pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
     /// The host actually spawned this backend without filesystem confinement.
     pub unconfined: bool,
     /// Application authority minted by the host for this child, if any.
@@ -105,9 +111,21 @@ impl PluginCallbackIdentity {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct SpawningCaller {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) requested_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) decision: Option<orbit_types::task::DecisionApplyProvenance>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct SessionRecord {
     #[serde(default)]
     pub(super) workspace_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spawning_caller: Option<Box<SpawningCaller>>,
     #[serde(default)]
     pub(super) unconfined: bool,
     #[serde(default)]
@@ -129,6 +147,37 @@ pub(super) struct SessionRecord {
 }
 
 impl PluginCallbackSession {
+    /// The host-provided writer label, or a canonical agent identity.
+    pub(crate) fn spawning_writer(ctx: &crate::ToolContext) -> Option<String> {
+        ctx.trusted_actor_label.clone().or_else(|| {
+            orbit_types::identity::require_canonical_agent_family(
+                ctx.agent_name.as_deref(),
+                ctx.model_name.as_deref(),
+            )
+            .ok()
+            .flatten()
+        })
+    }
+
+    /// Bind the spawning caller and the sandbox workspace before opening the host route.
+    pub(crate) fn bind_spawn_context(
+        &mut self,
+        ctx: &crate::ToolContext,
+        unconfined: bool,
+    ) -> Result<(), OrbitError> {
+        let workspace_id = ctx.session_context.workspace_id.clone();
+        let requested_by = Self::spawning_writer(ctx);
+        let decision = ctx.decision_apply.clone();
+        if workspace_id.is_some() || requested_by.is_some() || decision.is_some() {
+            self.record.spawning_caller = Some(Box::new(SpawningCaller {
+                workspace_id,
+                requested_by,
+                decision,
+            }));
+        }
+        self.bind_workspace_root(ctx.workspace_root.as_deref(), unconfined)
+    }
+
     /// Record the workspace used to render this backend's sandbox before spawn.
     /// Older records omit this binding and cannot preflight explicit selectors.
     pub fn bind_workspace_root(
@@ -211,6 +260,7 @@ impl PluginCallbackSession {
             let path = dir.join(&token);
             let record = SessionRecord {
                 workspace_root: None,
+                spawning_caller: None,
                 unconfined: false,
                 application: None,
                 schema_version: SESSION_SCHEMA_VERSION,
@@ -352,6 +402,24 @@ impl PluginCallbackSession {
     }
 }
 
+impl Drop for PluginCallbackSession {
+    fn drop(&mut self) {
+        // Stop answering routed calls before the record they run under goes.
+        #[cfg(unix)]
+        self.host_route.take();
+        match fs::remove_file(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(
+                    path = %self.path.display(),
+                    "could not remove plugin callback session: {error}"
+                );
+            }
+        }
+    }
+}
+
 /// Create the session directory owner-only and make an existing one so.
 ///
 /// The records under it are the credential a backend's descriptor must name
@@ -371,22 +439,4 @@ fn ensure_private_session_dir(dir: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-impl Drop for PluginCallbackSession {
-    fn drop(&mut self) {
-        // Stop answering routed calls before the record they run under goes.
-        #[cfg(unix)]
-        self.host_route.take();
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                tracing::warn!(
-                    path = %self.path.display(),
-                    "could not remove plugin callback session: {error}"
-                );
-            }
-        }
-    }
 }

@@ -6,15 +6,13 @@
 //! JSON: every decision takes the typed value, so the provider's field names
 //! appear here and in the producer only. Unknown fields are ignored.
 
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
-
 use super::super::operations;
+use crate::context::HostEnvironment;
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
 /// reports it.
@@ -61,7 +59,8 @@ pub struct PullRequestStatus {
     /// is not a draft, so an older answer that omits the field stays ready.
     pub(crate) is_draft: bool,
     pub(crate) review_decision: ReviewDecision,
-    /// `None` when the provider reported no readable rollup.
+    /// `None` when the rollup is absent or malformed. An empty or `null`
+    /// rollup is `Some` with no checks: no check has been reported yet.
     pub(crate) status_checks: Option<Vec<StatusCheck>>,
     /// The provider's answer as received, for allowlisted diagnostic projection.
     /// No decision may read it, and it must not be persisted wholesale.
@@ -102,35 +101,32 @@ impl PullRequestStatus {
                 .map(ToOwned::to_owned)
         };
         Self {
-            identity_metadata_readable: pull_request.is_object(),
-            merge_commit_absent: pull_request.get("mergeCommit") == Some(&Value::Null),
-            merged_at_absent: pull_request.get("mergedAt") == Some(&Value::Null),
-            auto_merge_enabled: pull_request
-                .get("autoMergeRequest")
-                .map(|value| !value.is_null()),
             number: pull_request.get("number").and_then(Value::as_u64),
             number_selector: pull_request.get("number").and_then(number_selector),
             url: text("url"),
             body: exact("body"),
             state: exact("state"),
+            auto_merge_enabled: pull_request
+                .get("autoMergeRequest")
+                .map(|value| !value.is_null()),
             head_branch: text("headRefName"),
             head_sha: text("headRefOid"),
             base_branch: text("baseRefName"),
             merge_commit: reported(pull_request.pointer("/mergeCommit/oid")),
-            merged_at: text("mergedAt"),
-            merge_state_status: exact("mergeStateStatus"),
-            is_draft: pull_request.get("isDraft") == Some(&Value::Bool(true)),
             exact_head_branch: exact("headRefName"),
             exact_head_sha: exact("headRefOid"),
             exact_merge_commit: pull_request
                 .pointer("/mergeCommit/oid")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned),
+            identity_metadata_readable: pull_request.is_object(),
+            merge_commit_absent: pull_request.get("mergeCommit") == Some(&Value::Null),
+            merged_at_absent: pull_request.get("mergedAt") == Some(&Value::Null),
+            merged_at: text("mergedAt"),
+            merge_state_status: exact("mergeStateStatus"),
+            is_draft: pull_request.get("isDraft") == Some(&Value::Bool(true)),
             review_decision: ReviewDecision::parse(pull_request.get("reviewDecision")),
-            status_checks: pull_request
-                .get("statusCheckRollup")
-                .and_then(Value::as_array)
-                .map(|checks| checks.iter().map(StatusCheck::parse).collect()),
+            status_checks: status_check_rollup(pull_request.get("statusCheckRollup")),
             raw: pull_request,
         }
     }
@@ -275,15 +271,6 @@ impl StatusCheck {
     }
 }
 
-/// Classify one status-check rollup context for branch protection.
-///
-/// This is the single spelling of the state/status/conclusion → pass/fail/
-/// pending mapping. `None` means the value is not recognized; callers that
-/// must bucket every context treat `None` as pending.
-pub fn classify_rollup_context(check: &Value) -> Option<CheckState> {
-    StatusCheck::classify(check)
-}
-
 /// One pull request as `pr.list` reports it.
 #[derive(Clone, Debug)]
 pub(in crate::executor::automation::vcs) struct PullRequestSummary {
@@ -371,16 +358,16 @@ impl MergeCapabilities {
             })
         };
         Ok(Self {
-            allow_squash_merge: capability("allow_squash_merge")?,
-            allow_rebase_merge: capability("allow_rebase_merge")?,
-            allow_merge_commit: capability("allow_merge_commit")?,
-            requires_linear_history: capability("requires_linear_history")?,
-            allow_auto_merge: capability("allow_auto_merge")?,
             repository: reported(repository.get("name_with_owner")),
             base_branch: repository
                 .get("base_branch")
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned),
+            allow_squash_merge: capability("allow_squash_merge")?,
+            allow_rebase_merge: capability("allow_rebase_merge")?,
+            allow_merge_commit: capability("allow_merge_commit")?,
+            requires_linear_history: capability("requires_linear_history")?,
+            allow_auto_merge: capability("allow_auto_merge")?,
         })
     }
 }
@@ -395,6 +382,10 @@ pub(in crate::executor::automation::vcs) enum ReviewedMergeOutcome {
     BaseModified { diagnostic: String },
     /// GitHub reports a merge already in flight. Only status reads are allowed.
     InProgress { diagnostic: String },
+    /// The SHA-conditioned head conflicts with the base. Never authorizes
+    /// another mutation: an opted-in completion caller may read the pull
+    /// request once to confirm the conflict before conflict recovery.
+    Conflict { diagnostic: String },
     /// A narrowly classified synchronous server failure: never authorizes
     /// another mutation, only a fresh read by an opted-in completion caller.
     Ambiguous { diagnostic: String },
@@ -427,6 +418,11 @@ impl ReviewedMergeOutcome {
                     diagnostic: diagnostic(),
                 };
             }
+            Some(operations::MERGE_CONFLICT_REFUSAL) => {
+                return Self::Conflict {
+                    diagnostic: diagnostic(),
+                };
+            }
             _ => {}
         }
         Self::Accepted {
@@ -436,39 +432,6 @@ impl ReviewedMergeOutcome {
                 .map(ToOwned::to_owned),
         }
     }
-}
-
-/// Read pull request `pr_number`'s merge-relevant state.
-pub(in crate::executor::automation::vcs) fn read_pr_status<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, None)
-}
-
-/// The same status observation within an existing completion/landing budget.
-pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: u64,
-) -> Result<PullRequestStatus, OrbitError> {
-    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms))
-}
-
-fn read_pr_status_with_deadline<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    pr_number: &str,
-    deadline_ms: Option<u64>,
-) -> Result<PullRequestStatus, OrbitError> {
-    let mut input = json!({"pr":pr_number,"workspace_path":workspace_path.to_string_lossy()});
-    if let Some(deadline) = deadline_ms {
-        input["deadline_ms"] = json!(deadline);
-    }
-    let response = host.run_private_vcs_operation(operations::PR_STATUS, input)?;
-    Ok(PullRequestStatus::from_status_response(&response))
 }
 
 /// The checks branch protection requires on one head commit, as
@@ -578,9 +541,9 @@ impl RequiredChecks {
         Ok(Self {
             head_sha,
             required,
+            reported_head_sha: reported(pull_request.get("headRefOid")),
             checks,
             check_runs,
-            reported_head_sha: reported(pull_request.get("headRefOid")),
             failed_history: failed_check_history(commit),
         })
     }
@@ -639,9 +602,51 @@ impl RequiredChecks {
     }
 }
 
+/// Classify one status-check rollup context for branch protection.
+///
+/// This is the single spelling of the state/status/conclusion → pass/fail/
+/// pending mapping. `None` means the value is not recognized; callers that
+/// must bucket every context treat `None` as pending.
+pub fn classify_rollup_context(check: &Value) -> Option<CheckState> {
+    StatusCheck::classify(check)
+}
+
+/// Read pull request `pr_number`'s merge-relevant state.
+pub(in crate::executor::automation::vcs) fn read_pr_status<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+) -> Result<PullRequestStatus, OrbitError> {
+    read_pr_status_with_deadline(host, workspace_path, pr_number, None)
+}
+
+/// The same status observation within an existing completion/landing budget.
+pub(in crate::executor::automation::vcs) fn read_pr_status_before<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    deadline_ms: u64,
+) -> Result<PullRequestStatus, OrbitError> {
+    read_pr_status_with_deadline(host, workspace_path, pr_number, Some(deadline_ms))
+}
+
+fn read_pr_status_with_deadline<H: HostEnvironment + ?Sized>(
+    host: &H,
+    workspace_path: &Path,
+    pr_number: &str,
+    deadline_ms: Option<u64>,
+) -> Result<PullRequestStatus, OrbitError> {
+    let mut input = json!({"pr":pr_number,"workspace_path":workspace_path.to_string_lossy()});
+    if let Some(deadline) = deadline_ms {
+        input["deadline_ms"] = json!(deadline);
+    }
+    let response = host.run_private_vcs_operation(operations::PR_STATUS, input)?;
+    Ok(PullRequestStatus::from_status_response(&response))
+}
+
 /// Read which checks branch protection requires on pull request
 /// `pr_number`'s head.
-pub(in crate::executor::automation::vcs) fn read_required_checks<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn read_required_checks<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     pr_number: &str,
@@ -650,7 +655,7 @@ pub(in crate::executor::automation::vcs) fn read_required_checks<H: RuntimeHost 
 }
 
 pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
-    H: RuntimeHost + ?Sized,
+    H: HostEnvironment + ?Sized,
 >(
     host: &H,
     workspace_path: &Path,
@@ -684,6 +689,18 @@ fn failed_check_history(commit: &Value) -> Option<BTreeSet<String>> {
         }
     }
     Some(failed)
+}
+
+/// The rollup's checks. GitHub reports `null` for a head with no check run or
+/// status yet, a new pull request's normal state, so `null` reads as no
+/// reported checks, the same as an empty list [ORB-30362]. An absent or
+/// non-list value is unreadable.
+fn status_check_rollup(rollup: Option<&Value>) -> Option<Vec<StatusCheck>> {
+    match rollup? {
+        Value::Null => Some(Vec::new()),
+        Value::Array(checks) => Some(checks.iter().map(StatusCheck::parse).collect()),
+        _ => None,
+    }
 }
 
 fn reported(value: Option<&Value>) -> Option<String> {

@@ -1,12 +1,12 @@
-/* Observe Fleet follows the approved host cards, work list and account rows. */
-.fleet-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-24); padding: var(--space-24); min-width: 0; width: 100%; box-sizing: border-box; }
+/* Observe Fleet follows the host cards, work list and remote access rows. */
+.fleet-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-16); padding: var(--space-24); min-width: 0; width: 100%; box-sizing: border-box; container-type: inline-size; }
 .fleet-page-head, .fleet-section-head { display: flex; align-items: center; gap: var(--space-10); min-width: 0; flex-wrap: nowrap; }
 .fleet-page-head h1 { font: 500 var(--text-2xl) var(--font-sans); margin: 0; }
 .fleet-page-actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-8); }
-#fleet-body { display: grid; gap: var(--space-24); min-width: 0; }
+#fleet-body { display: grid; gap: var(--space-16); min-width: 0; }
 .fleet-section { min-width: 0; }
 .fleet-section-head { margin-bottom: var(--space-12); }
-.fleet-section h2 { font: 500 var(--text-base) var(--font-sans); margin: 0; }
+.fleet-section h2 { font: 500 var(--text-base) var(--font-sans); margin: 0; white-space: nowrap; }
 .fleet-host-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-14); }
 .fleet-host-grid[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fleet-host-grid[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
@@ -30,30 +30,33 @@
 .fleet-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .fleet-card-health { color: var(--fg-mute); font: 400 var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }
 .fleet-card-health.warn { color: var(--warn-fg); }
-.fleet-work-list, .fleet-account-list { overflow: clip; }
+.fleet-work-list { overflow: clip; }
 .fleet-work-row.settings-btn, .fleet-work-row { height: auto; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; align-items: center; gap: var(--space-8) var(--space-16); width: 100%; min-width: 0; padding: var(--space-14); border: 0; border-radius: 0; white-space: normal; text-align: left; font: 400 var(--text-sm)/1.5 var(--font-sans); background: transparent; color: var(--fg); box-sizing: border-box; }
-.fleet-work-row + .fleet-work-row, .fleet-account + .fleet-account { border-top: 1px solid var(--hair); }
+.fleet-work-row + .fleet-work-row { border-top: 1px solid var(--hair); }
 .fleet-work-row.settings-btn:hover { background: var(--bg-control); }
 .fleet-work-row > *, .fleet-primary { min-width: 0; overflow-wrap: anywhere; }
 .fleet-primary { display: grid; gap: var(--space-4); }
 .fleet-work-detail { grid-column: 1 / -1; color: var(--fg-dim); }
-/* The name sizes to its text. Meters take the rest as equal tracks, so a short
-   last row stays the same width. Subgrid rows put every bar in a row on one
-   line however the window name wraps, and the percentage stays beside it. */
-.fleet-account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-16); padding: var(--space-14); font: 400 var(--text-sm)/1.5 var(--font-sans); min-width: 0; }
-.fleet-account-windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); column-gap: var(--space-12); row-gap: var(--space-6); min-width: 0; }
-.fleet-quota { display: grid; grid-template-rows: subgrid; grid-row: span 3; min-width: 0; }
-.fleet-quota > span:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--space-6); min-width: 0; }
-.fleet-quota > span:first-child > .mono { white-space: nowrap; }
-.fleet-quota > .muted { min-width: 0; overflow-wrap: break-word; padding-bottom: var(--space-6); }
-.fleet-account-windows > .muted { grid-column: 1 / -1; }
-.fleet-work-list > p { margin: 0; padding: var(--space-14); }
-.fleet-dialog { padding: 0; width: 520px; }
+.fleet-work-list > p, .fleet-remote-list > p { margin: 0; padding: var(--space-14); font-size: var(--text-sm); }
+.fleet-section-summary { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 var(--text-sm) var(--font-sans); white-space: nowrap; }
+.fleet-remote-card { display: grid; gap: var(--space-12); min-width: 0; }
+.fleet-remote-card > p { margin: 0; font: 400 var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }
+.fleet-remote-warning { color: var(--warn-fg); }
+.fleet-remote-list { overflow: clip; }
+.fleet-remote-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto minmax(88px, auto); align-items: center; gap: var(--space-8) var(--space-16); padding: var(--space-14); font: 400 var(--text-sm)/1.5 var(--font-sans); min-width: 0; }
+.fleet-remote-row.fleet-remote-refusal { grid-template-columns: minmax(0, 1fr) auto minmax(88px, auto); }
+.fleet-remote-row + .fleet-remote-row { border-top: 1px solid var(--hair); }
+.fleet-remote-row > * { min-width: 0; overflow-wrap: anywhere; }
+/* Host, cell and suggestion details open in a side drawer that never pushes the page. */
+.fleet-dialog.dialog-surface { padding: 0; width: min(480px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; inset: 0 0 0 auto; border-radius: 0; border-width: 0 0 0 1px; display: none; flex-direction: column; }
+.fleet-dialog.dialog-surface[open] { display: flex; }
+.fleet-dialog > .fleet-dialog-body { flex: 1 1 auto; align-content: start; overflow: auto; }
 .fleet-dialog-body pre, .fleet-dialog-body p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .fleet-dialog-body details { font-size: var(--text-sm); }
 .fleet-dialog-body summary { cursor: pointer; color: var(--accent); }
 .fleet-dialog-section { display: grid; gap: var(--space-12); padding: var(--space-14); background: var(--bg-control); border: 1px solid var(--border-strong); border-radius: var(--radius); min-width: 0; }
-.fleet-dialog-section h3 { font: 500 var(--text-base) var(--font-sans); color: var(--fg); margin: 0; }
+.fleet-dialog-section h3 { display: flex; align-items: center; gap: var(--space-8); font: 500 var(--text-base) var(--font-sans); color: var(--fg); margin: 0; }
+.fleet-dialog-actions { margin-left: auto; display: flex; gap: var(--space-8); }
 .fleet-dialog-section p { margin: 0; color: var(--fg-soft); font: 400 var(--text-sm)/1.5 var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fleet-dialog-error { color: var(--fg-soft); }
 .fleet-dialog-cause { color: var(--fg-mute); }
@@ -71,8 +74,13 @@
   .fleet-work-row.settings-btn, .fleet-work-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-8); }
   .fleet-work-row > span:nth-child(2) { grid-column: 1; grid-row: 2; color: var(--fg-mute); }
   .fleet-work-row > .fleet-state { grid-column: 2; grid-row: 1; }
-  .fleet-account { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-12); }
-  .fleet-account-windows { grid-column: 1 / -1; grid-row: 2; }
+  .fleet-remote-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-12); }
+  .fleet-remote-row > :nth-child(2) { grid-column: 1; grid-row: 2; color: var(--fg-mute); }
+  .fleet-remote-row > :nth-child(3) { grid-column: 2; grid-row: 1; }
+  .fleet-remote-row > :nth-child(4) { grid-column: 2; grid-row: 2; text-align: right; }
+  .fleet-remote-row.fleet-remote-refusal > :nth-child(2) { grid-column: 2; grid-row: 1; color: var(--fg); }
+  .fleet-remote-row.fleet-remote-refusal > :nth-child(3) { grid-column: 2; grid-row: 2; text-align: right; }
+  .fleet-remote-row.fleet-remote-refusal { grid-template-columns: minmax(0, 1fr) auto; }
 }
 
 /* The serving registry remains reachable when the selected remote is down. */
@@ -87,4 +95,169 @@
 .fleet-more { margin-top: var(--space-12); font-size: var(--text-sm); }
 .fleet-more > summary { color: var(--accent); cursor: pointer; margin-bottom: var(--space-12); }
 
-.fleet-account-unavailable { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.fleet-membership-conflict { color: var(--warn-fg); }
+.fleet-readiness { display: grid; gap: var(--space-8); margin: var(--space-8) 0 0; }
+.fleet-readiness dt { font-weight: 500; }
+.fleet-readiness dd { margin: 0; color: var(--fg-soft); }
+.fleet-readiness dd code { display: block; margin-top: var(--space-4); color: var(--fg); font-family: var(--font-mono); font-size: var(--text-xs); }
+.fleet-register { display: grid; gap: var(--space-8); margin-top: var(--space-8); }
+.fleet-register label { display: grid; gap: var(--space-4); }
+.fleet-register label span { color: var(--fg-soft); }
+.fleet-register .settings-btn { justify-self: start; }
+.fleet-pull { display: grid; gap: var(--space-8); margin-top: var(--space-8); }
+.fleet-pull code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.fleet-pull .settings-btn { justify-self: start; }
+/* The receipt line keeps a gutter for its notices icon with or without one, so
+   gaining notices never rewraps it; the icon sits in the gutter, out of flow. */
+.fleet-pull-receipt { position: relative; padding-right: var(--space-24); }
+.fleet-pull-receipt > .info-hint { position: absolute; top: -12px; right: -10px; margin: 0; }
+
+/* Tabs: page-level banners and the unreachable notice sit above the strip. */
+.fleet-tabs { padding: 0 0 var(--space-8); border-bottom: 1px solid var(--border); overflow: hidden; flex-wrap: nowrap; }
+.fleet-tabs .subtab { display: inline-flex; align-items: center; gap: var(--space-6); white-space: nowrap; flex: none; }
+.fleet-tab-count { color: var(--fg-mute); }
+/* hosts.js sets data-fit from the strip's own overflow, never a fixed width. */
+.fleet-tabs:is([data-fit="short"], [data-fit="min"]) .fleet-tab-long,
+.fleet-tabs[data-fit="min"] .fleet-tab-count.plain { display: none; }
+.fleet-tabs[data-fit="min"] .subtab { padding-inline: var(--space-8); }
+.fleet-tabs .subtab[data-reveal]:not([data-reveal-dismissed]):is(:hover, :focus)::after { content: attr(data-reveal); position: fixed; top: var(--fleet-reveal-top); right: var(--fleet-reveal-right); z-index: 20; max-width: calc(100vw - 2 * var(--space-8)); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: normal; pointer-events: none; }
+/* A pointer reveal and a keyboard-focus reveal on different tabs would draw over each other, both anchored to their tab's right edge. The focused bubble drops one bubble (line, padding and border) and a 4px gap, so both stay readable. */
+.fleet-tabs:has(.subtab[data-reveal]:not([data-reveal-dismissed]):hover) .subtab[data-reveal]:not([data-reveal-dismissed]):focus:not(:hover)::after { top: calc(var(--fleet-reveal-top) + 1lh + 3 * var(--space-4) + 2px); }
+.fleet-panel { display: grid; gap: var(--space-24); min-width: 0; }
+.fleet-down-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-8) var(--space-12); border: 1px solid var(--danger-line); border-radius: var(--radius); background: var(--danger-wash); color: var(--fg-soft); font-size: var(--text-sm); }
+.fleet-down-lead { color: var(--danger-fg); font-weight: 500; }
+.fleet-link { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.fleet-link:hover { text-decoration: underline; }
+.fleet-state.down { color: var(--state-failed); }
+.fleet-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-16); align-items: start; }
+
+/* Dense rows share one column grid per list. */
+.fleet-rows { display: grid; overflow: clip; }
+.fleet-row-head, .fleet-row { display: grid; align-items: center; gap: var(--space-8) var(--space-16); min-width: 0; padding: var(--space-10) var(--space-14); font: 400 var(--text-sm)/1.5 var(--font-sans); }
+.fleet-row-head { padding-block: var(--space-8); color: var(--fg-mute); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); }
+.fleet-row { width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
+.fleet-row + .fleet-row { border-top: 1px solid var(--hair); }
+.fleet-row:hover { background: var(--bg-hover); }
+.fleet-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fleet-row > *, .fleet-row-head > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-host-rows .fleet-row, .fleet-host-rows .fleet-row-head { grid-template-columns: minmax(140px, 1.2fr) 104px minmax(90px, 1fr) repeat(3, minmax(48px, 1fr)) 72px 64px; }
+.fleet-mini { display: grid; grid-template-columns: minmax(0, 1fr) 28px; gap: var(--space-6); align-items: center; color: var(--fg-dim); }
+.fleet-mini > .mono { text-align: right; }
+.fleet-mini-label { display: none; }
+.fleet-mini-cpu { grid-template-columns: auto; justify-content: start; }
+.fleet-mini-cpu > .fleet-track { display: none; }
+.fleet-telemetry-state { grid-column: span 4; color: var(--fg-dim); }
+.fleet-mini.critical .fleet-track > span { background: var(--state-failed); }
+.fleet-mini.elevated .fleet-track > span { background: var(--warn-fg); }
+.fleet-local-rows .fleet-row, .fleet-local-rows .fleet-row-head { grid-template-columns: minmax(140px, 1fr) 96px minmax(0, 1fr) minmax(0, 1.4fr); }
+.fleet-ws-rows .fleet-row, .fleet-ws-rows .fleet-row-head { grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) 64px; }
+.fleet-ws-rows .fleet-row > * { white-space: normal; }
+.fleet-num { text-align: right; }
+.fleet-empty { margin: 0; padding: var(--space-14); color: var(--fg-mute); font-size: var(--text-sm); }
+.fleet-rows > .fleet-empty + .fleet-empty, .fleet-row + .fleet-empty { border-top: 1px solid var(--hair); }
+.fleet-empty-card { padding: 0; }
+.fleet-conflict-tag { margin-left: var(--space-6); color: var(--warn-fg); font-size: var(--text-xs); }
+.fleet-primary > .fleet-conflict-tag { margin-left: 0; }
+
+/* Workspaces: suggestions bar, toolbar, legend. */
+.fleet-suggest-bar { display: flex; align-items: center; gap: var(--space-10); min-width: 0; padding: var(--space-10) var(--space-14); border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-wash); font-size: var(--text-sm); }
+.fleet-suggest-lead { color: var(--fg); font-weight: 500; white-space: nowrap; }
+.fleet-suggest-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-suggest-actions { display: flex; gap: var(--space-8); flex: none; margin-left: auto; }
+.fleet-membership { display: grid; gap: var(--space-12); min-width: 0; }
+.fleet-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); min-width: 0; }
+.fleet-search { flex: 1 1 200px; min-width: 0; }
+.fleet-chips { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.fleet-chip-count { color: var(--fg-mute); font-size: var(--text-xs); }
+.fleet-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; }
+.fleet-seg > button { height: calc(var(--space-24) + var(--space-2)); padding: 0 var(--space-10); border: 0; background: var(--bg-control); color: var(--fg-dim); font: 500 var(--text-sm) var(--font-sans); cursor: pointer; }
+.fleet-seg > button + button { border-left: 1px solid var(--border-strong); }
+.fleet-seg > button[aria-pressed="true"] { background: var(--bg-selected); color: var(--fg); }
+.fleet-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-16); color: var(--fg-dim); font-size: var(--text-sm); }
+.fleet-legend > span { display: inline-flex; align-items: center; gap: var(--space-6); white-space: nowrap; }
+
+/* One glyph per membership state; the word is in the legend and accessible name. */
+.fleet-glyph { display: inline-block; flex: none; width: 10px; height: 10px; }
+.fleet-glyph.owner { background: var(--accent); border-radius: var(--radius-2xs); }
+.fleet-glyph.replica { background: var(--fg-soft); border-radius: 50%; }
+.fleet-glyph.suggest { border: 1.5px dashed var(--accent); border-radius: 50%; box-sizing: border-box; }
+.fleet-glyph.conflict { width: 11px; background: var(--warn-fg); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.fleet-glyph.none { width: 3px; height: 3px; border-radius: 50%; background: var(--border-strong); }
+.fleet-glyph.unknown { border: 1px solid var(--border-strong); border-radius: var(--radius-2xs); background: repeating-linear-gradient(135deg, transparent 0 3px, var(--border-strong) 3px 5px); box-sizing: border-box; }
+
+/* The grid: header, workspace column, count column and count row stay put. */
+.fleet-grid-wrap { overflow: auto; max-height: min(70vh, 720px); }
+.fleet-grid { width: 100%; border-collapse: separate; border-spacing: 0; font: 400 var(--text-sm)/1.5 var(--font-sans); }
+.fleet-grid :is(th, td) { padding: 0; border-bottom: 1px solid var(--hair); background: var(--bg-elev); text-transform: none; letter-spacing: normal; }
+.fleet-grid thead th { position: sticky; top: 0; z-index: 2; color: var(--fg-mute); font-weight: 400; }
+.fleet-grid thead tr.fam th { height: 26px; padding: 0 var(--space-6); border-left: 1px solid var(--hair); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; text-align: center; white-space: nowrap; }
+.fleet-grid.compact thead tr.num th { top: 26px; }
+.fleet-grid thead tr.num th { height: 32px; border-bottom-color: var(--border); }
+.fleet-grid th.corner { left: 0; z-index: 4; padding: 0 var(--space-14); border-right: 1px solid var(--border); text-align: left; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; }
+.fleet-grid tbody th { position: sticky; left: 0; z-index: 1; max-width: 240px; height: 30px; padding: 0 var(--space-14); border-right: 1px solid var(--border); text-align: left; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fleet-grid tbody th > button { all: unset; cursor: pointer; color: var(--fg); }
+.fleet-grid tbody th > button:hover { color: var(--accent-hi); }
+.fleet-grid tbody th > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.fleet-hostcol, .fleet-cellcol { min-width: 34px; text-align: center; }
+.fleet-grid:not(.compact) .fleet-hostcol, .fleet-grid:not(.compact) .fleet-cellcol { min-width: 72px; }
+.fleet-grid :is(.fleet-hostcol, .fleet-cellcol).famstart { border-left: 1px solid var(--hair); }
+.fleet-hostcol > button { all: unset; position: relative; box-sizing: border-box; display: grid; justify-items: center; align-content: center; gap: 1px; width: 100%; height: 32px; padding: 0 var(--space-6); color: var(--fg-dim); cursor: pointer; }
+.fleet-grid.compact .fleet-hostcol > button { font-family: var(--font-mono); }
+.fleet-hostcol > button:hover, .fleet-hostcol.hl > button { color: var(--fg); }
+.fleet-hostcol > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fleet-hostname { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-hostdot { width: 5px; height: 5px; border-radius: 50%; }
+.fleet-hostoffline { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--text-xs)/1 var(--font-sans); }
+.fleet-hostcol.local .fleet-hostdot { background: var(--accent); }
+.fleet-hostcol.down > button { color: var(--danger-fg); }
+.fleet-hostcol.down .fleet-hostdot { background: var(--state-failed); }
+.fleet-hostcol.offline > button { color: var(--fg-mute); }
+/* A shortened host label reveals its full name on hover and focus. */
+.fleet-hostcol > button[data-full]:is(:hover, :focus-visible)::after { content: attr(data-full); position: absolute; top: calc(100% + var(--space-4)); left: 50%; z-index: 6; transform: translateX(-50%); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: nowrap; pointer-events: none; }
+.fleet-grid td.down { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--hair) 4px 7px), var(--bg-elev); }
+.fleet-cell { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 100%; min-width: 34px; height: 30px; cursor: pointer; }
+.fleet-cell:hover { background: var(--bg-hover); }
+.fleet-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fleet-cell-unknown { display: grid; place-items: center; width: 100%; height: 30px; }
+.fleet-grid tbody tr:hover :is(th, td:not(.down)), .fleet-grid td.hl:not(.down) { background-color: var(--bg-control); }
+.fleet-grid .sum { position: sticky; right: 0; z-index: 1; width: 64px; min-width: 64px; padding: 0 var(--space-14); border-left: 1px solid var(--border); color: var(--fg-dim); text-align: right; }
+.fleet-grid thead th.sum { z-index: 3; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; }
+.fleet-grid tfoot :is(th, td) { position: sticky; bottom: 0; z-index: 2; height: 28px; border-top: 1px solid var(--border); border-bottom: 0; color: var(--fg-mute); font-family: var(--font-mono); text-align: center; }
+.fleet-grid tfoot th { left: 0; z-index: 4; padding: 0 var(--space-14); border-right: 1px solid var(--border); font-family: var(--font-sans); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em; text-align: left; }
+.fleet-grid tfoot td.sum { z-index: 4; }
+.fleet-hostchips { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); }
+.fleet-hostchips > span { display: inline-flex; align-items: center; gap: var(--space-6); color: var(--fg-soft); white-space: nowrap; }
+.fleet-hostchips > span.muted { color: var(--fg-mute); }
+
+/* Drawer content. */
+.fleet-code { margin: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-well); color: var(--fg); font: 400 var(--text-xs)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fleet-dialog-body .fleet-code { font-size: var(--text-xs); }
+.fleet-probe-output > summary, .fleet-script > summary { margin-bottom: var(--space-8); }
+.fleet-drawer-list, .fleet-drawer-group { display: grid; }
+.fleet-drawer-group + .fleet-drawer-group { margin-top: var(--space-12); }
+.fleet-drawer-group > h4 { display: flex; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-6); color: var(--fg); font: 500 var(--text-sm) var(--font-sans); }
+.fleet-drawer-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: var(--space-8); padding: var(--space-6) 0; border-top: 1px solid var(--hair); font-size: var(--text-sm); }
+.fleet-drawer-item .fleet-primary > .muted { font-size: var(--text-xs); }
+.fleet-replica { display: grid; gap: var(--space-12); }
+.fleet-replica > .settings-btn { justify-self: start; }
+
+@container (max-width: 1000px) {
+  .fleet-pair { grid-template-columns: minmax(0, 1fr); }
+  .fleet-host-rows .fleet-row, .fleet-host-rows .fleet-row-head { grid-template-columns: minmax(120px, 1fr) 96px minmax(90px, .8fr) repeat(3, minmax(40px, .6fr)); }
+  .fleet-host-rows .fleet-row > .fleet-host-meta, .fleet-host-rows .fleet-row-head > :nth-child(n+7) { display: none; }
+}
+@container (max-width: 640px) {
+  .fleet-host-rows .fleet-row, .fleet-host-rows .fleet-row-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .fleet-host-rows .fleet-row > :nth-child(n+4), .fleet-host-rows .fleet-row-head > :nth-child(n+3) { display: none; }
+  .fleet-host-rows .fleet-row > :nth-child(3) { grid-column: 1 / -1; }
+  .fleet-mini-cpu { display: flex; gap: var(--space-6); }
+  .fleet-mini-cpu .fleet-mini-label { display: inline; }
+  .fleet-local-rows .fleet-row, .fleet-local-rows .fleet-row-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .fleet-local-rows .fleet-row > :nth-child(n+3), .fleet-local-rows .fleet-row-head > :nth-child(n+3) { display: none; }
+  .fleet-ws-rows .fleet-row, .fleet-ws-rows .fleet-row-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .fleet-ws-rows .fleet-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .fleet-ws-rows .fleet-row-head > :nth-child(2) { display: none; }
+  .fleet-suggest-bar { flex-wrap: wrap; }
+  .fleet-suggest-who { display: none; }
+  .fleet-search { flex-basis: 100%; }
+}

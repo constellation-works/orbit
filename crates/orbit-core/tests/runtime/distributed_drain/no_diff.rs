@@ -2,11 +2,13 @@
 //!
 //! Scenario bodies only; the shared clean-leaf fixture, stand-in commands
 //! and handoff helpers live in `support` (ORB-17794).
-use super::claimed_review::ToOwner;
-use super::*;
-
 mod support;
 mod task_artifacts;
+
+use super::claimed_review::ToOwner;
+use super::*;
+use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
+use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
 
 pub(crate) use support::*;
 
@@ -175,8 +177,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     coverage.delivery_examinations[0].rationale =
         "The delivery adds an empty function that nothing calls yet.".into();
     fixture.attach(COVERAGE_ARTIFACT, serde_json::to_value(&coverage).unwrap());
-    let refused = fixture
-        .bound
+    let refused = orbit_core::test_support::EngineHost::new(&fixture.bound)
         .attach_claim_validation_log(EVIDENCE_AUTHORITY_ARTIFACT, b"{}".to_vec())
         .expect_err("a worker cannot write the owner's witness");
     assert!(refused.to_string().contains("reserved"), "{refused}");
@@ -228,8 +229,13 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
         })
         .unwrap();
     assert!(pruned > 0, "the claim's mutation receipts existed");
-    assert!(owner.show_job_run(&fixture.leaf).is_err());
-    let accepted_coverage = || RuntimeHost::accepted_automation_coverage(owner, &fixture.task);
+    assert!(orbit_core::app::run::show_job_run(owner, &fixture.leaf).is_err());
+    let accepted_coverage = || {
+        RunLifecycle::accepted_automation_coverage(
+            &orbit_core::test_support::EngineHost::new(owner),
+            &fixture.task,
+        )
+    };
     assert_eq!(accepted_coverage().unwrap(), Some(coverage.clone()));
 
     let witness_path = find_file(&owner.paths().global_dir, EVIDENCE_AUTHORITY_ARTIFACT)
@@ -262,8 +268,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     // itself carry no claimed witness.
     let mut replaced = coverage.clone();
     replaced.findings = vec!["ORB-1".into()];
-    let late = fixture
-        .bound
+    let late = orbit_core::test_support::EngineHost::new(&fixture.bound)
         .attach_claim_validation_log(COVERAGE_ARTIFACT, serde_json::to_vec(&replaced).unwrap())
         .expect_err("a landed claim refuses its worker's put");
     assert!(late.to_string().contains("stale_claim"), "{late}");
@@ -293,7 +298,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
 /// whenever it runs, and both it and the gate count every run.
 #[test]
 fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
-    use orbit_core::application::review::ExpectedCandidate;
+    use orbit_core::app::review::ExpectedCandidate;
 
     if !isolated(
         module_path!(),
@@ -377,18 +382,23 @@ fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
         );
         let accepted = fixture.accepted(&handoff);
         if completion == "review" {
-            assert!(owner.landing_start_requests().unwrap().is_empty(), "{job}");
-            owner
-                .approve_handoff_as_operator(
-                    &accepted.handoff_id,
-                    &ExpectedCandidate {
-                        candidate_commit: fixture.base.clone(),
-                        base_commit: fixture.base.clone(),
-                    },
-                    "operator",
-                    "approve-no-diff-expected",
-                )
-                .expect("the operator approves a tagged skip without logs");
+            assert!(
+                orbit_core::app::review::landing_start_requests(owner)
+                    .unwrap()
+                    .is_empty(),
+                "{job}"
+            );
+            orbit_core::app::review::approve_handoff_as_operator(
+                owner,
+                &accepted.handoff_id,
+                &ExpectedCandidate {
+                    candidate_commit: fixture.base.clone(),
+                    base_commit: fixture.base.clone(),
+                },
+                "operator",
+                "approve-no-diff-expected",
+            )
+            .expect("the operator approves a tagged skip without logs");
         }
         let landed = fixture.land(&handoff);
         assert_eq!(landed["evidence"]["delivery"], "no_diff", "{landed}");
@@ -438,8 +448,7 @@ fn an_owner_accepts_a_tagged_skip_that_still_carries_logs_and_checks_them() {
         };
         let path = format!("validation/{}/0.json", handoff.claim_id);
         let content = serde_json::to_vec(&log).unwrap();
-        fixture
-            .bound
+        orbit_core::test_support::EngineHost::new(&fixture.bound)
             .attach_claim_validation_log(&path, content.clone())
             .unwrap();
         handoff.validation.push(HandoffArtifactRef {
@@ -519,11 +528,7 @@ fn owner_refuses_a_no_diff_expected_skip_for_an_untagged_task() {
     );
     fixture.assert_status("in-progress");
     assert!(
-        fixture
-            .pair
-            .wire
-            .owner
-            .accepted_task_handoff(&handoff.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
             .is_err()
     );
     fixture.assert_no_blocked();
@@ -735,11 +740,7 @@ fn no_diff_retains_owner_completion_authority() {
     fixture.settle(&handoff).unwrap();
     fixture.assert_status("review");
     assert!(
-        fixture
-            .pair
-            .wire
-            .owner
-            .landing_start_requests()
+        orbit_core::app::review::landing_start_requests(&fixture.pair.wire.owner)
             .unwrap()
             .is_empty()
     );
@@ -818,8 +819,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                 fixture.attach("no-diff.json", report);
             }
             "oversize_log" => {
-                fixture
-                    .bound
+                orbit_core::test_support::EngineHost::new(&fixture.bound)
                     .attach_claim_validation_log(
                         "implementation-validation.json",
                         vec![b' '; 1_048_577],
@@ -888,8 +888,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     panic!("NoDiff")
                 };
                 let content = vec![b' '; 1_048_577];
-                fixture
-                    .bound
+                orbit_core::test_support::EngineHost::new(&fixture.bound)
                     .attach_claim_validation_log(&evidence.path, content.clone())
                     .unwrap();
                 evidence.sha256 = sha256_hex(&content);
@@ -967,12 +966,11 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
         }
         fixture.assert_status("in-progress");
         assert!(
-            fixture
-                .pair
-                .wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
-                .is_err()
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err()
         );
         fixture.assert_no_blocked();
     }
@@ -1252,10 +1250,15 @@ fn a_replica_lacking_the_owners_baseline_gate_accepts_and_replays_its_deferral()
         let mut fixture = CleanLeaf::gated_on("done", GateOn::OwnerOnly);
         let gate = fixture.gate.as_ref().unwrap().command();
         assert!(
-            RuntimeHost::review_baseline_commands(&fixture.pair.follower).is_empty(),
+            HostEnvironment::review_baseline_commands(&orbit_core::test_support::EngineHost::new(
+                &fixture.pair.follower
+            ))
+            .is_empty(),
             "{job}: the replica's own configuration names no baseline gate"
         );
-        let gates = RuntimeHost::validation_gates(&fixture.bound);
+        let gates = HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
+            &fixture.bound,
+        ));
         assert_eq!(
             gates.source,
             orbit_types::workflow::ValidationGateSource::OwnerContract,
@@ -1294,7 +1297,9 @@ fn a_deferral_of_a_replica_only_gate_is_refused_naming_the_owners_gates() {
         let mut fixture = CleanLeaf::gated_on("done", GateOn::FollowerOnly);
         let refusal = check_deferral(
             &fixture.deferral(false),
-            &RuntimeHost::validation_gates(&fixture.bound),
+            &HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
+                &fixture.bound,
+            )),
             &fixture.base,
         )
         .unwrap_err();
@@ -1343,7 +1348,11 @@ fn a_claimed_known_red_log_is_accepted_only_on_the_owners_own_base_run() {
         fixture.attach_coverage();
         let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
         let owner = &fixture.pair.wire.owner;
-        let artifacts = RuntimeHost::get_task_artifacts(owner, &fixture.task).unwrap();
+        let artifacts = RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(owner),
+            &fixture.task,
+        )
+        .unwrap();
         let logs = handoff
             .validation
             .iter()
@@ -1405,7 +1414,9 @@ fn a_claimed_known_red_log_is_accepted_only_on_the_owners_own_base_run() {
             );
             fixture.assert_status("backlog");
             assert!(known_red.is_empty(), "{known_red:?}");
-            assert!(owner.accepted_task_handoff(&handoff.claim_id).is_err());
+            assert!(
+                orbit_core::app::review::accepted_task_handoff(owner, &handoff.claim_id).is_err()
+            );
         }
         fixture.assert_no_blocked();
     }
@@ -1558,7 +1569,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
     // The fixture's URL redirect gives the published bare origin its own
     // repository identity; carry the identity the public observer reads.
     delivered.candidate = orbit_engine::observe_published_candidate(
-        &pair.wire.owner,
+        &orbit_core::test_support::EngineHost::new(&pair.wire.owner),
         &pair.owner_repo,
         &delivered.candidate,
     )
@@ -1612,9 +1623,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
             }),
         )
         .unwrap();
-    let error = pair
-        .wire
-        .owner
+    let error = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .run_tool_with_context(
             "orbit.drain.claim.settle",
             json!({"claim_id": delivered.claim_id, "run_id": leaf,
@@ -1639,9 +1648,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
     assert_eq!(red.runs(), 0, "an off-branch report runs no owner command");
     assert_eq!(pair.owner_status(task), "in-progress");
     assert!(
-        pair.wire
-            .owner
-            .accepted_task_handoff(&delivered.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &delivered.claim_id)
             .is_err()
     );
     assert!(
@@ -1694,7 +1701,7 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
         let leaf_runs = red.runs();
         red.runs_as(base);
 
-        pair.follower.deliver_recorded_pull_settlements();
+        deliver_recorded_pull_settlements(&pair.follower);
         assert_eq!(
             pair.wire.calls("orbit.drain.claim.settle").len(),
             1,
@@ -1706,15 +1713,12 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
             "{case}: the owner ran the base itself"
         );
         let claim = pair.owner_claim(&handoff.claim_id);
-        let follower = pair
-            .follower
-            .pull_leaf_claim(&fixture.leaf)
-            .unwrap()
-            .unwrap();
+        let follower =
+            orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
+                .unwrap()
+                .unwrap();
         assert!(
-            pair.wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
+            orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &handoff.claim_id)
                 .is_err(),
             "{case}: the leaf's log is never accepted"
         );
@@ -1728,22 +1732,21 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
                     && refused.reason.contains("lacked a tool"),
                 "{case}: {refused:?}"
             );
-            assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 1);
+            assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 1);
 
             // The follower delivers the same settlement again once its
             // backoff elapses, and the owner answers the same.
             pair.elapse_settlement_backoff(&fixture.leaf);
-            pair.follower.deliver_recorded_pull_settlements();
+            deliver_recorded_pull_settlements(&pair.follower);
             assert_eq!(
                 pair.wire.calls("orbit.drain.claim.settle").len(),
                 2,
                 "{case}"
             );
-            let follower = pair
-                .follower
-                .pull_leaf_claim(&fixture.leaf)
-                .unwrap()
-                .unwrap();
+            let follower =
+                orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(follower.settlement_phase, "settling", "{case}");
             assert_eq!(
                 follower.settlement_refusal.map(|refused| refused.refusals),
@@ -1775,7 +1778,7 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
             "{case}: {refusal}"
         );
         assert_eq!(
-            pair.follower.pending_pull_settlements().unwrap().count,
+            pending_pull_settlements(&pair.follower).unwrap().count,
             0,
             "{case}: the slot is free"
         );
@@ -1848,7 +1851,7 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         ..SupervisorSeam::default()
     };
     let settle = |owner: &OrbitRuntime| {
-        owner
+        orbit_core::test_support::EngineHost::new(owner)
             .run_tool_with_context(
                 "orbit.drain.claim.settle",
                 json!({
@@ -1914,7 +1917,7 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         assert_eq!(red.runs(), leaf_runs + 1, "settle retries reuse the cut");
     }
     fixture.assert_status("in-progress");
-    assert!(owner.accepted_task_handoff(&handoff.claim_id).is_err());
+    assert!(orbit_core::app::review::accepted_task_handoff(&owner, &handoff.claim_id).is_err());
     assert!(
         fixture.pair.owner_task(&fixture.task)["history"]
             .as_array()
@@ -1936,7 +1939,7 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
 fn a_claimed_already_resolved_base_replays_its_named_tests_and_completes_without_a_pr() {
     for job in NO_DIFF_ROUTES {
         let replay = Replay::new();
-        let fixture = CleanLeaf::resolved(&replay, &[Replay::SELECTOR]);
+        let fixture = CleanLeaf::resolved_without_report(&replay, &[Replay::SELECTOR]);
         let handoff = fixture.run_clean_pipeline(job);
         assert_eq!(
             replay.runs(),
@@ -1948,6 +1951,30 @@ fn a_claimed_already_resolved_base_replays_its_named_tests_and_completes_without
         );
         assert_eq!(handoff.candidate.candidate, handoff.candidate.base, "{job}");
         assert_eq!(handoff.candidate.base.commit, fixture.base, "{job}");
+        let HandoffDelivery::NoDiff { evidence } = &handoff.candidate.delivery else {
+            panic!("{job}: expected the NoDiff checkpoint")
+        };
+        let artifacts = fixture.owner_artifacts();
+        assert!(
+            artifacts
+                .iter()
+                .all(|artifact| artifact.path != "no-diff.json"),
+            "{job}: this fixture has no artifact-backed report"
+        );
+        let checkpoint = artifacts
+            .iter()
+            .find(|artifact| artifact.path == evidence.path)
+            .expect("the owner holds the report-free verifier checkpoint");
+        let checkpoint: Value = serde_json::from_slice(&checkpoint.content).unwrap();
+        assert_eq!(checkpoint["decision"], "verified_already_resolved", "{job}");
+        assert_eq!(checkpoint["task_id"], fixture.task, "{job}");
+        assert_eq!(checkpoint["job_run_id"], fixture.leaf, "{job}");
+        assert_eq!(checkpoint["base_sha"], fixture.base, "{job}");
+        assert_eq!(
+            checkpoint["already_resolved_evidence"]["selectors"],
+            json!([Replay::SELECTOR]),
+            "{job}"
+        );
         assert_eq!(
             fixture.owner_validated_commands(&handoff),
             vec![CHECK.to_string(), Replay::host_command()],
@@ -1968,6 +1995,230 @@ fn a_claimed_already_resolved_base_replays_its_named_tests_and_completes_without
         assert_settles_to_review(&fixture, &handoff, job);
         fixture.land(&handoff);
         assert_eq!(fixture.pair.owner_status(&fixture.task), "done", "{job}");
+        fixture.assert_no_blocked();
+    }
+}
+
+/// An overlapping required command and native replay retain separate evidence,
+/// for both report-free and report-backed clean handoffs.
+#[cfg(unix)]
+fn overlapping_required_command_and_replay_settle_with_separate_valid_evidence() {
+    for report in [false, true] {
+        for job in NO_DIFF_ROUTES {
+            let replay = Replay::new();
+            let mut fixture = CleanLeaf::build_requiring(
+                false,
+                "done",
+                &[],
+                report.into(),
+                None,
+                &Replay::host_command(),
+                FixtureHosts {
+                    follower_config: &replay.config(),
+                    owner_os: None,
+                    follower_os: None,
+                },
+            );
+            fixture.input["implementation"]["already_resolved"] =
+                json!({"selectors": [Replay::SELECTOR]});
+            let handoff = fixture.run_clean_pipeline(job);
+            assert_eq!(
+                fixture.owner_validated_commands(&handoff),
+                vec![Replay::host_command(), Replay::host_command()],
+                "{job} (report={report})"
+            );
+            assert_ne!(handoff.validation[0].path, handoff.validation[1].path);
+            assert_eq!(replay.runs().len(), 2);
+
+            let mut missing = handoff.clone();
+            missing.validation.pop();
+            assert!(
+                fixture.settle(&missing).is_err(),
+                "{job} (report={report}): required check alone is not replay evidence"
+            );
+            let mut repeated = handoff.clone();
+            repeated.validation[1] = repeated.validation[0].clone();
+            assert!(
+                fixture.settle(&repeated).is_err(),
+                "{job} (report={report}): one artifact cannot stand in for both runs"
+            );
+
+            let reference = &handoff.validation[1];
+            let artifact = fixture
+                .pair
+                .wire
+                .owner
+                .get_task_artifact(&fixture.task, &reference.path)
+                .unwrap()
+                .unwrap();
+            let original: Value = serde_json::from_slice(&artifact.content).unwrap();
+            let mut invalid = original.clone();
+            invalid["run_id"] = json!("another-run");
+            let content = serde_json::to_vec(&invalid).unwrap();
+            let invalid_path = format!("{}.wrong-run", reference.path);
+            fixture.attach(&invalid_path, invalid);
+            let mut wrong_run = handoff.clone();
+            wrong_run.validation[1].path = invalid_path;
+            wrong_run.validation[1].sha256 = sha256_hex(&content);
+            assert!(
+                fixture.settle(&wrong_run).is_err(),
+                "{job} (report={report}): replay must match the claim run"
+            );
+
+            let mut unrelated_dup = handoff.clone();
+            for index in 0..2 {
+                let mut extra = original.clone();
+                extra["command"] = json!(CHECK);
+                let extra_bytes = serde_json::to_vec(&extra).unwrap();
+                let extra_path = format!("{}.unrelated-{index}", reference.path);
+                fixture.attach(&extra_path, extra);
+                unrelated_dup.validation.push(HandoffArtifactRef {
+                    path: extra_path,
+                    sha256: sha256_hex(&extra_bytes),
+                });
+            }
+            let error = fixture
+                .settle(&unrelated_dup)
+                .expect_err("unrelated duplicate commands must remain refused");
+            assert!(
+                error.to_string().contains("validation command duplicated"),
+                "{job} (report={report}): {error}"
+            );
+
+            let mut third_overlap = handoff.clone();
+            let extra_path = format!("{}.third-overlap", reference.path);
+            fixture.attach(&extra_path, original);
+            third_overlap.validation.push(HandoffArtifactRef {
+                path: extra_path,
+                sha256: reference.sha256.clone(),
+            });
+            assert!(
+                fixture.settle(&third_overlap).is_err(),
+                "{job} (report={report}): more than two logs for an overlapping command must be refused"
+            );
+
+            if report {
+                let HandoffDelivery::NoDiff { evidence } = &handoff.candidate.delivery else {
+                    panic!("{job}: expected NoDiff")
+                };
+                let artifacts = fixture.owner_artifacts();
+                assert!(
+                    artifacts
+                        .iter()
+                        .any(|artifact| artifact.path == "no-diff.json"),
+                    "{job}: report-backed overlap retains no-diff.json"
+                );
+                let checkpoint = artifacts
+                    .iter()
+                    .find(|artifact| artifact.path == evidence.path)
+                    .expect("owner holds the report-backed NoDiff checkpoint");
+                let checkpoint: Value = serde_json::from_slice(&checkpoint.content).unwrap();
+                assert_eq!(checkpoint["decision"], "verified_no_diff", "{job}");
+                assert_eq!(
+                    checkpoint["already_resolved_evidence"]["selectors"],
+                    json!([Replay::SELECTOR]),
+                    "{job}"
+                );
+            }
+
+            assert_settles_to_review(&fixture, &handoff, job);
+            fixture.land(&handoff);
+            fixture.assert_status("done");
+        }
+    }
+}
+
+/// Missing replay evidence cannot settle, even when other required checks pass.
+#[cfg(unix)]
+fn a_report_free_already_resolved_checkpoint_requires_its_replay_log() {
+    for empty_required in [false, true] {
+        let replay = Replay::new();
+        let fixture = if empty_required {
+            CleanLeaf::resolved_without_required_commands(&replay, &[Replay::SELECTOR])
+        } else {
+            CleanLeaf::resolved_without_report(&replay, &[Replay::SELECTOR])
+        };
+        let handoff = fixture.prepare_handoff();
+        let mut missing = handoff.clone();
+        missing.validation.retain(|reference| {
+            let artifact = fixture
+                .pair
+                .wire
+                .owner
+                .get_task_artifact(&fixture.task, &reference.path)
+                .unwrap()
+                .unwrap();
+            let log: HandoffValidationLog = serde_json::from_slice(&artifact.content).unwrap();
+            log.command != Replay::host_command()
+        });
+        let error = fixture
+            .settle(&missing)
+            .expect_err("missing replay must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("already-resolved selector replay validation missing or failed"),
+            "{error}"
+        );
+        fixture.assert_status("in-progress");
+        assert!(
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err()
+        );
+        fixture.assert_no_blocked();
+        assert_settles_to_review(&fixture, &handoff, "passing replay");
+        fixture.land(&handoff);
+        fixture.assert_status("done");
+    }
+}
+
+/// The owner still binds report-free already-resolved checkpoints to the
+/// claimed task and run and accepts only verifier decisions it understands.
+#[cfg(unix)]
+fn a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards() {
+    for (field, value) in [
+        ("task_id", "another-task"),
+        ("job_run_id", "another-run"),
+        ("decision", "verified_already_resolved_v2"),
+    ] {
+        let replay = Replay::new();
+        let fixture = CleanLeaf::resolved_without_report(&replay, &[Replay::SELECTOR]);
+        let mut handoff = fixture.prepare_handoff();
+        let HandoffDelivery::NoDiff { evidence } = &mut handoff.candidate.delivery else {
+            panic!("expected NoDiff")
+        };
+        let artifact = fixture
+            .pair
+            .wire
+            .owner
+            .get_task_artifact(&fixture.task, &evidence.path)
+            .unwrap()
+            .unwrap();
+        let mut checkpoint: Value = serde_json::from_slice(&artifact.content).unwrap();
+        checkpoint[field] = json!(value);
+        let content = serde_json::to_vec(&checkpoint).unwrap();
+        fixture.attach(&evidence.path, checkpoint);
+        evidence.sha256 = sha256_hex(&content);
+
+        let error = fixture.settle(&handoff).expect_err(field);
+        assert!(
+            error
+                .to_string()
+                .contains("NoDiff requires this task/run's verified clean-tree checkpoint"),
+            "{field}: {error}"
+        );
+        fixture.assert_status("in-progress");
+        assert!(
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err(),
+            "{field}: invalid evidence must not be journaled as accepted"
+        );
         fixture.assert_no_blocked();
     }
 }
@@ -2161,5 +2412,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     a_claimed_already_resolved_base_replays_its_named_tests_and_completes_without_a_pr_scenarios,
     a_claimed_already_resolved_base_replays_its_named_tests_and_completes_without_a_pr,
+    overlapping_required_command_and_replay_settle_with_separate_valid_evidence,
+    a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards,
+    a_report_free_already_resolved_checkpoint_requires_its_replay_log,
     a_failing_already_resolved_replay_blocks_the_task_with_its_output
 );

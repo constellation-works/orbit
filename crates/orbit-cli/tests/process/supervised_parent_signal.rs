@@ -13,6 +13,11 @@
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+#[path = "backend_guard.rs"]
+mod backend_guard;
+
+use orbit_common::test_env;
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
@@ -20,14 +25,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-
-use crate::bound_server::{Announcement, BoundServer};
-use orbit_common::test_env;
-use serde_json::{Value, json};
 use tempfile::{Builder, TempDir};
 
-#[path = "backend_guard.rs"]
-mod backend_guard;
+use crate::bound_server::{Announcement, BoundServer};
 use backend_guard::{BackendGuard, BackendReadiness};
 
 const BACKEND_ENTRY: &str = "supervised_parent_signal::signal_fixture_backend";
@@ -159,8 +159,10 @@ fn mcp_listen_exits_on_sigterm_while_plugin_child_runs() {
             .any(|tool| tool["name"] == "signalfixture_wait"),
         "the supervising plugin tool must be advertised: {listed}"
     );
-    if !orbit_exec::macos_sandbox_test_guard("mcp_listen_exits_on_sigterm_while_plugin_child_runs")
-    {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "mcp_listen_exits_on_sigterm_while_plugin_child_runs",
+    ) {
         return;
     }
     // The backend receives Orbit's canonical root; the receiver must identify
@@ -335,7 +337,10 @@ spec:
 fn cli_ctrl_c_during_proc_spawn_reports_interrupt() {
     // `proc.spawn` confines its child with Seatbelt on macOS, which a nested
     // agent sandbox refuses to apply [ORB-15409].
-    if !orbit_exec::macos_sandbox_test_guard("cli_ctrl_c_during_proc_spawn_reports_interrupt") {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "cli_ctrl_c_during_proc_spawn_reports_interrupt",
+    ) {
         return;
     }
     let fixture = Fixture::init();

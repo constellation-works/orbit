@@ -1,12 +1,13 @@
 use clap::Args;
-use orbit_core::bootstrap::init::{InitOptions, allocated_task_prefix, init_global};
-use orbit_core::{OrbitError, OrbitRuntime};
-use orbit_registry::workspace_registry::global_orbit_dir;
+use orbit_common::OrbitError;
+use orbit_common::{Env, env_vars};
+use orbit_core::app::workspace::{InitOptions, allocated_task_prefix, init_global};
 use orbit_registry::{
     MachineIdentityOutcome, MachineIdentityState, NewMachineIdentity, ensure_machine_identity,
     inspect_machine_identity, os_hostname,
 };
 use orbit_types::identity::{validate_machine_name, validate_new_task_prefix};
+use serde_json::json;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,18 +15,27 @@ use super::collect_config_seed_for_init;
 use super::human_crew::{self, HumanCrewReport};
 use super::prompt_stdin;
 use super::registered_workspaces::{WorkspaceSeed, seed_registered_workspaces};
-use serde_json::json;
+use crate::command::{CommandOut, CommandOutput, Payload};
+use crate::entry::resolved::Resolved;
 
-use crate::command::{CommandOut, CommandOutput, Execute, Payload};
+const MAX_MACHINE_NAME_ATTEMPTS: usize = 4;
+
+const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
 
 #[derive(Args)]
 #[command(
     about = "Initialize the global Orbit root (~/.orbit)",
-    after_help = "On Linux, sandbox preparation failures warn and initialization continues.\n\
-                  linux-bwrap dispatch stays blocked until orbit doctor providers reports\n\
-                  the sandbox ready. Fix the cause named in the warning,\n\
-                  then retry with orbit init --host-prerequisites-only. JSON output includes\n\
-                  linux_sandbox.status (ready, skipped, or not_ready) and its reason."
+    after_help = "On Linux, sandbox preparation failures warn and initialization continues. \
+                  linux-bwrap dispatch stays blocked until `orbit doctor providers` reports \
+                  the sandbox ready. Fix the cause named in the warning, then retry with \
+                  `orbit init --host-prerequisites-only`.",
+    after_long_help = "On Linux, sandbox preparation failures warn and initialization \
+                       continues. linux-bwrap dispatch stays blocked until `orbit doctor \
+                       providers` reports the sandbox ready. Fix the cause named in the \
+                       warning, then retry with `orbit init --host-prerequisites-only`.\n\n\
+                       JSON output includes `linux_sandbox.status` (`ready`, `skipped` or \
+                       `not_ready`) and its reason. What each status means: installed \
+                       orbit-setup skill `references/linux-sandbox.md`."
 )]
 pub struct InitCommand {
     /// Reset the global Orbit root (~/.orbit/) to shipped defaults before
@@ -44,7 +54,7 @@ pub struct InitCommand {
     /// ready
     #[arg(
         long,
-        env = "ORBIT_SKIP_HOST_PREREQUISITES",
+        env = env_vars::ORBIT_SKIP_HOST_PREREQUISITES,
         value_parser = clap::builder::FalseyValueParser::new()
     )]
     pub skip_host_prerequisites: bool,
@@ -75,33 +85,34 @@ pub struct InitCommand {
     pub human_name: Option<String>,
 }
 
-impl Execute for InitCommand {
-    fn execute(self, _runtime: &OrbitRuntime) -> CommandOut {
-        self.run(None)
-    }
-}
-
 impl InitCommand {
     /// Prepare the Linux sandbox prerequisites unless the operator opted out.
     #[cfg(target_os = "linux")]
-    fn prepare_linux_host(&self) -> Result<LinuxSandboxReadiness, OrbitError> {
+    fn prepare_linux_host(&self, env: &Env) -> Result<LinuxSandboxReadiness, OrbitError> {
         if self.skip_host_prerequisites {
             Ok(LinuxSandboxReadiness::skipped(
                 "host preparation skipped; `orbit doctor providers` reports readiness",
             ))
         } else {
-            super::linux_host::prepare(self.non_interactive).map(|reason| LinuxSandboxReadiness {
-                status: LinuxSandboxStatus::Ready,
-                reason,
+            super::linux_host::prepare(self.non_interactive, env).map(|reason| {
+                LinuxSandboxReadiness {
+                    status: LinuxSandboxStatus::Ready,
+                    reason,
+                }
             })
         }
     }
 
-    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
-        self.run(root_override)
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
+        self.run(root_override, env, resolved)
     }
 
-    fn run(self, root_override: Option<&Path>) -> CommandOut {
+    fn run(self, root_override: Option<&Path>, env: &Env, resolved: &Resolved) -> CommandOut {
         if self.host_prerequisites_only {
             if root_override.is_some()
                 || self.force
@@ -115,7 +126,7 @@ impl InitCommand {
                 ));
             }
             #[cfg(target_os = "linux")]
-            eprintln!("Linux sandbox: {}", self.prepare_linux_host()?.reason);
+            eprintln!("Linux sandbox: {}", self.prepare_linux_host(env)?.reason);
             return Ok(CommandOutput::Silent);
         }
         // Reject a malformed or (non-interactively) missing --machine-name/
@@ -125,16 +136,18 @@ impl InitCommand {
         // [ORB-12112].
         reject_invalid_fresh_identity_inputs(
             root_override,
+            resolved,
             self.force,
             self.non_interactive,
             self.machine_name.as_deref(),
             self.task_prefix.as_deref(),
         )?;
         human_crew::reject_unusable_human_name(
-            &resolve_global_root(root_override)?.join("config.toml"),
+            &resolve_global_root(root_override, resolved)?.join("config.toml"),
             self.force,
             self.non_interactive,
             self.human_name.as_deref(),
+            env,
         )?;
         // A custom root is used for isolated fixtures and does not authorize
         // changes to the machine's package/security policy. Normal init and
@@ -143,7 +156,7 @@ impl InitCommand {
         let linux_sandbox = if root_override.is_some() {
             LinuxSandboxReadiness::skipped("host preparation skipped for a custom Orbit root")
         } else {
-            self.prepare_linux_host()
+            self.prepare_linux_host(env)
                 .unwrap_or_else(|error| LinuxSandboxReadiness {
                     status: LinuxSandboxStatus::NotReady,
                     reason: error.to_string(),
@@ -151,8 +164,13 @@ impl InitCommand {
         };
         #[cfg(target_os = "linux")]
         linux_sandbox.report();
-        let config_seed =
-            collect_config_seed_for_init(root_override, self.force, self.non_interactive)?;
+        let config_seed = collect_config_seed_for_init(
+            root_override,
+            resolved,
+            self.force,
+            self.non_interactive,
+            env,
+        )?;
         let result = init_global(
             root_override,
             InitOptions {
@@ -168,6 +186,7 @@ impl InitCommand {
         // document rather than replacing one.
         let identity = ensure_machine_identity_for_init(
             root_override,
+            resolved,
             self.non_interactive,
             self.machine_name,
             self.task_prefix,
@@ -175,22 +194,28 @@ impl InitCommand {
         // After the identity, like it a `config.toml` edit init alone makes:
         // the operator's own crew for work no agent picks up.
         let human_crew = human_crew::ensure_human_crew_for_init(
-            &resolve_global_root(root_override)?.join("config.toml"),
+            &resolve_global_root(root_override, resolved)?.join("config.toml"),
             self.non_interactive,
             self.human_name,
+            env,
         )?;
         // First-run creation of the scheduler store belongs to init, so the
         // routine reads that follow find it (STD-01 R31). The store rejects
         // parent-relative paths, so it takes the canonical root.
-        let global_root = std::fs::canonicalize(resolve_global_root(root_override)?)?;
-        orbit_core::application::routines::ensure_routine_store(&global_root)?;
+        let global_root = std::fs::canonicalize(resolve_global_root(root_override, resolved)?)?;
+        orbit_core::app::routine::ensure_routine_store(
+            orbit_core::app::workspace::store_opener(),
+            &global_root,
+        )?;
         // A release that ships a workspace routine or auto-task must reach
         // every registered workspace here, not only at the next `workspace sync`.
-        let registered =
-            seed_registered_workspaces(&resolve_global_root(root_override)?, &identity.id);
+        let registered = seed_registered_workspaces(
+            &resolve_global_root(root_override, resolved)?,
+            &identity.id,
+        );
         let mut managed_asset_warnings = result.managed_asset_warnings;
         managed_asset_warnings.extend(registered.warnings);
-        let paths = reported_init_paths(root_override);
+        let paths = reported_init_paths(root_override, env);
         Ok(init_payload(
             &identity,
             &human_crew,
@@ -215,10 +240,86 @@ impl InitCommand {
     }
 }
 
-fn resolve_global_root(root_override: Option<&Path>) -> Result<PathBuf, OrbitError> {
+/// The machine identity as `orbit init` reports it.
+struct IdentityReport {
+    outcome: &'static str,
+    name: String,
+    id: String,
+    task_prefix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InitOutput {
+    skills_root: &'static str,
+    refreshed_skill_files: usize,
+    created_skills_symlink: bool,
+    config_path: &'static str,
+    created_config: bool,
+    refreshed_default_activities: usize,
+    retired_default_activities: usize,
+    refreshed_default_jobs: usize,
+    retired_default_jobs: usize,
+    managed_asset_warnings: Vec<String>,
+    refreshed_default_executors: usize,
+    refreshed_default_policies: usize,
+    workspace_seeds: Vec<WorkspaceSeed>,
+    #[cfg(target_os = "linux")]
+    linux_sandbox: LinuxSandboxReadiness,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum LinuxSandboxStatus {
+    Ready,
+    Skipped,
+    NotReady,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct LinuxSandboxReadiness {
+    status: LinuxSandboxStatus,
+    reason: String,
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxSandboxReadiness {
+    fn skipped(reason: &str) -> Self {
+        Self {
+            status: LinuxSandboxStatus::Skipped,
+            reason: reason.to_string(),
+        }
+    }
+
+    fn report(&self) {
+        if self.status == LinuxSandboxStatus::NotReady {
+            eprintln!(
+                "warning: Linux sandbox is not ready: {}; initialization continues. \
+                 Fix the cause named in the warning, then retry \
+                 `orbit init --host-prerequisites-only`. linux-bwrap dispatch stays blocked \
+                 until `orbit doctor providers` reports the sandbox ready.",
+                self.reason
+            );
+        } else {
+            eprintln!("Linux sandbox: {}", self.reason);
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+struct ReportedInitPaths {
+    skills_root: &'static str,
+    config_path: &'static str,
+}
+
+fn resolve_global_root(
+    root_override: Option<&Path>,
+    resolved: &Resolved,
+) -> Result<PathBuf, OrbitError> {
     match root_override {
         Some(root) => Ok(root.to_path_buf()),
-        None => global_orbit_dir(),
+        None => resolved.global_orbit_dir().map(Path::to_path_buf),
     }
 }
 
@@ -272,12 +373,13 @@ fn validate_fresh_identity_flags(
 /// An ordinary re-init preserves a present identity and ignores these flags.
 fn reject_invalid_fresh_identity_inputs(
     root_override: Option<&Path>,
+    resolved: &Resolved,
     force: bool,
     non_interactive: bool,
     machine_name: Option<&str>,
     task_prefix: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let global_root = resolve_global_root(root_override)?;
+    let global_root = resolve_global_root(root_override, resolved)?;
     let identity = inspect_machine_identity(&global_root)?;
     if !force && !matches!(identity, MachineIdentityState::Absent) {
         return Ok(());
@@ -342,11 +444,12 @@ fn minted_prefix_conflict(
 /// create); a present identity is preserved unchanged.
 fn ensure_machine_identity_for_init(
     root_override: Option<&Path>,
+    resolved: &Resolved,
     non_interactive: bool,
     machine_name: Option<String>,
     task_prefix: Option<String>,
 ) -> Result<IdentityReport, OrbitError> {
-    let global_root = resolve_global_root(root_override)?;
+    let global_root = resolve_global_root(root_override, resolved)?;
     let requested_name = machine_name.clone();
     let requested_prefix = task_prefix.clone();
     let closure_root = global_root.clone();
@@ -403,28 +506,18 @@ fn ensure_machine_identity_for_init(
     })
 }
 
-/// The machine identity as `orbit init` reports it.
-struct IdentityReport {
-    outcome: &'static str,
-    name: String,
-    id: String,
-    task_prefix: String,
-}
-
 fn prompt_machine_name() -> Result<String, OrbitError> {
     let default = os_hostname();
     let prompt = match default.as_deref() {
         Some(name) => format!("Machine name [{name}]: "),
         None => "Machine name: ".to_string(),
     };
-    let stderr = io::stderr();
+    let stderr = crate::output::common::sink::stderr();
     let mut output = stderr.lock();
     collect_machine_name(&prompt, default, &mut output, |prompt, output| {
         prompt_stdin::read_trimmed_line(prompt, output).map_err(prompt_io_to_orbit)
     })
 }
-
-const MAX_MACHINE_NAME_ATTEMPTS: usize = 4;
 
 fn collect_machine_name<W, F>(
     prompt: &str,
@@ -463,10 +556,8 @@ where
     )))
 }
 
-const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
-
 fn prompt_task_prefix() -> Result<String, OrbitError> {
-    let stderr = io::stderr();
+    let stderr = crate::output::common::sink::stderr();
     let mut output = stderr.lock();
     collect_task_prefix(&mut output, |prompt, output| {
         prompt_stdin::read_trimmed_line(prompt, output).map_err(prompt_io_to_orbit)
@@ -589,73 +680,10 @@ fn init_payload(
     Payload::detail(doc, text).into()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct InitOutput {
-    skills_root: &'static str,
-    refreshed_skill_files: usize,
-    created_skills_symlink: bool,
-    config_path: &'static str,
-    created_config: bool,
-    refreshed_default_activities: usize,
-    retired_default_activities: usize,
-    refreshed_default_jobs: usize,
-    retired_default_jobs: usize,
-    managed_asset_warnings: Vec<String>,
-    refreshed_default_executors: usize,
-    refreshed_default_policies: usize,
-    workspace_seeds: Vec<WorkspaceSeed>,
-    #[cfg(target_os = "linux")]
-    linux_sandbox: LinuxSandboxReadiness,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-enum LinuxSandboxStatus {
-    Ready,
-    Skipped,
-    NotReady,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-struct LinuxSandboxReadiness {
-    status: LinuxSandboxStatus,
-    reason: String,
-}
-
-#[cfg(target_os = "linux")]
-impl LinuxSandboxReadiness {
-    fn skipped(reason: &str) -> Self {
-        Self {
-            status: LinuxSandboxStatus::Skipped,
-            reason: reason.to_string(),
-        }
-    }
-
-    fn report(&self) {
-        if self.status == LinuxSandboxStatus::NotReady {
-            eprintln!(
-                "warning: Linux sandbox is not ready: {}; initialization continues. \
-                 Fix the cause named in the warning, then retry \
-                 `orbit init --host-prerequisites-only`. linux-bwrap dispatch stays blocked \
-                 until `orbit doctor providers` reports the sandbox ready.",
-                self.reason
-            );
-        } else {
-            eprintln!("Linux sandbox: {}", self.reason);
-        }
-    }
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-struct ReportedInitPaths {
-    skills_root: &'static str,
-    config_path: &'static str,
-}
-
-fn reported_init_paths(root_override: Option<&Path>) -> ReportedInitPaths {
-    if root_override.is_some_and(|path| !orbit_core::runtime::is_global_orbit_root(path)) {
+fn reported_init_paths(root_override: Option<&Path>, env: &Env) -> ReportedInitPaths {
+    if root_override
+        .is_some_and(|path| !orbit_core::app::workspace::is_global_orbit_root(env, path))
+    {
         ReportedInitPaths {
             skills_root: "<custom orbit root>/skills",
             config_path: "<custom orbit root>/config.toml",

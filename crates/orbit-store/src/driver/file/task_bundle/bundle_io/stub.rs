@@ -1,11 +1,12 @@
 //! Unpublished-stub detection and reaping for bundle directories that never
 //! received a `task.yaml`.
 
-use crate::driver::file::task_bundle::bundle_io::write::cleanup_partial_bundle;
 use orbit_common::OrbitError;
 use orbit_types::task::TASK_ENVELOPE_FILE_NAME;
 use std::fs::{self};
 use std::path::Path;
+
+use crate::driver::file::task_bundle::bundle_io::write::cleanup_partial_bundle;
 
 /// In-directory lock residue left by an aborted create. The live bundle lock
 /// lives beside the directory; this name is only leftover residue.

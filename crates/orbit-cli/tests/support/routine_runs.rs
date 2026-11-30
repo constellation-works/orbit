@@ -1,16 +1,15 @@
 //! Own every routine fixture worker through teardown, including unwinds.
 
+use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
+use orbit_common::test_env;
+use orbit_core::app::run::JobRunListParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workflow::JobRun;
+use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-
-use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
-use orbit_common::test_env;
-use orbit_core::OrbitRuntime;
-use orbit_core::application::job::JobRunListParams;
-use orbit_types::workflow::JobRun;
-use serde_json::Value;
 use tempfile::TempDir;
 
 pub(super) struct RoutineRuns {
@@ -104,9 +103,11 @@ impl RoutineRuns {
                         .map_err(|error| error.to_string())?;
                 // Discover every admission, including the --wait seed and a
                 // sweep which failed before retain_sweep could inspect stdout.
-                let runs = runtime
-                    .list_job_runs_observed(JobRunListParams::default())
-                    .map_err(|error| error.to_string())?;
+                let runs = orbit_core::app::run::list_job_runs_observed(
+                    &runtime,
+                    JobRunListParams::default(),
+                )
+                .map_err(|error| error.to_string())?;
                 for run in runs {
                     match settle_run(&runtime, &run.run_id) {
                         Ok(run) => observed.push(run),
@@ -133,37 +134,6 @@ impl RoutineRuns {
     }
 }
 
-fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
-    let deadline = Instant::now() + test_env::FIXTURE_STEP_DEADLINE;
-    let mut cancelled = false;
-    loop {
-        let run = runtime
-            .show_job_run(id)
-            .map_err(|error| error.to_string())?;
-        let exited = run.pid.is_none_or(|pid| {
-            probe_process_liveness(pid, run.pid_start_time.as_deref()) == ProcessLiveness::Exited
-        });
-        if run.state.is_terminal() && exited {
-            return Ok(run);
-        }
-        if Instant::now() >= deadline {
-            if cancelled {
-                return Err(format!(
-                    "worker did not stop after cancellation: {run:?} ({})",
-                    test_env::host_load()
-                ));
-            }
-            runtime
-                .cancel_job_run(id)
-                .map_err(|error| error.to_string())?;
-            cancelled = true;
-        }
-        // After cancellation, allow its confirmed process termination to be
-        // observed on the next pass; this is not a second unbounded wait.
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 impl Drop for RoutineRuns {
     fn drop(&mut self) {
         if let Err(error) = self.settle() {
@@ -178,5 +148,33 @@ impl Drop for RoutineRuns {
                 panic!("fixture workers did not settle: {error}");
             }
         }
+    }
+}
+
+fn settle_run(runtime: &OrbitRuntime, id: &str) -> Result<JobRun, String> {
+    let deadline = Instant::now() + test_env::FIXTURE_STEP_DEADLINE;
+    let mut cancelled = false;
+    loop {
+        let run =
+            orbit_core::app::run::show_job_run(runtime, id).map_err(|error| error.to_string())?;
+        let exited = run.pid.is_none_or(|pid| {
+            probe_process_liveness(pid, run.pid_start_time.as_deref()) == ProcessLiveness::Exited
+        });
+        if run.state.is_terminal() && exited {
+            return Ok(run);
+        }
+        if Instant::now() >= deadline {
+            if cancelled {
+                return Err(format!(
+                    "worker did not stop after cancellation: {run:?} ({})",
+                    test_env::host_load()
+                ));
+            }
+            orbit_core::app::run::cancel_job_run(runtime, id).map_err(|error| error.to_string())?;
+            cancelled = true;
+        }
+        // After cancellation, allow its confirmed process termination to be
+        // observed on the next pass; this is not a second unbounded wait.
+        std::thread::sleep(Duration::from_millis(50));
     }
 }

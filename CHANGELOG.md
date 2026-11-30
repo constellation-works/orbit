@@ -2,6 +2,62 @@
 
 ## Unreleased
 
+## 0.56.0 — 2026-11-30
+
+### Breaking Changes
+
+- **Workspace-agent-corpus runtime removed**: Activity corpus injection, automatic corpus appends and `orbit decision consolidate` are gone. `workflow.agent_corpus` now only warns and applies to legacy pilot audits. ([ORB-30529])
+  Corpus injection, corpus appends and `orbit decision consolidate` removed → delete `workflow.agent_corpus` from config; a later release may make it an error
+
+### Highlights
+
+- **Fleet host onboarding**: Fleet's membership view shows which host owns or replicates each workspace and gives a ready-to-run command to add a replica. `orbit workspace readiness` checks whether a replica can pull from its owner. ([ORB-30349])
+- **Fleet for larger host sets**: Fleet is split into Hosts, Workspaces, Drains and Remote access tabs. The membership grid adds search, filters and a list view, and unreachable hosts stay visible, marked as such. ([ORB-30787])
+- **Fleet pull outcomes**: When a Fleet pull's outcome is unknown, Fleet says the target may have started it, links that run's history and offers Start again only after an explicit "I checked" acknowledgment. ([ORB-30622])
+- **Dashboard themes**: Choose Dark, Light or System in the dashboard. Dark is the default, System follows operating-system changes live, and the saved choice applies before styles load. ([ORB-30786])
+- **Provider-limit waits**: When provider usage blocks a task across its runnable crew options, pull drains, readiness, the dashboard and `orbit.attention` show the provider, its current reading and when it resets. The wait clears as soon as the task can run. ([ORB-30289])
+- **Operator recovery for stopped auto-fixes**: Operators can resume a held review task after an automatic repair stops, supplying an audited diagnosis without a resident cycle. Repeated requests replay the same run. ([ORB-30978])
+
+## 0.55.0 — 2026-11-29
+
+### Breaking Changes
+
+- **Task history carries surface and caller**: Operator task writes now record the surface (`cli`, `mcp`, `web`) and caller on `TaskEventRowV2`, and older builds refuse such events. ([ORB-26919])
+  Older binaries refuse the new history fields → update every host together
+- **Host offline marks**: A registered host can be marked offline on purpose, and older builds reject host files that hold a mark. ([ORB-27669])
+  Older builds reject host files containing offline marks → clear marks with `orbit host online` before downgrading
+- **crew_memory_dream retired from default routines**: The shipped `crew_memory_dream` routine is gone. ([ORB-27813])
+  `crew_memory_dream` removed as a shipped default routine → define a routine that targets `job:crew_memory_dream_pipeline` to keep dreaming
+- **MCP task tools declare enums**: `orbit_task_add`, `orbit_task_update`, `orbit_task_list` and `orbit_search` now advertise `enum` for priority, complexity, origin, status, type, `runs_on` and `kind`. ([ORB-28222])
+  Free-text values outside the declared enums refused by strict clients → send the listed values
+- **Store schema 96 to 98**: Opening a workspace migrates `orbit.db` to schema 98 (codebase task facts, plugin page digests, decision audit provenance); six small records moved to repositories. ([ORB-28374])
+  Migration is additive but one-way for older builds → update every host together before opening a shared workspace
+- **Task envelope gains `context_creation_sealed_at`**: Unrelated task writes no longer append duplicate `context_creation_authorized` history rows. ([ORB-29199])
+  Older binaries refuse envelopes carrying the new field → update every host together
+- **Source repair binding gains `retained_patch`**: Governed source repair now keeps stopped final-recovery edits. ([ORB-29065])
+  Older binaries refuse a binding a newer one wrote → update every host together
+- **Claude Code Orbit mod removed**: The polling band, status line, toasts, Board and Ship pane, `/orbit-band`, `/orbit-board`, `/orbit-ship`, task prompt cards, automatic `Task:` commit trailers, session state contract and mod settings are gone. ([ORB-28916])
+  Claude Code mod removed → use transcript links, the Orbit dashboard or MCP tools
+- **orbit-common helpers removed**: `friction_tags_literal`, `inherited_child_env` and `redact_secret_values_json` are deleted. ([ORB-29416])
+  `inherited_child_env` removed → use `inherited_child_env_from`; the other two had no callers
+- **Implicit claude default crew removed**: A config that defines `[crews.claude]` with neither `default_crew` nor `[crews.opus]` now fails to load. ([ORB-29417])
+  Implicit `claude` default crew removed → set `[workflow].default_crew` or define `[crews.opus]`
+- **Plugin manifest pages and actions**: `spec.web.pages` and per-page `actions` are new manifest keys on strict types, and older builds refuse such manifests. ([ORB-29534], [ORB-29539])
+  Older binaries refuse manifests with pages → update every host before installing a plugin that has pages
+- **Decision requests apply plugin tools in two phases**: Answering a `plugin_request` decision applies the tool in two phases, and adds apply history events and a store schema step that older builds do not know. ([ORB-29941])
+  Older binaries do not know apply records → update every host together
+- **New `NoticeCloseCause` variant**: Closing a resident's status notice when its mandate ends adds `ResidentMandateEnded` to a public serialized enum. ([ORB-29975])
+  Exhaustive `NoticeCloseCause` matches must handle `ResidentMandateEnded` → add the arm
+
+### Highlights
+
+- **Plugin pages**: A plugin can ship dashboard pages, including on another host, and a page can call a mutating tool behind a confirmation the dashboard draws. ([ORB-29534])
+- **Decision history**: Closed decisions are listed with a bounded, filterable view, found by `orbit search` and shown under Knowledge › Decisions. ([ORB-30028])
+- **Task holds**: A task carries a hold record, attention reports `held_ready`, and the dashboard shows the hold. ([ORB-29656])
+- **Pilot notes**: The pilot's assessment carries `notes`, shown on `orbit task show` and `pilot_notes` without a comment. ([ORB-29588])
+- **Dashboard on small screens**: The dashboard header, bottom bar, pills and Analytics views fit narrow viewports down to 375 px. ([ORB-29233])
+- **Tailscale remote access**: `orbit web serve` admits trusted Tailscale Serve hosts and logins, and Fleet shows a remote access panel. ([ORB-28627])
+
 ## 0.54.0 — 2026-11-23
 
 ### Breaking Changes

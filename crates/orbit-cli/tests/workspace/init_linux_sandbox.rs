@@ -1,15 +1,14 @@
 //! Real init and dispatch under a child-only namespace/privilege denial.
 //! No host packages, AppArmor profiles, or production probe overrides change.
 
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
-
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::{fixture_crew, git_repo};
@@ -24,11 +23,14 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let work = temp.path().join("work");
+        let bin = temp.path().join("bin");
         let fixture = Self {
-            home: temp.path().join("home"),
-            work: temp.path().join("work"),
-            bin: temp.path().join("bin"),
             _temp: temp,
+            home,
+            work,
+            bin,
         };
         fs::create_dir_all(&fixture.home).unwrap();
         fs::create_dir_all(&fixture.bin).unwrap();

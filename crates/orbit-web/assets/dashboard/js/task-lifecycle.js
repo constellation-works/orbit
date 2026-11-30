@@ -5,7 +5,7 @@ import { el, infoHint } from './common.js';
 import { elapsedLabel } from './task-runtime.js';
 import { buildExecutionProvenance, formatExecutionLocation } from './distributed.js';
 import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref } from './task-shared.js';
-import { explicitCrewValue, resolvedCrewName } from './task-crew.js';
+import { crewReferenceBase, explicitCrewValue, resolvedCrewName } from './task-crew.js';
 import { buildRiskChip } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
 import { buildRelationRow, drainDependencyIds, relationTargets } from './task-relations.js';
@@ -29,33 +29,58 @@ const TASK_PEOPLE_FIELDS = [
 // carries only the id and title, so nothing here is repeated there, and the
 // timestamps close the Overview.
 export function buildTaskMeta(task, context, { editor, showsEditor, drain }) {
-  const levers = el("div", { class: "task-levers" });
-  levers.appendChild(buildStatusUpdateControl(task, context));
-  levers.appendChild(taskFields.buildComplexityUpdateControl(task, context));
+  const levers = el("div", { class: "task-levers task-levers-task" });
+  const controls = el("div", { class: "task-levers-controls" });
+  controls.appendChild(buildStatusUpdateControl(task, context));
+  controls.appendChild(taskFields.buildComplexityUpdateControl(task, context));
   if (canMutateTask(task)) {
     const control = buildCrewUpdateControl(task, context, { withChip: false });
     control.classList.add("task-chip-crew");
     const select = control.querySelector("select");
-    select.removeAttribute("aria-label");
+    select.setAttribute("aria-label", "Crew");
     select.id = `detail-${task.id}-crew`;
-    const label = el("label", { text: "Crew" });
-    label.htmlFor = select.id;
-    const chip = el("span", { class: "task-chip task-crew-control" }, [label, select]);
+    const chip = el("span", { class: "task-chip task-crew-control" }, [select]);
     control.prepend(chip);
-    levers.appendChild(control);
+    controls.appendChild(control);
+    const resizeSelect = () => sizeCrewSelect(select);
+    resizeSelect();
+    select.addEventListener("change", resizeSelect);
+    document.fonts?.ready.then(resizeSelect);
+    // Wait until the detail is mounted so the selected label is measured with
+    // its inherited font and container-query styles. The query container can
+    // change the select's font without changing the select's fixed width.
+    requestAnimationFrame(() => {
+      if (!select.isConnected) return;
+      resizeSelect();
+      const queryContainer = select.closest(".task-levers-task");
+      if (!queryContainer || typeof ResizeObserver !== "function") return;
+      const observer = new ResizeObserver(() => {
+        if (!select.isConnected) {
+          observer.disconnect();
+          return;
+        }
+        resizeSelect();
+      });
+      observer.observe(queryContainer);
+    });
   } else {
     const crew = explicitCrewValue(task);
-    levers.appendChild(el("span", { class: "task-chip task-chip-crew", title: "Crew" }, [
-      el("span", { text: "Crew: " }),
-      ...(crew ? [crew] : [resolvedCrewName(task), el("span", { class: "fact-note", text: " · default" })]),
+    // The name sits in its own shrinkable span so a narrow row can ellipsize
+    // it; the chip's title and the row hint keep the full name reachable.
+    const name = el("span", { class: "task-crew-name" }, crew
+      ? [crew]
+      : [resolvedCrewName(task), el("span", { class: "fact-note", text: " · default" })]);
+    controls.appendChild(el("span", { class: "task-chip task-chip-crew", title: `Crew: ${name.textContent}` }, [
+      el("span", { class: "visually-hidden", text: "Crew: " }),
+      name,
     ]));
   }
-  levers.appendChild(el("span", { class: "task-chip task-chip-host", title: "Runs on" }, [
-    el("span", { class: "visually-hidden", text: "Runs on: " }),
-    buildOsReadout(task),
-  ]));
+  const hostPill = buildHostPill(task);
+  if (hostPill) controls.appendChild(hostPill);
   const risk = buildRiskChip(task);
-  if (risk) levers.appendChild(risk);
+  if (risk) controls.appendChild(risk);
+  fitTaskLevers(controls);
+  levers.appendChild(controls);
   if (showsEditor("tags")) levers.appendChild(el("div", { class: "task-levers-tags" }, [editor("tags")]));
 
   const head = el("div", { class: "task-meta-block" }, [levers]);
@@ -64,6 +89,71 @@ export function buildTaskMeta(task, context, { editor, showsEditor, drain }) {
   const delivery = buildDeliveryCard(task, drain, context, { editor, showsEditor });
   if (delivery) head.appendChild(delivery);
   return head;
+}
+
+// Fit against the pane, not the viewport. Reconsider every stage from the
+// natural row when the pane or its contents change, so widening restores it.
+// The Risk and host pills go first, whole: the host repeats the task's os tag
+// and risk is informational, and the row hint keeps both values. Only then
+// does crew shorten and complexity compact to a dot.
+function fitTaskLevers(controls) {
+  const help = infoHint("");
+  help.classList.add("task-levers-help");
+  help.setAttribute("role", "img");
+  controls.appendChild(help);
+  const stages = ["hide-risk", "hide-host", "short", "dot"];
+  let frame = 0;
+  const fit = () => {
+    frame = 0;
+    if (!controls.isConnected) return;
+    controls.dataset.fit = "full";
+    const crew = controls.querySelector(".task-crew-select");
+    const fullCrew = crew?.selectedOptions?.[0]?.textContent || controls.querySelector(".task-crew-name")?.textContent.trim() || "";
+    const complexity = controls.querySelector(".task-complexity-select")?.selectedOptions?.[0]?.textContent || "";
+    const host = controls.querySelector(".task-os-readout")?.textContent || "";
+    const risk = controls.querySelector(".task-chip-risk")?.getAttribute("aria-label") || "";
+    const text = [complexity && `Complexity: ${complexity}`, `Crew: ${fullCrew}`, host && `Runs on: ${host}`, risk].filter(Boolean).join("\n");
+    const note = help.querySelector(".info-hint-text");
+    if (note.textContent !== text) note.textContent = text;
+    help.setAttribute("aria-label", text);
+    for (const stage of stages) {
+      if (controls.scrollWidth <= controls.clientWidth) break;
+      controls.dataset.fit = stage;
+    }
+  };
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(fit);
+  };
+  controls.addEventListener("change", schedule);
+  const mutations = new MutationObserver(schedule);
+  mutations.observe(controls, { childList: true, subtree: true, characterData: true });
+  requestAnimationFrame(() => {
+    if (!controls.isConnected) return;
+    if (typeof ResizeObserver === "function") {
+      const resize = new ResizeObserver(() => {
+        if (!controls.isConnected) {
+          resize.disconnect();
+          mutations.disconnect();
+          return;
+        }
+        schedule();
+      });
+      resize.observe(controls);
+    }
+    document.fonts?.ready.then(schedule);
+    schedule();
+  });
+}
+
+// Native select auto-sizing follows its widest option in some browsers. Size
+// the task-detail crew pill to its selected label and keep it in sync on edits.
+export function sizeCrewSelect(select) {
+  if (!select.isConnected) return;
+  const selected = select.selectedOptions?.[0];
+  const context = document.createElement("canvas").getContext("2d");
+  if (!selected || !context) return;
+  context.font = getComputedStyle(select).font;
+  select.style.width = `${Math.ceil(context.measureText(selected.textContent || "").width + 22)}px`;
 }
 // The statuses a task passes through on its way to done. Any other status
 // (blocked, rejected, archived, someday) sits off this line and shows no strip.
@@ -90,11 +180,15 @@ function buildLifecycleStrip(status) {
 // The detail API derives the run's delivery stage from durable run and step
 // state. It uses the same presentation as lifecycle and delivery progress.
 const RUN_ENDED_STATES = ["failed", "cancelled", "timeout", "interrupted"];
+// A held run stopped without failing: it waits for an operator or a gate, so
+// it neither counts elapsed time nor reads as in progress or failed.
+const RUN_HELD_STATE = "held";
 
 export function buildStageStrip(task) {
   const info = task.job_run_stage;
   if (!info || !["in-progress", "review"].includes(task.status)) return null;
   const ended = RUN_ENDED_STATES.includes(info.run_state);
+  const held = info.run_state === RUN_HELD_STATE;
   const awaiting = info.run_state === "success" && task.status === "review";
   let stages = Array.isArray(info.stages) ? info.stages.map((stage) => ({ ...stage })) : [];
   if (awaiting) {
@@ -113,7 +207,7 @@ export function buildStageStrip(task) {
   const steps = stages.map((stage) => {
     let text = stage.label;
     if (stage.state === "current" && !awaiting) {
-      if (ended) {
+      if (ended || held) {
         const stateLabel = info.run_state.charAt(0).toUpperCase() + info.run_state.slice(1);
         text = `${stateLabel} at ${stage.label}`;
       } else if (info.started_at) {
@@ -123,11 +217,11 @@ export function buildStageStrip(task) {
     }
     const current = stage.state === "current";
     const state = stage.state === "past" ? "done" : !current ? "pending"
-      : awaiting ? "awaiting" : ended ? (info.run_state === "cancelled" ? "cancelled" : "failed") : "active";
+      : awaiting ? "awaiting" : held ? "held" : ended ? (info.run_state === "cancelled" ? "cancelled" : "failed") : "active";
     return {
       label: text, state, current,
       hint: current ? tooltip : null,
-      href: current && ended && task.job_run_id && task.job_run_navigable !== false
+      href: current && (ended || held) && task.job_run_id && task.job_run_navigable !== false
         ? taskRunHref(task, String(task.job_run_id)) : null,
     };
   });
@@ -161,50 +255,68 @@ const REVIEW_VERDICTS = {
 
 const present = (value) => value != null && value !== "";
 
+// A hand's tooltip subject: its crew name with the recorded model beside it,
+// else the raw record when the stored attribution establishes no crew.
+function handSubject(crew, model, raw) {
+  if (crew) return present(model) && model !== crew ? `${crew} (${model})` : crew;
+  return present(model) ? String(model) : String(raw || "");
+}
+
 // The stored hands, each at the time it is known by: the creator and a
 // planner at creation, the implementer at the task's first start. The
 // creator merges with the orchestrator when they are one actor: the same
-// model, since no creator crew is recorded.
+// model, since no creator crew is recorded. Every visible name is the crew the
+// detail's `recorded_crews` establishes for that field; a field it omits
+// shows its action alone, never the stored provider or model label.
 function storedHands(task) {
   const created = Date.parse(task.created_at);
   const hands = [];
   const people = Object.fromEntries(TASK_PEOPLE_FIELDS);
+  const crews = task.recorded_crews || {};
   const merged = present(task.created_by_model) && present(task.orchestrator)
     && task.created_by_model === task.orchestrator_model;
+  const hand = (field, crew, extra) => ({ name: crew ? String(crew) : "", key: crew ? String(crew) : String(task[field] || ""), ...extra });
   if (present(task.created_by)) {
+    const crew = crews.orchestrator || crews.created_by;
     hands.push(merged
-      ? { verbs: [TASK_HAND_VERBS.created_by, TASK_HAND_VERBS.orchestrator], name: String(task.orchestrator), model: task.created_by_model, family: task.created_by, at: created,
-          title: `Created and orchestrated by ${task.orchestrator} (${task.created_by_model})` }
-      : { verbs: [TASK_HAND_VERBS.created_by], name: String(task.created_by_model || task.created_by), model: task.created_by_model, family: task.created_by, at: created,
-          title: `${people.created_by} ${task.created_by_model || task.created_by}` });
+      ? hand("created_by", crew, { verbs: [TASK_HAND_VERBS.created_by, TASK_HAND_VERBS.orchestrator], model: task.created_by_model, family: task.created_by, at: created,
+          title: `Created and orchestrated by ${handSubject(crew, task.created_by_model, task.orchestrator)}` })
+      : hand("created_by", crews.created_by, { verbs: [TASK_HAND_VERBS.created_by], model: task.created_by_model, family: task.created_by, at: created,
+          title: `${people.created_by} ${handSubject(crews.created_by, task.created_by_model, task.created_by)}` }));
   }
   if (present(task.planned_by)) {
-    hands.push({ verbs: [TASK_HAND_VERBS.planned_by], name: String(task.planned_by), at: created, title: `${people.planned_by} ${task.planned_by}` });
+    hands.push(hand("planned_by", crews.planned_by, { verbs: [TASK_HAND_VERBS.planned_by], family: task.planned_by, at: created,
+      title: `${people.planned_by} ${handSubject(crews.planned_by, null, task.planned_by)}` }));
   }
   if (present(task.implemented_by)) {
-    hands.push({ verbs: [TASK_HAND_VERBS.implemented_by], name: String(task.implemented_by), at: Date.parse(task.started_at), implemented: true,
-      title: `${people.implemented_by} ${task.implemented_by}` });
+    hands.push(hand("implemented_by", crews.implemented_by, { verbs: [TASK_HAND_VERBS.implemented_by], family: task.implemented_by, at: Date.parse(task.started_at), implemented: true,
+      title: `${people.implemented_by} ${handSubject(crews.implemented_by, null, task.implemented_by)}` }));
   }
   if (present(task.orchestrator) && !(merged && present(task.created_by))) {
-    const model = present(task.orchestrator_model) ? ` (${task.orchestrator_model})` : "";
-    hands.push({ verbs: [TASK_HAND_VERBS.orchestrator], name: String(task.orchestrator), model: task.orchestrator_model, at: Infinity,
-      title: `${people.orchestrator} ${task.orchestrator}${model}` });
+    hands.push(hand("orchestrator", crews.orchestrator || crewReferenceBase(task.orchestrator), { verbs: [TASK_HAND_VERBS.orchestrator], model: task.orchestrator_model, at: Infinity,
+      title: `${people.orchestrator} ${handSubject(crews.orchestrator || crewReferenceBase(task.orchestrator), task.orchestrator_model)}` }));
   }
   return hands;
 }
 
 // The detail read's `handled_by`: who piloted, reviewed and recovered the
-// task, each from a durable record, oldest first.
+// task, each from a durable record, oldest first. The server names the crew;
+// the one human a hand may show without a crew is an operator, and an
+// unrecorded hand shows its action alone.
 function derivedHands(task) {
   const list = Array.isArray(task.handled_by) ? task.handled_by : [];
-  return list.map((hand) => ({
-    verbs: [hand.verb],
-    name: String(hand.crew || hand.model || hand.actor || "unrecorded"),
-    model: hand.model,
-    family: hand.family,
-    at: Date.parse(hand.at),
-    occurrence: hand,
-  }));
+  return list.map((hand) => {
+    const name = hand.crew ? crewReferenceBase(hand.crew) : hand.actor === "operator" ? "operator" : "";
+    return {
+      verbs: [hand.verb],
+      name,
+      key: name || String(hand.actor || hand.model || ""),
+      model: hand.model,
+      family: hand.family,
+      at: Date.parse(hand.at),
+      occurrence: hand,
+    };
+  });
 }
 
 function handTime(at) {
@@ -237,7 +349,7 @@ function orderedHands(task) {
   const groups = [];
   for (const hand of ordered) {
     const last = groups[groups.length - 1];
-    if (last && hand.occurrence && last.occurrences.length && last.name === hand.name && last.verbs.join() === hand.verbs.join()) {
+    if (last && hand.occurrence && last.occurrences.length && last.key === hand.key && last.verbs.join() === hand.verbs.join()) {
       last.occurrences.push(hand.occurrence);
       continue;
     }
@@ -251,16 +363,18 @@ function buildHandsChain(task) {
     const count = group.occurrences.length;
     const verb = group.verbs.join(" · ") + (count > 1 ? ` ×${count}` : "");
     const title = group.title || [
-      `${group.name}${present(group.model) && group.model !== group.name ? ` (${group.model})` : ""} ${group.verbs.join(" · ")}`,
+      `${handSubject(group.name, group.model, group.key)} ${group.verbs.join(" · ")}`.trim(),
       ...group.occurrences.map(occurrenceLine),
     ].join("\n");
+    // A hand with no established crew shows its action alone.
     const hand = el("span", { class: "task-hand", title }, [
-      el("span", { class: "task-hand-name", text: group.name }),
-      el("span", { class: "task-hand-verb", text: ` ${verb}` }),
+      ...(group.name ? [el("span", { class: "task-hand-name", text: group.name })] : []),
+      el("span", { class: "task-hand-verb", text: group.name ? ` ${verb}` : verb }),
     ]);
+    // The colour follows the recorded provider or model, never the label.
     const family = AGENT_FAMILIES.find((agent) => agent === group.family)
       || AGENT_FAMILIES.find((agent) =>
-        [group.name, group.model].some((value) => present(value) && String(value).toLowerCase().includes(agent)));
+        [group.family, group.model, group.name].some((value) => present(value) && String(value).toLowerCase().includes(agent)));
     if (family) hand.dataset.agent = family;
     return hand;
   });
@@ -343,6 +457,17 @@ function buildOsReadout(task) {
   const readout = el("span", { class: "value" }, [el("span", { class: "task-os-readout", text: osReadoutText(task) })]);
   readout.appendChild(infoHint(osReadoutNote(task)));
   return readout;
+}
+
+// A host pill appears only for a constrained task. Keep it shared between the
+// initial detail and retained-draft refresh so both render the same value and
+// explanatory hint.
+export function buildHostPill(task) {
+  if (osReadoutText(task).toLowerCase() === "any") return null;
+  return el("span", { class: "task-chip task-chip-host", title: "Runs on" }, [
+    el("span", { class: "visually-hidden", text: "Runs on: " }),
+    buildOsReadout(task),
+  ]);
 }
 
 // ORB-12516: a pulled task's run lives in the executing machine's own job

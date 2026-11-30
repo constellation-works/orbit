@@ -1,36 +1,39 @@
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+//! `RuntimeKernel` assembly wiring stores, policy, tools, plugins, and workspace bindings; imports `context`, `plugin`, `task`, and lower workspace crates.
 
+use orbit_common::OrbitError;
+use orbit_config::ResolvedConfig;
+use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
 use orbit_search::LexicalIndex;
+use orbit_store::FileStore;
 use orbit_store::Store;
 use orbit_store::compose::{
-    CoordinatedWorkspaceBackends, audit_event_store_sqlite, automation_store,
-    global_executor_def_store, global_policy_def_store, invocation_store_from_store,
-    layered_policy_def_store, plugin_store_sqlite, provider_limit_store_from_store, review_store,
-    tool_store_sqlite, v2_audit_store_from_store, workspace_coordinated_backends,
-    workspace_job_run_store, workspace_observational_backends, workspace_policy_def_store,
+    CoordinatedWorkspaceBackends, global_executor_def_store, global_policy_def_store,
+    layered_policy_def_store, workspace_coordinated_backends, workspace_observational_backends,
+    workspace_policy_def_store,
 };
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, WorkspaceConfig,
     read_workspace_config_optional, task_registry_path, write_workspace_config,
 };
-
-use orbit_common::OrbitError;
-use orbit_config::ResolvedConfig;
-use orbit_engine::PrConfig;
+use orbit_store::skill_store::SkillDirs;
 use orbit_tools::ToolRegistry;
 use orbit_tools::external::ExternalTool;
 use orbit_types::policy::DEFAULT_POLICY_NAME;
 use orbit_types::workspace::WorkspacePaths;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use crate::context::OrbitContext;
-use crate::context::{
-    ActorIdentity, OrbitExecutionAssets, OrbitHostStore, OrbitPolicyContext, OrbitRuntimeSettings,
-    OrbitStores,
+use crate::base::actor::ActorIdentity;
+use crate::base::config::{
+    CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
+    PathPolicySettings, WorkflowRuntimeSettings,
 };
+use crate::base::policy::OrbitPolicyContext;
+use crate::host::OrbitExecutionAssets;
+use crate::host::context::OrbitContext;
+use crate::stored::stores::OrbitStores;
 use crate::{HostLifetime, OrbitRuntimeRoots, WorkspaceRuntimeBinding};
-use orbit_store::skill_store::SkillCatalog;
 
 /// Job-run partition used when an explicit `--root` data directory is opened
 /// without a selected checkout. Never written to `config.yaml` and never
@@ -61,9 +64,12 @@ pub(crate) enum StateAccess {
     WriteFree,
 }
 
+pub(crate) type TempDir = tempfile::TempDir;
+
 /// Runtime builder. Global root provides activities, jobs, executors, policies,
-/// config, global skills, and SQLite. Shared root provides existing workspace
-/// state. Local root is carried for per-worktree artifact phases.
+/// config and global skills; `store` is the SQLite handle composition opened.
+/// Shared root provides existing workspace state. Local root is carried for
+/// per-worktree artifact phases.
 pub(crate) fn build_context_from_roots(
     roots: &OrbitRuntimeRoots,
     binding: Option<&WorkspaceRuntimeBinding>,
@@ -71,7 +77,9 @@ pub(crate) fn build_context_from_roots(
     _host_lifetime: HostLifetime,
     access: StateAccess,
     task_prefix: Option<&str>,
+    store: Store,
 ) -> Result<OrbitContext, OrbitError> {
+    let env = runtime_config.execution_env.process_env();
     let global_root = roots.global_root.as_path();
     let workspace_root = roots.shared_root.as_path();
     let local_root = roots.local_root.as_path();
@@ -99,12 +107,7 @@ pub(crate) fn build_context_from_roots(
     // Every footprint-overlap check this handle makes (reservations, claims,
     // owner admission) applies the owner's `workflow.lock_modes`.
     let footprint_lock_modes = runtime_config.snapshot.footprint_lock_modes()?;
-    let store = if write_free {
-        Store::open_read_only(&persistence.audit_db)?
-    } else {
-        Store::open(&persistence.audit_db)?
-    }
-    .with_footprint_lock_modes(footprint_lock_modes.clone());
+    let store = store.with_footprint_lock_modes(footprint_lock_modes.clone());
 
     // workspace_root IS the .orbit dir. A cwd checkout binding is authoritative.
     // Without one, an explicit data dir must not mint parent(orbit-dir) as a
@@ -144,47 +147,26 @@ pub(crate) fn build_context_from_roots(
     } else {
         LexicalIndex::open(&persistence.semantic_db)?
     };
-    let job_run_store = workspace_job_run_store(store.clone(), workspace_id);
+    let job_runs = crate::stored::job_runs::JobRuns::shared(store.clone(), workspace_id);
 
     // Executors and policies are global-only. Jobs always persist run state
     // under the workspace state directory.
-    let tool_store = tool_store_sqlite(store.clone());
-    let plugin_store = plugin_store_sqlite(store.clone());
-    let audit_event_store = audit_event_store_sqlite(store.clone());
-    let host_store = if write_free {
-        OrbitHostStore {
-            sqlite: store.clone(),
-            automation: Arc::new(store.clone()),
-            review: Arc::new(store.clone()),
-            v2_audit: v2_audit_store_from_store(store.clone()),
-            invocation: invocation_store_from_store(store.clone()),
-            provider_limit: provider_limit_store_from_store(store.clone()),
-        }
-    } else {
-        OrbitHostStore {
-            sqlite: store.clone(),
-            automation: automation_store(store.clone())?,
-            review: review_store(store.clone())?,
-            v2_audit: v2_audit_store_from_store(store.clone()),
-            invocation: invocation_store_from_store(store.clone()),
-            provider_limit: provider_limit_store_from_store(store.clone()),
-        }
-    };
     let executor_def_store = global_executor_def_store(persistence.executor_dir.clone());
     let global_policy_store = global_policy_def_store(persistence.policy_dir.clone());
     let workspace_policy_store = workspace_policy_def_store(paths.policies_dir.clone());
     let policy_def_store = layered_policy_def_store(workspace_policy_store, global_policy_store);
     let active_policy = policy_def_store
-        .get_policy_def(DEFAULT_POLICY_NAME)?
+        .read()
+        .policy_def()
+        .get(DEFAULT_POLICY_NAME)?
         .ok_or_else(|| {
             OrbitError::Execution(format!(
                 "default policy `{DEFAULT_POLICY_NAME}` was not found after seeding"
             ))
         })?;
 
-    let skill_catalog =
-        SkillCatalog::layered(persistence.skill_dir.clone(), global_root.join("skills"));
-    if !write_free && let Err(error) = skill_catalog.ensure_layout() {
+    let skill_dirs = SkillDirs::layered(persistence.skill_dir.clone(), global_root.join("skills"));
+    if !write_free && let Err(error) = skill_dirs.ensure_layout() {
         if error.is_readonly_or_access_failure() {
             tracing::warn!(
                 target: "orbit.core.bootstrap",
@@ -197,6 +179,8 @@ pub(crate) fn build_context_from_roots(
         }
     }
 
+    let skill_catalog = FileStore::new(skill_dirs);
+
     let mut registry = ToolRegistry::new();
     registry.register_builtins();
     load_external_tools(&store, &mut registry)?;
@@ -204,7 +188,8 @@ pub(crate) fn build_context_from_roots(
     // against the real surface, and each plugin fails closed on its own.
     // The workspace `[plugin_enablement]` toggles narrow the host state for
     // this runtime only; every surface below reads the narrowed load.
-    let plugin_load = crate::plugin::host::load_workspace_plugins(
+    let plugin_load = crate::host::plugin::host::load_workspace_plugins(
+        env,
         global_root,
         &paths.orbit_dir,
         &store,
@@ -230,7 +215,7 @@ pub(crate) fn build_context_from_roots(
     // `plugins.<ns>.<key>` from a typo, and a `[plugins.<ns>]` section with no
     // plugin behind it is a warning, never a failed build (§3). A plugin
     // switched off in this workspace still owns its section.
-    crate::plugin::config::publish_plugin_config_contracts(
+    crate::host::plugin::config::publish_plugin_config_contracts(
         &plugin_load
             .registered
             .iter()
@@ -256,7 +241,7 @@ pub(crate) fn build_context_from_roots(
     let execution_env_policy = runtime_config.execution_env.clone();
     let codex_execution_policy = runtime_config.codex_execution.clone();
     let persistence = runtime_config.persistence.clone();
-    let actor = ActorIdentity::from_env();
+    let actor = ActorIdentity::from_env(env);
     // Config owns PR settings as plain data; Core is the composition layer
     // that translates them into the execution engine's shape.
     let pr_config = PrConfig {
@@ -293,24 +278,18 @@ pub(crate) fn build_context_from_roots(
     let crews = runtime_config.crews.clone();
     let default_crew = runtime_config.default_crew.clone();
     let operation = runtime_config.operation.clone();
-    let lease_policy = crate::task::locks::LeasePolicy::admit(&paths.orbit_dir);
+    let lease_policy = crate::base::config::lease_policy::LeasePolicy::admit(&paths.orbit_dir);
 
     Ok(OrbitContext::new(
         paths,
         OrbitStores::new(
-            task_backends.task,
-            task_backends.document,
-            task_backends.history,
-            task_backends.artifact,
+            task_backends,
             lexical_index,
             task_reservation_store,
-            job_run_store,
-            tool_store,
-            plugin_store,
-            audit_event_store,
+            job_runs,
             executor_def_store,
             policy_def_store,
-            host_store,
+            store,
         ),
         OrbitExecutionAssets::new(Arc::new(registry), skill_catalog, plugin_load),
         OrbitPolicyContext::new(
@@ -319,75 +298,93 @@ pub(crate) fn build_context_from_roots(
             codex_execution_policy,
         ),
         OrbitRuntimeSettings::new(
-            persistence,
-            actor,
-            pr_config,
-            runtime_config.pr.clone(),
-            workflow_base_branch,
-            runtime_config.resource_throttle.clone(),
-            runtime_config.auto_concurrency.clone(),
-            workflow_required_validation_commands,
-            runtime_config.snapshot.review_baseline_commands.clone(),
-            validation_env,
-            workflow_distributed_completion,
-            runtime_config.snapshot.task_pilot_freshness(),
-            crews,
-            runtime_config.human_crews.clone(),
-            default_crew,
-            runtime_config.complexity_crews.clone(),
-            runtime_config.snapshot.final_recovery_crews().to_vec(),
-            runtime_config.snapshot.purpose_crews(),
-            runtime_config.snapshot.type_complexity_crews(),
-            runtime_config.snapshot.auto_effort(),
-            runtime_config.snapshot.provider_limit_policy(),
-            operation,
-            runtime_config.snapshot.worker_containment(),
-            runtime_config
-                .snapshot
-                .machine()
-                .task_prefix
-                .unwrap_or_else(|| "ORB".to_string()),
-            runtime_config.snapshot.worktree_reclaim.clone(),
-            runtime_config.snapshot.worktree_reclaim_below_free_mib,
-            runtime_config.snapshot.mid_run_steering(),
-            runtime_config.tag_instructions.clone(),
-            runtime_config.review_skip_tags.clone(),
-            runtime_config.snapshot.workflow_tag_requires_labels.clone(),
-            crate::task::locks::UnlockedContextPaths::new(
-                &runtime_config.snapshot.workflow_unlocked_context_paths,
-            )?,
-            footprint_lock_modes,
-            runtime_config
-                .snapshot
-                .workflow_unlocked_path_validation_commands
-                .clone(),
-            runtime_config.snapshot.workflow_generated_paths.clone(),
-            runtime_config.snapshot.workflow_activity_timeouts.clone(),
-            runtime_config
-                .snapshot
-                .workflow_light_delivery_paths
-                .clone(),
-            runtime_config.snapshot.completion_hold.clone(),
-            (
-                orbit_common::fs::path_filter::PathFilter::new(
+            HostRuntimeSettings {
+                persistence,
+                actor,
+                machine_task_prefix: runtime_config
+                    .snapshot
+                    .machine()
+                    .task_prefix
+                    .unwrap_or_else(|| "ORB".to_string()),
+                machine_labels: runtime_config.snapshot.machine_labels.clone(),
+                resource_throttle: runtime_config.resource_throttle.clone(),
+                auto_concurrency: runtime_config.auto_concurrency.clone(),
+                worker_containment: runtime_config.snapshot.worker_containment(),
+                worktree_reclaim: runtime_config.snapshot.worktree_reclaim.clone(),
+                worktree_reclaim_below_free_mib: runtime_config
+                    .snapshot
+                    .worktree_reclaim_below_free_mib,
+            },
+            CrewRuntimeSettings {
+                crews,
+                human_crews: runtime_config.human_crews.clone(),
+                default_crew,
+                complexity_crews: runtime_config.complexity_crews.clone(),
+                final_recovery_crews: runtime_config.snapshot.final_recovery_crews().to_vec(),
+                purpose_crews: runtime_config.snapshot.purpose_crews(),
+                type_complexity_crews: runtime_config.snapshot.type_complexity_crews(),
+                auto_effort: runtime_config.snapshot.auto_effort(),
+                provider_limit: runtime_config.snapshot.provider_limit_policy(),
+            },
+            WorkflowRuntimeSettings {
+                workflow_base_branch,
+                workflow_required_validation_commands,
+                review_baseline_commands: runtime_config.snapshot.review_baseline_commands.clone(),
+                validation_env,
+                workflow_distributed_completion,
+                task_pilot_freshness: runtime_config.snapshot.task_pilot_freshness(),
+                operation,
+                mid_run_steering: runtime_config.snapshot.mid_run_steering(),
+                tag_instructions: runtime_config.tag_instructions.clone(),
+                legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
+                pilot_notes: runtime_config.pilot_notes.clone(),
+                review_skip_tags: runtime_config.review_skip_tags.clone(),
+                tag_label_requirements: runtime_config
+                    .snapshot
+                    .workflow_tag_requires_labels
+                    .clone(),
+                activity_timeouts: runtime_config.snapshot.workflow_activity_timeouts.clone(),
+                task_types: runtime_config.snapshot.task_types().to_vec(),
+                regression_layers: runtime_config.snapshot.regression_layers().to_vec(),
+            },
+            DeliveryRuntimeSettings {
+                pr_config,
+                pr_settings: runtime_config.pr.clone(),
+                light_delivery_paths: runtime_config
+                    .snapshot
+                    .workflow_light_delivery_paths
+                    .clone(),
+                completion_hold: runtime_config.snapshot.completion_hold.clone(),
+                decision_channel_enabled: runtime_config.snapshot.decision_channel_enabled,
+                decision_channel_notice_after: runtime_config
+                    .snapshot
+                    .decision_channel_notice_after,
+                experiments: runtime_config.snapshot.experiments(),
+            },
+            PathPolicySettings {
+                unlocked_context_paths: crate::base::config::unlocked::UnlockedContextPaths::new(
+                    &runtime_config.snapshot.workflow_unlocked_context_paths,
+                )?,
+                footprint_lock_modes,
+                unlocked_path_validation_commands: runtime_config
+                    .snapshot
+                    .workflow_unlocked_path_validation_commands
+                    .clone(),
+                generated_paths: runtime_config.snapshot.workflow_generated_paths.clone(),
+                diff_test_paths: orbit_common::fs::path_filter::PathFilter::new(
                     "workflow.test_paths",
                     &runtime_config.snapshot.workflow_test_paths,
                 )?,
-                orbit_common::fs::path_filter::PathFilter::new(
+                diff_non_code_paths: orbit_common::fs::path_filter::PathFilter::new(
                     "workflow.non_code_paths",
                     &runtime_config.snapshot.workflow_non_code_paths,
                 )?,
-                orbit_common::fs::path_filter::PathFilter::new(
+                diff_non_reviewable_paths: orbit_common::fs::path_filter::PathFilter::new(
                     "workflow.non_reviewable_paths",
                     &runtime_config.snapshot.workflow_non_reviewable_paths,
                 )?,
-            ),
-            runtime_config.snapshot.task_types().to_vec(),
-            runtime_config.snapshot.regression_layers().to_vec(),
-            runtime_config.snapshot.decision_channel_enabled,
-            lease_policy,
-            runtime_config.snapshot.experiments(),
-            runtime_config.snapshot.machine_labels.clone(),
+                lease_policy,
+            },
         ),
     ))
 }
@@ -724,10 +721,8 @@ fn workspace_slug(repo_root: &Path) -> String {
         .to_string()
 }
 
-pub(crate) type TempDir = tempfile::TempDir;
-
 fn load_external_tools(store: &Store, registry: &mut ToolRegistry) -> Result<(), OrbitError> {
-    let stored_tools = store.list_tools()?;
+    let stored_tools = store.read().and_then(|snapshot| snapshot.tool().list())?;
     for tool in stored_tools {
         if !tool.builtin && tool.enabled && !registry.has(&tool.name) {
             registry.register(ExternalTool {

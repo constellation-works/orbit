@@ -126,7 +126,7 @@ impl OrbitRuntime {
         if tasks.is_empty() {
             return Ok(Vec::new());
         }
-        let carried = self.live_leaf_task_ids()?;
+        let carried = crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?;
         let mut landed = Vec::new();
         for task in tasks {
             let id = task.id.clone();
@@ -157,20 +157,21 @@ impl OrbitRuntime {
         {
             return Ok(None);
         }
-        let (run_id, needs_passed_check) = match self.delivery_completion(&id)? {
-            DeliveryCompletion::Live => return Ok(None),
-            DeliveryCompletion::NotAuthorized => {
-                self.record_unauthorized_follow_up(&task, &history)?;
-                return Ok(None);
-            }
-            // The run had completion authority and stopped; its own hold or
-            // failure carries the disposition, not a missing-authority note.
-            DeliveryCompletion::Stopped => return Ok(None),
-            DeliveryCompletion::Authorized {
-                run_id,
-                needs_passed_check,
-            } => (run_id, needs_passed_check),
-        };
+        let (run_id, needs_passed_check) =
+            match crate::app::port::TaskJob(self).delivery_completion(&id)? {
+                DeliveryCompletion::Live => return Ok(None),
+                DeliveryCompletion::NotAuthorized => {
+                    self.record_unauthorized_follow_up(&task, &history)?;
+                    return Ok(None);
+                }
+                // The run had completion authority and stopped; its own hold or
+                // failure carries the disposition, not a missing-authority note.
+                DeliveryCompletion::Stopped => return Ok(None),
+                DeliveryCompletion::Authorized {
+                    run_id,
+                    needs_passed_check,
+                } => (run_id, needs_passed_check),
+            };
         if current_completion_hold(task.status, &history).is_some() {
             return Ok(None);
         }
@@ -210,7 +211,7 @@ impl OrbitRuntime {
                 return Ok(None);
             }
         };
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let blockers = match forge.pull_request_blockers(&repo_root, number) {
             Ok(Some(blockers)) => blockers,
@@ -291,7 +292,11 @@ impl OrbitRuntime {
         if needs_passed_check && blockers.passed_required_checks.is_empty() {
             return Ok(None);
         }
-        if !self.handoff_landing_review_ready(&task, Some(&head), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&head),
+            None,
+        )? {
             self.record_follow_up(
                 &task,
                 &history,
@@ -305,6 +310,7 @@ impl OrbitRuntime {
         }
         if let Some(base) = base.as_deref()
             && let Some(hold) = orbit_engine::candidate_completion_hold(
+                self.env(),
                 crate::runtime::RuntimeKernel::completion_hold_rules(self),
                 &task,
                 &repo_root,
@@ -328,6 +334,8 @@ impl OrbitRuntime {
                         to_status: None,
                         operation_id: None,
                         decision: Some(orbit_types::task::TaskDecision::CompletionHeld(hold)),
+                        surface: None,
+                        caller: None,
                     }],
                     expected_status: Some(vec![TaskStatus::Review]),
                     ..Default::default()

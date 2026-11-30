@@ -1,9 +1,10 @@
 ---
 title: Routines — Overview
 owner: claude
-last_updated: 2026-11-11
-last_validated: 2026-11-03
-status: Accepted
+created_date: 2026-07-03
+updated_date: 2026-11-25
+last_validated: 2026-11-25
+status: Implemented
 stage: shipped
 next: "—"
 feature: routines
@@ -11,7 +12,7 @@ doc_role: overview
 type: design
 summary: Durable checkout-local routine definitions dispatch catalog jobs on cron, delivery or state eligibility, with host-local checkpoints.
 tags: [routines, scheduler]
-paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-cli/src/command/clock/**", "crates/orbit-core/src/application/routines/**", "crates/orbit-clock/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/driver/sqlite/routine_store/**"]
+paths: ["crates/orbit-cli/src/command/routine/**", "crates/orbit-cli/src/command/clock/**", "crates/orbit-core/src/app/routine/**", "crates/orbit-clock/**", "crates/orbit-cmd/src/registry/routines.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-registry/src/machine_identity.rs", "crates/orbit-registry/src/workspace_registry/**", "crates/orbit-store/src/repository/routine.rs", "crates/orbit-store/src/repository/routine/**"]
 related_features: [routines, auto-tasks, activity-job, host-registry]
 related_artifacts: [ORB-10001, ORB-10021, ORB-10207, ORB-10270, ORB-10319, ORB-10739, ORB-12236]
 ---
@@ -41,14 +42,14 @@ initialization and persisted debt. [3_vision.md](./3_vision.md) holds deferred w
 > the scheduler kernels, with Core supplying task facts, dispatch and status assembly.
 
 `orbit workspace init` seeds the default routine templates (`ci_failure_sweep`,
-`dependabot_alert_sweep`, `task_pilot`, `resident_cycle`, `worktree_gc`, `store_gc`,
-`task_publication` and `crew_memory_dream`) under
-`.orbit/routines/`. Their routine names use hyphens and the registered workspace name as a
-suffix (for example, `task-pilot-<workspace-name>`). `worktree_gc` and `task_pilot` are
-seeded enabled in a newly initialized workspace [ORB-22802], as is `crew_memory_dream`, whose action
-mints nothing unless a memory experiment runs [ORB-23115]; a workspace seeded earlier keeps
-its `enabled` value, because a template refresh never changes it. Other defaults are
-`enabled: false`. `crew_performance_refresh` ([ORB-17816]), once seeded enabled, was retired
+`dependabot_alert_sweep`, `task_pilot`, `resident_cycle`, `worktree_gc`, `store_gc` and
+`task_publication`) under `.orbit/routines/`. Their routine names use hyphens and the
+registered workspace name as a suffix (for example, `task-pilot-<workspace-name>`).
+`worktree_gc` and `task_pilot` are seeded enabled in a newly initialized workspace
+[ORB-22802]. `crew_memory_dream` [ORB-23115] is no longer a shipped default [ORB-27813]: its
+template is a retired shape, and `orbit workspace sync` retires an unedited copy. A workspace
+seeded earlier keeps its `enabled` value, because a template refresh never changes it. Other
+defaults are `enabled: false`. `crew_performance_refresh` ([ORB-17816]), once seeded enabled, was retired
 with crew-performance weighting in [ORB-22804]; `orbit workspace sync` removes an unedited
 copy. `finding_verification`, `pilot_warning_triage`, `evolution_pass` and `ux-rules` were
 retired in [ORB-22844]: their templates moved to `assets/routines/retired/`, so
@@ -141,18 +142,18 @@ fragmentation this feature exists to end.
 | Concern | File | Task |
 |---------|------|------|
 | Routine definition type + fail-closed YAML parse | `crates/orbit-types/src/workflow/routine.rs` | Done — [ORB-10021] |
-| Shared delivery/state evaluation, immutable inputs and receipt validation | `crates/orbit-automation/src/delivery/`, `crates/orbit-automation/src/members/`, `crates/orbit-core/src/application/automation/` | Done — [ORB-11330], [ORB-11331] |
-| Registry-neutral loading, due computation and sweep kernel; Core assembly and status | `crates/orbit-automation/src/routines/`, `crates/orbit-core/src/application/routines/` | Done — [ORB-10021], [ORB-12236] |
+| Shared delivery/state evaluation, immutable inputs and receipt validation | `crates/orbit-automation/src/delivery/`, `crates/orbit-automation/src/members/`, `crates/orbit-core/src/app/automation/` | Done — [ORB-11330], [ORB-11331] |
+| Registry-neutral loading, due computation and sweep kernel; Core assembly and status | `crates/orbit-automation/src/routines/`, `crates/orbit-core/src/app/routine/` | Done — [ORB-10021], [ORB-12236] |
 | Local identity/catalog composition, workspace discovery, and runtime construction | `crates/orbit-cmd/src/registry/routines.rs`, `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-12236], [ORB-12725] |
-| Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/driver/sqlite/routine_store/` | Done — [ORB-10021] |
-| Sweep advisory lock (flock, host-global) | `crates/orbit-store/src/driver/sqlite/routine_store/lock.rs` | Done — [ORB-10021] |
+| Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/repository/routine.rs` | Done — [ORB-10021] |
+| Sweep advisory lock (flock, host-global) | `crates/orbit-store/src/fs/routine_sweep_lock.rs` | Done — [ORB-10021] |
 | `orbit clock tick` and compatibility `orbit sweep` CLI entrypoints | `crates/orbit-cli/src/command/clock/tick.rs`, `crates/orbit-cli/src/command/sweep.rs` | Done — [ORB-12237] |
 | `orbit routine` CLI (`list/show/pause/resume/init`) | `crates/orbit-cli/src/command/routine/` | Done — [ORB-10021] |
 | `orbit clock` CLI (`status/pause/enable/repair/set/tick`) | `crates/orbit-cli/src/command/clock/` | Done — [ORB-10720], [ORB-12237] |
-| launchd/systemd unit templates + installer | `crates/orbit-clock/assets/clock/` + `crates/orbit-clock/src/` (re-exported as `routines::clock`) | Done — [ORB-10021]; own crate since [ORB-22688] |
+| launchd/systemd unit templates + installer | `crates/orbit-clock/assets/clock/` + `crates/orbit-clock/src/` (operations re-exported by `app::routine`; settings by `application::contracts`) | Done — [ORB-10021]; own crate since [ORB-22688] |
 | Disabled default routine seeding + workspace ship wrapper | `crates/orbit-core/assets/{routines,jobs}/` | Done — [ORB-10207] / [Delegate workspace ship routines through a synchronous wrapper job](./4_decisions.md#delegate-workspace-ship-routines-through-a-synchronous-wrapper-job) |
-| Per-user definitions, seeded through init/sync | `crates/orbit-core/src/application/routines/seed.rs` | Done — [ORB-12718] replaced git-shared definitions |
-| Replica-local cron GC | `crates/orbit-core/src/application/routines/loader.rs::runs_in_replica` | Done — [ORB-14173], [ORB-16354] |
+| Per-user definitions, seeded through init/sync | `crates/orbit-core/src/app/routine/seed.rs` | Done — [ORB-12718] replaced git-shared definitions |
+| Replica-local cron GC | `crates/orbit-core/src/app/routine/loader.rs::runs_in_replica` | Done — [ORB-14173], [ORB-16354] |
 | Hourly performance refresh (retired [ORB-22804]) and weekly publication defaults | `crates/orbit-core/assets/routines/retired/crew_performance_refresh.yaml`, `crates/orbit-core/assets/routines/task_publication.yaml` | Done — [ORB-17816], [ORB-18378] |
 | Resident cycle default; weekly evolution pass (retired [ORB-22844]) | `crates/orbit-core/assets/routines/resident_cycle.yaml`, `crates/orbit-core/assets/routines/retired/evolution_pass.yaml` | Done — [ORB-21244], [ORB-21249] |
 
@@ -161,11 +162,8 @@ fragmentation this feature exists to end.
 ## Task References
 
 - [ORB-00374] removed the shell activity variant and run_shell dispatch.
-- [ORB-10001] authored the routines design proposal (historical citation).
 - [ORB-10021] implemented routines v1 and its OS clock integration.
 - [ORB-10207] seeded disabled defaults and the workspace-local shipment wrapper.
-- [ORB-10270] implemented historical fleet-aware routine pin diagnostics and reassignment baselines.
-- [ORB-10319] extracted historical registry/MCP composition boundaries, later replaced by the local registry composition.
 - [ORB-10720] made the host sweep-clock cadence configurable and controllable.
 - [ORB-10739] seeded the disabled task-pilot routine.
 - [ORB-11107] added host-owned CI evidence collection and failure filing.
@@ -187,5 +185,6 @@ fragmentation this feature exists to end.
 - [ORB-22844] retired the `finding_verification`, `pilot_warning_triage`, `evolution_pass` and `ux-rules` routines.
 - [ORB-22688] split the clock into its own `orbit-clock` crate to cut serial `orbit-core` compile work.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, which mints nothing unless a memory experiment runs.
+- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -15,25 +15,12 @@
 //! `ORBIT_TASK_ACTOR_KIND`, `ORBIT_ACTIVITY_*`) are
 //! injected by the CLI runner or forwarded from the parent when present.
 
-use std::path::Path;
-
+use orbit_common::env_vars;
 use orbit_common::security::child_env::{
-    MCP_MANAGED_CONTEXT_ENV, MCP_MANAGED_RUN_ID_ENV, MCP_MANAGED_SESSION_ID_ENV,
+    ACTIVE_TASK_ENV, AGENT_TASK_ENV, MCP_MANAGED_CONTEXT_ENV, MCP_MANAGED_RUN_ID_ENV,
+    MCP_MANAGED_SESSION_ID_ENV,
 };
-
-/// Route automatic Python cache writes to a caller-owned scratch location.
-/// Keep an explicit prefix admitted by the child's environment policy.
-pub(crate) fn default_python_cache_prefix(env: &mut Vec<(String, String)>, prefix: &Path) {
-    const VAR: &str = "PYTHONPYCACHEPREFIX";
-    if env
-        .iter()
-        .any(|(key, value)| key == VAR && !value.is_empty())
-    {
-        return;
-    }
-    env.retain(|(key, _)| key != VAR);
-    env.push((VAR.to_string(), prefix.to_string_lossy().into_owned()));
-}
+use std::path::Path;
 
 #[derive(Debug, Default)]
 pub(crate) struct ProvenanceEnv<'a> {
@@ -47,6 +34,20 @@ pub(crate) struct ProvenanceEnv<'a> {
     pub(crate) agent_run_id: Option<&'a str>,
     pub(crate) agent_model: Option<&'a str>,
     pub(crate) agent_task_id: Option<&'a str>,
+}
+
+/// Route automatic Python cache writes to a caller-owned scratch location.
+/// Keep an explicit prefix admitted by the child's environment policy.
+pub(crate) fn default_python_cache_prefix(env: &mut Vec<(String, String)>, prefix: &Path) {
+    const VAR: &str = "PYTHONPYCACHEPREFIX";
+    if env
+        .iter()
+        .any(|(key, value)| key == VAR && !value.is_empty())
+    {
+        return;
+    }
+    env.retain(|(key, _)| key != VAR);
+    env.push((VAR.to_string(), prefix.to_string_lossy().into_owned()));
 }
 
 /// Builds subprocess provenance variables shared by every engine spawn path.
@@ -66,10 +67,13 @@ pub(crate) fn provenance_env(config: ProvenanceEnv<'_>) -> Vec<(String, String)>
         vars.push((MCP_MANAGED_CONTEXT_ENV.to_string(), "1".to_string()));
     }
     if let Some(agent_name) = config.orbit_agent_name {
-        vars.push(("ORBIT_AGENT_NAME".to_string(), agent_name.to_string()));
+        vars.push((
+            env_vars::ORBIT_AGENT_NAME.to_string(),
+            agent_name.to_string(),
+        ));
     }
     if let Some(model) = config.orbit_agent_model {
-        vars.push(("ORBIT_AGENT_MODEL".to_string(), model.to_string()));
+        vars.push((env_vars::ORBIT_AGENT_MODEL.to_string(), model.to_string()));
     }
     if let Some(session_id) = config.orbit_session_id {
         vars.push((
@@ -78,9 +82,9 @@ pub(crate) fn provenance_env(config: ProvenanceEnv<'_>) -> Vec<(String, String)>
         ));
     }
     if let Some(task_id) = config.orbit_task_id {
-        vars.push(("ORBIT_TASK_ID".to_string(), task_id.to_string()));
+        vars.push((env_vars::ORBIT_TASK_ID.to_string(), task_id.to_string()));
         if config.orbit_active_task {
-            vars.push(("ORBIT_ACTIVE_TASK_ID".to_string(), task_id.to_string()));
+            vars.push((ACTIVE_TASK_ENV.to_string(), task_id.to_string()));
         }
     }
     if let Some(run_id) = config.agent_run_id {
@@ -90,7 +94,7 @@ pub(crate) fn provenance_env(config: ProvenanceEnv<'_>) -> Vec<(String, String)>
         vars.push(("AGENT_MODEL".to_string(), model.to_string()));
     }
     if let Some(task_id) = config.agent_task_id {
-        vars.push(("AGENT_TASK".to_string(), task_id.to_string()));
+        vars.push((AGENT_TASK_ENV.to_string(), task_id.to_string()));
     }
 
     vars

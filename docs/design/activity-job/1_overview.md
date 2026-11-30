@@ -3,7 +3,8 @@ summary: "Activity / Job — Overview"
 type: design
 title: "Activity / Job — Overview"
 owner: codex
-last_updated: 2026-11-20
+created_date: 2026-04-21
+updated_date: 2026-11-20
 last_validated: 2026-11-20
 status: Draft
 stage: shipped
@@ -70,7 +71,7 @@ A `JobV2` is a step tree with:
 
 The original grammar landed in [T20260418-2018], with `workflow` / `subroutine` job kinds
 added in [T20260419-0339]. Script targets are job steps, not a restored shell activity
-variant; their current contract is [Script steps](../script-steps/1_scope.md).
+variant; their current contract is [Script steps](../script-steps/2_design.md).
 
 ### 2.3 Load-time normalization is part of the contract
 
@@ -112,11 +113,11 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | v2 activity type system | `crates/orbit-types/src/workflow/activity_job/activity_v2.rs` | [T20260418-2010] |
 | v2 job step grammar | `crates/orbit-types/src/workflow/activity_job/job_v2.rs` | [T20260418-2018] |
 | Job kinds (`workflow`, `subroutine`) | `crates/orbit-types/src/workflow/activity_job/job_v2.rs` | [T20260419-0339] |
-| Auto-task schema / parked execution (done) | `crates/orbit-engine/src/activity_job/job_executor/auto_task.rs`, `crates/orbit-core/src/application/auto_tasks/job_step.rs` | [ORB-20157], [ORB-20237], [ORB-20158] |
-| Granted script steps (done) | `crates/orbit-engine/src/activity_job/job_executor/target.rs`, [Script steps](../script-steps/1_scope.md) | [ORB-19983], [ORB-19985] |
+| Auto-task schema / parked execution (done) | `crates/orbit-engine/src/activity_job/job_executor/auto_task.rs`, `crates/orbit-core/src/app/auto_task/job_step.rs` | [ORB-20157], [ORB-20237], [ORB-20158] |
+| Granted script steps (done) | `crates/orbit-engine/src/activity_job/job_executor/target.rs`, [Script steps](../script-steps/2_design.md) | [ORB-19983], [ORB-19985] |
 | Completion contracts / accepted history, historical reuse and condition facts (shipped); release-readiness example (disabled, nonseeded) | [Auto-task step specification](./specs/auto-task-step.md) | [ORB-20165], [ORB-22649], [ORB-20397] (shipped), [ORB-20166] (disabled example) |
 | Target-ref resolution | `crates/orbit-engine/src/activity_job/catalog/resolve.rs` | [T20260418-2019] |
-| v2 job run entrypoint and runtime host boundary, with port-owned dispatch contracts and `DECLARED_FAILURE_EVIDENCE_KEY` | `crates/orbit-core/src/application/job/exec/entry.rs`, `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, `crates/orbit-engine/src/context/dispatch_contract.rs`, `crates/orbit-core/src/adapter/engine_host/runtime_host/host/implementation.rs` | [T20260418-2143], [T20260418-2210], [ORB-25491], [ORB-26097] |
+| v2 job run entrypoint and runtime host boundary, with port-owned dispatch contracts and `DECLARED_FAILURE_EVIDENCE_KEY` | `crates/orbit-core/src/app/run/exec/entry.rs`, `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, `crates/orbit-engine/src/context/dispatch_contract.rs`, `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs` | [T20260418-2143], [T20260418-2210], [ORB-25491], [ORB-26097] |
 | Sandboxed child spawn leaf (`context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`) | `crates/orbit-engine/src/sandbox_spawn.rs` | [ORB-26097] |
 | Retired-backend rejection | `crates/orbit-types/src/workflow/activity_job/activity_v2.rs` | [ORB-10801] |
 | v2 DAG executor | `crates/orbit-engine/src/activity_job/job_executor/` | [T20260418-2018], [T20260509-2] |
@@ -139,7 +140,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 - **[ORB-25311]** — Move the PR read model to `vcs::pr_answers`. The order is `operations < pr_answers < checks < pr < landing`, `pr_answers < base, push, claim`, and `pr_answers < candidate_resume < pr`. `pr` re-exports the old paths as a compatibility shim whose retirement is a follow-up.
 - **[ORB-25493]** — Move the source-repair identity comparison into `vcs::pr_answers` so candidate resume reads it there and no longer names `pr`. `pr` still calls candidate resume for publication admission. The order is `pr_answers < candidate_resume < pr`.
 - **[ORB-25491]** — Put the dispatch contracts below `RuntimeHost` in `context::dispatch_contract`; the dependency guard rejects `context` paths into `activity_job` and any `crate::` path in the leaf. The dispatcher preserves the public paths with explicit re-exports; migrating the remaining consumers and retiring that shim is a follow-up. The remaining activity execution and automation cycle is outside this change.
-- **[ORB-26097]** — Cut `orbit-engine`'s production module cycle: move sandboxed child spawning to the crate-root leaf `sandbox_spawn` (naming only `crate::context`), below both `executor/automation` and `activity_job`, keeping `activity_job::cli_runner::spawn` as a narrow compatibility re-export shim whose retirement is a follow-up (`spawn_diagnostics.rs` stays in `cli_runner`); move `DECLARED_FAILURE_EVIDENCE_KEY` into `context::dispatch_contract`; repoint `executor/automation` callers from `activity_job` and its crate-root re-exports to `sandbox_spawn` and `context::dispatch_contract`. The in-crate order is `context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`, enforced by `scripts/check-dependency-direction.sh` (the test-support `NullRuntimeHost` forwarding edge stays).
+- **[ORB-26097]** — Cut `orbit-engine`'s production module cycle: move sandboxed child spawning to the crate-root leaf `sandbox_spawn` (naming only `crate::context`), below both `executor/automation` and `activity_job`, keeping `activity_job::cli_runner::spawn` as a narrow compatibility re-export shim whose retirement is a follow-up (`spawn_diagnostics.rs` stays in `cli_runner`); move `DECLARED_FAILURE_EVIDENCE_KEY` into `context::dispatch_contract`; repoint `executor/automation` callers from `activity_job` and its crate-root re-exports to `sandbox_spawn` and `context::dispatch_contract`. The in-crate order is `context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`, enforced by `scripts/check-dependency-direction.sh`.
 - **[T20260418-2010]** — Add the first v2 activity runtime scaffolding.
 - **[T20260418-2018]** — Add `JobV2` DAG constructs (`parallel`, `fan_out`, `loop`, `retry`, `when`).
 - **[T20260418-2019]** — Add v2 activity name resolution and pipeline skeleton assets.

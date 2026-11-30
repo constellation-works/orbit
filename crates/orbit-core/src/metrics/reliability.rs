@@ -8,8 +8,8 @@
 //!
 //! Everything here derives from persisted `job_runs` and `invocations` rows.
 //! No agent-loop output, no token field, and no cost field is read — see
-//! [`orbit_store::contracts::JobRunOutcomeFact`] and
-//! [`orbit_store::contracts::ActivityInvocationCount`] for the projected column sets.
+//! [`orbit_store::contract::JobRunOutcomeFact`] and
+//! [`orbit_store::contract::ActivityInvocationCount`] for the projected column sets.
 //!
 //! # Outcome classification
 //!
@@ -83,18 +83,17 @@
 //! excluded from the numerator, since its invocations cannot be attributed
 //! structurally.
 
+use chrono::{DateTime, Duration, Utc};
+use orbit_common::OrbitError;
+use orbit_store::contract::{ActivityInvocationCount, InvocationRunCoverage, JobRunOutcomeFact};
+use orbit_types::workflow::{JobActivityRoles, JobRunState};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
-
-use orbit_common::OrbitError;
-use orbit_store::contracts::{ActivityInvocationCount, InvocationRunCoverage, JobRunOutcomeFact};
-use orbit_types::workflow::{JobActivityRoles, JobRunState};
-
-pub use crate::application::job::catalog::JobDefinitionReads;
 use crate::runtime::OrbitRuntime;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
+
+pub use crate::app::run::JobDefinitionReads;
 
 /// Row cap for the per-run fact read backing the failure rate. Reaching it
 /// sets [`JobRunReliability::truncated`]; the cap is never applied silently.
@@ -421,7 +420,7 @@ impl OrbitRuntime {
         let store = self.sqlite_store()?;
         let mut phase = PhaseClock::start();
 
-        let facts = store.list_job_run_outcome_facts(
+        let facts = store.read()?.reliability().list_job_run_outcome_facts(
             &workspace_id,
             window.since,
             window.until,
@@ -432,14 +431,17 @@ impl OrbitRuntime {
         let echoes_us = phase.lap();
         let job_runs = aggregate_job_runs(&facts.facts, window, facts.truncated, &echoes);
 
-        let counts =
-            store.count_invocations_by_activity(&workspace_id, window.since, window.until)?;
+        let counts = store.read()?.reliability().count_invocations_by_activity(
+            &workspace_id,
+            window.since,
+            window.until,
+        )?;
         let invocations_us = phase.lap();
-        let roles = self.job_activity_roles(definition_reads)?;
+        let roles = crate::app::run::job_activity_roles(self, definition_reads)?;
         let roles_us = phase.lap();
         // Distinct counts do not sum across activities.
         let recovery_ids = roles.recovery_only().into_iter().collect::<Vec<_>>();
-        let coverage = store.count_invocation_job_runs(
+        let coverage = store.read()?.reliability().count_invocation_job_runs(
             &workspace_id,
             window.since,
             window.until,
@@ -482,7 +484,7 @@ impl OrbitRuntime {
             return Ok(FailureEchoes::default());
         }
         let mut echoes = FailureEchoes::default();
-        for (run_id, state) in self.read_run_states(&failed_ids)? {
+        for (run_id, state) in crate::app::run::read_run_states(self, &failed_ids)? {
             let Some(cause) = state.and_then(|state| state.root_cause) else {
                 continue;
             };

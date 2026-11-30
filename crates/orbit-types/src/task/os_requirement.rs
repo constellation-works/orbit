@@ -10,10 +10,9 @@
 //! discovery, `orbit run ship` and the owner handing out claims cannot
 //! disagree about which host a task waits for.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-
-use serde::{Deserialize, Serialize};
 
 use crate::task::TaskError;
 

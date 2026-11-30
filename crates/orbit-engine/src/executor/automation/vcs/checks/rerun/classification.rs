@@ -1,5 +1,9 @@
 //! The unchanged-head classification rerun and the no-edit repair rerun.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot};
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::{
     jobs::{answers, commit_jobs, failed_step, job_label, unsuccessful},
@@ -10,10 +14,19 @@ use super::send::send_reserved_rerun;
 use super::{
     CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
 };
-use crate::context::RuntimeHost;
-use orbit_common::OrbitError;
-use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot};
-use std::{collections::BTreeSet, path::Path};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+
+/// The landing identity an unchanged-head rerun is planned for: the owner
+/// tasks, the pull status, the accepted base and its branch, and the
+/// absolute deadline.
+pub(in crate::executor::automation::vcs) struct RerunLanding<'a> {
+    pub(in crate::executor::automation::vcs) workspace: &'a Path,
+    pub(in crate::executor::automation::vcs) tasks: &'a [String],
+    pub(in crate::executor::automation::vcs) status: &'a PullRequestStatus,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) base_branch: &'a str,
+    pub(in crate::executor::automation::vcs) deadline_ms: u64,
+}
 
 /// [model ranking §5.1] Rerun a failed set once on its unchanged head when no
 /// evidence has established its cause yet, so the second result can tell a
@@ -22,23 +35,22 @@ use std::{collections::BTreeSet, path::Path};
 /// flaky retry, and the shared one-rerun budget of the head is reserved
 /// before the send. `Ok(None)` when the set is not eligible or the budget
 /// is already spent; the caller then keeps its own route.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the classification rerun takes the same landing identity the flaky retry does"
-)]
 pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun<
-    H: RuntimeHost + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
+    target: RerunLanding<'_>,
     handoff: Option<&str>,
-    status: &PullRequestStatus,
-    base: &str,
-    base_branch: &str,
-    deadline_ms: u64,
     failed: &[super::super::recovery::FailedJob],
 ) -> Result<Option<Box<CiRerunPlan>>, OrbitError> {
+    let RerunLanding {
+        workspace,
+        tasks,
+        status,
+        base,
+        base_branch,
+        deadline_ms,
+    } = target;
     let (Some(head), Some(pr), Some(branch)) = (
         status.head_sha.as_deref(),
         status.number,
@@ -103,23 +115,22 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
 /// `readback_only` reads the result of a rerun this route already reserved
 /// and never reserves or sends one: a head without that reserved rerun, or
 /// whose rerun has not produced a later failed attempt, is `NotEligible`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the no-edit rerun takes the same landing identity the classification rerun does"
-)]
 pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
-    H: RuntimeHost + ?Sized,
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
-    status: &PullRequestStatus,
+    target: RerunLanding<'_>,
     failed: &[(Option<String>, String)],
-    base: &str,
-    base_branch: &str,
-    deadline_ms: u64,
     readback_only: bool,
 ) -> Result<CiRerunStep, OrbitError> {
+    let RerunLanding {
+        workspace,
+        tasks,
+        status,
+        base,
+        base_branch,
+        deadline_ms,
+    } = target;
     let (Some(head), Some(pr), Some(branch)) = (
         status.head_sha.as_deref(),
         status.number,
@@ -304,7 +315,7 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
 /// The attempts of `plan`'s workflow run whose no-edit repair rerun on the
 /// plan's head is already reserved on a watched task. An unreadable history
 /// reserves nothing.
-fn reserved_no_edit_rerun_attempts<'a, H: RuntimeHost + ?Sized>(
+fn reserved_no_edit_rerun_attempts<'a, H: RunLifecycle + ?Sized>(
     host: &'a H,
     tasks: &'a [String],
     plan: &'a CiRerunPlan,
@@ -326,7 +337,7 @@ fn reserved_no_edit_rerun_attempts<'a, H: RuntimeHost + ?Sized>(
         .map(|previous| previous.run_attempt)
 }
 
-fn no_edit_rerun_failed_reason<H: RuntimeHost + ?Sized>(
+fn no_edit_rerun_failed_reason<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     head_sha: &str,

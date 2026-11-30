@@ -1,7 +1,7 @@
 //! Validation evidence and the bounded cache of validated trees.
 
 use orbit_common::OrbitError;
-use orbit_engine::RuntimeHost;
+use orbit_engine::RunLifecycle;
 
 use crate::OrbitRuntime;
 
@@ -13,7 +13,7 @@ pub(super) fn attach_claim_validation_log(
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
-    let leaf = runtime.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     orbit_types::task::validate_relative_artifact_path(path)?;
     // The same preloaded payload the spoke connector sends: bytes are read
     // on the executor and cross the coordination seam path-free, so the
@@ -71,8 +71,8 @@ pub(super) fn record_flaky_validation(
     task_id: &str,
     record: &orbit_types::workflow::FlakyValidation,
 ) -> Result<(), OrbitError> {
-    crate::application::review::flaky::record_frictions(runtime, task_id, record)?;
-    runtime.apply_task_automation_update(
+    crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
+    super::EngineHost::new(runtime).apply_task_automation_update(
         task_id,
         orbit_engine::TaskAutomationUpdate {
             append_history: vec![orbit_types::task::TaskHistoryEntry {
@@ -86,6 +86,8 @@ pub(super) fn record_flaky_validation(
                 decision: Some(orbit_types::task::TaskDecision::FlakyValidation(
                     record.clone(),
                 )),
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         },
@@ -97,11 +99,11 @@ pub(super) fn record_validated_tree(
     tree: &orbit_engine::ValidatedTree,
 ) -> Result<(), OrbitError> {
     // A claimed leaf's validation is its owner's evidence, not this host's.
-    if runtime.worker_invocation().is_some() {
+    if runtime.role().is_worker() {
         return Ok(());
     }
     let mut trees = runtime
-        .validated_trees
+        .validated_trees()
         .lock()
         .map_err(|_| OrbitError::Execution("validated tree record is poisoned".into()))?;
     trees.insert(tree.run_id.clone(), tree.clone());
@@ -116,38 +118,15 @@ pub(super) fn validated_tree(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<orbit_engine::ValidatedTree>, OrbitError> {
-    if runtime.worker_invocation().is_some() {
+    if runtime.role().is_worker() {
         return Ok(None);
     }
     Ok(runtime
-        .validated_trees
+        .validated_trees()
         .lock()
         .map_err(|_| OrbitError::Execution("validated tree record is poisoned".into()))?
         .get(run_id)
         .cloned())
-}
-
-pub(super) fn unlocked_path_validation(
-    runtime: &OrbitRuntime,
-) -> orbit_engine::UnlockedPathValidation {
-    let settings = runtime.context.settings();
-    orbit_engine::UnlockedPathValidation {
-        paths: settings.unlocked_context_paths().patterns().to_vec(),
-        commands: settings.unlocked_path_validation_commands().to_vec(),
-    }
-}
-
-pub(super) fn generated_paths(runtime: &OrbitRuntime) -> Vec<orbit_engine::GeneratedPath> {
-    runtime
-        .context
-        .settings()
-        .generated_paths()
-        .iter()
-        .map(|(path, command)| orbit_engine::GeneratedPath {
-            path: path.clone(),
-            command: command.clone(),
-        })
-        .collect()
 }
 
 pub(super) fn admit_owed_criteria(
@@ -165,21 +144,4 @@ pub(super) fn outstanding_owed_criteria(
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {
     OrbitRuntime::outstanding_owed_criteria(runtime, task_id, run_id)
-}
-
-pub(super) fn required_validation_commands(runtime: &OrbitRuntime) -> Vec<String> {
-    runtime
-        .host_validation_gates()
-        .gates
-        .required_validation_commands
-}
-
-pub(super) fn review_baseline_commands(runtime: &OrbitRuntime) -> Vec<String> {
-    runtime.host_validation_gates().gates.baseline_commands
-}
-
-pub(super) fn validation_gates(
-    runtime: &OrbitRuntime,
-) -> orbit_types::workflow::HostValidationGates {
-    runtime.host_validation_gates()
 }

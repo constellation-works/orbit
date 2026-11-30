@@ -15,23 +15,22 @@
 //!   envelope set to Orbit's, and the window utilizations set to 0.91 and
 //!   0.42.
 
-use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-
 use chrono::{DateTime, Local, Utc};
 use orbit_common::model::pricing::derive_cost_usd;
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{Dispatch, HostEnvironment};
 use orbit_engine::{
-    DispatchError, DispatchOutcome, ResolvedCliExecutor, RuntimeHost, V2DispatchInput,
-    dispatch_v2_activity,
+    DispatchError, DispatchOutcome, ResolvedCliExecutor, V2DispatchInput, dispatch_v2_activity,
 };
-use orbit_store::contracts::ProviderLimitStoreBackend;
 use orbit_types::telemetry::{
     InvocationTrace, ProviderLimitObservation, ProviderLimitSource, TokenUsage,
 };
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider};
 use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use super::provider_capacity::{CapacityHost, FakeProvider, agent_spec, outcome_writer};
 
@@ -50,35 +49,67 @@ struct UsageHost {
     cli_args: Vec<String>,
 }
 
-impl orbit_engine::test_support::NullRuntimeHost for UsageHost {
-    fn agent_subprocess_environment(&self, names: &[&str]) -> Vec<(String, String)> {
-        RuntimeHost::agent_subprocess_environment(&self.provider, names)
-    }
-
-    fn resolve_cli_executor(&self, provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
-        let mut executor = RuntimeHost::resolve_cli_executor(&self.provider, provider)?;
-        if let Some(command) = &self.cli_command {
-            executor.command = command.clone();
+impl_test_host! {
+    impl Dispatch for UsageHost {
+        fn resolve_cli_executor(
+            &self,
+            provider: &str,
+        ) -> Result<ResolvedCliExecutor, DispatchError> {
+            let mut executor = Dispatch::resolve_cli_executor(&self.provider, provider)?;
+            if let Some(command) = &self.cli_command {
+                executor.command = command.clone();
+            }
+            if !self.cli_args.is_empty() {
+                executor.args = self.cli_args.clone();
+            }
+            Ok(executor)
         }
-        if !self.cli_args.is_empty() {
-            executor.args = self.cli_args.clone();
+    }
+}
+
+impl_test_host! {
+    impl HostEnvironment for UsageHost {
+        fn agent_subprocess_environment(&self, names: &[&str]) -> Vec<(String, String)> {
+            HostEnvironment::agent_subprocess_environment(&self.provider, names)
         }
-        Ok(executor)
-    }
 
-    fn record_provider_limit(
-        &self,
-        reading: &ProviderLimitObservation,
-    ) -> Result<(), orbit_common::OrbitError> {
-        self.store.record_provider_limit(reading).map(|_| ())
-    }
+        fn record_provider_limit(
+            &self,
+            reading: &ProviderLimitObservation,
+        ) -> Result<(), orbit_common::OrbitError> {
+            self.store
+                .write(|tx| tx.provider_limit().put(reading))
+                .map(|_| ())
+        }
 
-    fn record_provider_usage_reading(
-        &self,
-        readings: &[ProviderLimitObservation],
-    ) -> Result<(), orbit_common::OrbitError> {
-        self.store.record_provider_usage_reading(readings)
+        fn record_provider_usage_reading(
+            &self,
+            readings: &[ProviderLimitObservation],
+        ) -> Result<(), orbit_common::OrbitError> {
+            self.store
+                .write(|tx| tx.provider_limit().put_reading(readings))
+        }
     }
+}
+
+impl_test_host! { impl RuntimeHostRunSettings for UsageHost {} }
+
+impl_test_host! { impl RunLifecycle for UsageHost {} }
+
+impl_test_host! { impl Recovery for UsageHost {} }
+
+impl_test_host! { impl ReviewGate for UsageHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for UsageHost {}
+}
+
+struct DispatchOptions<'a> {
+    stderr: &'a str,
+    exit_code: i32,
+    prelude: &'a str,
+    launcher: Option<(&'a str, &'a [String])>,
+    conversation_ref: Option<&'a str>,
 }
 
 /// Dispatch a fake `binary` that prints `stdout`, with `agent_env` in the
@@ -124,14 +155,6 @@ fn dispatch_with_prelude_and_launcher(
             conversation_ref,
         },
     )
-}
-
-struct DispatchOptions<'a> {
-    stderr: &'a str,
-    exit_code: i32,
-    prelude: &'a str,
-    launcher: Option<(&'a str, &'a [String])>,
-    conversation_ref: Option<&'a str>,
 }
 
 fn dispatch_with_streams(
@@ -221,7 +244,7 @@ fn dispatch_into_store(
         host: Some(&host),
     })
     .unwrap();
-    let limits = host.store.provider_limits().unwrap();
+    let limits = host.store.read().unwrap().provider_limit().list().unwrap();
     (outcome, limits)
 }
 
@@ -404,7 +427,7 @@ fi
         window_minutes: None,
         ..split[0].clone()
     };
-    store.record_provider_limit(&error).unwrap();
+    store.write(|tx| tx.provider_limit().put(&error)).unwrap();
 
     let latest = run(&without_argon);
     assert_eq!(

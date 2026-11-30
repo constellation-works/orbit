@@ -1,13 +1,14 @@
 //! Recorded admission decisions reach both real CLI observation commands.
 
-use super::*;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{
     DrainAdmissionForecast, DrainAdmissionPass, DrainPassObservation, DrainPassOutcome,
     PipelineState,
 };
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_writes() {
@@ -79,7 +80,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         }))
         .unwrap(),
     );
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let baseline = fixture.json(&["run", "readiness", "--json"]);
     for task in baseline["tasks"].as_array().unwrap() {
         assert_eq!(task["reason"], "ready", "{baseline:#}");
@@ -110,9 +111,9 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         let mut pass = state.pull_drain.drain_last_pass.clone().unwrap();
         pass.admission_forecast = Some(forecast.clone());
         state.pull_drain.record_admission_pass(pass);
-        runtime.write_run_state(id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
         let before = fixture.snapshot();
-        let before_state = json!(runtime.read_run_state(id).unwrap());
+        let before_state = json!(orbit_core::app::run::read_run_state(&runtime, id).unwrap());
         let shown = fixture.json(&["run", "show", id, "--no-reconcile", "--json"]);
         assert_eq!(
             shown["pipeline_state"]["drain_last_pass"]["admission_forecast"],
@@ -207,7 +208,10 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
             "{ready_text}"
         );
         assert!(ready_text.contains("cpu 94% at +6m"), "{ready_text}");
-        assert_eq!(json!(runtime.read_run_state(id).unwrap()), before_state);
+        assert_eq!(
+            json!(orbit_core::app::run::read_run_state(&runtime, id).unwrap()),
+            before_state
+        );
         assert_eq!(
             fixture
                 .db()
@@ -245,8 +249,8 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
             None
         };
         state.pull_drain.record_admission_pass(idle);
-        runtime.write_run_state(id, &state).unwrap();
-        let before_state = json!(runtime.read_run_state(id).unwrap());
+        orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
+        let before_state = json!(orbit_core::app::run::read_run_state(&runtime, id).unwrap());
         let shown = fixture.json(&["run", "show", id, "--no-reconcile", "--json"]);
         assert_eq!(
             shown["pipeline_state"]["drain_last_forecast"],
@@ -319,7 +323,10 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
             );
             assert!(!rendered.contains("Forecast peak:"), "{rendered}");
         }
-        assert_eq!(json!(runtime.read_run_state(id).unwrap()), before_state);
+        assert_eq!(
+            json!(orbit_core::app::run::read_run_state(&runtime, id).unwrap()),
+            before_state
+        );
         assert_eq!(fixture.snapshot(), snapshot);
     }
 
@@ -338,7 +345,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
     forecast.memory_peak = None;
     forecast.admitted.clear();
     forecast.skipped.clear();
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let shown = text(&fixture, &["run", "show", id, "--no-reconcile"]);
     let head = format!("{} \"heavy candidate\"", ids[0]);
     assert!(
@@ -369,7 +376,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         value: 1.5,
         percent: None,
     });
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let ready = fixture.json(&["run", "readiness", "--json"]);
     assert!(ready["capacity"]["admission_forecast"]["headroom"]["cpu_percent"].is_null());
     let ready = text(&fixture, &["run", "readiness"]);
@@ -409,7 +416,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         percent: Some(94.0),
         detail: "cpu 94% at +6m".into(),
     });
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     fixture
         .db()
         .execute(
@@ -488,7 +495,7 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         .as_mut()
         .unwrap()
         .admission_forecast = None;
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let absent = fixture.json(&["run", "readiness", "--json"]);
     assert_eq!(absent, baseline, "absent forecast changed readiness JSON");
     assert_eq!(text(&fixture, &["run", "readiness"]), baseline_text);
@@ -547,7 +554,7 @@ fn drain_pass_counters_reach_run_show_and_accuracy_limiters_without_writes() {
         state.pull_drain.count_admission_pass(&observation, now);
     }
     let counters = state.pull_drain.drain_pass_counters.clone().unwrap();
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let snapshot = fixture.snapshot();
 
     let shown = fixture.json(&["run", "show", id, "--no-reconcile", "--json"]);

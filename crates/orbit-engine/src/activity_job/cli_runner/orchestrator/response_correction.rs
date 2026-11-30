@@ -11,10 +11,9 @@
 //! policy only on a read-only activity, so a repeated invocation cannot repeat
 //! a mutation.
 
-use std::time::{Duration, Instant};
-
 use orbit_types::workflow::activity_job::{AgentLoopSpec, ResponseCorrectionPolicy};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 

@@ -1,18 +1,16 @@
+use chrono::Utc;
+use orbit_agent::loop_engine::audit::AuditSink;
+use orbit_common::OrbitError;
+use orbit_store::Store;
+use orbit_types::workflow::activity_job::{
+    AUDIT_ENVELOPE_SCHEMA_VERSION, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
-
-use chrono::Utc;
-use orbit_agent::loop_engine::audit::AuditSink;
-use orbit_common::OrbitError;
-use orbit_types::workflow::activity_job::{
-    AUDIT_ENVELOPE_SCHEMA_VERSION, V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
-};
 use thiserror::Error;
-
-use orbit_store::contracts::V2AuditStoreBackend;
 
 use super::sqlite_sink::{BLOB_WRITE_ERROR_PREFIX, V2SqliteSink};
 
@@ -126,7 +124,7 @@ impl V2AuditWriter {
     /// `with_envelope_sink` directly.
     pub fn with_disk_sinks(
         audit_root: &Path,
-        store: Arc<dyn V2AuditStoreBackend>,
+        store: Store,
         workspace_id: impl Into<String>,
         run_id: impl Into<String>,
         agent_identity: impl Into<String>,

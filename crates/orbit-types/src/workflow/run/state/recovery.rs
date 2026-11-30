@@ -1,10 +1,9 @@
 //! Failure-activity and final-recovery checkpoints.
 
-use std::fmt;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt;
 
 use crate::task::TaskStatus;
 use crate::workflow::final_recovery::{FaultAttribution, FinalRecoveryDecision};

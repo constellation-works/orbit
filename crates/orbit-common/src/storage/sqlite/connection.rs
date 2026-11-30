@@ -1,12 +1,9 @@
 //! SQLite connection setup: private opens, observational reads and pragmas.
 
+use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io;
 use std::path::Path;
-
-use rusqlite::{Connection, OpenFlags};
-
-use crate::{OrbitError, StorageLayer};
 
 use super::errors::{
     is_readonly_or_access_sqlite_error, sqlite_error_detail, sqlite_operation_error,
@@ -19,6 +16,7 @@ use super::hardening::{
 use super::header::database_uses_wal;
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
+use crate::{OrbitError, StorageLayer};
 
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
 /// frames, so the main database file already holds every committed page.
@@ -34,6 +32,42 @@ pub struct OpenedConnection {
     /// Whether this connection keeps up with commits made after it was opened.
     /// Writable connections are always [`ObservationCurrency::Live`].
     pub currency: ObservationCurrency,
+}
+
+/// Result of [`apply_default_pragmas`]: what SQLite actually settled on for
+/// the best-effort settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PragmaOutcome {
+    /// Journal mode active after the WAL request, lowercased by SQLite
+    /// convention (`wal`, `memory` for in-memory databases, or a fallback
+    /// such as `delete` when the filesystem refuses WAL sidecars).
+    pub journal_mode: String,
+    /// The connection refused a persistence pragma because its backing store
+    /// is read-only. Callers that need sidecar-free reads should reopen it
+    /// with [`open_observational`].
+    pub write_denied: bool,
+}
+
+/// Whether a connection keeps up with commits another process makes after the
+/// connection was opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationCurrency {
+    /// Ordinary access: every statement re-reads the database files, so a
+    /// commit that lands after this connection was opened becomes visible to
+    /// the next query.
+    Live,
+    /// `immutable=1`: the connection reads the main database file alone and is
+    /// free to cache it forever.
+    ///
+    /// It is not a guaranteed snapshot. It ignores every `-wal`, including one
+    /// a writer creates after the open, so later commits stay invisible; and
+    /// because `immutable=1` promises SQLite that the bytes never change, a
+    /// writer that later checkpoints into the main file can leave this
+    /// connection returning results that are not merely stale but internally
+    /// inconsistent. It is only sound for a database published as a static
+    /// file set, which Orbit accepts when opening read-only storage.
+    /// Observing current state again means opening a new connection.
+    MainFileOnly,
 }
 
 /// Open an Orbit SQLite database without exposing its persisted state.
@@ -113,20 +147,6 @@ fn open_private_read_only(
     open_observational(&path)
 }
 
-/// Result of [`apply_default_pragmas`]: what SQLite actually settled on for
-/// the best-effort settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PragmaOutcome {
-    /// Journal mode active after the WAL request, lowercased by SQLite
-    /// convention (`wal`, `memory` for in-memory databases, or a fallback
-    /// such as `delete` when the filesystem refuses WAL sidecars).
-    pub journal_mode: String,
-    /// The connection refused a persistence pragma because its backing store
-    /// is read-only. Callers that need sidecar-free reads should reopen it
-    /// with [`open_observational`].
-    pub write_denied: bool,
-}
-
 /// Apply the Orbit-wide SQLite connection defaults:
 ///
 /// - `journal_mode=WAL` — best-effort: when the database file is read-only
@@ -181,28 +201,6 @@ fn apply_default_pragmas_inner(
         journal_mode,
         write_denied,
     })
-}
-
-/// Whether a connection keeps up with commits another process makes after the
-/// connection was opened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObservationCurrency {
-    /// Ordinary access: every statement re-reads the database files, so a
-    /// commit that lands after this connection was opened becomes visible to
-    /// the next query.
-    Live,
-    /// `immutable=1`: the connection reads the main database file alone and is
-    /// free to cache it forever.
-    ///
-    /// It is not a guaranteed snapshot. It ignores every `-wal`, including one
-    /// a writer creates after the open, so later commits stay invisible; and
-    /// because `immutable=1` promises SQLite that the bytes never change, a
-    /// writer that later checkpoints into the main file can leave this
-    /// connection returning results that are not merely stale but internally
-    /// inconsistent. It is only sound for a database published as a static
-    /// file set, which Orbit accepts when opening read-only storage.
-    /// Observing current state again means opening a new connection.
-    MainFileOnly,
 }
 
 /// Open an existing SQLite database for reads that must not write to it, and
@@ -274,6 +272,95 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
         read_only: true,
         currency,
     })
+}
+
+/// Open an existing database for reads that write nothing.
+///
+/// On storage Orbit can write, this is an ordinary read-only connection,
+/// which stays current with later commits: a long-lived read-only handle must
+/// see what the writing process commits after it opened. A plain read-only
+/// connection to a WAL-mode database still creates its `-wal` and `-shm`
+/// sidecars, so where the executing identity cannot create them — a read-only
+/// filesystem, or a directory it has no write access to — it opens through
+/// [`open_observational`] instead, which writes nothing and fails closed
+/// rather than drop committed WAL frames. An inspection report then reads a
+/// read-only data directory (STD-01 §R31). Access is the identity's effective
+/// access, not the directory's mode bits: a directory with write bits set can
+/// still be read-only to it.
+pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
+    // A missing database fails the plain open below with SQLite's own error;
+    // `open_existing_store_read_only` names it instead.
+    if path.is_file()
+        && (directory_is_effectively_read_only(path) || filesystem_is_read_only(path)?)
+    {
+        return open_observational(path).map(|opened| opened.connection);
+    }
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(super::errors::sqlite_store_error)
+}
+
+/// [`open_existing_read_only`] for a named store: a database file that does
+/// not exist is refused with [`OrbitError::StoreWritableOpenOwed`] naming the
+/// `store`, its path and the writable step that creates it, and nothing is
+/// created. Only absence is classified so: a file that exists but cannot be
+/// read or parsed keeps SQLite's own error, which a writable open does not
+/// repair. A path whose existence cannot be determined (for example a parent
+/// directory denied to this identity) is left to SQLite as well.
+pub fn open_existing_store_read_only(path: &Path, store: &str) -> Result<Connection, OrbitError> {
+    if matches!(path.try_exists(), Ok(false)) {
+        return Err(OrbitError::StoreWritableOpenOwed(format!(
+            "the {store} '{}' does not exist, and an observation never creates it. Run `orbit \
+             task list` once from writable storage to create the workspace stores, then retry",
+            path.display()
+        )));
+    }
+    open_existing_read_only(path)
+}
+
+/// Whether the executing identity cannot create files beside `path`, which is
+/// what SQLite needs to open a WAL-mode database's sidecars.
+///
+/// The directory's mode bits alone do not say: a mode with write bits set is
+/// still read-only to an identity that is neither the owner nor in the group,
+/// and a read-only mount ignores the bits entirely. Ask the kernel about the
+/// effective identity instead. An unanswerable check is "writable" and lets
+/// SQLite report its own error.
+#[cfg(unix)]
+fn directory_is_effectively_read_only(path: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let Ok(directory) = CString::new(directory.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `directory` is a live NUL-terminated C string; `faccessat` only
+    // reads it and touches no other memory.
+    let status = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            directory.as_ptr(),
+            libc::W_OK,
+            libc::AT_EACCESS,
+        )
+    };
+    status != 0
+        && matches!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::EACCES | libc::EROFS | libc::EPERM)
+        )
+}
+
+/// Fall back to the directory's mode bits where the platform has no
+/// effective-access check.
+#[cfg(not(unix))]
+fn directory_is_effectively_read_only(path: &Path) -> bool {
+    path.parent()
+        .and_then(|parent| fs::metadata(parent).ok())
+        .is_some_and(|metadata| metadata.permissions().readonly())
 }
 
 /// Decide how `path` can be observed without writing to it, or explain why its
@@ -411,6 +498,7 @@ pub fn filesystem_is_read_only(path: &Path) -> Result<bool, OrbitError> {
     Ok(stats.f_flag & libc::ST_RDONLY != 0)
 }
 
+/// Report `Ok(false)` because mount flags cannot be inspected on this platform.
 #[cfg(not(unix))]
 pub fn filesystem_is_read_only(_path: &Path) -> Result<bool, OrbitError> {
     Ok(false)

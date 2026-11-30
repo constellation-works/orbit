@@ -1,47 +1,15 @@
-//! Rotation + retention for the global JSONL tracing feed
-//! (`~/.orbit/state/logs/orbit.jsonl`). [ORB-00415]
-//!
-//! On an always-on host the JSONL feed would otherwise grow unbounded until the
-//! disk fills — which then cascades into SQLite write failures across every
-//! store. This module bounds it with an opportunistic, rename-based roll plus a
-//! retention sweep. Full `rotate_and_prune` (directory walk) runs from
-//! long-lived entry points (`orbit mcp serve`, `orbit sweep`, `orbit web
-//! serve`). Short-lived processes only stat the active file and walk archives
-//! when that one size check exceeds the per-file budget.
-//!
-//! The active file stays at the fixed path `orbit.jsonl` — readers
-//! (`orbit log tail`, the dashboard) open that exact path, so we do NOT adopt
-//! `tracing-appender`'s dated active filenames. Instead, when the active file
-//! exceeds the per-file budget it is renamed to a dated archive
-//! (`orbit.jsonl.<UTC-timestamp>`) and the subscriber reopens a fresh active
-//! file. Retention then prunes archives older than the age budget or beyond the
-//! total-size budget (delete-only; no compression, to avoid pulling a
-//! compression codec into `orbit-common`).
-//!
-//! Concurrency: rolls are rare (size-triggered) and rename is atomic. A
-//! long-running process that keeps its fd open after another process rolls the
-//! file continues writing valid JSONL into the renamed inode (Unix) — no
-//! corruption, though those lines land in the archive rather than the new
-//! active file. That trade-off is acceptable given the criterion is
-//! corruption-freedom. The subscriber reopens periodically (every MiB), limiting
-//! writes to a renamed inode and checking the size budget while it runs.
+//! Bounds disk use for the operational and agent JSONL feeds.
+//! Each active path stays fixed for readers while oversized files move into dated archives.
 
+use chrono::Utc;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use chrono::Utc;
-
 /// Days after which operational and agent log archives are deleted.
-///
-/// The former `runtime.log_retention_days` default, fixed when the key was removed [ORB-22808].
 pub const LOG_RETENTION_DAYS: u64 = 7;
 /// Mebibyte budget for operational log archives before the oldest are pruned.
-///
-/// The former `runtime.log_max_total_mb` default, fixed when the key was removed [ORB-22808].
 pub const LOG_MAX_TOTAL_MB: u64 = 500;
 /// Mebibytes the active operational log may reach before it rolls.
-///
-/// The former `runtime.log_max_file_mb` default, fixed when the key was removed [ORB-22808].
 pub const LOG_MAX_FILE_MB: u64 = 100;
 const BYTES_PER_MB: u64 = 1024 * 1024;
 const SECONDS_PER_DAY: u64 = 86_400;
@@ -121,15 +89,17 @@ pub(crate) fn rotate_if_active_exceeds_budget(active_path: &Path, config: &LogRo
 }
 
 /// Rename the active file to a dated archive when it exceeds the per-file
-/// budget. Returns `Ok(())` (no-op) when the file is absent or within budget.
+/// budget. Returns `Ok(())` when metadata cannot be read or the file is within budget.
 pub(crate) fn maybe_roll(active_path: &Path, config: &LogRotationConfig) -> std::io::Result<()> {
     let size = match std::fs::metadata(active_path) {
         Ok(meta) => meta.len(),
-        Err(_) => return Ok(()), // no active file yet
+        Err(_) => return Ok(()), // Best-effort rotation skips missing or unreadable files.
     };
     if size <= config.max_file_bytes {
         return Ok(());
     }
+    // On Unix, open descriptors keep writing valid JSONL into the archive after
+    // this rename. Subscribers reopen periodically, limiting writes to that inode.
     std::fs::rename(active_path, archive_path(active_path))
 }
 
@@ -195,8 +165,7 @@ pub(crate) fn prune_archives(
         archives.push((entry.path(), mtime, meta.len()));
     }
 
-    // Age-based pruning. Saturate the multiply so an absurd (but validated
-    // nonzero) retention_days cannot overflow into a tiny cutoff.
+    // Saturate day-to-second multiplication so large values cannot wrap into a short cutoff.
     if let Some(cutoff) = SystemTime::now().checked_sub(Duration::from_secs(
         config.retention_days.saturating_mul(SECONDS_PER_DAY),
     )) {

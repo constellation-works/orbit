@@ -1,10 +1,10 @@
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::support::{Fixture, isolated, json_ok};
-use serde_json::{Value, json};
 
 fn write_host_entry(fixture: &Fixture, name: &str, machine_id: &str, prefix: &str, pad: usize) {
     let text = format!(
@@ -475,6 +475,18 @@ exit 99
             std::fs::rename(&replacement, &path).unwrap();
             let malformed = get_hosts(&server.origin);
             assert_eq!(malformed["hosts"][0]["workspaces"], json!([]));
+            // An unreadable catalog is reported, never passed off as an empty one.
+            assert_eq!(
+                malformed["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            assert!(
+                malformed["hosts"][0]["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("malformed"),
+                "malformed bytes are diagnosed as a malformed document"
+            );
             assert_eq!(malformed["hosts"][1], first["hosts"][1]);
             assert_eq!(get_hosts(&server.origin), malformed);
             assert_eq!(
@@ -485,31 +497,57 @@ exit 99
             save_registry_to(&registry, &path).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
 
+            // A well-formed catalog from a newer build stays unreadable and says
+            // so, rather than being reported as malformed.
+            let mut newer: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            newer["schema_version"] =
+                json!(u64::from(orbit_types::workspace::WORKSPACE_REGISTRY_SCHEMA_VERSION) + 1);
+            std::fs::write(&path, serde_json::to_string(&newer).unwrap()).unwrap();
+            let ahead = get_hosts(&server.origin);
+            assert_eq!(ahead["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                ahead["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let ahead_message = ahead["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                ahead_message.contains("newer") && ahead_message.contains("Upgrade Orbit"),
+                "{ahead_message}"
+            );
+            assert!(!ahead_message.contains("malformed"), "{ahead_message}");
+            save_registry_to(&registry, &path).unwrap();
+            assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
+
             // Missing files and invalid machine context must not serve stale
             // rows. Both recover immediately after repair.
             std::fs::rename(&path, &replacement).unwrap();
-            assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
-            );
+            let missing = get_hosts(&server.origin);
+            assert_eq!(missing["hosts"][0]["workspaces"], json!([]));
+            // A catalog that does not exist is an empty one, not a read failure.
+            assert_eq!(missing["hosts"][0]["error"], Value::Null);
             std::fs::rename(&replacement, &path).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
             let config = fixture.global.join("config.toml");
             let valid = std::fs::read_to_string(&config).unwrap();
             let original_machine = fixture.machine_id();
             std::fs::write(&config, "[machine]\nid = 123\n").unwrap();
+            let bad_identity = get_hosts(&server.origin);
+            assert_eq!(bad_identity["hosts"][0]["workspaces"], json!([]));
             assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
+                bad_identity["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
             );
             std::fs::write(
                 &config,
                 valid.replace(&original_machine, "hm_0000000000000088"),
             )
             .unwrap();
+            let other_machine = get_hosts(&server.origin);
+            assert_eq!(other_machine["hosts"][0]["workspaces"], json!([]));
             assert_eq!(
-                get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                json!([])
+                other_machine["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
             );
             std::fs::write(&config, valid).unwrap();
             assert_eq!(get_hosts(&server.origin)["hosts"], replaced["hosts"]);
@@ -517,9 +555,11 @@ exit 99
             {
                 std::fs::rename(&path, &replacement).unwrap();
                 std::os::unix::fs::symlink(&replacement, &path).unwrap();
+                let linked = get_hosts(&server.origin);
+                assert_eq!(linked["hosts"][0]["workspaces"], json!([]));
                 assert_eq!(
-                    get_hosts(&server.origin)["hosts"][0]["workspaces"],
-                    json!([])
+                    linked["hosts"][0]["error"]["code"],
+                    json!("workspace_catalog_unreadable")
                 );
                 std::fs::remove_file(&path).unwrap();
                 std::fs::rename(&replacement, &path).unwrap();
@@ -529,6 +569,60 @@ exit 99
             assert!(
                 !ssh_log.exists(),
                 "cached host reads must launch zero SSH probes"
+            );
+        },
+    );
+}
+
+#[test]
+fn hosts_diagnose_truncation_even_after_an_earlier_schema_type_error() {
+    isolated(
+        "host::hosts_diagnose_truncation_even_after_an_earlier_schema_type_error",
+        || {
+            let fixture = Fixture::new();
+            let path = fixture.global.join("workspaces.json");
+            // The server refuses to start on a malformed catalog, so the bad
+            // bytes arrive after startup, as a replacement the reads observe.
+            let server = fixture.server_with_envs(false, &[]);
+
+            // `schema_version` has the wrong type before the document is cut
+            // off. A typed probe that stops at the type error must not read
+            // this as a validation failure.
+            std::fs::write(&path, r#"{"schema_version":"1""#).unwrap();
+            let truncated = get_hosts(&server.origin);
+            assert_eq!(truncated["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                truncated["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let truncated_message = truncated["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                truncated_message.contains("malformed"),
+                "{truncated_message}"
+            );
+            assert!(
+                !truncated_message.contains("schema_version"),
+                "the diagnostic must not echo catalog contents: {truncated_message}"
+            );
+
+            // The well-formed control has the same wrong-typed field and keeps
+            // the generic validation diagnosis.
+            std::fs::write(&path, r#"{"schema_version":"1"}"#).unwrap();
+            let control = get_hosts(&server.origin);
+            assert_eq!(control["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                control["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let control_message = control["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                control_message.contains("not a valid workspace catalog"),
+                "{control_message}"
+            );
+            assert!(!control_message.contains("malformed"), "{control_message}");
+            assert!(
+                !control_message.contains("schema_version"),
+                "the diagnostic must not echo catalog contents: {control_message}"
             );
         },
     );

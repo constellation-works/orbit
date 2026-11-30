@@ -5,11 +5,10 @@
 //! URL. A reader fills the link from the workspace's own `origin` remote and
 //! the numeric id, never from anything an agent wrote into the task.
 
-use std::cell::OnceCell;
-use std::path::PathBuf;
-
 use orbit_common::fs::git::run_git;
 use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM};
+use std::cell::OnceCell;
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 
@@ -53,11 +52,15 @@ fn is_pull_request_number(id: &str) -> bool {
 }
 
 fn origin_repository_url(repo_root: &std::path::Path) -> Option<String> {
-    let output = run_git(repo_root, &["remote", "get-url", "origin"])
-        .inspect_err(|error| {
-            tracing::debug!(%error, "pull request links: origin remote unreadable");
-        })
-        .ok()?;
+    let output = run_git(
+        &orbit_common::Env::capture(),
+        repo_root,
+        &["remote", "get-url", "origin"],
+    )
+    .inspect_err(|error| {
+        tracing::debug!(%error, "pull request links: origin remote unreadable");
+    })
+    .ok()?;
     if !output.success {
         return None;
     }

@@ -1,15 +1,15 @@
 //! Text rendering for auto-task responses.
 
-use std::fmt::Write as _;
-
+use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
-use orbit_core::OrbitError;
 use orbit_types::workflow::automation::recovery::{AutomationStall, RecoveryPreview, ResetPreview};
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use super::prepare::StateFilter;
 use crate::command::{CommandOut, Payload};
-use crate::output::table::{Column, Table};
+use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 /// Build an auto-task response's payload. `name` is the requested definition.
 pub(super) fn render(
@@ -223,7 +223,7 @@ fn is_plugin_inactive(record: &Value) -> bool {
 }
 
 fn show(value: Value) -> CommandOut {
-    let mut doc = orbit_core::application::auto_tasks::projection::AutoTaskListingProfile::Cli
+    let mut doc = orbit_core::app::auto_task::AutoTaskListingProfile::Cli
         .project_auto_task_tool_document(value);
     if let Some(object) = doc.as_object_mut() {
         object.entry("inactive_plugin").or_insert(Value::Null);
@@ -354,7 +354,7 @@ fn show(value: Value) -> CommandOut {
             out,
             "  stalled: {} since {}{}",
             stall.reason,
-            stall.since.to_rfc3339(),
+            short_utc(stall.since),
             stall
                 .crew_hold
                 .map(|hold| format!(" — {}", hold.summary()))
@@ -558,7 +558,7 @@ fn reset_summary(name: &str, preview: &ResetPreview) -> String {
             out,
             "  stalled: {} since {}",
             stall.reason,
-            stall.since.to_rfc3339()
+            short_utc(stall.since)
         );
     }
 

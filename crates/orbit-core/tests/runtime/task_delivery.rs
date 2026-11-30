@@ -1,20 +1,23 @@
 //! Task delivery selection through the composed runtime, with a bounded,
 //! opt-in Linux measurement of the same public operation.
 
-use std::path::Path;
-
-use chrono::{Duration, TimeZone, Utc};
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitError, OrbitRuntime, TaskStatus};
-use orbit_engine::RuntimeHost;
-use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
-use serde_json::{Value, json};
-use tempfile::TempDir;
-
 mod local_landing;
 mod resume;
 #[path = "source_repair.rs"]
 mod source_repair;
+
+use std::path::Path;
+
+use chrono::{Duration, TimeZone, Utc};
+use orbit_common::OrbitError;
+use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
 use local_landing::completion_held_local_merge_is_observed_as_no_landing;
 use resume::{
     already_resolved_checkpoint_is_observed_as_no_change,
@@ -83,8 +86,7 @@ impl Fixture {
 
     fn run(&self, name: &str, job: &str, time: i64, input: Option<Value>) -> JobRun {
         let at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + Duration::seconds(time);
-        let mut run = self
-            .runtime
+        let mut run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .insert_job_run(job, 1, at, input, None)
             .unwrap();
         let original_id = run.run_id.clone();
@@ -95,17 +97,16 @@ impl Fixture {
         let workspace = self.runtime.workspace_id().unwrap();
         // The inserted template is not part of the fixture's history.
         store
-            .delete_job_run_for_workspace(&workspace, &original_id)
+            .write(|tx| tx.job_run().delete(&workspace, &original_id))
             .unwrap();
         store
-            .upsert_job_run_for_workspace(&workspace, &run, None)
+            .write(|tx| tx.job_run().put(&workspace, &run, None))
             .unwrap();
         run
     }
 
     fn selected(&self) -> String {
-        self.runtime
-            .observe_task_delivery(&self.task, None)
+        orbit_core::app::run::observe_task_delivery(&self.runtime, &self.task, None)
             .unwrap()
             .run_id
     }
@@ -114,7 +115,7 @@ impl Fixture {
 fn newest_delivery_uses_submitted_task_bindings() {
     let fixture = Fixture::new();
     assert!(matches!(
-        fixture.runtime.observe_task_delivery(&fixture.task, None),
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None),
         Err(OrbitError::TaskDeliveryUnavailable(_))
     ));
     fixture.run(
@@ -159,12 +160,15 @@ fn newest_delivery_uses_submitted_task_bindings() {
     tie.finished_at = Some(tie.created_at + Duration::days(1));
     let store = fixture.runtime.sqlite_store().unwrap();
     store
-        .upsert_job_run_for_workspace(&fixture.runtime.workspace_id().unwrap(), &tie, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&fixture.runtime.workspace_id().unwrap(), &tie, None)
+        })
         .unwrap();
     tie.run_id = "foreign".into();
     tie.created_at += Duration::days(2);
     store
-        .upsert_job_run_for_workspace("foreign-workspace", &tie, None)
+        .write(|tx| tx.job_run().put("foreign-workspace", &tie, None))
         .unwrap();
     // None of these shapes is a submitted task_ids array.
     for (index, input) in [
@@ -187,25 +191,19 @@ fn newest_delivery_uses_submitted_task_bindings() {
     }
     assert_eq!(fixture.selected(), "newest");
     assert_eq!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.other_task, None)
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.other_task, None)
             .unwrap()
             .run_id,
         "other"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some("older"))
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("older"))
             .unwrap()
             .run_id,
         "older"
     );
     assert!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some("other"))
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("other"))
             .is_err()
     );
 
@@ -224,6 +222,43 @@ fn newest_delivery_uses_submitted_task_bindings() {
         })
         .unwrap();
     assert_eq!(fixture.selected(), "newest");
+}
+
+#[test]
+fn task_show_delivery_refuses_mixed_fields_and_returns_the_delivery_observation() {
+    let fixture = Fixture::new();
+    let refusal = fixture.runtime.run_tool(
+        "orbit.task.show",
+        json!({
+            "id": fixture.task,
+            "fields": ["delivery", "status"],
+            "model": "codex"
+        }),
+    );
+    const DELIVERY_MIXED_FIELDS_ERROR: &str = concat!(
+        "`delivery` cannot be combined with other fields; ",
+        "pass `field: \"delivery\"` alone. ",
+        "Optional `run_id` is allowed only with this selection."
+    );
+    assert!(matches!(
+        refusal,
+        Err(OrbitError::InvalidInput(message)) if message == DELIVERY_MIXED_FIELDS_ERROR
+    ));
+
+    fixture.run(
+        "selected",
+        "fixture_delivery",
+        1,
+        Some(json!({"task_ids": [fixture.task]})),
+    );
+    let shown = fixture
+        .runtime
+        .run_tool(
+            "orbit.task.show",
+            json!({"id": fixture.task, "field": "delivery", "model": "codex"}),
+        )
+        .expect("the delivery-only projection returns its observation");
+    assert_eq!(shown["run_id"], "selected");
 }
 
 /// A direct-path submission pins its YAML next to the run, and that pinned
@@ -269,19 +304,20 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     let direct = fixture._root.path().join("shifted_delivery.yaml");
     std::fs::write(&direct, job(["locks", "commit"])).unwrap();
 
-    let submitted = fixture
-        .runtime
-        .submit_job_run(
-            direct.to_str().unwrap(),
-            json!({"task_ids": [fixture.task]}),
-            Some("test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fixture.runtime,
+        direct.to_str().unwrap(),
+        json!({"task_ids": [fixture.task]}),
+        Some("test"),
+    )
+    .unwrap();
     let run_id = submitted.run_id;
 
     // The commit step is the second step of the pinned definition and the
     // first of the catalog asset.
-    let mut state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     let output = json!({
         "phase": "commit",
         "task_id": fixture.task,
@@ -294,13 +330,12 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     state.step_states.insert(1, JobRunState::Success);
     state.step_outputs.insert(1, output.clone());
     state.pipeline = json!({"commit": output});
-    fixture.runtime.write_run_state(&run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
 
     for run in [Some(run_id.as_str()), None] {
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, run)
-            .unwrap();
+        let observed =
+            orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, run)
+                .unwrap();
         assert_eq!(observed.run_id, run_id);
         assert_eq!(
             observed.commit.status,
@@ -328,12 +363,11 @@ fn measure_delivery_lookup() {
     let payload = "x".repeat(384);
     let store = fixture.runtime.sqlite_store().unwrap();
     let workspace = fixture.runtime.workspace_id().unwrap();
-    let mut template = fixture
-        .runtime
+    let mut template = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("fixture_delivery", 1, Utc::now(), None, None)
         .unwrap();
     store
-        .delete_job_run_for_workspace(&workspace, &template.run_id)
+        .write(|tx| tx.job_run().delete(&workspace, &template.run_id))
         .unwrap();
     let start = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     for index in 0..RUNS {
@@ -351,7 +385,7 @@ fn measure_delivery_lookup() {
             "payload": payload,
         }));
         store
-            .upsert_job_run_for_workspace(&workspace, &template, None)
+            .write(|tx| tx.job_run().put(&workspace, &template, None))
             .unwrap();
     }
     // Measure the serialized bytes actually persisted in this fixture.

@@ -5,6 +5,7 @@
 //! floor and the heartbeat, and a mandate without a floor gets its heartbeat.
 
 use super::*;
+use orbit_core::app::resident;
 
 /// A mandate with an empty watch list and the given cadence document.
 fn unwatched_mandate(fx: &Fixture, cadence: Value) -> String {
@@ -207,7 +208,7 @@ fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
     }
     let fx = fixture();
     let mandate = unwatched_mandate(&fx, json!({"heartbeat_minutes": 20}));
-    let shown = fx.runtime.show_resident_mandate(&mandate).unwrap();
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert_eq!(shown["state"], "active", "{shown}");
     assert_eq!(
         shown["mandate"]["cadence"],
@@ -237,4 +238,139 @@ fn a_mandate_without_a_floor_gets_its_heartbeat_as_floor() {
         "the floor equals the heartbeat"
     );
     assert!(fx.would_fire(now + Duration::minutes(21)));
+}
+
+#[test]
+fn heartbeat_skips_unchanged_but_runs_when_watched_state_changes() {
+    if !super::super::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::heartbeat_skips_unchanged_but_runs_when_watched_state_changes",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (watched, mandate) = fx.watched_mandate("Heartbeat subject");
+    let acted = fx.add_task(TaskAddParams {
+        title: "Decide the next step".into(),
+        description: "An acted-on subject".into(),
+        acceptance_criteria: vec!["Decided".into()],
+        crew: Some("dk".into()),
+        ..Default::default()
+    });
+    let now = Utc::now();
+    let first = fx.cycle_run(&mandate, "heartbeat-first");
+    let brief = fx.begin_cycle(&first, now);
+    fx.as_cycle_agent(&first, || {
+        fx.agent_call(
+            "orbit.task.update",
+            json!({"id": acted, "comment": "Reviewed.", "model": "codex"}),
+        )
+        .unwrap();
+    });
+    let row = fx.latest_action_row(&mandate, brief["cycle"].as_str().unwrap());
+    fx.write_checkpoint(&brief, &first, json!({
+        "actions": [{"key": row.key, "kind": row.tool, "subject": acted, "result": "ok", "ref": null}],
+        "conversation_ref": "conv-heartbeat", "notes": "Preserve this observation."
+    }));
+    fx.finish_cycle(&first);
+    let skip = fx.cycle_run(&mandate, "heartbeat-skip");
+    let result = fx.begin_cycle(&skip, now + Duration::hours(3));
+    assert_eq!(result["cycle_count"], 0, "{result}");
+    assert_eq!(result["skip_reason"], "unchanged", "{result}");
+    let comments = fx.runtime.get_task_comments(&mandate).unwrap();
+    let checkpoint = comments
+        .iter()
+        .filter_map(|comment| {
+            match orbit_types::workflow::ResidentComment::parse(&comment.message).ok()? {
+                orbit_types::workflow::ResidentComment::Checkpoint(checkpoint) => Some(checkpoint),
+                _ => None,
+            }
+        })
+        .next_back()
+        .unwrap();
+    assert_eq!(checkpoint.outcome, "unchanged");
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    assert_eq!(shown["stalled"], false, "{shown}");
+    fx.stop_run(&skip, JobRunState::Success);
+    let request = fx
+        .runtime
+        .run_tool(
+            "orbit.decision.raise",
+            json!({
+                "task_id": acted, "model": "codex", "question": "Which next step?",
+                "options": [
+                    {"label": "Proceed", "consequence": "Proceed now.", "recommended": true},
+                    {"label": "Wait", "consequence": "Wait for later."}
+                ]
+            }),
+        )
+        .unwrap();
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    );
+    let changed = fx.cycle_run(&mandate, "heartbeat-changed");
+    let result = fx.begin_cycle(&changed, now + Duration::hours(6));
+    assert_eq!(result["cycle_count"], 1, "{result}");
+    assert_eq!(result["continuity"], "resumed", "{result}");
+    assert_eq!(result["conversation_ref"], "conv-heartbeat");
+    assert_eq!(result["checkpoints"][0]["cycle"], brief["cycle"]);
+    assert_eq!(
+        result["checkpoints"][0]["notes"],
+        "Preserve this observation."
+    );
+    assert_eq!(result["checkpoints"][0]["actions"][0]["subject"], acted);
+    assert!(
+        result["open_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == request["id"]),
+        "{result}"
+    );
+    assert!(
+        result["wake"]["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| reason == "digest_changed")
+    );
+
+    let checkpoint = fx.write_checkpoint(
+        &result,
+        &changed,
+        json!({
+            "continuity": "resumed",
+            "conversation_ref": "conv-heartbeat-next"
+        }),
+    );
+    assert_eq!(
+        checkpoint["checkpoint"]["continuity"], "resumed",
+        "{checkpoint}"
+    );
+    let stored = fx
+        .runtime
+        .get_task_comments(&mandate)
+        .unwrap()
+        .iter()
+        .filter_map(
+            |comment| match ResidentComment::parse(&comment.message).ok()? {
+                ResidentComment::Checkpoint(checkpoint)
+                    if checkpoint.cycle == result["cycle"].as_str().unwrap() =>
+                {
+                    Some(checkpoint)
+                }
+                _ => None,
+            },
+        )
+        .next_back()
+        .unwrap();
+    assert_eq!(stored.continuity, "resumed");
+    assert_eq!(
+        stored.conversation_ref.as_deref(),
+        Some("conv-heartbeat-next")
+    );
+    fx.finish_cycle(&changed);
 }

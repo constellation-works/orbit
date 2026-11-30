@@ -5,36 +5,19 @@
 //! boundary are bounded by distinct statuses, models, and tags rather than by
 //! record count — and no body is ever read.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+use std::collections::BTreeMap;
 
 use super::queries::encode_timestamp;
-use crate::contracts::FrictionReportedCount;
-
-/// Per-status record counts for one workspace.
-#[derive(Debug, Clone, Default)]
-pub(super) struct StatusCounts {
-    pub(super) by_status: BTreeMap<String, u64>,
-}
-
-impl StatusCounts {
-    pub(super) fn get(&self, status: &str) -> u64 {
-        self.by_status.get(status).copied().unwrap_or(0)
-    }
-
-    pub(super) fn total(&self) -> u64 {
-        self.by_status.values().sum()
-    }
-}
+use crate::contract::FrictionReportedCount;
 
 pub(super) fn status_counts(
     conn: &Connection,
     workspace_id: &str,
-) -> Result<StatusCounts, OrbitError> {
+) -> Result<BTreeMap<String, u64>, OrbitError> {
     let mut statement = conn
         .prepare(
             "SELECT status, COUNT(*) FROM friction_records
@@ -51,7 +34,7 @@ pub(super) fn status_counts(
         let (status, count) = row.map_err(sqlite_store_error)?;
         by_status.insert(status, count.max(0) as u64);
     }
-    Ok(StatusCounts { by_status })
+    Ok(by_status)
 }
 
 /// Records resolved inside `[start, end)`. A record with no `resolved_at`

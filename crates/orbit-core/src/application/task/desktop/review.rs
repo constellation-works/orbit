@@ -5,11 +5,10 @@ use orbit_types::{
     workflow::handoff::AcceptedHandoff,
 };
 
-use crate::OrbitRuntime;
-use crate::application::task::{TaskJobPort, TaskReviewPort};
-
 use super::execution::{HandoffPullRequest, pull_number};
 use super::validation::{bounded_text, criteria, invalid};
+use crate::OrbitRuntime;
+use crate::application::task::{TaskJobPort, TaskReviewPort};
 
 /// The pull request a desktop review binds to, read from the provider by its
 /// exact identity.
@@ -172,7 +171,7 @@ impl OrbitRuntime {
             }));
         }
         if foreign.is_none() && refs.len() > 1 {
-            let proof = self.native_publication_identity(task)?;
+            let proof = crate::app::port::TaskJob(self).native_publication_identity(task)?;
             let number = proof
                 .number
                 .parse::<u64>()
@@ -249,7 +248,10 @@ impl OrbitRuntime {
         head: &str,
         status: &orbit_engine::PullRequestStatus,
     ) -> Option<String> {
-        let proof = self.stopped_publication_identity(task).ok().flatten()?;
+        let proof = crate::app::port::TaskJob(self)
+            .stopped_publication_identity(task)
+            .ok()
+            .flatten()?;
         if proof.head == head {
             return None;
         }
@@ -279,6 +281,7 @@ impl OrbitRuntime {
             ));
         }
         orbit_engine::verify_merged_base_refresh(
+            self.env(),
             &self.paths().repo_root,
             &orbit_engine::MergedBaseRefresh {
                 published_head: &proof.head,
@@ -291,7 +294,10 @@ impl OrbitRuntime {
         )
         .err()
         .map(|error| {
-            format!("{error}; a merged head with other changes needs a review reconciliation")
+            format!(
+                "{error}; for a stopped local delivery, an operator must verify the merged head, \
+                 review and validation evidence and use the explicit task completion transition"
+            )
         })
     }
 
@@ -317,7 +323,11 @@ impl OrbitRuntime {
         if pull_request.head == accepted.handoff.candidate.candidate.commit {
             return Ok(None);
         }
-        self.merged_head_reconciliation_refusal(task, accepted, pull_request)
+        crate::app::port::TaskReview(self).merged_head_reconciliation_refusal(
+            task,
+            accepted,
+            pull_request,
+        )
     }
 }
 

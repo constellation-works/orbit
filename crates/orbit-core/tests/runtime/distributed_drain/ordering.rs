@@ -1,6 +1,7 @@
 //! Owner-side placement against the executor census, and frozen-batch
 //! ordering, through the pull tool.
 
+use orbit_engine::Dispatch;
 use orbit_types::task::HostOs;
 
 use super::*;
@@ -30,7 +31,7 @@ fn pull(pair: &Pair, request_id: &str, os: HostOs) -> Value {
 /// A running local drain on the owner, whose admission pass declares the
 /// owner's census row.
 fn owner_drain(owner: &OrbitRuntime) -> String {
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -43,19 +44,19 @@ fn owner_drain(owner: &OrbitRuntime) -> String {
             None,
         )
         .unwrap();
-    owner
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        owner,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .unwrap();
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
     run.run_id
 }
 
 fn local_order(owner: &OrbitRuntime) -> Value {
-    owner
+    orbit_core::test_support::EngineHost::new(owner)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -99,7 +100,7 @@ fn census_orders_the_mac_dk_server_and_owner_mix() {
     // A pass with no free slot declares the owner's row and admits nothing,
     // so no owner-wave footprint holds the tasks back from the followers.
     let drain = owner_drain(&owner);
-    owner
+    orbit_core::test_support::EngineHost::new(&owner)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -175,7 +176,7 @@ fn pull_matches_local_dispatch_for_an_expiring_frozen_batch() {
         distant,
         chrono::Duration::hours(5),
     );
-    let local = owner
+    let local = orbit_core::test_support::EngineHost::new(owner)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),

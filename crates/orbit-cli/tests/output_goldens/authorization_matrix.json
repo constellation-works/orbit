@@ -316,6 +316,19 @@
   },
   {
     "surface": "dashboard",
+    "operation": "auto_task.create",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
     "operation": "auto_task.delete",
     "required_any": [
       "operator"
@@ -615,6 +628,19 @@
   },
   {
     "surface": "dashboard",
+    "operation": "plugin.page_action",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
     "operation": "resident.write",
     "required_any": [
       "operator"
@@ -720,6 +746,19 @@
   {
     "surface": "dashboard",
     "operation": "task.settle_merged",
+    "required_any": [
+      "operator"
+    ],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
+    }
+  },
+  {
+    "surface": "dashboard",
+    "operation": "workspace.register",
     "required_any": [
       "operator"
     ],
@@ -985,6 +1024,39 @@
   },
   {
     "surface": "tool",
+    "operation": "orbit.decision.apply_tool_allow",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "orbit.decision.apply_tool_list",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
+    "operation": "orbit.decision.apply_tool_revoke",
+    "required_any": [],
+    "verdicts": {
+      "operator_terminal": "allow",
+      "agent_session": "allow",
+      "remote_agent_session": "allow",
+      "replica": "allow"
+    }
+  },
+  {
+    "surface": "tool",
     "operation": "orbit.decision.channel_list",
     "required_any": [],
     "verdicts": {
@@ -1029,18 +1101,20 @@
   },
   {
     "surface": "tool",
-    "operation": "orbit.decision.consolidate",
-    "required_any": [],
+    "operation": "orbit.decision.digest",
+    "required_any": [
+      "operator"
+    ],
     "verdicts": {
       "operator_terminal": "allow",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
+      "agent_session": "deny",
+      "remote_agent_session": "deny",
+      "replica": "deny"
     }
   },
   {
     "surface": "tool",
-    "operation": "orbit.decision.digest",
+    "operation": "orbit.decision.plugin_raise",
     "required_any": [
       "operator"
     ],

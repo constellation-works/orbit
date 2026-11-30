@@ -19,12 +19,11 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use crate::context::{RuntimeHost, TaskActivityUpdate};
-
 use super::super::input::{input_string_field, required_job_run_id};
 use super::super::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,
 };
+use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 
 /// Apply the guarded completion transition to every task named by the input.
 ///
@@ -32,7 +31,7 @@ use super::super::vcs::completion_hold::{
 /// are skipped so a resumed run is idempotent; any task that is neither `review`
 /// nor `done` is an error, because reaching completion from there would skip the
 /// delivery the authorization was granted for.
-pub(in crate::executor::automation) fn task_complete<H: RuntimeHost + ?Sized>(
+pub fn task_complete<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -46,7 +45,9 @@ pub(in crate::executor::automation) fn task_complete<H: RuntimeHost + ?Sized>(
 /// PR-mode completion resolves and validates its bundle through the shared
 /// handoff context first, so it calls this directly rather than re-deriving the
 /// selection from raw input.
-pub(in crate::executor::automation) fn complete_tasks<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation) fn complete_tasks<
+    H: RunLifecycle + HostEnvironment + ?Sized,
+>(
     host: &H,
     run_id: &str,
     task_ids: &[String],
@@ -93,9 +94,9 @@ pub(in crate::executor::automation) fn complete_tasks<H: RuntimeHost + ?Sized>(
     let mut held_task_ids = Vec::new();
     let mut completion_hold = None;
     if !planned.is_empty() {
-        let rules = host.completion_hold_rules();
+        let rules = &host.run_settings().completion_hold_rules;
         if let Some(hold) =
-            evaluate_completion_hold(&rules, &planned, &ChangedPaths::NoDiff, run_id)?
+            evaluate_completion_hold(rules, &planned, &ChangedPaths::NoDiff, run_id)?
         {
             held_task_ids = planned.iter().map(|task| task.id.clone()).collect();
             record_completion_hold(host, &held_task_ids, &hold)?;

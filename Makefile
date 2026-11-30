@@ -1,4 +1,4 @@
-.PHONY: help build release run check test fmt fmt-check clippy clean install uninstall dev watch audit tree ci check-ci-macos ci-guards ci-fast ci-test-affected ci-lint goldens stability release-check docs-index cleanup-branches build-budget-test build-budget-bench compiler-cache-status compiler-cache-setup compiler-cache-bench cross-revision-check-test web-memory-soak
+.PHONY: help build release run check test fmt fmt-check clippy clean install uninstall dev watch audit tree ci check-ci-macos ci-guards ci-fast ci-test-affected ci-lint ci-lint-affected goldens stability release-check docs-index cleanup-branches build-budget-test build-budget-bench compiler-cache-status compiler-cache-setup compiler-cache-bench cross-revision-check-test web-memory-soak
 
 # ------------------------------------------------------------
 # Config
@@ -57,10 +57,11 @@ help:
 	@echo "  make ci-test-affected  Full tests for changed crates and workspace dependents; also checks ci-macos.yml when tests or the workflow change (CI_TEST_BASE=<commit> pins the base)"
 	@echo "  make check-ci-macos  Verify native macOS CI filters still select compiled tests"
 	@echo "  make ci-lint      Pre-handoff clippy gate for agents (compiles all workspace targets)"
+	@echo "  make ci-lint-affected  Clippy (production + all-targets) and rustdoc for changed crates (CI_TEST_BASE=<commit> pins the base)"
 	@echo "  make goldens      Pre-handoff golden gate (CLI/MCP, CI logs, and sandbox profiles; UPDATE=1 regenerates)"
-	@echo "  make docs-index   Regenerate docs/INDEX.md"
+	@echo "  make docs-index   Regenerate docs/INDEX.md and docs/design/FEATURES.md"
 	@echo "  make stability    Verify per-crate stability tier markers"
-	@echo "  make release-check  Verify Cargo/npm/release version lockstep (see docs/runbooks/release.md)"
+	@echo "  make release-check  Verify Cargo/npm/release version lockstep (see docs/runbooks/RB-15-release.md)"
 	@echo "  make install      Install CLI locally (INSTALL_PROFILE=debug optional)"
 	@echo "  make uninstall    Remove installed binary"
 	@echo "  make clean        Clean build artifacts"
@@ -182,8 +183,8 @@ ci-test-affected:
 	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" ORBIT_VALIDATION_GATE="make ci-test-affected" python3 ./scripts/ci-test-affected.py
 
 # Compile-time pre-handoff gate for agents. Every pass runs under the one
-# folded-build lint environment (`-D warnings -A
-# clippy::disallowed_methods`), so all three reuse the same checked units
+# folded-build lint environment, with warnings checked against the source-order
+# baseline, so all three reuse the same checked units
 # instead of invalidating each other through CLIPPY_ARGS. Production code
 # still denies clippy::disallowed_methods (unbounded channels) through the
 # crate-root `deny` attributes, which override the command-line `-A`;
@@ -201,9 +202,18 @@ ci-test-affected:
 ci-lint:
 	./scripts/require-python.sh
 	./scripts/check-dependency-direction.sh
-	$(BUILD_BUDGET) -- $(CARGO) clippy $(WORKSPACE) --lib --bins -- -D warnings -A clippy::disallowed_methods
-	$(BUILD_BUDGET) -- $(CARGO) clippy $(WORKSPACE) --all-targets -- -D warnings -A clippy::disallowed_methods
-	RUSTDOCFLAGS="-D warnings" ./scripts/with-test-build-lint.sh $(BUILD_BUDGET) -- $(CARGO) doc --no-deps $(WORKSPACE)
+	./scripts/check-architecture-ratchet.py
+	$(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --lib --bins --message-format=json
+	$(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) check $(WORKSPACE) --all-targets --message-format=json
+	RUSTDOCFLAGS="-D warnings" $(BUILD_BUDGET) -- ./scripts/with-test-build-lint.sh --check $(CARGO) doc --no-deps $(WORKSPACE) --message-format=json
+
+# Diff-scoped pre-handoff lint gate: runs the production, all-targets and
+# warnings-denied rustdoc wrapper checks sequentially under build-budget
+# admission for each workspace crate changed against CI_TEST_BASE (or the merge
+# base with origin/agent-main). Exits 0 without compiling when no crate changed.
+ci-lint-affected:
+	./scripts/require-python.sh
+	CARGO="$(CARGO)" BUILD_BUDGET="$(BUILD_BUDGET)" python3 ./scripts/ci-lint-affected.py
 
 # Focused pre-review golden gate: CLI long-help text, output_goldens, the
 # MCP tools/list snapshot, CI/GitHub log fixtures, sandbox profiles, and store and
@@ -251,7 +261,7 @@ clean:
 cleanup-branches:
 	./scripts/cleanup-branches.sh
 
-# Cooperative host-wide build admission. See docs/runbooks/build-budget.md.
+# Cooperative host-wide build admission. See docs/runbooks/RB-02-build-budget.md.
 build-budget-test:
 	./scripts/test-build-budget.sh
 	./scripts/test-bench-build-budget.py
@@ -261,7 +271,7 @@ build-budget-bench:
 
 # Opt-in host compiler cache shared across worktrees (sccache). Falls back to
 # ordinary rustc when the cache is missing or unwritable. See
-# docs/runbooks/compiler-cache.md. [ORB-11259]
+# docs/runbooks/RB-05-compiler-cache.md. [ORB-11259]
 compiler-cache-status:
 	./scripts/compiler-cache.sh status
 
@@ -272,12 +282,12 @@ compiler-cache-bench:
 	./scripts/bench-compiler-cache.sh
 
 # Provenance-safe before/after validation across two revisions. See
-# docs/runbooks/compiler-cache.md. [ORB-11981]
+# docs/runbooks/RB-05-compiler-cache.md. [ORB-11981]
 cross-revision-check-test:
 	./scripts/test-cross-revision-check.sh
 
 # Dashboard resident-memory soak on a large disposable store (Linux only). See
-# docs/runbooks/web-memory-soak.md. [ORB-14723]
+# docs/runbooks/RB-21-web-memory-soak.md. [ORB-14723]
 web-memory-soak:
 	@set -eu; \
 	json="$$(mktemp)"; \

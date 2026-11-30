@@ -15,6 +15,51 @@
 //! run record nor a scratch record derives stays
 //! `skipped:unattributed_host_target`.
 
+// Replacing a component between the last check and the removal is a race in
+// production. Fixtures make it deterministic by acting at exactly that point.
+#[cfg(feature = "test-support")]
+mod removal_fixture {
+    use std::{cell::RefCell, path::Path, rc::Rc};
+
+    type Hook = Rc<dyn Fn(&Path)>;
+    thread_local! {
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    /// Run `hook` with each host validation target's path after GC's last
+    /// check of it and before its removal, on this thread, for one fixture
+    /// operation.
+    pub fn with_host_target_removal_hook<T>(
+        hook: impl Fn(&Path) + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Restore(Option<Hook>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                HOOK.with(|slot| slot.replace(self.0.take()));
+            }
+        }
+        let _restore = Restore(HOOK.with(|slot| slot.replace(Some(Rc::new(hook)))));
+        operation()
+    }
+
+    pub(super) fn before_removal(path: &Path) {
+        let hook = HOOK.with(|slot| slot.borrow().clone());
+        if let Some(hook) = hook {
+            hook(path);
+        }
+    }
+}
+
+use orbit_common::OrbitError;
+use orbit_common::fs::file_lock::{read_file_lock_holder, try_acquire_exclusive_file_lock};
+use orbit_types::workflow::JobRun;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::{CStr, CString, OsStr};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
 use super::super::super::baseline::recorded_base_runs;
 use super::super::super::build_output::{
     HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
@@ -26,17 +71,13 @@ use super::paths::{attributed_task_ids, run_worktree_paths};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
-use orbit_common::OrbitError;
-use orbit_common::fs::file_lock::{read_file_lock_holder, try_acquire_exclusive_file_lock};
-use orbit_types::workflow::JobRun;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ffi::{CStr, CString, OsStr};
-use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+
+#[cfg(feature = "test-support")]
+pub use removal_fixture::with_host_target_removal_hook;
 
 const UNATTRIBUTED_DETAIL: &str = "Neither a recorded run's checkout nor a base-rerun, \
      host-evidence or recovery record derives this host validation target. GC retains it.";
+
 const BASE_RUN_LABEL: &str = "base run cache";
 
 /// The runs whose checkout one host target was built for.
@@ -64,6 +105,7 @@ struct ScratchOwner {
 /// The host validation targets directory `repo_root`'s runs build into, held
 /// open, when it exists.
 struct TargetsRoot {
+    process_env: orbit_common::Env,
     primary: PathBuf,
     path: PathBuf,
     held: HeldDirectory,
@@ -75,11 +117,23 @@ struct Target {
     path: PathBuf,
 }
 
+/// One listed target and what owns it, resolved before any is classified.
+enum TargetOwner<'i, 'r> {
+    Run {
+        attribution: &'i Attribution<'r>,
+        selected: &'r JobRun,
+    },
+    Scratch(Option<ScratchOwner>),
+}
+
 /// Open the targets directory of `repo_root` from `/` without following any
 /// component: a redirect anywhere is refused rather than followed, and every
 /// later check and change goes through the descriptor, not the path.
-fn targets_root(repo_root: &Path) -> Result<Option<TargetsRoot>, OrbitError> {
-    let Some(primary) = targets_primary(repo_root) else {
+fn targets_root(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+) -> Result<Option<TargetsRoot>, OrbitError> {
+    let Some(primary) = targets_primary(process_env, repo_root) else {
         return Ok(None);
     };
     let mut held = HeldDirectory::open(&primary)?;
@@ -99,6 +153,7 @@ fn targets_root(repo_root: &Path) -> Result<Option<TargetsRoot>, OrbitError> {
         };
     }
     Ok(Some(TargetsRoot {
+        process_env: process_env.clone(),
         primary,
         path,
         held,
@@ -111,12 +166,12 @@ fn targets_root(repo_root: &Path) -> Result<Option<TargetsRoot>, OrbitError> {
 /// (`build_output::host_validation_source`), so a workspace that is itself a
 /// linked worktree, as a replica checkout can be, has its runs' targets under
 /// that primary rather than its own root [ORB-16398].
-fn targets_primary(repo_root: &Path) -> Option<PathBuf> {
+fn targets_primary(process_env: &orbit_common::Env, repo_root: &Path) -> Option<PathBuf> {
     let checkout = fs::canonicalize(repo_root).ok()?;
     if fs::symlink_metadata(checkout.join(".git")).is_ok_and(|meta| meta.is_dir()) {
         return Some(checkout);
     }
-    let (primary, _) = host_validation_source(&checkout).ok()?;
+    let (primary, _) = host_validation_source(process_env, &checkout).ok()?;
     fs::canonicalize(primary).ok()
 }
 
@@ -194,8 +249,11 @@ fn attributions<'a>(
 }
 
 /// Base runs' scratch checkouts by the target key their path derives.
-fn base_run_owners(repo_root: &Path) -> BTreeMap<String, ScratchOwner> {
-    recorded_base_runs(repo_root)
+fn base_run_owners(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+) -> BTreeMap<String, ScratchOwner> {
+    recorded_base_runs(process_env, repo_root)
         .into_iter()
         .filter_map(|run| {
             let source = canonical_source(&run.worktree)?;
@@ -231,11 +289,15 @@ fn scratch_owner(
 
 /// Whether a run's checkout has a host validation target. A prefilter only:
 /// collection still applies every run, worker and containment gate.
-pub(super) fn run_has_host_target(repo_root: &Path, run: &JobRun) -> bool {
-    let Ok(Some(root)) = targets_root(repo_root) else {
+pub(super) fn run_has_host_target(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+    run: &JobRun,
+) -> bool {
+    let Ok(Some(root)) = targets_root(process_env, repo_root) else {
         return false;
     };
-    run_worktree_paths(repo_root, run)
+    run_worktree_paths(process_env, repo_root, run)
         .unwrap_or_default()
         .iter()
         .filter_map(|worktree| canonical_source(worktree))
@@ -246,27 +308,19 @@ pub(super) fn run_has_host_target(repo_root: &Path, run: &JobRun) -> bool {
         })
 }
 
-/// One listed target and what owns it, resolved before any is classified.
-enum TargetOwner<'i, 'r> {
-    Run {
-        attribution: &'i Attribution<'r>,
-        selected: &'r JobRun,
-    },
-    Scratch(Option<ScratchOwner>),
-}
-
 /// Classify, and with `options.delete` remove, the host validation targets
 /// of recorded runs, attributed through `run_paths` (each resolvable run and
 /// its derived checkouts). `removed_worktrees` are the checkouts this sweep
 /// removed or would remove. A failure is reported, never returned, so the
 /// rest of the sweep's figures survive it.
 pub(super) fn collect_host_targets(
+    process_env: &orbit_common::Env,
     repo_root: &Path,
     run_paths: &[(&JobRun, Vec<PathBuf>)],
     options: &WorktreeGcOptions,
     removed_worktrees: &BTreeSet<PathBuf>,
 ) -> Vec<WorktreeGcReport> {
-    let root = match targets_root(repo_root) {
+    let root = match targets_root(process_env, repo_root) {
         Ok(Some(root)) => root,
         Ok(None) => return Vec::new(),
         Err(error) => {
@@ -288,13 +342,11 @@ pub(super) fn collect_host_targets(
         }
     };
     let index = attributions(run_paths, &names);
-    let mut base_runs = base_run_owners(repo_root);
+    let mut base_runs = base_run_owners(process_env, repo_root);
     let mut targets = Vec::new();
     for name in names {
-        let target = Target {
-            path: root.path.join(OsStr::from_bytes(name.to_bytes())),
-            name,
-        };
+        let path = root.path.join(OsStr::from_bytes(name.to_bytes()));
+        let target = Target { name, path };
         let attribution = target.name.to_str().ok().and_then(|key| index.get(key));
         let Some(attribution) = attribution else {
             if options.run_id.is_none() {
@@ -563,7 +615,7 @@ fn reclaim(
     // Re-establish containment immediately before deletion: the same real
     // root still at its path, holding the directory that was classified,
     // never a substitute.
-    let unchanged = targets_root(repo_root)
+    let unchanged = targets_root(&root.process_env, repo_root)
         .ok()
         .flatten()
         .is_some_and(|current| {
@@ -593,42 +645,3 @@ fn reclaim(
     report.action = "reclaimed".to_string();
     Ok(())
 }
-
-// Replacing a component between the last check and the removal is a race in
-// production. Fixtures make it deterministic by acting at exactly that point.
-#[cfg(feature = "test-support")]
-mod removal_fixture {
-    use std::{cell::RefCell, path::Path, rc::Rc};
-
-    type Hook = Rc<dyn Fn(&Path)>;
-    thread_local! {
-        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
-    }
-
-    /// Run `hook` with each host validation target's path after GC's last
-    /// check of it and before its removal, on this thread, for one fixture
-    /// operation.
-    pub fn with_host_target_removal_hook<T>(
-        hook: impl Fn(&Path) + 'static,
-        operation: impl FnOnce() -> T,
-    ) -> T {
-        struct Restore(Option<Hook>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                HOOK.with(|slot| slot.replace(self.0.take()));
-            }
-        }
-        let _restore = Restore(HOOK.with(|slot| slot.replace(Some(Rc::new(hook)))));
-        operation()
-    }
-
-    pub(super) fn before_removal(path: &Path) {
-        let hook = HOOK.with(|slot| slot.borrow().clone());
-        if let Some(hook) = hook {
-            hook(path);
-        }
-    }
-}
-
-#[cfg(feature = "test-support")]
-pub use removal_fixture::with_host_target_removal_hook;

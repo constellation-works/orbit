@@ -90,6 +90,12 @@ impl Drop for SignalHandlerGuard {
     }
 }
 
+enum PreviousDisposition {
+    Default,
+    Ignore,
+    Custom,
+}
+
 pub(super) fn signal_message(signal: i32) -> String {
     format!("{}{}", super::INTERRUPTED_SIGNAL_NOTE, signal_name(signal))
 }
@@ -160,12 +166,6 @@ fn release_handlers() {
     }
 }
 
-enum PreviousDisposition {
-    Default,
-    Ignore,
-    Custom,
-}
-
 fn previous_disposition(action: &libc::sigaction) -> PreviousDisposition {
     // SIG_DFL and SIG_IGN are dispositions even when SA_SIGINFO is set.
     // macOS can retain that flag when exec resets a caught handler to SIG_DFL.
@@ -194,6 +194,10 @@ fn pending_forward_action(previous: &PreviousHandlers, pending: i32) -> Option<(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the supervisor must report termination before the default signal ends the process"
+)]
 fn announce_default_termination(signal: i32) {
     // SIG_DFL terminates this process, so the wait-result stderr annotation
     // never reaches the CLI. Write the same text to the process stderr first.

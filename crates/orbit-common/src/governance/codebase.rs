@@ -1,26 +1,12 @@
 //! The read-only codebase analytics operations: the rankings the dashboard's
 //! Analytics › Codebase view shows, and one path's detail behind them.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     Redaction, ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
-operation_registry! {
-    noun: CODEBASE;
-    /// The codebase analytics verbs.
-    pub enum CodebaseVerb;
-    /// Codebase operations in declaration order.
-    pub const CODEBASE_OPERATIONS;
-    {
-        /// Every ranking and the paths several share.
-        Analytics => ANALYTICS,
-        /// One path's standing in every ranking, with the tasks behind it.
-        Show => SHOW,
-        /// Files most often changed alongside a repository path.
-        Related => RELATED,
-    }
-}
 
 /// The codebase noun's shared declaration.
 pub const CODEBASE: NounSpec<CodebaseVerb> = NounSpec {
@@ -52,7 +38,7 @@ const SELECTION: &[ParamSpec] = &[
         both(
             "window",
             ParamType::Enum(WINDOWS),
-            "Period: 7d, 30d, 90d, or all (default: 90d).",
+            "Period (default: 90d).",
             CliArgKind::flag("window"),
             "Counted period ending now",
         ),
@@ -72,7 +58,7 @@ const SELECTION: &[ParamSpec] = &[
         both(
             "rollup",
             ParamType::Enum(ROLLUPS),
-            "Grouping: file, dir, or crate (default: file).",
+            "Grouping (default: file).",
             CliArgKind::flag("rollup"),
             "Group paths by file, parent directory or crate",
         ),
@@ -152,7 +138,7 @@ const ANALYTICS: OperationSpec<CodebaseVerb> = OperationSpec {
     cli_help: CliHelp {
         long_about: None,
         after_help: Some(
-            "\"Touched\" means a task's declared footprint, not the landed diff. Regressions count\nagainst the paths their links record as sites, not the whole footprint.\nFollow a ranked path to its tasks with `orbit codebase show <path>`.",
+            "\"Touched\" means a task's declared footprint, not the landed diff. Regressions count\nagainst the paths their links record as sites, not the whole footprint.\nFollow a ranked path to its tasks with `orbit codebase show <path>`.\nFiles absent from the checkout are marked; use --rollup dir for directory history.",
         ),
         flag_order: &[],
         constraints: &[],
@@ -190,11 +176,6 @@ const SHOW: OperationSpec<CodebaseVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
-const fn path_param(mut param: ParamSpec) -> ParamSpec {
-    param.redact = Redaction::Path;
-    param
-}
-
 const RELATED_SELECTION: &[ParamSpec] = &[
     defaulted(
         both(
@@ -231,7 +212,7 @@ const RELATED: OperationSpec<CodebaseVerb> = OperationSpec {
     verb: CodebaseVerb::Related,
     cli_path: &["related"],
     tool_name: "orbit.codebase.related",
-    tool_description: "Rank files by landed co-change Jaccard with a repository-relative file path. Reports conditional rate, shared and individual task support, reservation coupling when present, undeclared landed partners and the tasks behind the counts. Excludes bulk tasks; missing local landed objects are reported as unavailable. Read-only; never fetches Git objects.",
+    tool_description: "Rank files by landed co-change Jaccard with a repository-relative file path (read-only). Fields and exclusions: the orbit skill's tool-surface-codebase.md reference, section `Codebase analytics and path detail`.",
     cli_about: "List files that usually change alongside a repository file",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -250,3 +231,24 @@ const RELATED_PATH: &[ParamSpec] = &[path_param(required(both(
     CliArgKind::Positional,
     "A repository-relative file path",
 )))];
+
+operation_registry! {
+    noun: CODEBASE;
+    /// The codebase analytics verbs.
+    pub enum CodebaseVerb;
+    /// Codebase operations in declaration order.
+    pub const CODEBASE_OPERATIONS;
+    {
+        /// Every ranking and the paths several share.
+        Analytics => ANALYTICS,
+        /// One path's standing in every ranking, with the tasks behind it.
+        Show => SHOW,
+        /// Files most often changed alongside a repository path.
+        Related => RELATED,
+    }
+}
+
+const fn path_param(mut param: ParamSpec) -> ParamSpec {
+    param.redact = Redaction::Path;
+    param
+}

@@ -22,9 +22,10 @@
 //! records and displays that keep that form; only a record with no structured
 //! hold reads it back, through [`ForgeUnavailableHold::from_text`].
 
-use super::failure_classification_text;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::failure_classification_text;
 
 /// Error code of a run step held because the forge refused its push.
 pub const FORGE_UNAVAILABLE_ERROR_CODE: &str = "forge_unavailable";
@@ -36,16 +37,6 @@ pub const FORGE_UNAVAILABLE_MARKER: &str = "[forge_unavailable]";
 /// clock's retry window. Its note names the held run (`run=<id>`), so
 /// resuming that run by hand re-admits the task.
 pub const FORGE_UNAVAILABLE_EXPIRED_EVENT: &str = "forge_unavailable_expired";
-
-/// Whether a step failure says the forge refused its push past the budget.
-/// The code decides; the marker classifies records written without one.
-#[must_use]
-pub fn is_forge_unavailable(error_code: Option<&str>, message: Option<&str>) -> bool {
-    error_code == Some(FORGE_UNAVAILABLE_ERROR_CODE)
-        || message.is_some_and(|message| {
-            failure_classification_text(message).contains(FORGE_UNAVAILABLE_MARKER)
-        })
-}
 
 /// Which push the forge refused, and for how long.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,4 +86,14 @@ impl ForgeUnavailableHold {
             .ok()
             .filter(|hold| !hold.target_ref.trim().is_empty() && !hold.head_sha.trim().is_empty())
     }
+}
+
+/// Whether a step failure says the forge refused its push past the budget.
+/// The code decides; the marker classifies records written without one.
+#[must_use]
+pub fn is_forge_unavailable(error_code: Option<&str>, message: Option<&str>) -> bool {
+    error_code == Some(FORGE_UNAVAILABLE_ERROR_CODE)
+        || message.is_some_and(|message| {
+            failure_classification_text(message).contains(FORGE_UNAVAILABLE_MARKER)
+        })
 }

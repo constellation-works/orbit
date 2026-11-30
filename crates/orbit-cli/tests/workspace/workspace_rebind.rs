@@ -6,15 +6,15 @@
 //! the pending record stays in place. Removing the file and repeating the
 //! command is the documented recovery.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+use orbit_common::OrbitError;
+use orbit_common::test_env;
+use orbit_core::runtime::OrbitRuntime;
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::Output;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-use orbit_common::test_env;
-use orbit_core::{OrbitError, OrbitRuntime};
-use serde_json::Value;
 use tempfile::tempdir;
 
 const WORKSPACE: &str = "rebind-observe";
@@ -350,19 +350,21 @@ fn refusal_message(global: &Path) -> String {
     let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
         .expect("resolve the workspace the rebind left registered");
     let observational = expect_refused(
-        RegisteredRuntimeFactory::open_registered_checkout_observational(
+        orbit_cmd::test_support::open_registered_checkout_observational(
             global,
             &selected.workspace,
             &selected.checkout,
-        ),
+        )
+        .map(orbit_core::composition::Opening::into_runtime),
         "observational open",
     );
     let registered = expect_refused(
-        RegisteredRuntimeFactory::open_registered_checkout(
+        orbit_cmd::test_support::open_registered_checkout(
             global,
             &selected.workspace,
             &selected.checkout,
-        ),
+        )
+        .map(orbit_core::composition::Opening::into_runtime),
         "writable factory open",
     );
     assert_eq!(
@@ -383,19 +385,21 @@ fn open_normally(global: &Path) {
     let selected = RegisteredRuntimeFactory::resolve_workspace_selector(global, WORKSPACE)
         .expect("resolve the recovered workspace");
     expect_opened(
-        RegisteredRuntimeFactory::open_registered_checkout_observational(
+        orbit_cmd::test_support::open_registered_checkout_observational(
             global,
             &selected.workspace,
             &selected.checkout,
-        ),
+        )
+        .map(orbit_core::composition::Opening::into_runtime),
         "observational open after recovery",
     );
     expect_opened(
-        RegisteredRuntimeFactory::open_registered_checkout(
+        orbit_cmd::test_support::open_registered_checkout(
             global,
             &selected.workspace,
             &selected.checkout,
-        ),
+        )
+        .map(orbit_core::composition::Opening::into_runtime),
         "writable factory open after recovery",
     );
 }

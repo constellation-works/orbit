@@ -25,24 +25,14 @@
 //! starts against a fresh generation root, so without it every one of them
 //! hashes its whole debug image again.
 
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
-
 use crate::OrbitError;
-
-/// An image younger than this is hashed every time and never cached.
-const SETTLE: Duration = Duration::from_secs(2);
-/// Distinct images remembered (installed binary, staged candidate, checkout
-/// builds); the oldest entries fall off.
-const MAX_ENTRIES: usize = 8;
-/// The record is small JSON; anything larger is not ours.
-const MAX_CACHE_BYTES: u64 = 16 * 1024;
-const VERSION: u32 = 1;
 
 /// Set to an absolute directory to share image digests between the processes
 /// of a debug build's test run.
@@ -53,7 +43,16 @@ const VERSION: u32 = 1;
 /// in a cache file per image name that keeps the same identity key and
 /// settle rule as the root's own. The root's cache is still read and written
 /// exactly as if the image had been hashed. Release builds ignore the variable.
-pub const SHARED_TEST_DIGESTS_ENV: &str = "ORBIT_TEST_SHARED_IMAGE_DIGESTS";
+pub use crate::env_vars::ORBIT_TEST_SHARED_IMAGE_DIGESTS as SHARED_TEST_DIGESTS_ENV;
+
+/// An image younger than this is hashed every time and never cached.
+const SETTLE: Duration = Duration::from_secs(2);
+/// Distinct images remembered (installed binary, staged candidate, checkout
+/// builds); the oldest entries fall off.
+const MAX_ENTRIES: usize = 8;
+/// The record is small JSON; anything larger is not ours.
+const MAX_CACHE_BYTES: u64 = 16 * 1024;
+const VERSION: u32 = 1;
 
 /// The kernel's identity for one version of one file's bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,16 +214,11 @@ pub(super) fn digest_with_cache(
 /// processes. Any failure to use the shared cache only means hashing.
 pub(super) fn shared_test_digest(
     image_name: Option<&OsStr>,
+    directory: Option<&OsStr>,
     file: File,
     hash: impl FnOnce(File) -> Result<String, OrbitError>,
 ) -> Result<String, OrbitError> {
-    let Some(path) = shared_test_cache_path(
-        image_name,
-        cfg!(debug_assertions)
-            .then(|| std::env::var_os(SHARED_TEST_DIGESTS_ENV))
-            .flatten()
-            .as_deref(),
-    ) else {
+    let Some(path) = shared_test_cache_path(image_name, directory) else {
         return hash(file);
     };
     digest_with_cache(Some(&path), true, SystemTime::now(), file, hash).map(|(digest, _)| digest)

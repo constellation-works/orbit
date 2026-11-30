@@ -4,12 +4,11 @@
 //! receipt: try the all-legacy form and at most 1,024 mixed forms, always
 //! requiring both the recorded digest and an exact forward rewrite.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, sync_parent_dir};
 use orbit_types::tool::pre_family_tool_name;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::ToolNameRewrite;
 use super::auto_task_catalog::rewrite_yaml_keyed_list;

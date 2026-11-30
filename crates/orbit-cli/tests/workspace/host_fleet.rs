@@ -9,11 +9,10 @@
 //! target reached is appended to `routes.calls`, and every remote command, with
 //! its target, to `routes.argv`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;
@@ -50,14 +49,14 @@ impl Fleet {
         let local_home = temp.path().join("local-home");
         let local_repo = temp.path().join("local-repo");
         let mut fleet = Self {
+            temp,
+            bin,
+            routes,
             local: Install {
                 home: local_home.clone(),
                 machine_id: String::new(),
             },
             local_repo,
-            temp,
-            bin,
-            routes,
         };
         fleet.local = fleet.prepare_install("local-home", "local-box", "LB");
         git_repo::init(&fleet.local_repo);
@@ -107,11 +106,11 @@ impl Fleet {
         )
         .expect("parse config");
         Install {
+            home,
             machine_id: config["machine"]["id"]
                 .as_str()
                 .expect("machine.id")
                 .to_string(),
-            home,
         }
     }
 
@@ -337,6 +336,10 @@ with open({argv}, 'a') as log:
 host = json.load(open({routes})).get(target)
 if host is None:
     sys.stderr.write('ssh: Could not resolve hostname %s\n' % target)
+    sys.exit(255)
+if host['mode'] == 'no-response':
+    import time
+    time.sleep(5)
     sys.exit(255)
 argv = shlex.split(command)
 assert argv.pop(0) == 'orbit'

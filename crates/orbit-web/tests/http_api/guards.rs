@@ -1,9 +1,34 @@
+use orbit_types::workflow::JobRunState;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use orbit_core::JobRunState;
-use serde_json::{Value, json};
-
 use super::support::{Fixture, isolated};
+
+/// Ordinary writes intentionally outside the exceptional-operation registry.
+/// New methods/paths default to operator-only, so a new unguarded route fails.
+/// Resume and auto-drain are ordinary only when the request does not ask for completion.
+const ORDINARY_WRITES: &[(&str, &str)] = &[
+    ("POST", "/tasks"),
+    ("PATCH", "/tasks/{id}"),
+    ("POST", "/tasks/{id}/comments"),
+    ("POST", "/tasks/{id}/approve"),
+    ("POST", "/tasks/{id}/reject"),
+    ("POST", "/tasks/{id}/archive"),
+    // A decision answer is the dashboard's human write like approve and
+    // reject: it applies through the same human funnel in core.
+    ("POST", "/decisions/{id}/answer"),
+    ("POST", "/frictions"),
+    ("PATCH", "/frictions/{id}"),
+    ("POST", "/frictions/{id}/resolve"),
+    ("POST", "/job-runs/{id}/resume"),
+    ("POST", "/workflows/auto"),
+    ("POST", "/workflows/ship"),
+    ("POST", "/runs/{id}/cancel"),
+    ("POST", "/metrics/invocations"),
+    // A page call runs only a declared read-only tool of its page, the same
+    // read a panel makes for any session.
+    ("POST", "/plugins/{namespace}/pages/{page}/call"),
+];
 
 #[test]
 fn task_mutations_redact_prose_before_persistence() {
@@ -96,34 +121,11 @@ fn task_mutations_redact_prose_before_persistence() {
     );
 }
 
-/// Ordinary writes intentionally outside the exceptional-operation registry.
-/// New methods/paths default to operator-only, so a new unguarded route fails.
-/// Resume and auto-drain are ordinary only when the request does not ask for completion.
-const ORDINARY_WRITES: &[(&str, &str)] = &[
-    ("POST", "/tasks"),
-    ("PATCH", "/tasks/{id}"),
-    ("POST", "/tasks/{id}/comments"),
-    ("POST", "/tasks/{id}/approve"),
-    ("POST", "/tasks/{id}/reject"),
-    ("POST", "/tasks/{id}/archive"),
-    // A decision answer is the dashboard's human write like approve and
-    // reject: it applies through the same human funnel in core.
-    ("POST", "/decisions/{id}/answer"),
-    ("POST", "/frictions"),
-    ("PATCH", "/frictions/{id}"),
-    ("POST", "/frictions/{id}/resolve"),
-    ("POST", "/job-runs/{id}/resume"),
-    ("POST", "/workflows/auto"),
-    ("POST", "/workflows/ship"),
-    ("POST", "/runs/{id}/cancel"),
-    ("POST", "/metrics/invocations"),
-];
-
 /// Discover paths from registrations, then ask the real HTTP router for methods.
 /// This source input is only discovery for a security guard, never a text assertion.
 /// A nonliteral registration fails closed instead of silently dropping coverage.
 fn registered_paths() -> impl Iterator<Item = &'static str> {
-    include_str!("../../src/api/routes.rs")
+    include_str!("../../src/api/route.rs")
         .split(".route(")
         .skip(1)
         .map(|registration| {
@@ -162,6 +164,12 @@ fn body(path: &str) -> Value {
         "/routines/breaker" => json!({
             "name":"missing", "source":"fixture", "action":"reset", "machine_name":"fixture",
         }),
+        "/auto-tasks/create" => json!({
+            "name":"guard-fixture",
+            "schedule":{"every_minutes":60},
+            "template":{"title":"Guard fixture"},
+            "enabled":false,
+        }),
         "/auto-tasks/toggle" => json!({"name":"missing","expected_enabled":true,"enabled":false}),
         "/auto-tasks/delete" => json!({"name":"missing"}),
         "/auto-tasks/schedule" => json!({
@@ -171,6 +179,11 @@ fn body(path: &str) -> Value {
         }),
         "/auto-tasks/mint" => json!({"name":"missing","acknowledge_unconditional":true}),
         "/workflows/auto" => json!({"for_duration":"1m","complete":false}),
+        "/plugins/{namespace}/pages/{page}/actions/confirm"
+        | "/plugins/{namespace}/pages/{page}/actions/run"
+        | "/plugins/{namespace}/pages/{page}/actions/cancel" => {
+            json!({"tool":"mutate","input":{"value":1}})
+        }
         _ => json!({
             "title":"guard fixture", "description":"HTTP guard check", "scope":"host",
             "expected_candidate_commit":"a", "expected_base_commit":"b",
@@ -215,6 +228,7 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                     .replace("{name}", "missing")
                     .replace("{namespace}", "missing")
                     .replace("{panel}", "missing")
+                    .replace("{page}", "missing")
                     .replace("{kind}", "routine")
                     .replace("{batch}", "missing")
                     .replace("{*path}", "missing")
@@ -506,10 +520,20 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
             let config = fixture.work.join("config.toml");
             std::fs::write(&config, "# fixture\n").unwrap();
             let server = fixture.server(true);
-            for (key, value) in [
-                ("workflow.base_brunch", json!("main")),
-                ("execution.codex.sandbox", json!("wide-open")),
-                ("decision_channel.enabled", json!("true")),
+            for (key, value, expected_error) in [
+                ("workflow.base_brunch", json!("main"), None),
+                ("execution.codex.sandbox", json!("wide-open"), None),
+                ("decision_channel.enabled", json!("true"), None),
+                (
+                    "completion.hold",
+                    json!([{"name":"Review","tags":[null]}]),
+                    Some("TOML has no null value"),
+                ),
+                (
+                    "review.minutes",
+                    json!(u64::MAX),
+                    Some("integer is outside the signed 64-bit range"),
+                ),
             ] {
                 let before = std::fs::read(&config).unwrap();
                 let response = server.send(
@@ -524,18 +548,26 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
                 );
                 let error = response.json::<Value>().unwrap();
                 assert!(error["error"].is_string());
+                if let Some(expected_error) = expected_error {
+                    assert!(
+                        error["error"].as_str().unwrap().contains(expected_error),
+                        "{error}"
+                    );
+                }
                 if key == "workflow.base_brunch" {
-                    let expected = orbit_core::application::config::set_key(
+                    let expected = orbit_core::app::config::set_key(
                         &fixture.runtime,
                         key,
                         &json!("main"),
-                        orbit_core::application::config::ConfigScope::Workspace,
-                        orbit_core::application::config::ConfigWriteInit::RequireExisting,
+                        orbit_core::app::config::ConfigScope::Workspace,
+                        orbit_core::app::config::ConfigWriteInit::RequireExisting,
                     )
                     .unwrap_err();
                     let message = match expected {
-                        orbit_core::OrbitError::InvalidInput(message)
-                        | orbit_core::OrbitError::InvalidInputDiagnostic { message, .. } => message,
+                        orbit_common::OrbitError::InvalidInput(message)
+                        | orbit_common::OrbitError::InvalidInputDiagnostic { message, .. } => {
+                            message
+                        }
                         other => panic!("key admission error: {other}"),
                     };
                     assert_eq!(error["error"], message, "CLI and HTTP share key admission");
@@ -575,6 +607,14 @@ fn config_key_admission_refuses_invalid_writes_and_preserves_types() {
                 "a boolean config write stays a boolean on HTTP readback"
             );
             assert_eq!(row["source"]["layer"], "workspace");
+
+            let rules = json!([{"name":"Review \"before landing\"", "tags":["security","docs"]}]);
+            let written = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/completion.hold?workspace=ws_http_fixture",
+                json!({"value":rules}),
+            ));
+            assert_eq!(written["new_value"], rules);
 
             let effective_keys = read["sections"]
                 .as_array()
@@ -626,7 +666,7 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
     isolated(
         "guards::config_key_global_admission_and_dashboard_audit_stay_intact",
         || {
-            use orbit_core::application::config::{self, ConfigScope, ConfigWriteInit};
+            use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
             let fixture = Fixture::new();
             let global_path = fixture.global.join("config.toml");
             let global = format!(
@@ -646,7 +686,7 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
                 ConfigWriteInit::RequireExisting,
             )
             .unwrap_err();
-            let orbit_core::OrbitError::InvalidInput(message) = expected else {
+            let orbit_common::OrbitError::InvalidInput(message) = expected else {
                 panic!("layer admission error")
             };
             let refused = server.send("PUT", url, json!({"value":85,"scope":"global"}));
@@ -671,10 +711,11 @@ fn config_key_global_admission_and_dashboard_audit_stay_intact() {
                             && row["value"] == 60
                     )
             );
-            let events = fixture
-                .runtime
-                .list_audit_events_filtered(&orbit_core::AuditEventFilter::default())
-                .unwrap();
+            let events = orbit_core::app::audit::list_audit_events_filtered(
+                &fixture.runtime,
+                &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
+            )
+            .unwrap();
             assert!(
                 events.iter().any(|event| {
                     event.target_type.as_deref() == Some("config.set")
@@ -1079,6 +1120,232 @@ fn guarded_config_delete_refuses_plugin_only_policy_when_staged_reload_would_fai
                 before,
                 "refused guarded delete must not modify workspace config"
             );
+        },
+    );
+}
+
+#[test]
+fn trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin() {
+    isolated(
+        "guards::trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin",
+        || {
+            let fixture = Fixture::new();
+            let config = fixture.global.join("config.toml");
+            let base = std::fs::read_to_string(&config).unwrap();
+
+            // Hosts without logins refuse startup, naming the missing key.
+            std::fs::write(
+                &config,
+                format!("{base}\n[machine.web]\ntrusted_hosts = [\"dash.tailnet.ts.net\"]\n"),
+            )
+            .unwrap();
+            let args = orbit_web::ServeArgs {
+                host: "127.0.0.1".parse().unwrap(),
+                port: 0,
+                no_open: true,
+                global: true,
+                workspace: None,
+                operator: false,
+            };
+            let Err(refused) = orbit_web::serve_from_env(
+                args,
+                Some(&fixture.global),
+                &orbit_common::Env::capture(),
+            ) else {
+                panic!("trusted hosts without logins must refuse startup");
+            };
+            assert!(
+                refused.to_string().contains("machine.web.trusted_logins"),
+                "{refused}"
+            );
+
+            let mut text = base;
+            text.push_str(
+                "\n[machine.web]\ntrusted_hosts = [\"Dash.Tailnet.ts.net\"]\n\
+                 trusted_logins = [\"alice@example.com\"]\n",
+            );
+            std::fs::write(&config, text).unwrap();
+            let server = fixture.server(false);
+            let host = "dash.tailnet.ts.net";
+            let origin = "https://dash.tailnet.ts.net";
+            let task = json!({"title":"Trusted host fixture", "description":"HTTP guard check",
+                "acceptance_criteria":["Admit a listed login"], "complexity":"low"});
+            let send = |method: &str, path: &str, headers: &[(&str, &str)]| {
+                let mut request = server.request(method, path);
+                if method == "POST" {
+                    request = request.json(&task);
+                }
+                for (name, value) in headers {
+                    request = request.header(*name, *value);
+                }
+                request.send().unwrap()
+            };
+            let api = "/api/tasks?workspace=ws_http_fixture";
+            let login = ("tailscale-user-login", "alice@example.com");
+
+            for (method, path, headers) in [
+                ("GET", api, vec![("host", host), login]),
+                ("GET", api, vec![("host", "DASH.tailnet.ts.net:443"), login]),
+                ("GET", api, vec![("host", host), ("origin", origin), login]),
+                ("POST", api, vec![("host", host), ("origin", origin), login]),
+                ("GET", "/", vec![("host", host), login]),
+                ("GET", "/", vec![("host", host), ("origin", origin), login]),
+            ] {
+                let response = send(method, path, &headers);
+                assert!(
+                    response.status().is_success(),
+                    "{method} {path} {headers:?}: {}",
+                    response.status()
+                );
+            }
+
+            for path in ["/", "/static/dashboard.css"] {
+                for site in ["cross-site", "same-site", "unexpected"] {
+                    let response = send(
+                        "GET",
+                        path,
+                        &[("host", host), login, ("sec-fetch-site", site)],
+                    );
+                    assert_eq!(response.status().as_u16(), 403, "{path} {site}");
+                    assert_eq!(
+                        response.json::<Value>().unwrap(),
+                        json!({"error":"cross-origin requests not allowed"})
+                    );
+                }
+                let response = send(
+                    "GET",
+                    path,
+                    &[
+                        ("host", host),
+                        login,
+                        ("sec-fetch-site", "same-origin"),
+                        ("sec-fetch-site", "cross-site"),
+                    ],
+                );
+                assert_eq!(response.status().as_u16(), 403, "{path} duplicate metadata");
+                for site in ["same-origin", "none"] {
+                    assert!(
+                        send(
+                            "GET",
+                            path,
+                            &[("host", host), login, ("sec-fetch-site", site)]
+                        )
+                        .status()
+                        .is_success(),
+                        "{path} {site}"
+                    );
+                }
+                assert!(
+                    send("GET", path, &[("host", host), login])
+                        .status()
+                        .is_success()
+                );
+                assert!(
+                    send(
+                        "GET",
+                        path,
+                        &[("host", "localhost"), ("sec-fetch-site", "cross-site")]
+                    )
+                    .status()
+                    .is_success(),
+                    "loopback {path}"
+                );
+            }
+
+            let refused = [
+                ("GET", api, vec![("host", host)]),
+                ("GET", "/", vec![("host", host)]),
+                ("GET", api, vec![("host", host), login, login]),
+                ("GET", "/", vec![("host", host), login, login]),
+                (
+                    "GET",
+                    api,
+                    vec![
+                        ("host", host),
+                        ("tailscale-user-login", "mallory@example.com"),
+                    ],
+                ),
+                (
+                    "GET",
+                    "/",
+                    vec![
+                        ("host", host),
+                        ("tailscale-user-login", "mallory@example.com"),
+                    ],
+                ),
+                ("POST", api, vec![("host", host), login]),
+                (
+                    "POST",
+                    api,
+                    vec![
+                        ("host", host),
+                        ("origin", "http://dash.tailnet.ts.net"),
+                        login,
+                    ],
+                ),
+                (
+                    "GET",
+                    "/",
+                    vec![
+                        ("host", host),
+                        ("origin", "http://dash.tailnet.ts.net"),
+                        login,
+                    ],
+                ),
+                (
+                    "POST",
+                    api,
+                    vec![
+                        ("host", host),
+                        ("origin", "https://other.tailnet.ts.net"),
+                        login,
+                    ],
+                ),
+                (
+                    "GET",
+                    api,
+                    vec![
+                        ("host", host),
+                        ("origin", "https://dash.tailnet.ts.net:8443"),
+                        login,
+                    ],
+                ),
+                (
+                    "GET",
+                    "/",
+                    vec![
+                        ("host", host),
+                        ("origin", "https://attacker.example"),
+                        login,
+                    ],
+                ),
+                (
+                    "GET",
+                    api,
+                    vec![("host", host), ("sec-fetch-site", "cross-site"), login],
+                ),
+                (
+                    "GET",
+                    api,
+                    vec![("host", "dash.tailnet.ts.net:7878"), login],
+                ),
+                ("GET", api, vec![("host", "other.tailnet.ts.net"), login]),
+                ("POST", api, vec![("origin", origin), login]),
+            ];
+            for (method, path, headers) in &refused {
+                let response = send(method, path, headers);
+                assert_eq!(
+                    response.status().as_u16(),
+                    403,
+                    "{method} {path} {headers:?}"
+                );
+                let payload: Value = response.json().unwrap();
+                assert_eq!(
+                    payload,
+                    json!({"error":"cross-origin requests not allowed"}),
+                    "{method} {path} {headers:?}"
+                );
+            }
         },
     );
 }

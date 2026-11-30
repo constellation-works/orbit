@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_store::contracts::TaskCreateParams as StoreTaskCreateParams;
+use orbit_store::contract::TaskCreateParams as StoreTaskCreateParams;
 use orbit_types::identity::{Crew, all_agent_families};
 use orbit_types::task::{
     GRANTED_TOOLS_FIELD, OrchestratorModelSource, REQUIRES_LABELS_FIELD, Task, TaskOrigin,
@@ -9,10 +9,6 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{TOOL_ACTION_SEPARATOR, tool_family_action, tool_requirement_name};
 
-use crate::OrbitRuntime;
-use crate::application::contracts::CreationCrewAssignment;
-use crate::application::task::TaskJobPort;
-
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{
     SYSTEM_ACTOR_LABEL, authored_role_value, build_task_comments, crew_assigned_history,
@@ -20,6 +16,9 @@ use super::helpers::{
 };
 use super::params::TaskAddParams;
 use super::paths::normalize_context_files_for_write;
+use crate::OrbitRuntime;
+use crate::application::contracts::CreationCrewAssignment;
+use crate::application::task::TaskJobPort;
 use crate::application::task::TaskRecords;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
@@ -32,6 +31,9 @@ const TASK_PROVENANCE_TITLE_PREFIXES: &[(&str, &str)] = &[
     ("code-review", "[code-review] "),
     ("friction-curation", "[friction-curation] "),
 ];
+
+/// Longest explicit `orchestrator_model` a create accepts.
+const MAX_ORCHESTRATOR_MODEL_LEN: usize = 128;
 
 impl OrbitRuntime {
     /// Validate task-scoped tool requirements against the current registry
@@ -63,11 +65,30 @@ impl OrbitRuntime {
             return Ok(Vec::new());
         }
         let warnings = self.validate_task_tool_names("required_tools", required_tools)?;
-        let Some(disallow_list) = self.required_tool_implementer_disallow_list()? else {
+        for name in normalize_required_tools(required_tools.to_vec()) {
+            let name = tool_requirement_name(&name);
+            if self
+                .tool_registry()
+                .plugin_binding(&name)
+                .is_some_and(|binding| {
+                    binding.execution_kind == orbit_types::plugin::PluginExecutionKind::Mutating
+                        && !binding.agent_callable
+                })
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "required_tools cannot require '{name}': its mutating plugin tool requires operator or runner capability and cannot be called by agent_implement; have an operator perform the step separately"
+                )));
+            }
+        }
+        let Some(disallow_list) =
+            crate::app::port::TaskJob(self).required_tool_implementer_disallow_list()?
+        else {
             return Ok(warnings);
         };
         for name in normalize_required_tools(required_tools.to_vec()) {
-            if let Some(message) = self.unliftable_implementer_requirement(&disallow_list, &name) {
+            if let Some(message) = crate::app::port::TaskJob(self)
+                .unliftable_implementer_requirement(&disallow_list, &name)
+            {
                 return Err(OrbitError::InvalidInput(message));
             }
         }
@@ -114,8 +135,9 @@ impl OrbitRuntime {
 
             let stored_disabled = self
                 .stores()
-                .tools()
-                .get_tool(&name)?
+                .host_store()
+                .read()
+                .and_then(|snapshot| snapshot.tool().get(&name))?
                 .is_some_and(|tool| !tool.enabled);
             if stored_disabled {
                 warnings.push(format!(
@@ -220,7 +242,16 @@ impl OrbitRuntime {
         }
         params.comment = params.comment.map(|comment| redact_all(&comment));
 
-        let normalized_tags = normalize_task_tags(params.tags.clone());
+        let mut normalized_tags = normalize_task_tags(params.tags.clone());
+        if let Some(hold) = &mut params.hold {
+            hold.validate()?;
+            hold.reason = redact_all(&hold.reason);
+            hold.until = redact_all(&hold.until);
+            let tag = orbit_types::task::NO_DRAIN_TAG;
+            if !normalized_tags.iter().any(|value| value == tag) {
+                normalized_tags.push(tag.into());
+            }
+        }
         validate_os_tags(&normalized_tags)?;
         super::readiness_waiver::refuse_filed_readiness_waiver(&normalized_tags)?;
         // A label requirement no registered serving host carries is refused
@@ -266,7 +297,7 @@ impl OrbitRuntime {
         // transition. A caller-supplied crew is kept verbatim; otherwise the
         // purpose pool its tags name, then the complexity pools (then
         // `default_crew`), choose one for this task.
-        let mut crew_assignment = self.creation_crew(
+        let mut crew_assignment = crate::app::port::TaskJob(self).creation_crew(
             Some(params.complexity),
             params.crew.as_deref(),
             &normalized_tags,
@@ -330,6 +361,7 @@ impl OrbitRuntime {
 
         let (task, replayed) = self.stores().task_records().create_guarded(
             StoreTaskCreateParams {
+                write_provenance: None,
                 actor: create_label.clone(),
                 parent_id: params.parent_id.clone(),
                 title: params.title.clone(),
@@ -338,6 +370,7 @@ impl OrbitRuntime {
                 dependencies: dependencies.clone(),
                 relations: params.relations.clone(),
                 tags: normalized_tags.clone(),
+                hold: params.hold.clone(),
                 required_tools: normalize_required_tools(params.required_tools.clone()),
                 granted_tools: normalize_required_tools(params.granted_tools.clone()),
                 requires_labels: requires_labels.clone(),
@@ -434,10 +467,12 @@ fn creation_crew_ticket<'a>(
     runtime: &'a OrbitRuntime,
     action_key: Option<&str>,
 ) -> impl FnMut() -> Result<u64, OrbitError> + use<'a> {
-    let mut keyed = action_key.map(|key| runtime.seeded_crew_draw_tickets(format!("crew:{key}")));
+    let mut keyed = action_key.map(|key| {
+        crate::app::port::TaskJob(runtime).seeded_crew_draw_tickets(format!("crew:{key}"))
+    });
     move || match &mut keyed {
         Some(ticket) => ticket(),
-        None => runtime.random_crew_draw_ticket(),
+        None => crate::app::port::TaskJob(runtime).random_crew_draw_ticket(),
     }
 }
 
@@ -456,9 +491,6 @@ fn creation_creator_model(system_created: bool, model: Option<&str>) -> Option<S
         model.len() <= MAX_ORCHESTRATOR_MODEL_LEN && !model.chars().any(char::is_control);
     (!system_created && !bare_family && recordable).then(|| model.to_string())
 }
-
-/// Longest explicit `orchestrator_model` a create accepts.
-const MAX_ORCHESTRATOR_MODEL_LEN: usize = 128;
 
 /// The orchestrator model a new task records, and the rule that supplied
 /// it: an explicit `orchestrator_model` input, else the configured model of

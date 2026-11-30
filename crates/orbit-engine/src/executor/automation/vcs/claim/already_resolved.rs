@@ -12,8 +12,6 @@
 //! by digest; anything else fails the step with the run's output, and its
 //! log is attached to the owner's task.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::text::ceil_char_boundary;
 use orbit_types::workflow::handoff::{AlreadyResolved, HandoffCandidate};
@@ -21,30 +19,44 @@ use orbit_types::workflow::{
     HostEvidenceReason, HostSandboxCommand, VALIDATION_ENVIRONMENT_MARKER,
 };
 use serde_json::{Value, json};
-
-use crate::context::{ClaimExecutionContext, RuntimeHost};
+use std::path::Path;
 
 use super::super::host_evidence::run_host_sandbox_test;
 use super::input::refused;
 use super::validation::ClaimedResult;
+use crate::context::{
+    ClaimExecutionContext, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
+};
 
 /// The most output a failure message quotes, from the end of the run.
 const MAX_QUOTED_OUTPUT_BYTES: usize = 4 * 1024;
 
+/// An admitted already-resolved declaration with both the raw selector strings
+/// and their host commands.
+pub(super) struct DeclaredAlreadyResolved {
+    pub(super) selectors: Vec<String>,
+    pub(super) commands: Vec<HostSandboxCommand>,
+}
+
 /// The admitted selectors of this attempt's implementer output, handed in as
 /// `implementation`, or `None` when it declared no already-resolved outcome.
-pub(super) fn declared(input: &Value) -> Result<Option<Vec<HostSandboxCommand>>, OrbitError> {
+pub(super) fn declared(input: &Value) -> Result<Option<DeclaredAlreadyResolved>, OrbitError> {
     let Some(output) = input.get("implementation") else {
         return Ok(None);
     };
-    AlreadyResolved::from_output(output)
-        .and_then(|declared| declared.map(|declared| declared.admit()).transpose())
-        .map_err(refused)
+    let Some(declared) = AlreadyResolved::from_output(output).map_err(refused)? else {
+        return Ok(None);
+    };
+    let commands = declared.admit().map_err(refused)?;
+    Ok(Some(DeclaredAlreadyResolved {
+        selectors: declared.selectors,
+        commands,
+    }))
 }
 
 /// Run each admitted selector on `candidate`'s base, in order, and return
 /// their passing results; the first that is not passing evidence fails.
-pub(super) fn replay<H: RuntimeHost + ?Sized>(
+pub(super) fn replay<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
     workspace: &Path,

@@ -8,17 +8,16 @@
 //! host-local crew enrichments (`resolved_crew`, `crew_model`,
 //! `crew_unresolved`, `os_requirement`, `placement_wait`) still need a
 //! runtime fetch; the
-//! `pilot_warnings` enrichment reads the latest pilot audit sidecar; the
+//! `pilot_warnings` and `pilot_notes` enrichments read the latest pilot audit sidecar; the
 //! remaining fields are projected from the record itself.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 use crate::task::{
     ArtifactManifestFileV2, GITHUB_PR_EXTERNAL_REF_SYSTEM, LazyTaskReferenceIndex, Task,
-    TaskOsRequirement, TaskStatus, project_task_relations_lazily, resolve_task_dependencies_lazily,
-    task_readiness_json,
+    TaskOsRequirement, TaskPilotState, TaskStatus, project_task_relations_lazily,
+    resolve_task_dependencies_lazily, task_readiness_json,
 };
 
 /// Defines the authoritative `orbit.task.show` `--fields` / `fields` / `field`
@@ -44,6 +43,7 @@ define_task_show_projection_fields!(
     "dependencies",
     "resolved_dependencies",
     "tags",
+    "hold",
     "required_tools",
     "granted_tools",
     "requires_labels",
@@ -77,6 +77,7 @@ define_task_show_projection_fields!(
     "experiments",
     "readiness",
     "pilot_warnings",
+    "pilot_notes",
     "open_decisions",
     "final_recovery",
     "completion_hold",
@@ -258,8 +259,8 @@ pub fn ordered_external_refs_for_show(
 /// `os_requirement` here is a tags-only fallback; hosts replace it with their
 /// crew-aware readout. Returns `None` for sidecar names, cross-task fields
 /// (`resolved_dependencies`, `relations`), the crew enrichments a host resolves
-/// (`resolved_crew`, `crew_model`, `crew_unresolved`), and unknown names, so
-/// callers can keep those on their existing fetch paths.
+/// (`resolved_crew`, `crew_model`, `crew_unresolved`), workspace-dependent
+/// readiness, and unknown names.
 pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
     match field {
         "id" => Some(json!(task.id)),
@@ -269,6 +270,7 @@ pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
         "acceptance_criteria" => Some(json!(task.acceptance_criteria)),
         "dependencies" => Some(json!(task.dependencies())),
         "tags" => Some(json!(task.tags)),
+        "hold" => Some(json!(task.hold)),
         "required_tools" => Some(json!(task.required_tools)),
         "granted_tools" => Some(json!(task.granted_tools)),
         "requires_labels" => Some(json!(task.requires_labels)),
@@ -292,7 +294,6 @@ pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
         "job_run_machine" => Some(json!(task.job_run_machine)),
         "crew" => Some(json!(task.crew)),
         "os_requirement" => Some(task_os_requirement_json(task).unwrap_or(Value::Null)),
-        "readiness" => Some(task_readiness_json(task).unwrap_or(Value::Null)),
         "orchestrator" => Some(json!(task.orchestrator)),
         "orchestrator_model" => Some(json!(task.orchestrator_model)),
         "orchestrator_model_source" => Some(json!(
@@ -338,13 +339,14 @@ fn reference_field_json(
 /// (`orbit.task.show`, `orbit.task.list`, write responses) and the dashboard.
 ///
 /// It carries [`TASK_SHOW_PUBLIC_DTO_FIELDS`] in that order, each with the
-/// value its `--fields` projection answers, then `granted_tools`,
-/// `requires_labels`, `not_before`, `os_requirement` and `readiness` when the
-/// task has them. A surface adds its own sidecars and extras to the returned object; a
-/// host specializes `os_requirement` with the stored crew executor constraint.
+/// value its `--fields` projection answers, plus optional fields such as
+/// `hold`, `granted_tools`, `not_before`, `os_requirement` and `readiness`.
+/// A surface adds its own sidecars and extras to the returned object. A host
+/// specializes `os_requirement` with the stored crew executor constraint.
 pub fn task_base_json(
     task: &Task,
     status_by_id: &BTreeMap<String, TaskStatus>,
+    pilot: TaskPilotState,
 ) -> Map<String, Value> {
     let mut object = Map::new();
     // Both reference fields share one prefix index, built only if a target
@@ -364,6 +366,9 @@ pub fn task_base_json(
     if !task.granted_tools.is_empty() {
         object.insert("granted_tools".to_string(), json!(task.granted_tools));
     }
+    if let Some(hold) = &task.hold {
+        object.insert("hold".to_string(), json!(hold));
+    }
     if !task.requires_labels.is_empty() {
         object.insert("requires_labels".to_string(), json!(task.requires_labels));
     }
@@ -379,7 +384,7 @@ pub fn task_base_json(
     if let Some(requirement) = task_os_requirement_json(task) {
         object.insert("os_requirement".to_string(), requirement);
     }
-    if let Some(readiness) = task_readiness_json(task) {
+    if let Some(readiness) = task_readiness_json(task, pilot) {
         object.insert("readiness".to_string(), readiness);
     }
     object

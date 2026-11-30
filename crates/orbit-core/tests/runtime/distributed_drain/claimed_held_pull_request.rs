@@ -15,6 +15,7 @@ use super::claimed_owed_evidence::{
 };
 use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
 use super::*;
+use orbit_engine::ReviewGate;
 
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
@@ -157,19 +158,13 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
         .trim()
         .to_string();
     let forge = forge_with_open_pull_request(&root, &branch);
-    let mut state = leaf
-        .pair
-        .follower
-        .read_run_state(&leaf.leaf)
+    let mut state = orbit_core::app::run::read_run_state(&leaf.pair.follower, &leaf.leaf)
         .unwrap()
         .unwrap_or_else(|| PipelineState::new(leaf.leaf.clone(), LEAF_JOB.to_string(), json!({})));
     state.pipeline["push"] = json!({"branch": branch, "local_sha": pushed});
     state.pipeline["pr_open"] =
         json!({"decision": "performed", "pr_number": LEAF_PR, "head": branch});
-    leaf.pair
-        .follower
-        .write_run_state(&leaf.leaf, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&leaf.pair.follower, &leaf.leaf, &state).unwrap();
 
     let admitted = leaf.admit_review();
     assert_eq!(admitted["timing"], "before-landing", "{admitted}");
@@ -212,7 +207,7 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
         "{release}"
     );
     let owner = leaf.pair.wire.owner.clone();
-    let kept = owner
+    let kept = orbit_core::test_support::EngineHost::new(&owner)
         .kept_claim_candidate(&leaf.task)
         .unwrap()
         .expect("the owner keeps the held candidate");
@@ -309,19 +304,13 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
         let branch = format!("orbit/{}", leaf.task);
         git(&repo, &["push", "-q", "origin", &branch]);
         let published = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
-        let mut state = leaf
-            .pair
-            .follower
-            .read_run_state(&leaf.leaf)
+        let mut state = orbit_core::app::run::read_run_state(&leaf.pair.follower, &leaf.leaf)
             .unwrap()
             .unwrap();
         state.pipeline["worktree"] = json!({"workspace_path": repo, "head_ref": branch});
         state.pipeline["push"] = json!({"branch": branch, "local_sha": published});
         state.pipeline["pr_open"] = json!({"pr_number": LEAF_PR, "head": branch});
-        leaf.pair
-            .follower
-            .write_run_state(&leaf.leaf, &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&leaf.pair.follower, &leaf.leaf, &state).unwrap();
 
         if reject_evidence {
             // A ref-specific refusal leaves candidate refs available, unlike
@@ -353,6 +342,7 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
         );
         let reviewer = &admitted["reviewer"];
         let fixed = orbit_engine::review_gate::commit_reviewer_repairs(
+            &orbit_common::Env::capture(),
             &repo,
             &format!(
                 "{} / {}",
@@ -427,7 +417,7 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
         leaf.leaf_holds(&hold);
         leaf.pair.pass(&leaf.drain);
         let owner = &leaf.pair.wire.owner;
-        let kept = owner
+        let kept = orbit_core::test_support::EngineHost::new(owner)
             .kept_claim_candidate(&leaf.task)
             .unwrap()
             .expect("the release keeps the reviewed tip");

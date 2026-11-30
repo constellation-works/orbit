@@ -1,15 +1,13 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskHistoryEntry;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-
-use crate::context::RuntimeHost;
+use std::collections::BTreeMap;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::git::git_output;
 use super::super::super::handoff::HandoffContext;
+use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Borrowed fields used to admit and deduplicate either kind of evidence.
 pub(super) struct ValidationRecord<'a> {
@@ -23,7 +21,10 @@ pub(super) struct ValidationRecord<'a> {
 /// Keep the latest matching record per command, from delivered tasks' history
 /// followed by a claimed leaf's handed validation output. Claimed leaves cannot
 /// write the owner's task history.
-pub(super) fn collect_validation_records<H: RuntimeHost + ?Sized, T: DeserializeOwned>(
+pub(super) fn collect_validation_records<
+    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+    T: DeserializeOwned,
+>(
     host: &H,
     context: &HandoffContext,
     base_sha: &str,
@@ -33,7 +34,11 @@ pub(super) fn collect_validation_records<H: RuntimeHost + ?Sized, T: Deserialize
     fields: impl Fn(&T) -> ValidationRecord<'_>,
 ) -> Vec<T> {
     let kind = key.replace('_', "-");
-    let head = match git_output(&context.workspace_path, &["rev-parse", "HEAD"]) {
+    let head = match git_output(
+        &host.process_env(),
+        &context.workspace_path,
+        &["rev-parse", "HEAD"],
+    ) {
         Ok(head) => head,
         Err(error) => {
             tracing::warn!("pr_open could not read HEAD for {kind} validation: {error}");
@@ -112,6 +117,7 @@ pub(super) fn with_review_fixes(body: String, input: &Value) -> String {
 /// the candidate the review gate settled. An empty `reviewed_head_sha` means
 /// no gate applied to this run.
 pub(in crate::executor::automation::vcs) fn ensure_reviewed_candidate(
+    process_env: &orbit_common::Env,
     workspace_path: &std::path::Path,
     input: &Value,
     base_sha: &str,
@@ -122,7 +128,11 @@ pub(in crate::executor::automation::vcs) fn ensure_reviewed_candidate(
     else {
         return Ok(());
     };
-    let head_sha = git_output(workspace_path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let head_sha = git_output(
+        process_env,
+        workspace_path,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    )?;
     if head_sha != reviewed_head {
         return Err(OrbitError::Execution(format!(
             "review_gate_stale: checked-out head {head_sha} is not the reviewed candidate \

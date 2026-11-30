@@ -1,16 +1,29 @@
 //! Task list, detail, locks and completion reads.
 
+use axum::extract::{Path, RawQuery, State};
+use axum::response::{IntoResponse, Json, Response};
+use orbit_core::app::Session;
+use orbit_core::app::task::TaskListQuery;
+use orbit_core::app::task::{
+    self, Command, Outcome, PageRead, PageSelect, PageSelection, Read, RowRead, TaskPages,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
 use crate::api::helpers;
 use crate::api::pagination::TaskPageQuery;
 use crate::api::{bad_request, blocking, server_error, validate_id};
-use crate::projections::{TaskListProjection, cached_riskiness_model, task_detail_json};
-use crate::state::{DashboardState, Ws};
-use axum::extract::{Path, RawQuery, State};
-use axum::response::{IntoResponse, Json, Response};
-use orbit_core::application::task::DashboardPageReads;
-use orbit_core::{OrbitRuntime, Task, TaskStatus};
-use serde_json::{Value, json};
-use std::sync::Arc;
+use crate::projections::cached_riskiness_model;
+use crate::state::{DashboardState, Ws, WsCore, WsRejection};
+
+/// The workspace that owns a task, with the row read from it.
+struct TaskOwner {
+    id: String,
+    name: String,
+    root: String,
+    ws: Ws,
+    read: Box<RowRead>,
+}
 
 /// `GET /api/tasks` — the request workspace's tasks, filtered server-side.
 ///
@@ -27,8 +40,9 @@ use std::sync::Arc;
 ///   `refactor`/`chore`).
 /// - `q` (alias `search`) — case-insensitive task ID/title substring.
 /// - `detail` — optionally include the full projection for a task on this page.
+/// - `detail_candidate=true` — with `detail`, include discard availability.
 /// - `detail_runs=true` — with `detail`, include its bounded Runs tab page.
-/// - `limit` — positive integer, defaulting to [`orbit_core::DEFAULT_TASK_LIST_LIMIT`].
+/// - `limit` — positive integer, defaulting to [`orbit_types::task::DEFAULT_TASK_LIST_LIMIT`].
 /// - `cursor` — opaque continuation returned as `next_cursor`; it is rejected
 ///   when malformed or reused with a different workspace, endpoint, or filter.
 ///
@@ -96,7 +110,7 @@ use std::sync::Arc;
 /// form is opt-in; a read without `group` keeps the envelope above.
 pub(in crate::api) async fn list_tasks(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    ws: Ws,
     RawQuery(query): RawQuery,
 ) -> Response {
     let query = match TaskPageQuery::parse(query.as_deref()) {
@@ -108,17 +122,33 @@ pub(in crate::api) async fn list_tasks(
     {
         return bad_request(message);
     }
-    let riskiness = cached_riskiness_model(&state, &runtime).await;
+    let riskiness = cached_riskiness_model(&state, &ws.0).await;
+    let session = state.session();
+    let WsCore(core) = WsCore::over(&ws.0, session);
     match blocking("task list", move || {
-        let scope = format!("workspace:{}", runtime.workspace_id()?);
+        let select = query.clone();
+        let read = Read::Pages {
+            select: PageSelect::new(move |workspace_id| select_pages(select, workspace_id)),
+            detail: query.detail_id().map(ToOwned::to_owned),
+            riskiness,
+            detail_candidate: query.detail_candidate,
+        };
+        let TaskPages {
+            workspace_id,
+            pages,
+        } = task::exec(&core, Command::Read(read)).and_then(Outcome::into_pages)?;
+        let scope = workspace_scope(&workspace_id);
         let mut query = query;
         query
             .bind_cursor(&scope)
-            .map_err(orbit_core::OrbitError::InvalidInput)?;
-        if query.groups_by_status() {
-            return Ok(status_sections_json(&runtime, &query, &scope, riskiness));
-        }
-        Ok(task_list_page_json(&runtime, &query, &scope, riskiness))
+            .map_err(orbit_common::OrbitError::InvalidInput)?;
+        Ok(pages.and_then(|pages| {
+            if query.groups_by_status() {
+                status_sections_json((&ws, session), &query, &scope, pages)
+            } else {
+                task_list_page_json((&ws, session), &query, &scope, pages)
+            }
+        }))
     })
     .await
     {
@@ -128,19 +158,55 @@ pub(in crate::api) async fn list_tasks(
     }
 }
 
+/// The cursor scope of one workspace's task pages.
+fn workspace_scope(workspace_id: &str) -> String {
+    format!("workspace:{workspace_id}")
+}
+
+/// Name the pages `query` asks of the workspace: one page per status for
+/// `group=status`, selected in one batch so the request validates the task
+/// index's freshness once rather than once per section, else one page.
+fn select_pages(
+    mut query: TaskPageQuery,
+    workspace_id: &str,
+) -> Result<PageSelection, orbit_common::OrbitError> {
+    query
+        .bind_cursor(&workspace_scope(workspace_id))
+        .map_err(orbit_common::OrbitError::InvalidInput)?;
+    if query.groups_by_status() {
+        return Ok(PageSelection::Sections {
+            query: TaskListQuery {
+                pilot_warnings: query.pilot_warnings(),
+                ..Default::default()
+            },
+            sections: query
+                .status_section_queries()
+                .iter()
+                .map(|(_, section)| (section.filter(), section.limit()))
+                .collect(),
+        });
+    }
+    Ok(PageSelection::One(TaskListQuery {
+        filter: query.filter(),
+        pilot_warnings: query.pilot_warnings(),
+        limit: query.limit(),
+        ..Default::default()
+    }))
+}
+
 /// Build the `group=status` answer for `GET /api/tasks`: one
-/// [`task_list_page_json`] page per status, each bound to that status alone.
+/// [`task_page_json`] page per status, each bound to that status alone.
 fn status_sections_json(
-    runtime: &OrbitRuntime,
+    ws: (&Ws, Session),
     query: &TaskPageQuery,
     scope: &str,
-    riskiness: Option<Arc<orbit_core::application::codebase::TaskRiskinessModel>>,
-) -> Result<Value, orbit_core::OrbitError> {
+    pages: Vec<PageRead>,
+) -> Result<Value, orbit_common::OrbitError> {
     let mut result = json!({ "group": "status", "limit": query.limit() });
     let mut sections = Vec::new();
     let mut total = 0_u64;
-    for (status, section_query) in query.status_section_queries() {
-        let mut section = task_list_page_json(runtime, &section_query, scope, riskiness.clone())?;
+    for ((status, section_query), page) in query.status_section_queries().into_iter().zip(pages) {
+        let mut section = task_page_json(ws, &section_query, scope, page)?;
         if let Value::Object(map) = &mut section {
             // The selected task's detail sits on whichever section holds it.
             for key in ["detail", "detail_runs", "detail_runs_error"] {
@@ -160,30 +226,30 @@ fn status_sections_json(
 
 /// Build the `{ items, total, limit, truncated }` page for `GET /api/tasks`.
 fn task_list_page_json(
-    runtime: &OrbitRuntime,
+    ws: (&Ws, Session),
     query: &TaskPageQuery,
     scope: &str,
-    riskiness: Option<Arc<orbit_core::application::codebase::TaskRiskinessModel>>,
-) -> Result<Value, orbit_core::OrbitError> {
-    let page = runtime.query_task_rows(&orbit_core::application::task::TaskListQuery {
-        filter: query.filter(),
-        pilot_warnings: query.pilot_warnings(),
-        limit: query.limit(),
-        ..Default::default()
+    pages: Vec<PageRead>,
+) -> Result<Value, orbit_common::OrbitError> {
+    let page = pages.into_iter().next().ok_or_else(|| {
+        orbit_common::OrbitError::Execution("task list read answered no page".to_string())
     })?;
+    task_page_json(ws, query, scope, page)
+}
+
+/// Project one selected page of `query` into its response envelope.
+fn task_page_json(
+    (ws, session): (&Ws, Session),
+    query: &TaskPageQuery,
+    scope: &str,
+    read: PageRead,
+) -> Result<Value, orbit_common::OrbitError> {
+    let PageRead {
+        page,
+        items,
+        detail,
+    } = read;
     let total = page.total_without_cursor;
-    let status_by_id = page.status_by_id;
-    let attention = runtime.delivery_attention_map(page.items.iter())?;
-    let detail_riskiness = riskiness.clone();
-    let projection = TaskListProjection::new(runtime)
-        .with_delivery_attention(attention)
-        .with_run_branches(runtime.local_run_branches(page.items.iter()))
-        .with_riskiness(riskiness);
-    let items = page
-        .items
-        .iter()
-        .map(|row| projection.row_to_json(runtime, row, &status_by_id))
-        .collect::<Result<Vec<_>, _>>()?;
     let offset = query.offset();
     let next_offset = offset.saturating_add(items.len());
     let next_cursor = if page.total > items.len() {
@@ -194,7 +260,7 @@ fn task_list_page_json(
             })
             .transpose()
             .map_err(|error| {
-                orbit_core::OrbitError::Execution(format!("encode task cursor: {error}"))
+                orbit_common::OrbitError::Execution(format!("encode task cursor: {error}"))
             })?
     } else {
         None
@@ -208,21 +274,9 @@ fn task_list_page_json(
         "next_cursor": next_cursor,
     });
     if let Some(detail_id) = query.detail_id()
-        && let Some(row) = page.items.iter().find(|row| row.task.id == detail_id)
+        && let Some(detail) = detail
     {
-        // The page's rows already read the workspace-wide triage, pilot
-        // preparation, pull-request links and delivery attention this detail
-        // shows; it borrows them rather than reading each again [ORB-21825].
-        let page_reads = projection.detail_page_reads();
-        match dashboard_status_index(runtime, &row.task).and_then(|statuses| {
-            task_detail_json(
-                runtime,
-                row,
-                &statuses,
-                detail_riskiness.as_deref(),
-                &page_reads,
-            )
-        }) {
+        match detail {
             Ok(detail) => result["detail"] = detail,
             Err(error) => tracing::debug!(
                 task_id = %detail_id,
@@ -231,7 +285,7 @@ fn task_list_page_json(
             ),
         }
         if query.include_detail_runs() {
-            match super::super::jobs::task_runs_page(runtime, detail_id, 20) {
+            match crate::api::jobs::task_runs_page(&WsCore::over(&ws.0, session).0, detail_id, 20) {
                 Ok(runs) => result["detail_runs"] = runs,
                 Err(error) => {
                     tracing::debug!(task_id = %detail_id, %error, "task list Runs projection unavailable");
@@ -243,55 +297,9 @@ fn task_list_page_json(
     Ok(result)
 }
 
-pub(in crate::api) async fn list_task_locks(Ws(runtime): Ws) -> Response {
-    match blocking("task locks", move || Ok(runtime.task_locks_snapshot())).await {
-        Ok(Ok(value)) => Json(value).into_response(),
-        Ok(Err(e)) => server_error(e),
-        Err(response) => *response,
-    }
-}
-
-/// Dependency-status projection for dashboard task serialization.
-///
-/// Uses the coordination registry's global status index
-/// ([`OrbitRuntime::task_status_index`]) rather than a workspace-scoped
-/// task list, so a task depending on another registered workspace's
-/// task resolves that dependency's real status instead of `[missing]`
-/// (ORB-10291). Task *listing* stays workspace-scoped: this index is only
-/// consulted to label dependencies, never to add tasks to the response body.
-/// `task`'s archived dependencies that reached `done` first label as `done`
-/// ([`OrbitRuntime::dependency_status_index`]).
-fn dashboard_status_index(
-    runtime: &OrbitRuntime,
-    task: &Task,
-) -> Result<std::collections::BTreeMap<String, TaskStatus>, orbit_core::OrbitError> {
-    runtime.dependency_status_index([task])
-}
-
-pub(in crate::api) async fn get_task(
-    State(state): State<DashboardState>,
-    Ws(runtime): Ws,
-    Path(id): Path<String>,
-) -> Response {
-    let id = match validate_id(&id) {
-        Ok(id) => id,
-        Err(message) => return bad_request(message),
-    };
-    let id = id.to_string();
-    let riskiness = cached_riskiness_model(&state, &runtime).await;
-    match blocking("task detail", move || {
-        let row = runtime.get_task_row(&id)?;
-        Ok(
-            dashboard_status_index(&runtime, &row.task).and_then(|statuses| {
-                task_detail_json(
-                    &runtime,
-                    &row,
-                    &statuses,
-                    riskiness.as_deref(),
-                    &DashboardPageReads::default(),
-                )
-            }),
-        )
+pub(in crate::api) async fn list_task_locks(WsCore(core): WsCore) -> Response {
+    match blocking("task locks", move || {
+        Ok(task::exec(&core, Command::Read(Read::Locks)).and_then(Outcome::into_answer))
     })
     .await
     {
@@ -301,12 +309,182 @@ pub(in crate::api) async fn get_task(
     }
 }
 
+/// One task's row and the statuses of its dependencies, read through the
+/// task app.
+fn read_task_row(
+    ws: &Ws,
+    session: Session,
+    id: &str,
+) -> Result<Box<RowRead>, orbit_common::OrbitError> {
+    let WsCore(core) = WsCore::over(&ws.0, session);
+    task::exec(&core, Command::Read(Read::Row { id: id.to_string() })).and_then(Outcome::into_row)
+}
+
+/// `GET /api/tasks/{id}` — one task's full projection.
+///
+/// `?workspace=<id>` reads that workspace alone and never reaches into
+/// another. `?workspace=all` finds the workspace that owns `id` (a task id is
+/// unique on a host) and answers its detail with `workspace_id`,
+/// `workspace_name` and `workspace_root` stamped on, as the aggregate list
+/// rows carry them, so the page scopes follow-up reads and actions to the
+/// owner. An id no active workspace owns is the same 404 as a scoped miss.
+pub(in crate::api) async fn get_task(
+    State(state): State<DashboardState>,
+    ws: Result<Ws, WsRejection>,
+    RawQuery(query): RawQuery,
+    Path(id): Path<String>,
+) -> Response {
+    let id = match validate_id(&id) {
+        Ok(id) => id.to_string(),
+        Err(message) => return bad_request(message),
+    };
+    let include_candidate = has_query_value(query.as_deref(), "detail_candidate", "true");
+    if has_query_value(query.as_deref(), "workspace", "all") {
+        let lookup_state = state.clone();
+        let lookup_id = id.clone();
+        let owner = match blocking("task owner lookup", move || {
+            find_task_owner(&lookup_state, &lookup_id)
+        })
+        .await
+        {
+            Ok(owner) => owner,
+            Err(response) => return *response,
+        };
+        let TaskOwner {
+            id,
+            name,
+            root,
+            ws,
+            read,
+        } = owner;
+        return task_detail_response(&state, ws, read, Some((id, name, root)), include_candidate)
+            .await;
+    }
+    let ws = match ws {
+        Ok(ws) => ws,
+        Err(rejection) => return rejection.into_response(),
+    };
+    let lookup = Ws(Arc::clone(&ws.0));
+    let session = state.session();
+    let read = match blocking("task detail", move || read_task_row(&lookup, session, &id)).await {
+        Ok(read) => read,
+        Err(response) => return *response,
+    };
+    task_detail_response(&state, ws, read, None, include_candidate).await
+}
+
+fn has_query_value(query: Option<&str>, name: &str, expected: &str) -> bool {
+    query.is_some_and(|query| {
+        url::form_urlencoded::parse(query.as_bytes())
+            .any(|(key, value)| key == name && value == expected)
+    })
+}
+
+/// Find the owned workspace that owns task `id`, in registry order.
+///
+/// Replica checkouts are never owners: the All workspaces aggregate covers
+/// only owned workspaces, so a replica is skipped the same way an inactive
+/// entry is. A workspace that cannot be opened or read is skipped with a
+/// warning; if no owner is found and one was skipped, its error is returned
+/// instead of a not-found, because the id may live in the workspace that
+/// could not be read.
+fn find_task_owner(
+    state: &DashboardState,
+    id: &str,
+) -> Result<TaskOwner, orbit_common::OrbitError> {
+    let pinned = state.pin();
+    let home = orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+    let mut skipped: Option<orbit_common::OrbitError> = None;
+    for entry in pinned
+        .entries()
+        .iter()
+        .filter(|entry| entry.active)
+        .filter(|entry| crate::api::workspaces::entry_is_owned(entry))
+    {
+        let ws = match pinned.runtime_for(&entry.id) {
+            Ok(runtime) => Ws(runtime),
+            Err(_) => {
+                tracing::warn!(workspace = %entry.id, "task owner lookup could not open workspace");
+                skipped.get_or_insert_with(|| {
+                    orbit_common::OrbitError::Execution(format!(
+                        "failed to open workspace '{}'",
+                        entry.id
+                    ))
+                });
+                continue;
+            }
+        };
+        match read_task_row(&ws, pinned.session(), id) {
+            Ok(read) => {
+                return Ok(TaskOwner {
+                    id: entry.id.clone(),
+                    name: entry.name.clone(),
+                    root: crate::api::workspaces::abbreviate_home(
+                        &entry.repo_root,
+                        home.as_deref(),
+                    ),
+                    ws,
+                    read,
+                });
+            }
+            Err(orbit_common::OrbitError::NotFound {
+                kind: orbit_common::NotFoundKind::Task,
+                ..
+            }) => {}
+            Err(error) => {
+                tracing::warn!(workspace = %entry.id, %error, "task owner lookup could not read workspace");
+                skipped.get_or_insert(error);
+            }
+        }
+    }
+    Err(skipped.unwrap_or_else(|| {
+        orbit_common::OrbitError::not_found(orbit_common::NotFoundKind::Task, id.to_string())
+    }))
+}
+
+/// Render the read row's full projection from its workspace, stamping the
+/// owning workspace's `(id, name, root)` on it when the read resolved through
+/// the aggregate.
+async fn task_detail_response(
+    state: &DashboardState,
+    ws: Ws,
+    read: Box<RowRead>,
+    stamp: Option<(String, String, String)>,
+    include_candidate: bool,
+) -> Response {
+    let riskiness = cached_riskiness_model(state, &ws.0).await;
+    let session = state.session();
+    match blocking("task detail", move || {
+        let WsCore(core) = WsCore::over(&ws.0, session);
+        let mut value = task::exec(
+            &core,
+            Command::Read(Read::Detail {
+                read,
+                riskiness,
+                include_candidate,
+            }),
+        )
+        .and_then(Outcome::into_answer)?;
+        if let (Some((id, name, root)), Value::Object(map)) = (stamp, &mut value) {
+            map.insert("workspace_id".to_string(), json!(id));
+            map.insert("workspace_name".to_string(), json!(name));
+            map.insert("workspace_root".to_string(), json!(root));
+        }
+        Ok(value)
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
+    }
+}
+
 /// Status distribution per complexity bucket, including the explicit `unset`
 /// band. Counts come from the generated task index — no per-request YAML reads.
-pub(in crate::api) async fn completion_by_complexity(Ws(runtime): Ws) -> Response {
-    let runtime_clone = runtime.clone();
+pub(in crate::api) async fn completion_by_complexity(WsCore(core): WsCore) -> Response {
     let rows = match helpers::blocking_join("completion-by-complexity aggregation", move || {
-        runtime_clone.task_completion_by_complexity()
+        task::exec(&core, Command::Read(Read::CompletionByComplexity))
+            .and_then(Outcome::into_completion)
     })
     .await
     {

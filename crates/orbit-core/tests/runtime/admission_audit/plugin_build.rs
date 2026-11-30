@@ -1,5 +1,5 @@
 //! Install-time `spec.build` at the install boundary
-//! (`docs/design/plugins/3_install_time_build.md`): consent is refused
+//! (`docs/design/plugins/specs/install-time-build.md`): consent is refused
 //! without the flag and in unattended processes, macOS refuses a `fetch`
 //! phase, a pin never builds, a non-commit source must ship its outputs, and
 //! an installed build's record is checked at load and by doctor, and sync
@@ -15,7 +15,7 @@ use orbit_types::plugin::{
 };
 
 use super::plugin_fixture::PluginFixture;
-use orbit_core::application::plugin::{
+use orbit_core::app::plugin::{
     PluginAddOptions, PluginUpgradeOptions, install_plugin, plugin_build_doctor, plugin_doctor,
     show_plugin, sync_plugins, upgrade_plugin,
 };
@@ -140,7 +140,8 @@ esac
 fn assert_nothing_installed(fixture: &PluginFixture) {
     assert!(
         crate::admission_audit::store_support::plugins(&fixture.runtime)
-            .list_plugins()
+            .read()
+            .and_then(|snapshot| snapshot.plugin().list())
             .expect("list plugin rows")
             .is_empty(),
         "a refused build must leave no plugin row"
@@ -419,8 +420,10 @@ fn a_consented_build_installs_its_output_with_a_record() {
         return;
     }
 
-    if !orbit_exec::macos_sandbox_test_guard("a_consented_build_installs_its_output_with_a_record")
-    {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "a_consented_build_installs_its_output_with_a_record",
+    ) {
         assert_ne!(
             std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref(),
             Ok("1"),
@@ -505,6 +508,7 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
     }
 
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "a_consented_build_with_a_different_pinned_digest_is_not_installed",
     ) {
         assert_ne!(
@@ -752,7 +756,8 @@ fn a_drifted_pin_still_applies_enabled_false() {
         Some(&false)
     );
     let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .get_plugin("demo")
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .expect("still installed");
     assert!(installed.enabled, "the host row is never touched by a pin");
@@ -800,7 +805,8 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
         "{outcomes:?}"
     );
     let installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .get_plugin("demo")
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .expect("the source installed");
     assert!(!installed.enabled, "an unsatisfied pin never enables");
@@ -822,7 +828,7 @@ fn a_fresh_install_that_does_not_satisfy_its_pin_is_not_enabled() {
     assert_eq!(again[0].status, PluginStatus::Inactive, "{again:?}");
 }
 
-fn build_findings(runtime: &orbit_core::OrbitRuntime) -> usize {
+fn build_findings(runtime: &orbit_core::runtime::OrbitRuntime) -> usize {
     plugin_doctor(runtime)
         .expect("doctor")
         .iter()
@@ -888,7 +894,8 @@ pub(super) fn build_record(outputs: Vec<PluginBuildOutputRecord>) -> PluginBuild
 
 fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
     crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .get_plugin("demo")
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .and_then(|installed| installed.build)
 }
@@ -896,18 +903,19 @@ fn stored_build(fixture: &PluginFixture) -> Option<PluginBuildRecord> {
 /// Record `build` on the row and in its witness, as a consented install does.
 pub(super) fn attach_build(fixture: &PluginFixture, build: &PluginBuildRecord) {
     let mut installed = crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .get_plugin("demo")
+        .read()
+        .and_then(|snapshot| snapshot.plugin().get("demo"))
         .expect("read the row")
         .expect("the plugin is installed");
     installed.build = Some(build.clone());
     record_build_witness(&fixture.global_root, "demo", Some(build)).expect("write the witness");
     crate::admission_audit::store_support::plugins(&fixture.runtime)
-        .upsert_plugin(&installed)
+        .write(|tx| tx.plugin().put(&installed))
         .expect("record the build");
 }
 
 fn workspace_plugin_toggles(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
 ) -> Result<std::collections::BTreeMap<String, bool>, OrbitError> {
     orbit_config::load_workspace_plugin_enablement(&orbit_config::ConfigRoots::new(
         runtime.global_root(),

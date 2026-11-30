@@ -1,9 +1,8 @@
 //! Versioned resident memory and manager direction, carried as task comments.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::ResidentRight;
 use crate::task::is_valid_orb_task_id;
@@ -13,6 +12,20 @@ use crate::workflow::ResidentCommentError;
 pub const RESIDENT_COMMENT_MAX_BYTES: usize = 64 * 1024;
 /// Maximum cycle-delta notes on newly written checkpoints.
 pub const RESIDENT_CHECKPOINT_NOTES_MAX_CHARS: usize = 600;
+
+/// The outcome core writes for a heartbeat skip; agents may not submit it.
+const HEARTBEAT_SKIP_OUTCOME: &str = "unchanged";
+
+const ESCALATION_CLASSES: &[&str] = &[
+    "product_scope",
+    "architecture",
+    "security",
+    "material_cost",
+    "irreversible",
+    "authority",
+    "cross_mandate_conflict",
+    "human_reserved",
+];
 
 type RecordResult = Result<(), ResidentCommentError>;
 
@@ -170,50 +183,6 @@ pub struct ResidentAnswerRelay {
     pub model: String,
 }
 
-const ESCALATION_CLASSES: &[&str] = &[
-    "product_scope",
-    "architecture",
-    "security",
-    "material_cost",
-    "irreversible",
-    "authority",
-    "cross_mandate_conflict",
-    "human_reserved",
-];
-
-fn invalid(reason: impl Into<String>) -> ResidentCommentError {
-    ResidentCommentError::Invalid(reason.into())
-}
-
-fn nonempty(value: &str, field: &str) -> RecordResult {
-    if value.trim().is_empty() {
-        return Err(invalid(format!("`{field}` must not be empty")));
-    }
-    Ok(())
-}
-
-fn member(value: &str, allowed: &[&str], field: &str) -> RecordResult {
-    if !allowed.contains(&value) {
-        return Err(invalid(format!("unsupported `{field}`: {value}")));
-    }
-    Ok(())
-}
-
-fn task_id(value: &str, field: &str) -> RecordResult {
-    if !is_valid_orb_task_id(value) {
-        return Err(invalid(format!("`{field}` must be an assignment task id")));
-    }
-    Ok(())
-}
-
-fn one_line(value: &str, field: &str) -> RecordResult {
-    nonempty(value, field)?;
-    if value.contains(['\n', '\r']) {
-        return Err(invalid(format!("`{field}` must be one line")));
-    }
-    Ok(())
-}
-
 impl ResidentComment {
     /// Recognize the reserved kinds without interpreting ordinary task prose.
     pub fn is_resident_comment(message: &str) -> bool {
@@ -237,12 +206,19 @@ impl ResidentComment {
     /// Parse new input, enforcing delta-only checkpoint notes before admission.
     pub fn parse_for_write(message: &str) -> Result<Self, ResidentCommentError> {
         let record = Self::decode_resident_comment(message)?;
-        if let Self::Checkpoint(checkpoint) = &record
-            && checkpoint.notes.chars().count() > RESIDENT_CHECKPOINT_NOTES_MAX_CHARS
-        {
-            return Err(invalid(format!(
-                "`notes` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters; notes are the cycle's delta: what changed this cycle and what is next"
-            )));
+        if let Self::Checkpoint(checkpoint) = &record {
+            if checkpoint.notes.chars().count() > RESIDENT_CHECKPOINT_NOTES_MAX_CHARS {
+                return Err(invalid(format!(
+                    "`notes` exceeds {RESIDENT_CHECKPOINT_NOTES_MAX_CHARS} characters; notes are the cycle's delta: what changed this cycle and what is next"
+                )));
+            }
+            // Core alone writes the heartbeat skip, through `parse`; an agent
+            // observation carrying it would be hidden from later briefs.
+            if checkpoint.outcome == HEARTBEAT_SKIP_OUTCOME {
+                return Err(invalid(format!(
+                    "`outcome` `{HEARTBEAT_SKIP_OUTCOME}` is reserved for the system heartbeat skip; use `idle` when the cycle found nothing to do"
+                )));
+            }
         }
         record.validate()?;
         Ok(record)
@@ -356,6 +332,7 @@ impl ResidentCheckpoint {
             &[
                 "progress",
                 "idle",
+                "unchanged",
                 "waiting",
                 "incomplete",
                 "handoff",
@@ -458,4 +435,37 @@ impl ResidentCostEvent {
         }
         Ok(())
     }
+}
+
+fn invalid(reason: impl Into<String>) -> ResidentCommentError {
+    ResidentCommentError::Invalid(reason.into())
+}
+
+fn nonempty(value: &str, field: &str) -> RecordResult {
+    if value.trim().is_empty() {
+        return Err(invalid(format!("`{field}` must not be empty")));
+    }
+    Ok(())
+}
+
+fn member(value: &str, allowed: &[&str], field: &str) -> RecordResult {
+    if !allowed.contains(&value) {
+        return Err(invalid(format!("unsupported `{field}`: {value}")));
+    }
+    Ok(())
+}
+
+fn task_id(value: &str, field: &str) -> RecordResult {
+    if !is_valid_orb_task_id(value) {
+        return Err(invalid(format!("`{field}` must be an assignment task id")));
+    }
+    Ok(())
+}
+
+fn one_line(value: &str, field: &str) -> RecordResult {
+    nonempty(value, field)?;
+    if value.contains(['\n', '\r']) {
+        return Err(invalid(format!("`{field}` must be one line")));
+    }
+    Ok(())
 }

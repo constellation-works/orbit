@@ -1,9 +1,5 @@
 //! Listener-only admission, authentication and coalesced audit persistence.
 
-use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -13,12 +9,17 @@ use orbit_auth::client_address::{LeaseClientAddressPolicy, resolve_lease_client_
 use orbit_auth::limiter::{KeyedLimiter, LimitKey};
 use orbit_auth::scope::{LeaseTokenRefusal, LeaseTokenVerb};
 use orbit_auth::store::{LeaseTokenDecision, LeaseTokenStore};
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::Semaphore;
 
 use super::router::{bearer_secret, listener_refusal, route_verb, unauthorized};
 use super::{LeaseListenerLimits, limits};
 use crate::api::leases::{LeaseCaller, LeaseCallerToken};
+
+pub(super) const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 
 pub(super) struct ListenerGate {
     pub(super) client_address: LeaseClientAddressPolicy,
@@ -144,7 +145,14 @@ struct LimitedClient {
     key: LimitKey,
 }
 
-pub(super) const REQUEST_WINDOW: Duration = Duration::from_secs(60);
+/// Marks a response that Orbit produced and audited itself.
+#[derive(Clone, Copy)]
+pub(super) struct AuditedByOrbit;
+
+/// The audit reason for a refusal the backend produced without reaching
+/// Orbit.
+#[derive(Clone, Copy)]
+pub(super) struct ListenerRefusalReason(pub(super) &'static str);
 
 /// Resolve once, then bound every request before authentication, including
 /// health, unknown routes, malformed forwarding chains and method errors.
@@ -220,15 +228,6 @@ pub(super) async fn listener_address_gate(
     }
     limits::retain_response_allowance(response, permit)
 }
-
-/// Marks a response that Orbit produced and audited itself.
-#[derive(Clone, Copy)]
-pub(super) struct AuditedByOrbit;
-
-/// The audit reason for a refusal the backend produced without reaching
-/// Orbit.
-#[derive(Clone, Copy)]
-pub(super) struct ListenerRefusalReason(pub(super) &'static str);
 
 /// Authenticate and apply address-independent read/write and concurrency budgets.
 pub(super) async fn lease_listener_gate(

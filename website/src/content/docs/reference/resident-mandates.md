@@ -64,7 +64,7 @@ The crew must be a name from your `[crews]` table in
 | `exit_criteria` | Yes | 1 to 8 entries, each one line of at most 240 characters. |
 | `workspaces` | Yes | At least one, unique. The authority's scope stays inside this list. |
 | `crew` | Yes | The name of a configured crew. |
-| `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes without a cycle. |
+| `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes between heartbeat checks. |
 | `cadence.floor_minutes` | No | An integer of at least 5: the fewest minutes between two cycles. Defaults to `heartbeat_minutes`. Set it lower only when the mandate must react to a change faster than its heartbeat. |
 | `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline` and the assignment moves to review, whether or not the cycle routine runs. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
@@ -96,12 +96,11 @@ its grant covers, with or without any granted right. Neither read widens what
 it can write, and drain controls (`start`, `stop`, `resize`) remain
 operator-only.
 
-Each cycle's checkpoint plans the next wake in `next_wake.not_before`. Without
-a change that wakes it sooner, the next cycle starts then, but never sooner
-than `floor_minutes` and never later than `heartbeat_minutes` after the last
-cycle started. A cycle that ended `incomplete` waits for the heartbeat. With
-a 20-minute heartbeat and nothing to react to, a resident runs at most three
-cycles an hour.
+Each checkpoint plans the next check in `next_wake.not_before`, clamped between
+the cadence floor and heartbeat after the last cycle started. A cycle that
+ended `incomplete` waits for the heartbeat. An unchanged heartbeat-only check
+writes an `unchanged` checkpoint without starting a model cycle. Changed wake
+items, open requests, deadlines, a mandate reopened after a handoff and other wake reasons still run a cycle.
 
 ## Inspect a mandate
 
@@ -128,7 +127,7 @@ rejected appear only with `--all`. `show` reports one mandate in full.
 `stalled_reason`, `mandate`, `effective_authority`, `authority`,
 `open_requests`, `latest_checkpoint`, `latest_checkpoint_at` and, while a cycle
 is live, `live_cycle`. `latest_checkpoint` is the latest checkpoint's complete
-record, unchanged and with no time field, or null. Its `cycle` names the cycle
+record, unchanged and with no time field, or null. It can be a heartbeat `unchanged` record, which a cycle's brief skips. Its `cycle` names the cycle
 the record belongs to, not the time it was written. `latest_checkpoint_at` is that checkpoint comment's write time,
 a top-level field, and is null when the mandate has no checkpoint.
 `mandate_error` or `authority_error` appears when that record cannot be read.
@@ -140,15 +139,20 @@ flag.
 | Right | Lets the resident |
 |---|---|
 | `dispatch` | Start or requeue leaf runs and drains. |
-| `promote` | Move a `proposed` task to `backlog`. |
+| `promote` | Move an ordinary `proposed` task to `backlog` (held `no-auto-approve` proposals need `promote_held`). |
 | `merge` | Land a reviewed pull request. |
-| `plugin_upgrade` | Install or upgrade a workspace plugin. |
+| `plugin_upgrade` | Nothing yet. The right is recognized, but no resident cycle tool installs or upgrades a workspace plugin. |
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
-| `recover` | Start a recovery leaf for a blocked task’s preserved delivery. |
+| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
+| `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
 an `ended` or `invalid` mandate.
+
+With `promote_held`, a cycle can approve bug, refactor and chore proposals.
+The `breaking-change`, `design` and `no-drain` tags exclude a proposal. Each
+approval records the pilot assessment and resident grant in a task comment.
 
 Refreshing a delivery pull request (`orbit.workflow` action `refresh`, gated by
 the `refresh` right) brings a held (`blocked`) or `review` task's open Orbit
@@ -161,17 +165,86 @@ stays `merge`). A refreshed head keeps its prior review when every commit after
 the reviewed head is a conflict-free refresh merge of the base branch, while
 `land` still requires the required checks to pass on the refreshed head.
 
-Use `orbit.task.recover` with action `resume_delivery`, the task ID, the failed
-or held run ID, and a diagnosis. Orbit verifies the preserved PR and starts a
-leaf in the covered workspace. The leaf continues the candidate on the
-current base and runs fresh validation and review. Use `land` with the
-`merge` right to land once the head's required checks pass.
+For a blocked task, use `orbit.task.recover` with action `resume_delivery`, the
+task ID, the failed or held run ID, and a diagnosis. Orbit verifies the
+preserved PR and starts a leaf in the covered workspace. The leaf continues the
+candidate on the current base and submits it through the normal PR pipeline
+with review as its completion target, so the task hands off at review. Fresh
+validation and
+review run where their gates apply. Light delivery can make either one not
+applicable: `skip-validation` skips validation and `skip-review` skips review,
+each only while every task the candidate delivers carries the tag and every
+changed path matches [`workflow.light_delivery_paths`](/reference/config/#settable-keys).
+
+Landing is a separate step. Use `land` with the `merge` right once the
+repaired head's required checks pass.
+
+A task already in `review` whose delivery run is held on a GitHub core quota
+needs no source repair. Call `orbit.task.recover` with the same
+`resume_delivery` action, the task ID, the exact held run ID and a diagnosis,
+once the quota has verifiably reset and the original account has fresh
+capacity. Orbit continues that run with the reviewed publication unchanged and
+completes it at `done`, so no `land` follows. The task must be ordinary
+(not `security`) and have no open decision at all, including a block-triage
+request, so the source-repair decision exception does not apply. Orbit refuses
+the call while the quota stays exhausted or cannot be verified, after the run's
+checkpoints changed, or when the run already has a resumed run. The
+once-per-cycle limit covers this route too.
+
+A task in `review` whose failed or held delivery run left a published pull
+request conflicting with its base can also be repaired, with the same
+`resume_delivery` call, the failed or held run ID and a diagnosis. Orbit admits
+it only when every condition below holds. A refused admission writes nothing to
+the delivery task or its pull request. The resident broker still records the
+call in the assignment's history, a started entry before the task service runs
+and a closing entry after it, whatever the outcome. That entry uses up the
+cycle's one recovery attempt, so the same cycle cannot retry a refused call.
+
+- The review in effect holds the pull request before it lands. Either
+  `review.timing` is `before_pr` or `before_landing`, or the task carries
+  `security-state-review`, which adds review before landing even when
+  `review.timing` is `off`. Without either, the call is refused.
+- The task is not tagged `security` or `security-review`.
+- The pull request is still the one Orbit published: open, not merged, with
+  automatic merge off, on the same head and base branches.
+- The forge reports the conflict at exactly the head Orbit recorded for the
+  delivery. A different head is refused.
+- The pull request conflicts with its base. A pull request that does not
+  conflict is refused, because waiting or an ordinary resume still owns it.
+
+Every other review-state stop stays with the operator. The recovery leaf
+resolves the conflict on the current base and submits it through the normal
+pull-request pipeline with review as its completion target, so the task hands
+off at review. Fresh validation and review run where their gates apply, and the
+light-delivery exemptions above apply here too. Handing off at review is not
+landing: `land` remains a separate step.
 
 A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities. An open
-final-recovery decision allows the leaf only when every option is explicitly
-routine or reversible and there is no separate human action. Decision
-answers and irreversible options stay with the operator.
+decision allows source recovery only when it is a block-triage request raised
+by final recovery, has at least one answer, requires no human action, and both
+the request and every answer have routine or reversible risk. No answer may
+have an archive, reject or land action, even if its risk is reversible.
+Decision answers stay with the operator.
+
+`recover` also frees a task whose drain claim was abandoned. The cycle reads
+`orbit.drain.claims` for the mandate's own workspace, then calls
+`orbit.task.recover` with action `recover_claim`, `claim_id`, the
+`expected_phase` it read, `status` `blocked` or `backlog`, a `reason` and a
+`request_key`. Orbit admits it only for a claimed or running attempt whose
+reservation has expired, with no merge intent to reconcile and no live run on
+the claiming host. A run on this host must be absent or finished. Another
+host cannot be asked, so its claim must also have recorded nothing since the
+reservation expired. Anything else is refused as `resident_claim_live` or
+`resident_claim_recovery_refused` and stays with the operator.
+
+The recovered task's history note starts with the prefix
+`resident:<mandate>:<cycle>`, which names the mandate and cycle, followed by the
+caller's reason. The call's own action key, `resident:<mandate>:<cycle>:<n>`,
+stays on the mandate's ledger and is not written to the task's history. A retry
+in the same cycle with identical arguments replays the recorded receipt instead
+of recovering again. Reusing the same `request_key` with a different reason is
+refused as `mutation_mismatch`.
 
 Updating friction records (`orbit.friction` action `update`) in covered
 workspaces requires no granted right — observe-only cycles may record landing
@@ -387,6 +460,9 @@ comment, for a cycle that is already live. It does not start a cycle.
 
 Each cycle reads the latest checkpoint in full and up to four earlier summaries
 (cycle, outcome and at most 600 characters of notes), with no older-notes tail.
+Both skip heartbeat checks that ended `unchanged`. Those record scheduling state, not
+an observation, so after a skipped heartbeat the full checkpoint is the last real one.
+`show` reports the latest record, which can be an `unchanged` one.
 Historical checkpoints with longer notes remain readable.
 
 ## Evolution ledger

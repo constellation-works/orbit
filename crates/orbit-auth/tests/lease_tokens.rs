@@ -8,9 +8,8 @@
     reason = "token fixtures panic on a bad permission, clock or store path so the failure names that step"
 )]
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+#[path = "lease_tokens/legacy_schema.rs"]
+mod legacy_schema;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_auth::scope::{
@@ -20,6 +19,9 @@ use orbit_auth::scope::{
 use orbit_auth::store::{
     LEASE_TOKEN_STORE_FILE, LeaseTokenDecision, LeaseTokenRevocation, LeaseTokenStore,
 };
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 /// A listener-style Orbit home: `0700`, holding a provisioned `0600` store.
 fn provisioned_home(root: &Path) -> PathBuf {

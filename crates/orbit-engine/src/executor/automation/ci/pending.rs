@@ -17,11 +17,10 @@
 //! - A red run held for longer than the window stays current with
 //!   `held_past_window` naming the run it waited on.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::investigate::{bound_diagnostic, log_belongs_to_job};
 use super::log_signature::{ErrorSignature, error_signature};
@@ -64,6 +63,14 @@ pub(super) struct Held {
     /// Run views fetched for a comparison, keyed by run id, so investigation
     /// does not read them again.
     pub(super) views: BTreeMap<u64, Value>,
+}
+
+#[derive(Default)]
+struct Budget {
+    ancestry_checks: usize,
+    view_reads: usize,
+    log_reads: usize,
+    comparisons_skipped: usize,
 }
 
 /// Move each current failure with an in-flight push successor at a descendant
@@ -207,14 +214,6 @@ pub(super) fn hold_for_in_flight_descendants<Q: CiQueries + ?Sized>(
         ));
     }
     held
-}
-
-#[derive(Default)]
-struct Budget {
-    ancestry_checks: usize,
-    view_reads: usize,
-    log_reads: usize,
-    comparisons_skipped: usize,
 }
 
 /// The previous completed run this red run reproduced on: red itself, at the

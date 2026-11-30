@@ -1,6 +1,5 @@
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 const DEFAULT_CHECKPOINT_ATTEMPT_BUDGET: u32 = 3;
 

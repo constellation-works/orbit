@@ -2,13 +2,12 @@
 //! registered on the host converges, one workspace failing or being held does
 //! not stop the rest, and `--check` writes nothing.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;
@@ -70,6 +69,20 @@ impl Host {
             .args(extra)
             .output()
             .expect("run workspace sync --all")
+    }
+
+    fn doctor_convergence(&self, repo: &Path) -> Value {
+        let output = self
+            .orbit(repo)
+            .args(["doctor", "--json"])
+            .output()
+            .expect("run orbit doctor");
+        let rows: Vec<Value> = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("parse doctor rows: {error}; {output:?}"));
+        rows.iter()
+            .find(|row| row["check"] == "workspace-convergence")
+            .unwrap_or_else(|| panic!("missing convergence row: {rows:?}"))
+            .clone()
     }
 
     fn workspace_id(&self, repo: &Path) -> String {
@@ -307,11 +320,8 @@ fn sync_all_skips_a_workspace_a_live_run_holds_until_the_run_ends() {
     let host = Host::new();
     let alpha = host.register_stale_workspace("alpha");
     let busy = host.register_stale_workspace("busy");
-    // Opening a runtime creates the host store's tables.
-    host.orbit(&busy)
-        .args(["workspace", "list"])
-        .assert()
-        .success();
+    // Initialize the stores doctor needs before opening them read-only.
+    host.orbit(&alpha).args(["task", "list"]).assert().success();
     host.insert_run(&busy, "jrun-sync-all-live", "running");
 
     let output = host.sync_all(&[]);
@@ -340,6 +350,9 @@ fn sync_all_skips_a_workspace_a_live_run_holds_until_the_run_ends() {
     // changes.
     let checked = records(&host.sync_all(&["--check"]));
     assert_eq!(checked["busy"]["status"], "pending", "{checked:?}");
+    let doctor = host.doctor_convergence(&alpha);
+    assert_eq!(doctor["status"], "warning", "{doctor}");
+    assert!(doctor["message"].as_str().unwrap().ends_with(": busy"));
 
     host.set_run_state("jrun-sync-all-live", "success");
     let by_name = records(&host.sync_all(&[]));
@@ -434,6 +447,14 @@ fn sync_all_converges_a_shared_data_root_when_the_first_sharer_was_skipped() {
     let host = Host::new();
     let first = host.register_stale_workspace("alpha");
     let second = host.register_stale_workspace("beta");
+    host.orbit(&second)
+        .args(["task", "list"])
+        .assert()
+        .success();
+    let no_git = host.register_stale_workspace("without-git");
+    let no_data = host.register_stale_workspace("without-data");
+    std::fs::remove_dir_all(no_git.join(".git")).unwrap();
+    std::fs::remove_dir_all(no_data.join(".orbit")).unwrap();
 
     // Point alpha's checkout at beta's data root, then remove alpha's
     // checkout: the first sharer is skipped, so the root is still unsynced.
@@ -454,6 +475,31 @@ fn sync_all_converges_a_shared_data_root_when_the_first_sharer_was_skipped() {
     .expect("write registry with a shared data root");
     std::fs::remove_dir_all(&first).unwrap();
 
+    let preview = host.sync_all(&["--check"]);
+    let checked = records(&preview);
+    assert_eq!(preview.status.code(), Some(3), "{preview:?}");
+    assert_eq!(checked["beta"]["status"], "pending", "{checked:?}");
+    for (name, reason) in [
+        ("alpha", "checkout path is missing"),
+        ("without-git", "not a git checkout"),
+        ("without-data", "Orbit data directory is missing"),
+    ] {
+        assert_eq!(checked[name]["status"], "skipped", "{checked:?}");
+        assert!(
+            checked[name]["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with(reason)
+        );
+    }
+    let doctor = host.doctor_convergence(&second);
+    assert_eq!(doctor["status"], "warning", "{doctor}");
+    let message = doctor["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("1 of 1 ") && message.ends_with(": beta"),
+        "{doctor}"
+    );
+
     let output = host.sync_all(&[]);
     let by_name = records(&output);
 
@@ -461,4 +507,46 @@ fn sync_all_converges_a_shared_data_root_when_the_first_sharer_was_skipped() {
     assert_eq!(by_name["alpha"]["status"], "skipped", "{by_name:?}");
     assert_eq!(by_name["beta"]["status"], "synced", "{by_name:?}");
     assert!(second.join(".orbit").join(SHIPPED_AUTO_TASK).is_file());
+    assert_eq!(host.doctor_convergence(&second)["status"], "ok");
+
+    // A checkout with a valid path but an unusable routine binding also
+    // leaves the shared root available to the next checkout.
+    git_repo::init(&first);
+    let broken = registry["workspaces"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|workspace| workspace["id"] == alpha_id.as_str())
+        .unwrap();
+    broken["base_branch"] = Value::String("invalid branch".into());
+    std::fs::write(
+        &registry_path,
+        serde_json::to_vec_pretty(&registry).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_file(second.join(".orbit").join(SHIPPED_AUTO_TASK)).unwrap();
+    let preview = host.sync_all(&["--check"]);
+    let checked = records(&preview);
+    assert_eq!(preview.status.code(), Some(1), "{preview:?}");
+    assert_eq!(checked["alpha"]["status"], "failed", "{checked:?}");
+    assert_eq!(checked["beta"]["status"], "pending", "{checked:?}");
+    let doctor = host.doctor_convergence(&second);
+    assert_eq!(doctor["status"], "warning", "{doctor}");
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap()
+            .contains(": beta; cannot inspect alpha:"),
+        "{doctor}"
+    );
+
+    std::fs::remove_file(host.home.join(".orbit/config.toml")).unwrap();
+    let refused = host.sync_all(&["--check"]);
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("without an initialized host identity")
+    );
+    let doctor = host.doctor_convergence(&second);
+    assert_eq!(doctor["status"], "skipped", "{doctor}");
+    assert_eq!(doctor["remediation"], "Run `orbit init`.");
 }

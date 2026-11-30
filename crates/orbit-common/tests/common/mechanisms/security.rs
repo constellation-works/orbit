@@ -17,6 +17,23 @@ use orbit_common::test_env::scoped;
 use orbit_types::identity::CrewEnvVar;
 use serde_json::{Value, json};
 
+/// A throwaway 2048-bit key generated for these tests only. The matching
+/// private key is not held anywhere, so the fixture below is the only
+/// signature that will ever verify against it.
+const TEST_KEY_PEM: &str = r#"-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzCOZ+2ay5FVATadsgbNO
+0BlIPVszeZOpB+BRhKGjeJ8ZkBAaUXwSHbdjplsjhiqe8LJ8LEksJqAoM6tXXOFl
+eVN1a/d7SmPyoWQdMFb7vPOi6zstKVyuhWMUfNG+e9gn8/0sutpRRbbFf1crGF8b
+R7dTEa7m1rPGwS7jBMC+avb7EOPmVyZuIRqHwzDITTeCpT+R1YWu0DyFJdZyvPvB
++lGYDw8K58yOd5omN3P+9hFKWc63kSSwdNgfwFCMLao6GYdDqUOlpws3Ert6RmCe
+23oO0DJ/uusklfzfjOstoF//Cf9QOfWn/dfAS1DN7BtmCsAUMn7uHxAbJX3O1gDr
+6QIDAQAB
+-----END PUBLIC KEY-----"#;
+
+const TEST_MANIFEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  orbit-x86_64-unknown-linux-gnu.tar.gz\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ./dist/orbit-aarch64-apple-darwin.tar.gz\n";
+
+const TEST_SIGNATURE_HEX: &str = "2efdd73ddeece32bf49e9fcab691553c117778d3e9351493a6096b6d9af9891baae264d7147cd4bd4d0a802f0c208c254a70fd06f151c726f662f9b00e157dcccf2b94d983e829a8ab631a7bbd91a1a89ee01185756631c2ce32f7060aa85ca78032cb7abc2772d612d2ced7ada71cb3dbf91e87cd6453b3ee23968dac921533b78899a02ae5936d53051cc2fcb7949aa72c462073b6d07c21c73ec9fa5e8e5921665f550d27425d53b2d16467f406dac1ef66a2cc5b743c59165aed168a055b94bbc1bda1127c79ea8a32fcab2aa1bb74aa07f2b8cb38520916ca058b0c49d64815a2e3b8d10bc1129e48e276b616a629b1b5bb182bcc8bf4a6699d4d0d3ee8";
+
 fn env_names(env: &[(String, String)]) -> Vec<&str> {
     env.iter().map(|(name, _)| name.as_str()).collect()
 }
@@ -36,7 +53,12 @@ fn an_explicit_pass_list_cannot_smuggle_a_privilege_bearing_orbit_name() {
         "ORBIT_WORKSPACE_CLAIM_TOKEN".to_string(),
     ];
 
-    let env = allowlisted_child_env_from(&parent, &pass, &["ORBIT_OPERATOR"]);
+    let env = allowlisted_child_env_from(
+        &orbit_common::Env::capture(),
+        &parent,
+        &pass,
+        &["ORBIT_OPERATOR"],
+    );
 
     // Named in `pass` and `extras` alike; still refused. Only the named
     // envelope variable, admitted on its own terms, survives.
@@ -142,13 +164,20 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     let dir = tempfile::tempdir().unwrap();
     let path = secret_file(dir.path(), "sk-secret-value\n", 0o600);
     let written = path.to_str().unwrap();
-    assert_eq!(read_secret_file(written).unwrap(), "sk-secret-value");
+    assert_eq!(
+        read_secret_file(&orbit_common::Env::capture(), written).unwrap(),
+        "sk-secret-value"
+    );
     std::fs::write(&path, "sk-secret-value\r\n\n").unwrap();
-    assert_eq!(read_secret_file(written).unwrap(), "sk-secret-value");
+    assert_eq!(
+        read_secret_file(&orbit_common::Env::capture(), written).unwrap(),
+        "sk-secret-value"
+    );
 
     for mode in [0o644, 0o640, 0o604, 0o660] {
         let path = secret_file(dir.path(), "sk-secret-value\n", mode);
-        let error = read_secret_file(path.to_str().unwrap()).unwrap_err();
+        let error =
+            read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err();
         assert_eq!(error, SecretFileError::Shared { mode }, "mode {mode:o}");
         assert!(!error.to_string().contains("sk-secret-value"), "{error}");
     }
@@ -157,24 +186,28 @@ fn a_secret_file_is_read_trimmed_and_every_unsafe_state_is_refused_without_the_v
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&real, &link).unwrap();
     assert_eq!(
-        read_secret_file(link.to_str().unwrap()).unwrap_err(),
+        read_secret_file(&orbit_common::Env::capture(), link.to_str().unwrap()).unwrap_err(),
         SecretFileError::Symlink
     );
 
     assert_eq!(
-        read_secret_file(dir.path().join("absent").to_str().unwrap()).unwrap_err(),
+        read_secret_file(
+            &orbit_common::Env::capture(),
+            dir.path().join("absent").to_str().unwrap()
+        )
+        .unwrap_err(),
         SecretFileError::Missing
     );
     for empty in ["", "\n", "  \n"] {
         let path = secret_file(dir.path(), empty, 0o600);
         assert_eq!(
-            read_secret_file(path.to_str().unwrap()).unwrap_err(),
+            read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err(),
             SecretFileError::Empty,
             "{empty:?}"
         );
     }
     assert_eq!(
-        read_secret_file(dir.path().to_str().unwrap()).unwrap_err(),
+        read_secret_file(&orbit_common::Env::capture(), dir.path().to_str().unwrap()).unwrap_err(),
         SecretFileError::NotRegular
     );
 }
@@ -194,7 +227,7 @@ fn a_secret_file_owned_by_another_user_is_refused() {
     // SAFETY: `c_path` is a valid NUL-terminated path for the call's duration.
     assert_eq!(unsafe { libc::chown(c_path.as_ptr(), 65534, 65534) }, 0);
     assert_eq!(
-        read_secret_file(path.to_str().unwrap()).unwrap_err(),
+        read_secret_file(&orbit_common::Env::capture(), path.to_str().unwrap()).unwrap_err(),
         SecretFileError::ForeignOwner
     );
 }
@@ -205,7 +238,10 @@ fn a_tilde_secret_path_expands_to_the_home_directory() {
     let home = tempfile::tempdir().unwrap();
     secret_file(home.path(), "sk-home-value\n", 0o600);
     let _env = scoped([("HOME", Some(home.path().to_str().unwrap()))]);
-    assert_eq!(read_secret_file("~/credits-key").unwrap(), "sk-home-value");
+    assert_eq!(
+        read_secret_file(&orbit_common::Env::capture(), "~/credits-key").unwrap(),
+        "sk-home-value"
+    );
 }
 
 #[cfg(unix)]
@@ -224,7 +260,12 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     ];
 
     let mut child = shared.to_vec();
-    apply_crew_env_from(&mut child, &shared, std::slice::from_ref(&entry));
+    apply_crew_env_from(
+        &orbit_common::Env::capture(),
+        &mut child,
+        &shared,
+        std::slice::from_ref(&entry),
+    );
     assert_eq!(
         child,
         [
@@ -236,23 +277,43 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
         ],
         "the file's trimmed contents replace the shared key and the other Claude credential goes"
     );
-    assert!(unset_crew_env_from(&shared, std::slice::from_ref(&entry)).is_empty());
-    assert_eq!(crew_env_file_problem(&entry), None);
+    assert!(
+        unset_crew_env_from(
+            &orbit_common::Env::capture(),
+            &shared,
+            std::slice::from_ref(&entry)
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        crew_env_file_problem(&orbit_common::Env::capture(), &entry),
+        None
+    );
 
     // The same entry once the file is group-readable: the crew never falls
     // back to the shared credential.
     secret_file(dir.path(), "sk-credits-value\n", 0o640);
     let mut child = shared.to_vec();
-    apply_crew_env_from(&mut child, &shared, std::slice::from_ref(&entry));
+    apply_crew_env_from(
+        &orbit_common::Env::capture(),
+        &mut child,
+        &shared,
+        std::slice::from_ref(&entry),
+    );
     assert!(
         !child.iter().any(|(name, _)| name == "ANTHROPIC_API_KEY"),
         "a refused file leaves the target unset: {child:?}"
     );
     assert_eq!(
-        unset_crew_env_from(&shared, std::slice::from_ref(&entry)),
+        unset_crew_env_from(
+            &orbit_common::Env::capture(),
+            &shared,
+            std::slice::from_ref(&entry)
+        ),
         std::slice::from_ref(&entry)
     );
-    let problem = crew_env_file_problem(&entry).expect("a refused file has a reason");
+    let problem = crew_env_file_problem(&orbit_common::Env::capture(), &entry)
+        .expect("a refused file has a reason");
     assert!(
         problem.contains("chmod 600") && !problem.contains("sk-credits-value"),
         "{problem}"
@@ -262,7 +323,12 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
     let variable = CrewEnvVar::parse("ANTHROPIC_API_KEY=CREDITS_KEY").unwrap();
     let parent = [("CREDITS_KEY".to_string(), "from-variable".to_string())];
     let mut child = shared.to_vec();
-    apply_crew_env_from(&mut child, &parent, &[variable]);
+    apply_crew_env_from(
+        &orbit_common::Env::capture(),
+        &mut child,
+        &parent,
+        &[variable],
+    );
     assert!(child.contains(&("ANTHROPIC_API_KEY".to_string(), "from-variable".to_string())));
 }
 
@@ -600,23 +666,6 @@ fn genuine_credential_all_letter_secret_still_redacted_alongside_git_author_name
     );
     assert!(redacted.contains("[REDACTED_ENV]"));
 }
-
-/// A throwaway 2048-bit key generated for these tests only. The matching
-/// private key is not held anywhere, so the fixture below is the only
-/// signature that will ever verify against it.
-const TEST_KEY_PEM: &str = r#"-----BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzCOZ+2ay5FVATadsgbNO
-0BlIPVszeZOpB+BRhKGjeJ8ZkBAaUXwSHbdjplsjhiqe8LJ8LEksJqAoM6tXXOFl
-eVN1a/d7SmPyoWQdMFb7vPOi6zstKVyuhWMUfNG+e9gn8/0sutpRRbbFf1crGF8b
-R7dTEa7m1rPGwS7jBMC+avb7EOPmVyZuIRqHwzDITTeCpT+R1YWu0DyFJdZyvPvB
-+lGYDw8K58yOd5omN3P+9hFKWc63kSSwdNgfwFCMLao6GYdDqUOlpws3Ert6RmCe
-23oO0DJ/uusklfzfjOstoF//Cf9QOfWn/dfAS1DN7BtmCsAUMn7uHxAbJX3O1gDr
-6QIDAQAB
------END PUBLIC KEY-----"#;
-
-const TEST_MANIFEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  orbit-x86_64-unknown-linux-gnu.tar.gz\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ./dist/orbit-aarch64-apple-darwin.tar.gz\n";
-
-const TEST_SIGNATURE_HEX: &str = "2efdd73ddeece32bf49e9fcab691553c117778d3e9351493a6096b6d9af9891baae264d7147cd4bd4d0a802f0c208c254a70fd06f151c726f662f9b00e157dcccf2b94d983e829a8ab631a7bbd91a1a89ee01185756631c2ce32f7060aa85ca78032cb7abc2772d612d2ced7ada71cb3dbf91e87cd6453b3ee23968dac921533b78899a02ae5936d53051cc2fcb7949aa72c462073b6d07c21c73ec9fa5e8e5921665f550d27425d53b2d16467f406dac1ef66a2cc5b743c59165aed168a055b94bbc1bda1127c79ea8a32fcab2aa1bb74aa07f2b8cb38520916ca058b0c49d64815a2e3b8d10bc1129e48e276b616a629b1b5bb182bcc8bf4a6699d4d0d3ee8";
 
 fn decode_hex(value: &str) -> Vec<u8> {
     value

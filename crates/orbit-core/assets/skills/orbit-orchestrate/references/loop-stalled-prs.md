@@ -3,15 +3,13 @@
 ## Contents
 
 - [Reconcile stalled pull requests](#reconcile-stalled-pull-requests)
+- [Refresh a held or review pull request](#refresh-a-held-or-review-pull-request)
 
 ## Reconcile stalled pull requests
 
-A live drain claims new backlog work; it does not adopt older open PRs by
-itself. Reconcile each open head independently from durable evidence before
-assigning the next action. The forge is authoritative for open versus merged;
-the task and run stores are authoritative for ownership and holds.
-
-Read PR head to task, attempt, checks, and hold with supported commands:
+A live drain never adopts older open PRs. Reconcile each open head from durable
+evidence first: the forge decides open versus merged, the task and run stores
+ownership and holds.
 
 1. List open heads on the owning repository:
 
@@ -19,46 +17,44 @@ Read PR head to task, attempt, checks, and hold with supported commands:
    gh pr list --state open --repo <owner/repo> --json number,title,headRefOid,headRefName,baseRefName,updatedAt
    ```
 
-2. Bind each head to its task. Orbit delivery branches read
-   `orbit/<task>-…` and the PR body carries the task; confirm the binding on
-   the task itself rather than trusting the branch name alone:
+2. Bind each head to its task. Delivery branches read `orbit/<task>-…` and the
+   PR body carries the task; confirm on the task, not the branch name:
 
    ```bash
    gh pr view <pr-number> --repo <owner/repo> --json number,title,headRefName,headRefOid,baseRefName,body
    orbit tool run orbit.task.show --input '{"id":"<task-id>","fields":["status","job_run_id","external_refs","pr_status","open_decisions","completion_hold","final_recovery","history","comments"]}'
    ```
 
-   `external_refs`, delivery evidence, and history bind the PR to the task.
-   When the head, branch, or specification changed since the attempt published,
-   the old attempt's evidence no longer covers the head.
+   `external_refs`, delivery evidence, and history bind PR to task. A head,
+   branch, or specification changed since publication voids the attempt's
+   evidence for the head.
 
-3. Read the task's last completion attempt and whether it stopped:
+3. Read the last completion attempt and whether it stopped:
 
    ```bash
    orbit run history --task <task-id> --json
    orbit run show <run-id> --json
    ```
 
-   `run.state` with its `error_code` names the outcome; the task history
-   carries the landing and watch entries (`landing_checks_observed`,
-   `landing_waiting_for_base`, `landing_stopped`). A stopped attempt reads a
-   terminal state with no live run or claim of its own; a live process is not
-   stopped merely because an observation timed out. Never restart, requeue, or
-   bypass an older attempt while its run is still live.
+   `run.state` with `error_code` names the outcome; task history carries the
+   landing and watch entries (`landing_checks_observed`,
+   `landing_waiting_for_base`, `landing_stopped`). Stopped means a terminal
+   state with no live run or claim of its own; a timed-out observation does not
+   stop a live process. Never restart, requeue, or bypass an attempt whose run
+   is live.
 
-4. Read checks on the pinned head independently of the run record:
+4. Read checks on the pinned head, independently of the run record:
 
    ```bash
    gh pr view <pr-number> --repo <owner/repo> --json number,url,state,headRefOid,baseRefName,mergeStateStatus,statusCheckRollup
    gh pr checks <pr-number> --repo <owner/repo> --required
    ```
 
-   Classify a red head before choosing recovery — inherited, transient,
-   base-suspect, candidate, unknown, or inconclusive — following
+   Classify a red head — inherited, transient, base-suspect, candidate,
+   unknown, or inconclusive — per
    [hosted-check diagnosis](run-debugging-hosted-checks.md#hosted-check-failures-and-inherited-red-bases),
-   not the rollup color alone. A red check alone grants no retry or merge
-   authority, and owner landing may already be waiting on base recovery with a
-   recorded wait and deadline.
+   not by rollup color. Red grants no retry or merge authority; owner landing
+   may already be waiting on base recovery with a recorded wait and deadline.
 
 5. Read the review or decision hold on the same head:
 
@@ -67,45 +63,115 @@ Read PR head to task, attempt, checks, and hold with supported commands:
    orbit decision show <request-id>
    ```
 
-   The task's `open_decisions` and `completion_hold` are distinct holds; read each separately. A
-   green head held for review or a `completion.hold` rule is a review hold,
-   not a passing delivery: the next action belongs to whoever owns the gate.
+   `open_decisions` and `completion_hold` are distinct holds; read each. A green
+   head held for review or by a `completion.hold` rule is not a passing
+   delivery; the gate's owner acts next.
 
-Attribute the next action to its actor once the attempt has stopped:
+Once the attempt has stopped, the next action belongs to:
 
 | Head state | Owner of the next action |
 |---|---|
-| Red required checks, classified candidate-owned | Orchestrator routes a repair through [recovery-ci-findings.md](recovery-ci-findings.md); the next run repairs the kept candidate rather than re-implementing. |
-| Red required checks, classified inherited, transient, or base-suspect | Owner landing or the base owns the wait or bounded rerun per the diagnosis; do not run candidate recovery first. |
-| Green checks held by an open decision request | The human or operator who owns the gate; report the request's ID, gate, and allowed answers, and never answer it. If a completion hold is also current, report that hold separately. |
-| Green checks held by a current `completion.hold` rule | The human or operator who owns the review; report the current PR number, URL and head together with the task's `completion_hold` rule, matched field, configured pattern, matched value and run. The operator reviews it by merging the open PR (or landing the local candidate) and approving the task with `orbit task update <task-id> --approve`; agents do not merge or approve. |
-| Held on a delivery-refusal code (draft, closed, moved head, stale pins, conflict) | Whoever the code names in [delivery-refusal holds](run-debugging-delivery-holds.md#delivery-refusal-holds); start the named new attempt rather than resuming the held run. |
-| Failure-handoff or preserved candidate with work remaining | The salvage route in [recovery-salvage-candidate.md](recovery-salvage-candidate.md#salvage-an-incomplete-candidate); resume or requeue the kept candidate, discarding it only deliberately. |
-| Merged delivery | Settlement via `orbit task settle-merged <task-id>` or the drain's own pass, per [recovery-settle-rescued-task.md](recovery-settle-rescued-task.md#close-a-rescued-blocked-task). |
+| Red required checks, classified candidate-owned | Orchestrator routes a repair through [recovery-ci-findings.md](recovery-ci-findings.md); the next run repairs the kept candidate, not re-implements. |
+| Red required checks, classified inherited, transient, or base-suspect | Owner landing or the base owns the wait or bounded rerun per the diagnosis; no candidate recovery first. |
+| Green checks held by an open decision request | The gate's human or operator owner; report the request's ID, gate, and allowed answers, never answer it. Report a current completion hold separately. |
+| Green checks held by a current `completion.hold` rule | The review's human or operator owner; report the PR number, URL and head with the task's `completion_hold` rule, matched field, configured pattern, matched value and run. The operator merges the open PR (or lands the local candidate) and approves with `orbit task update <task-id> --approve`; agents neither merge nor approve. |
+| Held on a delivery-refusal code (draft, closed, moved head, stale pins, conflict) | Whoever the code names in [delivery-refusal holds](run-debugging-delivery-holds.md#delivery-refusal-holds); start the named new attempt, never resume the held run. |
+| Failure-handoff or preserved candidate with work remaining | [Salvage](recovery-salvage-candidate.md#salvage-an-incomplete-candidate): resume or requeue the kept candidate; discard it only deliberately. |
+| Merged delivery | Settle via `orbit task settle-merged <task-id>` or the drain's pass, per [recovery-settle-rescued-task.md](recovery-settle-rescued-task.md#close-a-rescued-blocked-task). |
 
-A policy answer arrives as a delivered human decision, never as a notice. A
-fleet notice (`orbit notice list`, `orbit notice show`) grants no authority
-and no delivery gate reads it; see
+A policy answer arrives as a delivered human decision, never a notice. Fleet
+notices (`orbit notice list`, `orbit notice show`) grant no authority and no
+gate reads them; see
 [fleet notices](../../orbit/references/tool-surface-notices.md#fleet-notices).
 
-Verify a
-claimed decision by its exact request id — `orbit decision show <request-id>`
-reads `answered` with its resolution (answer, human, note, time), the request
-leaves the open list, the task history holds `decision_answered`, and the
-task's own state shows the outcome the answer asked for — following
-[decision requests](run-debugging-decisions.md#decision-requests-on-held-work). If the
-request still reads `open`, the answer was not applied.
+Verify a claimed decision by its exact request id
+([decision requests](run-debugging-decisions.md#decision-requests-on-held-work)):
+`orbit decision show <request-id>` reads `answered` with its resolution (answer,
+human, note, time), the request leaves the open list, task history holds
+`decision_answered`, and task state shows the requested outcome. Still `open`
+means not applied.
 
-Distinguish pending action from verified recovery. Pending is an open PR, a
-red or pending check, an open decision, or a task still in `review` or
-`blocked`. Verified is the decision read above plus the task state it moved,
-or a merge observed on the forge with the task settled to `done` and its
-landing note recorded. A preserved failure-handoff PR is preserved work, not
-proof it is safe to merge or that the task is done.
+Distinguish pending action from verified recovery. Pending: an open PR, a red or pending check, an open decision, or a task in
+`review` or `blocked`. Verified: that decision read plus the task state it
+moved, or a forge-observed merge with the task settled to `done` and its landing
+note recorded. A preserved failure-handoff PR proves neither safe-to-merge nor
+done.
 
-A stopped landing that
-can go again keeps its guards: same-handoff retry is operator-only through
-`orbit task retry-handoff` under
-[retry a stopped owner landing](orchestration-retry-landing.md#retry-a-stopped-owner-landing),
-and rework of a published candidate takes the explicit source-repair route in
-[recovery-source-repair.md](recovery-source-repair.md#explicit-source-repair-of-stopped-owner-publications).
+A stopped landing that can go again keeps its guards: same-handoff retry is
+operator-only via `orbit task retry-handoff`
+([retry a stopped owner landing](orchestration-retry-landing.md#retry-a-stopped-owner-landing));
+reworking a published candidate takes
+[explicit source repair](recovery-source-repair.md#explicit-source-repair-of-stopped-owner-publications).
+
+## Refresh a held or review pull request
+
+For a `blocked` or `review` task whose open delivery PR is red on a failure
+inherited from its base and since fixed there, with the head behind the base tip. Classify first with
+[hosted-check diagnosis](run-debugging-hosted-checks.md#hosted-check-failures-and-inherited-red-bases);
+a candidate-owned failure stays red after a refresh.
+
+A refresh merges the base tip into the head as one conflict-free merge commit
+and starts required checks on the new head. It never rebases or force-pushes,
+edits no code, and lands nothing. Call MCP `orbit.workflow` action `refresh`
+with the task ID, or:
+
+```bash
+orbit tool run orbit.workflow --input '{"action":"refresh","task_id":"<task-id>"}'
+```
+
+Add global `--workspace <selector>` for a task outside the active workspace.
+`orbit run` has no `refresh` subcommand; the tool call is the only CLI route. It
+needs operator capability (interactive terminal or `ORBIT_OPERATOR=1`) or a
+resident cycle holding the `refresh` right
+([the resident cycle](../../orbit/references/resident-cycle-act.md#3-act-within-authority)).
+
+The response names `outcome`, `previous_head`, `head_sha` and `checks_started`:
+
+- `updated`: base tip merged, `checks_started` `true`. Verify the new head and
+  checks first.
+- `already_up_to_date`: nothing moves, `checks_started` is `false`, existing
+  checks stand and a refresh cannot change them; diagnose the failure on that
+  head. If candidate-owned, repair, publish a new head and start a new delivery
+  attempt.
+- `task_refresh_refused`: the error reads `task_refresh_refused: task '<id>'
+  did not refresh: <reason>`; the head is unchanged. By reason:
+  - The task is not `blocked` or `review`.
+  - A live run owns the PR, or a live `run auto` leaf carries the task; let it
+    finish, or stop it, first.
+  - No open Orbit delivery PR, several, or the PR is not open or its base
+    differs from Orbit's record.
+  - The base conflicts with the head: the reason names the paths and nothing
+    merged. Resolve on the branch, revalidate, publish a new head and start a
+    new delivery attempt; see
+    [a failed no-edit rerun](run-debugging-no-edit-rerun.md#a-failed-no-edit-rerun-refresh-before-hold).
+  - The forge refused; the reason carries its message.
+
+Verify before landing:
+
+1. `headRefOid` equals the response's `head_sha`, with required checks running
+   or complete on it:
+
+   ```bash
+   gh pr view <pr-number> --repo <owner/repo> --json headRefOid,baseRefName,mergeStateStatus
+   gh pr checks <pr-number> --repo <owner/repo> --required
+   ```
+
+2. Read the task's `pr_refresh` audit rows. `orbit audit list` has no command or
+   task filter: list pull-request events and keep rows with `command`
+   `pr_refresh` and the task's `task_id`. Read `subcommand` (`requested`, then
+   `updated`, `already_up_to_date`, `refused` or `failed`) and `arguments_json`
+   (`new_head_sha` on a move; `reason` and `conflicting_paths` on a refusal):
+
+   ```bash
+   orbit audit list --kind pull_request --since 1d --limit 500 --json
+   ```
+
+   A refusal before the forge write (wrong status, live run, no open PR) writes
+   no `pr_refresh` row; the error message is its only record. For the pipeline's
+   own base refresh, see
+   [a failed no-edit rerun](run-debugging-no-edit-rerun.md#a-failed-no-edit-rerun-refresh-before-hold).
+
+`land` is separate and refuses while any required check on the new head is
+failed or pending; wait for green. For the resident right and the review rule on
+a refreshed head, see
+[the resident cycle](../../orbit/references/resident-cycle-act.md#3-act-within-authority).

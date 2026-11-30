@@ -5,13 +5,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     CheckRerunOutcome, ForgePullRequest, PullRequestBlockers, TaskPrForge,
 };
-use orbit_core::{ActorIdentity, OrbitRuntime};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::ExternalRef;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -158,8 +160,8 @@ impl Fixture {
 impl Fixture {
     /// Record pull request `number` on `task`, as delivery records it.
     pub(super) fn record_pull_request(&self, task: &str, number: u64) {
-        RuntimeHost::apply_task_automation_update(
-            &self.runtime,
+        RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             task,
             TaskAutomationUpdate {
                 external_refs: vec![ExternalRef::github_pr(number.to_string()).unwrap()],

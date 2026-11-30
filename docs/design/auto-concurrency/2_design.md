@@ -1,14 +1,15 @@
 ---
 title: Auto-concurrency — Design
 owner: claude
-last_updated: 2026-11-14
+created_date: 2026-10-11
+updated_date: 2026-11-29
 last_validated: 2026-11-04
 status: Draft
 feature: auto-concurrency
 doc_role: design
 summary: Proposed mechanism for predictive admission — per-task CPU and memory sampling from Linux worker scopes and the macOS process tree, resource profiles per workspace, work class and complexity, a host-wide load forecast with admission reservations, gap-fit admission under the existing throttle, and a shadow-first rollout.
 tags: [auto-concurrency, drain, capacity, admission]
-paths: ["crates/orbit-core/src/application/job/pipeline/worker/scope.rs", "crates/orbit-core/src/application/job/pipeline/worker/usage/sampler.rs", "crates/orbit-core/src/application/job/pipeline/worker/delivery_class.rs", "crates/orbit-core/src/application/admission/auto_admission.rs", "crates/orbit-core/src/application/admission/gap_fit.rs", "crates/orbit-core/src/application/workspace_auto/classify/**", "crates/orbit-core/src/application/workspace_auto/limiters.rs", "crates/orbit-core/src/application/pull_drain/refill/**", "crates/orbit-runtime/src/host_resource/**", "crates/orbit-store/src/driver/sqlite/admission_load_store.rs", "crates/orbit-config/src/registry/settings/machine.rs", "crates/orbit-core/src/application/distributed/work_fit.rs", "crates/orbit-store/src/contracts/task/coordination/admission.rs"]
+paths: ["crates/orbit-core/src/app/run/pipeline/worker/scope.rs", "crates/orbit-core/src/app/run/pipeline/worker/usage/sampler.rs", "crates/orbit-core/src/app/run/pipeline/worker/class_capture.rs", "crates/orbit-core/src/unit/admission/auto_admission.rs", "crates/orbit-core/src/unit/admission/gap_fit.rs", "crates/orbit-core/src/unit/workspace_auto/classify/**", "crates/orbit-core/src/unit/workspace_auto/limiter.rs", "crates/orbit-core/src/unit/pull_drain/refill/**", "crates/orbit-runtime/src/host/resource/**", "crates/orbit-store/src/repository/admission_load.rs", "crates/orbit-config/src/registry/settings/machine.rs", "crates/orbit-core/src/unit/distributed/work_fit.rs", "crates/orbit-store/src/contract/task/coordination/admission.rs"]
 related_features: [auto-concurrency, distributed-drain]
 related_artifacts: [ORB-15757, ORB-15774]
 ---
@@ -45,14 +46,22 @@ Open directions are in [3_vision.md](./3_vision.md), and the standing rules in
 **Ceiling.** Each drain carries `max_active_leaf_runs`. It defaults to 5,
 with a minimum of 1 and no maximum
 (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`). An operator
-changes it live with `orbit run concurrency <run> --set N`,
-`orbit run extend --concurrency` or the `orbit_workflow` action `auto` resize action,
-all through `set_drain_worker_limit`
-(`crates/orbit-core/src/application/job/run/worker_limit.rs`). Lowering it
-only stops new admission; nothing is cancelled.
+changes it live through one of two paths. The standalone resize path,
+`orbit run concurrency <run> --set N` and the `orbit_workflow` action `auto`
+resize action, calls `set_drain_worker_limit`
+(`crates/orbit-core/src/app/run/record/worker_limit.rs`), which checks liveness
+and writes the ceiling in its own transaction. The combined extension path,
+`orbit run extend <run> --for <window> --concurrency N`, calls
+`extend_drain_window`
+(`crates/orbit-core/src/app/run/record/window_extension.rs`). That path writes
+the new deadline and the new ceiling in one transaction, so they commit together
+or not at all. The ceiling is validated before the transaction opens, so a
+refused ceiling refuses the whole extension. The resize is audited under the
+extension's request id. Lowering it only stops new admission; nothing is
+cancelled.
 
 **Occupancy is per workspace.** `occupancy()`
-(`crates/orbit-store/src/driver/sqlite/job_run_store/pull.rs`) counts the
+(`crates/orbit-runtime/src/stored/job_runs/pull.rs`) counts the
 workspace's live leaves, including explicit `orbit run ship` deliveries.
 Every occupancy query filters on `workspace_id`. No limit spans workspaces:
 two workspaces draining on one host each take their full ceiling.
@@ -69,9 +78,9 @@ two workspaces draining on one host each take their full ceiling.
 A pass that dispatched re-lists at once. An idle pass sleeps 30 s when work is
 waiting or the host is throttled, and 60 s otherwise. A pull drain instead
 requests one claim per free slot from the owner, and the owner chooses the
-task (`pull_drain/refill/pass.rs`, `pull_drain/drain/refill_pass.rs`).
+task (`pull_drain/refill/request.rs`, `pull_drain/drain/refill_pass.rs`).
 
-**The reactive guard.** The resource throttle (`runtime/host_resource/`)
+**The reactive guard.** The resource throttle (`runtime/host/resource/`)
 samples host CPU, memory, disk and, on Linux, I/O every 5 s while admission is
 being consulted, and stops 300 s after the last consult.
 
@@ -92,15 +101,25 @@ being consulted, and stops 300 s after the last consult.
   envelope remains readable by older binaries, whose resource-only lookups
   start fresh; matching legacy history is carried forward on upgrade.
 
-**Per-task resource accounting.** On Linux, each detached worker runs in its
-own systemd user scope, `orbit-worker-<run_id>-<nonce>.scope`
-(`application/job/pipeline/worker/scope.rs`). `machine.worker_containment`
-defaults to `warn`. Orbit reads the scope's `memory.events` and `pids.events`
-to tell a limit breach from other failures. A worker locates its own scope
+**Per-task resource accounting.** On Linux, a detached worker gets its own
+transient systemd user scope, `orbit-worker-<run_id>-<nonce>.scope`
+(`app/run/pipeline/worker/scope.rs`), when containment is enabled and the
+cached scope-availability probe succeeds. `machine.worker_containment`
+defaults to `warn`: `off` launches without a scope, and `warn` falls back to an
+unscoped worker with a warning when the probe fails. A successful probe selects
+the scoped launcher; if its later worker-specific request fails, Orbit reports
+a worker startup failure and does not retry unscoped. `strict` (or
+`--strict-worker-containment`) refuses to launch when the probe reports no
+scope. Orbit reads the scope's `memory.events` and `pids.events` to tell a limit
+breach from other failures. A Linux worker locates its own scope
 (`WorkerScopeCgroup::of_current_process`) and records its CPU and memory per
-minute (§2). Admission reads none of it yet. macOS has no scopes, so its
-workers run uncontained and record the same minutes from the process tree
-(§2).
+minute (§2); without a scope, it starts no sampler and contributes no per-task
+scope samples. For a live run with a recorded sample, forecast-enabled
+admission uses its newest minute as current CPU and memory use, summed across
+the delivery's live runs; local gap-fit and pull-drain work-fit consult that
+forecast (§§4–6). macOS has no worker scopes and samples CPU and memory from the
+worker's process tree instead (§2); strict containment refuses its launches
+because no systemd scope is available.
 
 **No-diff work skips workspace validation.** Owner-run pipelines skip
 validation for a `no-diff-expected` task with a clean tree:
@@ -125,10 +144,10 @@ CPU and memory history, kept by count as well as age (§2).
 A worker samples **its own** scope, so attribution is exact and no central
 sampler is needed.
 
-Implemented in `application/job/pipeline/worker/usage/sampler.rs` (minute
+Implemented in `app/run/pipeline/worker/usage/sampler.rs` (minute
 aggregator) and `worker/usage/tree.rs` (macOS process tree), with the work
-class in `worker/delivery_class.rs`, the host reads in
-`runtime/host_resource/usage.rs`, and the macOS walk in
+class in `worker/class_capture.rs`, the host reads in
+`runtime/host/resource/usage.rs`, and the macOS walk in
 `orbit-common/src/process/ancestry.rs`.
 
 - **What.** Every 5 s, a background thread in a delivery run's worker reads
@@ -288,7 +307,7 @@ class in `worker/delivery_class.rs`, the host reads in
 
 Workers also keep a host series, `host_resource_minutes`, holding host CPU
 and memory per wall-clock minute in the same units, using the shared
-`runtime/host_resource/usage.rs` reader for history and forecast baselines.
+`runtime/host/resource/usage.rs` reader for history and forecast baselines.
 Linux measures busy cores from `/proc/stat` tick deltas (excluding idle and
 iowait, without double-counting guest), and `MemTotal − MemAvailable` bytes.
 The reader resolves the proc root, opens the fixed `stat` and `meminfo` leaves
@@ -519,7 +538,7 @@ quantile of the sum (§4.1) rather than adding their percentiles.
 the minute at which `alive` falls below 0.1, the 90th-percentile duration,
 capped at 120 minutes.
 
-Implemented in `runtime/host_resource/profile/` (`build.rs`, `lookup.rs`,
+Implemented in `runtime/host/resource/profile/` (`build.rs`, `lookup.rs`,
 `cache.rs`) and read through `OrbitRuntime::resource_profiles` and
 `resource_profile_for`:
 
@@ -571,10 +590,10 @@ Implemented in `runtime/host_resource/profile/` (`build.rs`, `lookup.rs`,
   `job_runs` row), and the next build re-reads the minutes of a run only when
   its shape changed. A worker writes each minute index once, past any an
   earlier worker of the run wrote, and retention only deletes, so an unchanged
-  shape means unchanged minutes. The first build, and one where most runs
-  moved, read every row in one scan [ORB-21826]. The dashboard's read also keeps each
-  workspace's encoded profiles with the cached set, so a hit does not
-  re-encode them.
+  shape means unchanged minutes. The first build, and one where more than half
+  of the runs moved, read every row in one scan [ORB-21826]. The dashboard's
+  read also keeps each workspace's encoded profiles with the cached set, so a
+  hit does not re-encode them.
   Only profiles are cached: the forecast's live inputs (running deliveries,
   reservations, baseline) are read fresh every pass.
 
@@ -639,11 +658,11 @@ F(t) = B + Σ over running deliveries i of P_i(a_i + t) · alive_i(a_i + t) / al
   deliveries and reservations is a high quantile of their summed memory, not
   the sum of their 90th percentiles (§4.1).
 
-Implemented in `runtime/host_resource/forecast/` (`build.rs`, `host_load.rs`,
+Implemented in `runtime/host/resource/forecast/` (`build.rs`, `host_load.rs`,
 `memory.rs`) and built only under the host admission lock (§5.2):
 
 - **Running set.** Live (`pending`, `running`, `retrying`) runs of the
-  delivery jobs (`runtime/host_resource/delivery.rs`) in every workspace,
+  delivery jobs (`runtime/host/resource/delivery.rs`) in every workspace,
   grouped per workspace and task. A delivery's class and admission time come
   from its run input's `resource_class`, else its newest minute; a run with
   neither is assumed to be `change` work admitted when the run was created.
@@ -1007,7 +1026,7 @@ of the host's cores; the throttle's CPU mark is a Linux load average, which
 counts the run queue and can exceed 100%, so the two are not compared.
 
 Implemented for local and pull drains, with local passes in `admission/gap_fit.rs`, over
-`HostLoadForecast::gap` (`runtime/host_resource/forecast/fit.rs`):
+`HostLoadForecast::gap` (`runtime/host/resource/forecast/fit.rs`):
 
 - **Where.** `select_admissions` asks gap fit about each candidate that
   passed the ceiling, the footprint guard and the conflict checks. A
@@ -1066,8 +1085,8 @@ task, when a later decision reserves the same task, or after five minutes if
 dispatch failed. The lock covers only computation over local
 tables, so it is held for milliseconds.
 
-Implemented as `OrbitRuntime::admit_against_forecast`, over the store's
-`admit_under_host_lock`:
+Implemented as `OrbitRuntime::admit_against_forecast`, inside `Store::write`
+over `Tx::admission_load()`:
 
 - **One entry point.** The caller passes its decision. It gets the forecast
   and returns its own outcome and the tasks it admitted, each with the profile
@@ -1160,8 +1179,8 @@ assumes the worst, so the forecast never treats unknown work as free.
 
 ## 6. Pull drains
 
-Implemented in `application/distributed/work_fit.rs` and the pull refill
-(`application/pull_drain/refill/pass.rs`); the owner's filter is in the store's admission selection.
+Implemented in `unit/distributed/work_fit.rs` and the pull refill
+(`unit/pull_drain/refill/request.rs`); the owner's filter is in the store's admission selection.
 
 A follower does not pick its task; the owner does. So the follower cannot run
 gap fit on a specific candidate. Instead, before every request, under the host
@@ -1253,7 +1272,7 @@ Limitations:
 | `drain_last_pass` | Implemented for local drains (§5.1): an `admission_forecast` block with the peak forecast over the horizon, admitted and skipped candidates with the failing minute and resource and their profile source, and whether the head is being protected, with its miss and, once protected, its stall (§5.3) |
 | `drain_pass_counters` | Implemented for local and pull drains: cumulative per-drain counters on the run state that say why each admission pass admitted nothing. Every counted pass adds one to `passes` and to exactly one of `outcomes`, the first that applies. A local pass is `admitted` (it started work), `held` (an operator stop or a scheduled host shutdown), `throttle` (host pressure), `no_candidate` (an empty or wholly excluded backlog), `ceiling_full` (no free slot; no forecast is built or recorded), `gap_fit_held` (enforce gap fit held every candidate) or `deferred` (every candidate deferred on a lock or footprint); a pass deferred because the store was locked (`lock_busy`) is `failed`. A pull pass with its admission window open is `admitted`, `failed` (the pass errored), `held` (the reason it sent no request: the failure breaker's `pass_failures`, a refusal code such as `circuit_open`, `admissions_stopped` for an observed stop/cancel, or `reconciliation_held` for another pending reconciliation), `throttle`, `gap_fit_held` (`forecast_no_headroom`, judged before a slot is allocated or when a carried request or claim cannot reacquire forecast capacity), `ceiling_full` or `no_candidate` (the owner answered idle); settle-only, cancelling and protocol-skew passes are not counted. `held_by_reason` and `throttle_by_resource` (`cpu`, `memory`, `io`, `disk`) split those two outcomes; `waiting_by_reason` counts the passes in which at least one task waited for a reason (a backlog exclusion, a deferral, `gap_fit`, or an idle owner's reasons), so its entries overlap. `since` and `last_counted_at` bound the counted passes. Resume copies the checkpoint, so the counters cover the drain's whole lineage. |
 | `orbit run show` | Implemented: an `Admission:` line from the recorded pass, e.g. `forecast — skipped heavy candidate (cpu 94% at +6m)`, with candidate titles, shadow decisions labelled hypothetical, and a protected head named by the starvation guard; a `Stuck head:` line while that head is stuck (§5.3). After an idle pass, it names the last built forecast's timestamp, decisions and peaks, and says the current pass built none. JSON preserves `pipeline_state.drain_last_pass.admission_forecast` and retains built history in `pipeline_state.drain_last_forecast`. The Auto-concurrency section adds an `Admission passes:` line from `drain_pass_counters`, e.g. `12 passes since 2026-10-18 07:00Z: ceiling_full 7 (58%), admitted 3 (25%), held 2 (17%); held by circuit_open 2; waiting: context_lock_conflict in 9 (75%)`, and JSON carries `pipeline_state.drain_pass_counters`. |
-| `orbit run readiness` | Implemented: the last pass's host forecast peaks, headroom below the current admission thresholds, each judged candidate's profile source and wait, and a stuck head (§5.3). JSON adds `capacity.admission_forecast` and `tasks[].admission_forecast` for the current pass, plus `capacity.last_admission_forecast` for retained built history. Idle passes show that history without changing eligibility; without either recorded block, output is unchanged. See [observing admission](../../CONFIG.md#machineauto_concurrency--host-forecast-admission). |
+| `orbit run readiness` | Implemented: the last pass's host forecast peaks, headroom below the current admission thresholds, each judged candidate's profile source and wait, and a stuck head (§5.3). JSON adds `capacity.admission_forecast` and `tasks[].admission_forecast` for the current pass, plus `capacity.last_admission_forecast` for retained built history. Idle passes show that history without changing eligibility; without either recorded block, output is unchanged. See [observing admission](../../config/02-machine.md#machineauto_concurrency--host-forecast-admission). |
 | `orbit run profiles` | Implemented: the profiles per workspace, work class and complexity: deliveries (sparse below `min_profile_deliveries`), horizon, peak CPU and memory and when they occur, the nearest-rank p50 and p90 of each delivery's single-minute peak CPU and memory (CPU_P50, CPU_P90, MEM_P50, MEM_P90; these stay high when peaks fall in different minutes, unlike the mean-series peak, and a sparse profile still shows them; §3.3), and the CPU and memory spread. Flags no-diff profiles with build-like load and names the deliveries behind each flag (§3.2). `--json` includes `delivery_peak_cpu` and `delivery_peak_memory_bytes` (`p50`, `p90`) with the full series |
 | `orbit run profiles --accuracy` | Implemented (§8.1): composable forecast-time `--since`, exact `--drain` and recorded `--mode` cohorts; mature measured pairs, pending and missing counts per offset, with missing split into unsampled (no delivery live), partial (a delivery overlapped the minute but none saw it whole) and gap (a delivery ran for the whole minute and wrote no host row); shadow decisions and enforce admissions, gap-fit holds and pull holds per drain; each drain's limiter shares from `drain_pass_counters`. `--json` includes the effective selection, raw pairs and `limiters` |
 | Per-drain mode | Implemented for local drains: CLI `--auto-concurrency off|shadow|enforce`, registered MCP `orbit.workflow` action `auto` start `auto_concurrency`, and dashboard HTTP start `auto_concurrency` all use Core submission. At durable admission, `input.auto_concurrency_source` records explicit or configured mode. Explicit overrides survive resume/restart; configured local and pull drains follow the host mode on the next admission pass. Each pass snapshots `[machine.auto_concurrency]` and effective `workflow.provider_limit_*` policy, with global/workspace config mtimes caching resolution. Changes to mode, thresholds, profile bounds or provider overrides need no restart. Invalid config warns and retains both last-known-good policies until a valid edit. Running leaves continue. Throttle, ceilings and accuracy lineage retain their existing behavior. Stop/resize and explicit pull overrides are refused before effects. |
@@ -1287,7 +1306,7 @@ first.
 ### Native macOS verification
 
 Run `scripts/build-budget.py -- cargo test -p orbit-runtime --lib
-host_resource::tests::usage -- --nocapture` on macOS. The native row
+host::resource::tests::usage -- --nocapture` on macOS. The native row
 reads real host ticks beyond the cache window, asserts finite core utilization,
 a positive CPU count and coherent memory byte totals, and checks failed Mach
 calls return unknown. The same matrix covers proc fixtures and independent
@@ -1314,7 +1333,7 @@ relabels stored minutes.
 
 To measure how much of a delivery-shaped workload the worker's tree
 captures, run `scripts/build-budget.py -- cargo test -p orbit-core --lib
-application::job::pipeline::worker::tests::usage::tree::native_tree_attributes_a_build_like_workload
+app::run::pipeline::worker::tests::usage::tree::native_tree_attributes_a_build_like_workload
 -- --ignored --exact --nocapture` on macOS. It prints one JSON line with the
 workload's own CPU by component, what the session tree and parent links
 alone recorded, and host-wide non-idle CPU over the same window, and it
@@ -1325,8 +1344,8 @@ Linux eligibility and raw history retention remain unchanged.
 ### 8.1 The accuracy report
 
 Implemented for local and pull drains, with local passes in `workspace_auto/classify/` (recording),
-`runtime/host_resource/forecast/record.rs` (the recorded points) and
-`runtime/host_resource/accuracy/report.rs` (the report), read through
+`runtime/host/resource/forecast/record.rs` (the recorded points) and
+`runtime/host/resource/accuracy/report.rs` (the report), read through
 `OrbitRuntime::forecast_accuracy` and shown by
 `orbit run profiles --accuracy`:
 
@@ -1445,7 +1464,7 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   metadata is inferred or backfilled. Per-task resource profiles have a
   separate delivery population: sparse samples and wide spread remain
   limitations even when a selected host-forecast cohort has many pairs.
-  See the [operator runbook](../../runbooks/forecast-accuracy.md) for cohort
+  See the [operator runbook](../../runbooks/RB-09-forecast-accuracy.md) for cohort
   collection. Live post-deploy evaluation and tuning remain separate work.
 - **Pull drains** record one row per request forecast in shadow or enforce,
   including forecasts whose request was held. Store schema v50 adds a nullable
@@ -1461,7 +1480,7 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   requests. Pull request counts are separate from the distinct local-task
   `WOULD_HOLD`, `WOULD_ADD` and `GAP_HELD` sets.
 - **Limiters**, per drain, from its `drain_pass_counters` (§7), joined in
-  `workspace_auto/limiters.rs`: `PASSES`, then each outcome's share of
+  `unit/workspace_auto/limiter.rs`: `PASSES`, then each outcome's share of
   those passes with its count (`ADMITTED`, `FAILED`, `HELD`, `THROTTLE`,
   `NO_CANDIDATE`, `CEILING_FULL`, `GAP_FIT_HELD`, `DEFERRED`), which sum to
   100%, and `DETAIL`: held passes by reason, throttled passes by resource,
@@ -1550,7 +1569,8 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
 - [ORB-19555] — refreshed cached template classes when `no-diff-expected`
   tags change.
 - [ORB-21826] — bounded resource-profile refresh request tails and re-read
-  only changed runs during a rebuild.
+  only changed runs during a rebuild, falling back to one full ordered scan
+  when more than half of the runs changed.
 - [ORB-22808] — fixed the remaining auto-concurrency bounds at their former defaults and deprecated their keys
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

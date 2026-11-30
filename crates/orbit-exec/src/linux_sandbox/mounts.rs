@@ -1,5 +1,11 @@
 use super::*;
 
+/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
+const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
+
+/// `$CARGO_HOME` lock files that serialize concurrent writers of those caches.
+const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
+
 pub(super) fn cwd_is_writable_root(cwd: &Path, writable_roots: &[PathBuf]) -> bool {
     // A writable descendant cannot justify binding the entire cwd writable
     // through the stable aliases: ungranted siblings would become writable.
@@ -69,12 +75,6 @@ pub(super) fn append_stable_toolchain_mounts(
     Ok(())
 }
 
-/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
-const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
-
-/// `$CARGO_HOME` lock files that serialize concurrent writers of those caches.
-const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
-
 /// Whether the effective profile grants any write at all. A profile whose
 /// `modify` rules are all negated confines the child to a read-only host, and
 /// no convenience grant may quietly turn it into a writer.
@@ -84,13 +84,8 @@ pub(super) fn profile_grants_write(profile: &ResolvedFsProfile) -> bool {
 
 /// Resolve Cargo's home directory the way cargo itself does: `$CARGO_HOME`
 /// when set, otherwise the documented `$HOME/.cargo` default.
-pub(super) fn cargo_home_dir() -> Option<PathBuf> {
-    fn non_empty(name: &str) -> Option<PathBuf> {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    }
-    non_empty("CARGO_HOME").or_else(|| non_empty("HOME").map(|home| home.join(".cargo")))
+pub(super) fn cargo_home_dir(env: &orbit_common::Env) -> Option<PathBuf> {
+    crate::credential_paths::cargo_home_dir(env.home(), env.cargo_home())
 }
 
 /// Bind Cargo's shared download caches writable inside the namespace.

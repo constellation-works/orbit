@@ -3,9 +3,11 @@
 //! draws and default fallbacks being mistaken for operator pins after a
 //! complexity assessment or pool configuration change.
 
+mod admitted_scope;
+
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{Task, TaskComplexity, TaskStatus};
-use orbit_store::contracts::TaskDocumentUpdateParams;
+use orbit_store::contract::TaskDocumentUpdateParams;
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
 use super::{Workspace, runtime_at};
@@ -353,20 +355,18 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
                 .into_owned(),
             "--list".to_string(),
         ]);
-        let submitted = workspace
-            .runtime
-            .submit_pipeline_run(
-                "task_local_pipeline",
-                json!({"task_id": task.id}),
-                None,
-                Some("fixture"),
-            )
-            .unwrap();
-        let run = workspace
-            .runtime
-            .show_job_run_observed(&submitted.run_id)
-            .unwrap();
-        let shown = orbit_core::application::job::job_run_to_json(&run, None);
+        let submitted = orbit_core::app::run::submit_pipeline_run(
+            &workspace.runtime,
+            "task_local_pipeline",
+            json!({"task_id": task.id}),
+            None,
+            Some("fixture"),
+        )
+        .unwrap();
+        let run =
+            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &submitted.run_id)
+                .unwrap();
+        let shown = orbit_core::app::run::job_run_to_json(&run, None);
         let selection = &run.input.as_ref().unwrap()["crew_selection"];
         assert_eq!(shown["requested_crew"], selection["crew"], "{shown}");
         assert_eq!(
@@ -426,5 +426,3 @@ crate::scenario_table!(
     pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins,
     complexity_update_redraws_automatic_assignments_and_clear_draws_current_tier
 );
-
-mod admitted_scope;

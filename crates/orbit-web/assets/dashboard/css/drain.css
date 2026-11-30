@@ -129,7 +129,7 @@
 .drain-capacity-bar.segmented { background: transparent; box-shadow: none; }
 .drain-capacity-seg { flex: 1 1 0; min-width: 2px; border-radius: var(--radius-2xs); background: var(--border-strong); box-shadow: inset 0 0 0 1px var(--fg-disabled); }
 .drain-capacity-seg.used { background: var(--state-running); box-shadow: none; }
-.drain-capacity-seg.over, .drain-capacity-over { background: repeating-linear-gradient(135deg, var(--status-proposed) 0 3px, #3a2a12 3px 6px); box-shadow: none; }
+.drain-capacity-seg.over, .drain-capacity-over { background: repeating-linear-gradient(135deg, var(--status-proposed) 0 3px, var(--warn-wash) 3px 6px); box-shadow: none; }
 .drain-capacity-used { background: var(--state-running); border-radius: var(--radius-xs); }
 .drain-capacity-over { border-radius: var(--radius-xs); }
 /* The message stays on one line beside the count. Its wording is short enough
@@ -248,7 +248,7 @@
 }
 
 /* Holds the operator cannot clear from here: amber boxes. */
-.drain-throttle-line, .drain-provider-limit-note, .drain-provider-auth, .drain-crew-note, .drain-pilot-note {
+.drain-throttle-line, .drain-provider-limit-note, .drain-provider-auth, .drain-crew-note, .drain-pilot-note, .drain-pilot-off-note {
   margin: 0; padding: var(--space-10) var(--space-12); border: 1px solid var(--warn-line); border-radius: var(--radius);
   background: var(--warn-wash); color: var(--warn-fg); font-size: var(--text-md); line-height: 1.5; overflow-wrap: anywhere;
 }
@@ -380,4 +380,4 @@
 .drain-approval-summary a { color: var(--warn-fg); text-decoration: underline; }
 
 .drain-backlog-forecast-gap { order: 2; flex: 1 1 100%; color: var(--warn-fg); overflow-wrap: anywhere; }
-.drain-backlog-forecast-scope { order: 2; flex: 1 1 100%; overflow-wrap: anywhere; }
+.drain-backlog-forecast-scope, .drain-backlog-forecast-owner { order: 2; flex: 1 1 100%; overflow-wrap: anywhere; }

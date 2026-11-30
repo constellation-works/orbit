@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 //! `orbit-web` — HTTP API, dashboard UI, and remote web connection.
 //!
 //! This crate isolates the axum-based dashboard (HTML/JS assets + `/api/*`
@@ -19,6 +18,8 @@
 //! intake socket and no command starts the listener.
 //! All routes, content types, defaults, and graceful shutdown are preserved.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 mod api;
 mod assets;
 mod connect;
@@ -28,25 +29,27 @@ mod heap;
 mod host_tunnels;
 #[cfg(unix)]
 mod lease;
-#[cfg(unix)]
-pub use lease::{intake as lease_intake, listener as lease_listener};
 mod log_format;
 mod parse;
+
+mod permalink;
+
+mod plugin_page;
+
 mod projections;
-mod run_failure;
 mod runtime_memo;
 mod serve;
 mod shutdown;
 mod ssh_tunnel;
 mod state;
-mod why_stuck;
-
-#[cfg(test)]
-mod tests;
 
 pub use api::leases::{
     LeaseBackend, LeaseBackendResult, LeaseCaller, LeaseCallerToken, LeaseNoticePages, lease_router,
 };
 pub use connect::{ConnectArgs, connect};
-
+#[cfg(unix)]
+pub use lease::{intake as lease_intake, listener as lease_listener};
 pub use serve::{ServeArgs, serve, serve_from_env};
+
+#[cfg(test)]
+mod tests;

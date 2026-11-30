@@ -5,13 +5,12 @@
 //! presented token is made here; the listener and the intake socket apply the
 //! scope it returns together with the workspace's own class policy.
 
-use std::fmt;
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::validate_registry_identifier;
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
 
 /// Longest principal name, `person` or `person/agent`.
 const PRINCIPAL_MAX_BYTES: usize = 128;

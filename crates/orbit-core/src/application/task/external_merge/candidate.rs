@@ -1,8 +1,5 @@
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
-use orbit_store::contracts::{
+use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
 };
 use orbit_types::task::{
@@ -13,23 +10,53 @@ use orbit_types::workflow::handoff::{
     HandoffDelivery, LandingAttemptState, LandingStartState, LandingStopEvidence,
 };
 use serde_json::Value;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
+use super::persistence::OwnerPublicationRevision;
 use crate::OrbitRuntime;
-use crate::application::task::TaskJobPort;
 use crate::application::task::pr_closure::unsettled_claim_reason;
+use crate::application::task::{TaskJobPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
-
-use super::model::SETTLEABLE_STATUSES;
 
 /// A task that may settle, with the PRs that may have delivered it.
 pub(super) struct Candidate {
     pub(super) task: Task,
     /// Accepted handoff and released claim PRs, each with its landing branch.
     follower_prs: BTreeMap<u64, String>,
-    requeued_handoff: Option<u64>,
+    pub(super) backlog_delivery: Option<BacklogDelivery>,
     /// The task's handed-off claim whose landing stopped or whose completion
     /// authority was revoked. Only its candidate PR settles it with the claim.
     pub(super) revoked: Option<RevokedHandoff>,
+}
+
+impl Candidate {
+    /// Every PR Orbit recorded for the task, newest first. A stopped or revoked
+    /// handoff's task has exactly one: the handoff's candidate PR.
+    pub(super) fn pr_numbers(&self) -> Vec<u64> {
+        if let Some(revoked) = &self.revoked {
+            return vec![revoked.pull_request];
+        }
+        if let Some(
+            BacklogDelivery::FailureHandoff(number) | BacklogDelivery::OwnerPublication(number),
+        ) = self.backlog_delivery
+        {
+            return vec![number];
+        }
+        let mut numbers = self
+            .task
+            .external_refs
+            .iter()
+            .filter(|reference| reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM)
+            .filter_map(|reference| reference.id.parse::<u64>().ok())
+            .chain(self.follower_prs.keys().copied())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        numbers.reverse();
+        numbers
+    }
 }
 
 /// A `handed_off` claim whose owner landing stopped or whose completion
@@ -63,36 +90,13 @@ impl RevokedHandoff {
     }
 }
 
-impl Candidate {
-    /// Every PR Orbit recorded for the task, newest first. A stopped or revoked
-    /// handoff's task has exactly one: the handoff's candidate PR.
-    pub(super) fn pr_numbers(&self) -> Vec<u64> {
-        if let Some(revoked) = &self.revoked {
-            return vec![revoked.pull_request];
-        }
-        if let Some(number) = self.requeued_handoff {
-            return vec![number];
-        }
-        let mut numbers = self
-            .task
-            .external_refs
-            .iter()
-            .filter(|reference| reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM)
-            .filter_map(|reference| reference.id.parse::<u64>().ok())
-            .chain(self.follower_prs.keys().copied())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>();
-        numbers.reverse();
-        numbers
-    }
-}
-
 /// The merged pull request that delivered a candidate.
 pub(super) struct DeliveryLanding {
     pub(super) merged: MergedPullRequest,
-    /// The stopped publication's head, when the pull request merged at a
-    /// verified base refresh of it rather than at that head.
+    pub(super) owner_revision: Option<OwnerPublicationRevision>,
+    /// The verified starting head (the published head, or the authenticated
+    /// final candidate of an accepted complete review) when the pull request
+    /// merged at a clean base refresh of that head rather than at the head.
     pub(super) refreshed_from: Option<String>,
 }
 
@@ -100,61 +104,10 @@ impl DeliveryLanding {
     fn exact(merged: MergedPullRequest) -> Self {
         Self {
             merged,
+            owner_revision: None,
             refreshed_from: None,
         }
     }
-}
-
-/// Why a stopped or revoked handoff's task did not settle: its candidate PR, as the
-/// forge returned it (`None` when it is not merged), is not merged, names
-/// another task, or merged into another branch.
-pub(super) fn revoked_handoff_unmerged(
-    branch_template: &ConventionTemplate,
-    revoked: &RevokedHandoff,
-    fetched: Option<&MergedPullRequest>,
-    task_id: &str,
-) -> String {
-    let number = revoked.pull_request;
-    if revoked.candidate.is_some() && fetched.is_none() {
-        return format!(
-            "{}; the handoff's pull request #{number} is not merged",
-            revoked.handoff_landing_refusal()
-        );
-    }
-    let prefix = if revoked.candidate.is_some() {
-        "its authorized owner landing stopped, and"
-    } else {
-        "its handed-off claim's completion authority was revoked, and"
-    };
-    match fetched {
-        None => format!(
-            "{prefix} the handoff's pull request #{number} is not merged; if it will not merge, \
-             recover the claim to blocked or backlog"
-        ),
-        Some(merged) if !names_delivery(branch_template, merged, task_id) => format!(
-            "{prefix} the handoff's pull request #{number} does not name it as its delivery"
-        ),
-        Some(merged) => format!(
-            "{prefix} the handoff's pull request #{number} merged into {}, not its landing \
-             branch {}",
-            merged.base_branch, revoked.landing_branch
-        ),
-    }
-}
-
-/// Whether `merged` is on the task's delivery branch, as `branch_template`
-/// names it, and names the task.
-pub(super) fn names_delivery(
-    branch_template: &ConventionTemplate,
-    merged: &MergedPullRequest,
-    task_id: &str,
-) -> bool {
-    names_task_delivery_pull_request(
-        branch_template,
-        &merged.pull.head_branch,
-        &merged.pull.body,
-        task_id,
-    )
 }
 
 /// Lazily-read claim ledger shared by one settlement pass: the outer
@@ -162,6 +115,24 @@ pub(super) fn names_delivery(
 pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
 
 impl OrbitRuntime {
+    /// The branch the task's own delivery targets: the base its linked run
+    /// was submitted against, else the workspace base branch.
+    pub(crate) fn delivery_target_branch(&self, task: &Task) -> String {
+        task.job_run_id
+            .as_deref()
+            .filter(|_| self.task_run_is_local(task))
+            .and_then(|run_id| self.stores().jobs().get_job_run(run_id).ok().flatten())
+            .and_then(|run| {
+                run.input?
+                    .get("base_branch")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|branch| !branch.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| self.workspace_base_branch().to_string())
+    }
+
     /// The pass-shared ledger, reading it on first use. `None` when the
     /// ledger cannot be read; callers keep their own failure semantics.
     fn settlement_claims<'a>(
@@ -220,9 +191,9 @@ impl OrbitRuntime {
             }
         };
         let candidate = Candidate {
-            follower_prs,
-            requeued_handoff: None,
             task,
+            follower_prs,
+            backlog_delivery: None,
             revoked: handoff,
         };
         if candidate.pr_numbers().is_empty() {
@@ -320,33 +291,12 @@ impl OrbitRuntime {
     ) -> Result<Candidate, String> {
         if !SETTLEABLE_STATUSES.contains(&task.status) {
             return Err(format!(
-                "it is '{}'; only a blocked, in-progress, review or preserved failure-handoff backlog task settles",
+                "it is '{}'; only a blocked, in-progress, review or backlog task with a preserved delivery settles",
                 task.status
             ));
         }
-        let requeued_handoff = if task.status == TaskStatus::Backlog {
-            let receipt = self.handoff_receipt(&task).map_err(|e| e.to_string())?;
-            match receipt {
-                Some(receipt) => {
-                    let history = self.get_task_history(&task.id).map_err(|e| e.to_string())?;
-                    if super::super::requeue::current_run_requeue_stands(&task, &history)
-                        && self
-                            .task_spec_for_settlement(&task)
-                            .map_err(|error| error.to_string())?
-                            .spec_digest_matches(&receipt.task_spec_digest)
-                    {
-                        Some(
-                            receipt
-                                .pull_request
-                                .parse::<u64>()
-                                .map_err(|e| e.to_string())?,
-                        )
-                    } else {
-                        return Err("backlog task has no preserved failure-handoff requeue".into());
-                    }
-                }
-                _ => return Err("backlog task has no preserved failure-handoff requeue".into()),
-            }
+        let backlog_delivery = if task.status == TaskStatus::Backlog {
+            Some(self.backlog_delivery(&task).map_err(|e| e.to_string())?)
         } else {
             None
         };
@@ -360,6 +310,11 @@ impl OrbitRuntime {
             );
         }
         let claims = self.settlement_claims(claims_cache);
+        if matches!(backlog_delivery, Some(BacklogDelivery::OwnerPublication(_)))
+            && let Some(claim) = Self::unsettled_task_claim_with_claims(&task, claims)?
+        {
+            return Err(unsettled_claim_reason(&claim));
+        }
         let revoked = self.revoked_handoff_with_claims(&task, claims)?;
         if let Some(owed) = self.owed_settlement_hold(&task.id) {
             return Err(owed);
@@ -375,25 +330,15 @@ impl OrbitRuntime {
             }
         };
         let candidate = Candidate {
-            follower_prs,
-            requeued_handoff,
             task,
+            follower_prs,
+            backlog_delivery,
             revoked,
         };
         if candidate.pr_numbers().is_empty() {
             return Err("Orbit recorded no delivery pull request for it".to_string());
         }
         Ok(candidate)
-    }
-
-    /// The task whose description and acceptance criteria the settlement
-    /// digest compares. A backlog candidate may be the envelope only; the
-    /// body is read when a preserved handoff receipt needs the digest.
-    fn task_spec_for_settlement(&self, task: &Task) -> Result<Task, OrbitError> {
-        Ok(self
-            .get_listed_task_row(&task.id)?
-            .map(|row| row.task)
-            .unwrap_or_else(|| task.clone()))
     }
 
     /// The task's unsettled claim as a stopped or revoked handoff that may
@@ -618,9 +563,14 @@ impl OrbitRuntime {
         }
     }
 
-    /// A stopped native run's publication, merged at its published head or
-    /// at that head plus clean target-branch merges, or the newest recorded
-    /// delivery that proves itself through the existing claim/author checks.
+    /// A stopped native publication, or else the newest recorded delivery
+    /// that proves itself through the existing claim and author checks.
+    ///
+    /// Eligible non-backlog settlement accepts the exact published head, the
+    /// authenticated final candidate of an accepted complete review, or a
+    /// verified clean base refresh of either starting point. A preserved
+    /// backlog owner publication accepts only its exact published head. Any
+    /// other commit on these pinned publications does not settle.
     pub(super) fn delivery_merge(
         &self,
         candidate: &Candidate,
@@ -636,9 +586,32 @@ impl OrbitRuntime {
         if matching.peek().is_none() {
             return Ok(None);
         }
+        if matches!(
+            candidate.backlog_delivery,
+            Some(BacklogDelivery::OwnerPublication(_))
+        ) {
+            let task = self.get_task(&task.id)?;
+            let Some(owner_revision) = self.owner_publication_revision(&task)? else {
+                return Ok(None);
+            };
+            let proof = crate::app::port::TaskJob(self).stopped_publication_identity(&task)?;
+            return Ok(matching
+                .find(|merged| {
+                    proof
+                        .as_ref()
+                        .is_some_and(|proof| proof.matches_exact_merge(merged))
+                })
+                .cloned()
+                .map(|merged| DeliveryLanding {
+                    merged,
+                    owner_revision: Some(owner_revision),
+                    refreshed_from: None,
+                }));
+        }
         if candidate.revoked.is_none()
-            && candidate.requeued_handoff.is_none()
-            && let Some(proof) = self.stopped_publication_identity(task)?
+            && candidate.backlog_delivery.is_none()
+            && let Some(proof) =
+                crate::app::port::TaskJob(self).stopped_publication_identity(task)?
         {
             let number = proof.number.parse::<u64>().map_err(|_| {
                 super::refusal::refused(&task.id, "publication PR number is invalid")
@@ -654,23 +627,43 @@ impl OrbitRuntime {
             if merged.head_sha == proof.head {
                 return Ok(Some(DeliveryLanding::exact(merged.clone())));
             }
-            // A base refresh (such as the forge's branch update) moves the
-            // head off the published one. It settles only when every commit
-            // it adds is a clean merge of target-branch commits.
-            return match orbit_engine::verify_merged_base_refresh(
-                &self.paths().repo_root,
-                &orbit_engine::MergedBaseRefresh {
-                    published_head: &proof.head,
-                    merged_head: &merged.head_sha,
-                    source_branch: &merged.pull.head_branch,
-                    landing_branch: &merged.base_branch,
-                    pull_request: number,
-                    merge_commit: &merged.merge_commit,
-                },
-            ) {
-                Ok(()) => Ok(Some(DeliveryLanding {
+            let reviewed = crate::app::port::TaskReview(self).accepted_review_candidate(task)?;
+            if reviewed.as_deref() == Some(&merged.head_sha) {
+                return Ok(Some(DeliveryLanding::exact(merged.clone())));
+            }
+            // A base refresh (such as the forge's branch update) is measured
+            // from the review's authenticated final candidate when one exists,
+            // else from the published head. It settles only when every added
+            // commit is a clean merge of target-branch commits. When that
+            // candidate does not verify, the published head is tried alone.
+            let refresh_from = reviewed.as_deref().unwrap_or(&proof.head);
+            let verify = |head: &str| {
+                orbit_engine::verify_merged_base_refresh(
+                    self.env(),
+                    &self.paths().repo_root,
+                    &orbit_engine::MergedBaseRefresh {
+                        published_head: head,
+                        merged_head: &merged.head_sha,
+                        source_branch: &merged.pull.head_branch,
+                        landing_branch: &merged.base_branch,
+                        pull_request: number,
+                        merge_commit: &merged.merge_commit,
+                    },
+                )
+            };
+            return match verify(refresh_from)
+                .map(|()| refresh_from)
+                .or_else(|error| {
+                    if refresh_from != proof.head {
+                        verify(&proof.head).map(|()| proof.head.as_str())
+                    } else {
+                        Err(error)
+                    }
+                }) {
+                Ok(verified_from) => Ok(Some(DeliveryLanding {
                     merged: merged.clone(),
-                    refreshed_from: Some(proof.head),
+                    owner_revision: None,
+                    refreshed_from: Some(verified_from.to_string()),
                 })),
                 Err(error) => Err(super::refusal::refused(
                     &task.id,
@@ -683,12 +676,7 @@ impl OrbitRuntime {
         Ok(matching
             .filter(|merged| {
                 names_delivery(
-                    &self
-                        .context
-                        .settings()
-                        .pr_settings()
-                        .conventions
-                        .branch_name,
+                    &self.settings().pr_settings().conventions.branch_name,
                     merged,
                     &task.id,
                 )
@@ -716,9 +704,11 @@ impl OrbitRuntime {
     /// What differs between a stopped native run's authenticated publication
     /// and the open pull request the owner is about to merge, or `None` when
     /// they are the same revision or the task has no such publication. The
-    /// owner merges only the exact published head; settlement after a merge
-    /// done elsewhere ([`Self::delivery_merge`]) also accepts a verified base
-    /// refresh of it.
+    /// owner merges the exact published head or a verified clean base refresh
+    /// of that head. Settlement after a merge done elsewhere
+    /// ([`Self::delivery_merge`]) also accepts the authenticated final
+    /// candidate of an accepted complete review, or a verified clean base
+    /// refresh of either that candidate or the published head.
     pub(super) fn stopped_publication_mismatch(
         &self,
         candidate: &Candidate,
@@ -726,10 +716,12 @@ impl OrbitRuntime {
         base_branch: Option<&str>,
         head_sha: &str,
     ) -> Result<Option<String>, OrbitError> {
-        if candidate.revoked.is_some() || candidate.requeued_handoff.is_some() {
+        if candidate.revoked.is_some() || candidate.backlog_delivery.is_some() {
             return Ok(None);
         }
-        let Some(proof) = self.stopped_publication_identity(&candidate.task)? else {
+        let Some(proof) =
+            crate::app::port::TaskJob(self).stopped_publication_identity(&candidate.task)?
+        else {
             return Ok(None);
         };
         let mut differs = Vec::new();
@@ -747,6 +739,7 @@ impl OrbitRuntime {
         }
         if proof.head != head_sha
             && orbit_engine::verify_refreshed_head_from_base(
+                self.env(),
                 &self.paths().repo_root,
                 &proof.head,
                 head_sha,
@@ -768,24 +761,6 @@ impl OrbitRuntime {
         Ok((!differs.is_empty()).then(|| differs.join(", ")))
     }
 
-    /// The branch the task's own delivery targets: the base its linked run
-    /// was submitted against, else the workspace base branch.
-    pub(in crate::application) fn delivery_target_branch(&self, task: &Task) -> String {
-        task.job_run_id
-            .as_deref()
-            .filter(|_| self.task_run_is_local(task))
-            .and_then(|run_id| self.stores().jobs().get_job_run(run_id).ok().flatten())
-            .and_then(|run| {
-                run.input?
-                    .get("base_branch")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|branch| !branch.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| self.workspace_base_branch().to_string())
-    }
-
     /// Why a delivered task that still owes criteria after deploy stays in
     /// review, or `None` when it owes none. An unreadable history holds it.
     pub(super) fn owed_settlement_hold(&self, task_id: &str) -> Option<String> {
@@ -796,4 +771,56 @@ impl OrbitRuntime {
             .err()
             .map(|error| error.to_string())
     }
+}
+
+/// Why a stopped or revoked handoff's task did not settle: its candidate PR, as the
+/// forge returned it (`None` when it is not merged), is not merged, names
+/// another task, or merged into another branch.
+pub(super) fn revoked_handoff_unmerged(
+    branch_template: &ConventionTemplate,
+    revoked: &RevokedHandoff,
+    fetched: Option<&MergedPullRequest>,
+    task_id: &str,
+) -> String {
+    let number = revoked.pull_request;
+    if revoked.candidate.is_some() && fetched.is_none() {
+        return format!(
+            "{}; the handoff's pull request #{number} is not merged",
+            revoked.handoff_landing_refusal()
+        );
+    }
+    let prefix = if revoked.candidate.is_some() {
+        "its authorized owner landing stopped, and"
+    } else {
+        "its handed-off claim's completion authority was revoked, and"
+    };
+    match fetched {
+        None => format!(
+            "{prefix} the handoff's pull request #{number} is not merged; if it will not merge, \
+             recover the claim to blocked or backlog"
+        ),
+        Some(merged) if !names_delivery(branch_template, merged, task_id) => format!(
+            "{prefix} the handoff's pull request #{number} does not name it as its delivery"
+        ),
+        Some(merged) => format!(
+            "{prefix} the handoff's pull request #{number} merged into {}, not its landing \
+             branch {}",
+            merged.base_branch, revoked.landing_branch
+        ),
+    }
+}
+
+/// Whether `merged` is on the task's delivery branch, as `branch_template`
+/// names it, and names the task.
+pub(super) fn names_delivery(
+    branch_template: &ConventionTemplate,
+    merged: &MergedPullRequest,
+    task_id: &str,
+) -> bool {
+    names_task_delivery_pull_request(
+        branch_template,
+        &merged.pull.head_branch,
+        &merged.pull.body,
+        task_id,
+    )
 }

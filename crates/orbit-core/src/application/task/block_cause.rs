@@ -6,11 +6,9 @@
 //! claim settlements the classifier is given (from `distributed`) and keeps
 //! the persisted representation of [`BlockCause`].
 
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
-use orbit_store::contracts::{ClaimFailedNote, ClaimSettlementEvidence};
+use orbit_store::contract::{ClaimFailedNote, ClaimSettlementEvidence};
 use orbit_types::identity::all_agent_families;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -18,64 +16,7 @@ use orbit_types::workflow::{
     FailureHandoffHistoryNote, FailureHandoffStep, ProviderFailureClass,
 };
 use serde::{Deserialize, Serialize};
-
-/// A footprint entry: a workspace-relative path and whether it names a
-/// directory (`dir:` selector) rather than a file.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(in crate::application) struct Anchor {
-    pub(in crate::application) path: String,
-    pub(in crate::application) dir: bool,
-}
-
-impl Anchor {
-    /// Parse a context selector (`file:`, `dir:`, `symbol:`) or a bare
-    /// reservation path. Module and command selectors carry no path.
-    pub(in crate::application) fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let selector = if raw.contains(':') && !raw.starts_with('/') {
-            Selector::from_str(raw).ok()
-        } else {
-            None
-        };
-        let (path, dir) = match selector {
-            Some(Selector::Dir { path }) => (path, true),
-            Some(Selector::File { path } | Selector::Symbol { path, .. }) => (path, false),
-            Some(Selector::Module { .. } | Selector::Command { .. }) => return None,
-            None => (raw.to_string(), false),
-        };
-        let path = path
-            .trim_start_matches("./")
-            .trim_end_matches('/')
-            .to_string();
-        if path.is_empty() || path == "." {
-            return None;
-        }
-        Some(Self { path, dir })
-    }
-}
-
-/// Why a task entered `blocked`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::application) enum BlockCause {
-    /// An infrastructure failure the run failure classification names; never
-    /// counted against the task's files.
-    Infra(&'static str),
-    /// A run failed or escalated on the work itself: counted against the
-    /// task's footprint.
-    Run,
-    /// The candidate could not be carried onto a base that moved under it:
-    /// counted only against the conflicting paths it recorded.
-    BaseConflict(Vec<Anchor>),
-    /// A status write made by hand, by the named [actor kind](actor_kind).
-    Manual(&'static str),
-    /// Not a failure: a review evidence hold or an operator's cancel.
-    NotFailure,
-    /// Nothing identifies the cause; reported in its own bucket.
-    Unclassified,
-}
+use std::str::FromStr;
 
 /// Status events that put a task in `blocked` because a run judged the work:
 /// the failure is attributed to the task's footprint unless its text names an
@@ -104,9 +45,101 @@ const MANUAL_BLOCK_EVENTS: &[&str] = &["status_changed", "claim_revoked", "force
 /// it explains: both are stamped in the same owner commit.
 const SETTLEMENT_MATCH_SECONDS: i64 = 300;
 
+/// A footprint entry: a workspace-relative path and whether it names a
+/// directory (`dir:` selector) rather than a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Anchor {
+    pub(crate) path: String,
+    pub(crate) dir: bool,
+}
+
+impl Anchor {
+    /// Parse a context selector (`file:`, `dir:`, `symbol:`) or a bare
+    /// reservation path. Module and command selectors carry no path.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let selector = if raw.contains(':') && !raw.starts_with('/') {
+            Selector::from_str(raw).ok()
+        } else {
+            None
+        };
+        let (path, dir) = match selector {
+            Some(Selector::Dir { path }) => (path, true),
+            Some(Selector::File { path } | Selector::Symbol { path, .. }) => (path, false),
+            Some(Selector::Module { .. } | Selector::Command { .. }) => return None,
+            None => (raw.to_string(), false),
+        };
+        let path = path
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_string();
+        if path.is_empty() || path == "." {
+            return None;
+        }
+        Some(Self { path, dir })
+    }
+}
+
+/// Why a task entered `blocked`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlockCause {
+    /// An infrastructure failure the run failure classification names; never
+    /// counted against the task's files.
+    Infra(&'static str),
+    /// A run failed or escalated on the work itself: counted against the
+    /// task's footprint.
+    Run,
+    /// The candidate could not be carried onto a base that moved under it:
+    /// counted only against the conflicting paths it recorded.
+    BaseConflict(Vec<Anchor>),
+    /// A status write made by hand, by the named [actor kind](actor_kind).
+    Manual(&'static str),
+    /// Not a failure: a review evidence hold or an operator's cancel.
+    NotFailure,
+    /// Nothing identifies the cause; reported in its own bucket.
+    Unclassified,
+}
+
+/// What a claimed leaf's failure settlement recorded: from its owner's
+/// `claim_failed` note, or for an entry older than that note, from the
+/// claim's settlement record.
+#[derive(Debug, Clone)]
+pub(crate) struct SettledFailure {
+    /// Set when the settlement was matched by time rather than read off the
+    /// entry; the entry it explains is the nearest.
+    settled_at: Option<DateTime<Utc>>,
+    evidence: String,
+    failure_class: Option<ClaimFailureClass>,
+    leaf_run: bool,
+    reason: String,
+}
+
+impl SettledFailure {
+    /// A failed claim's settlement as its settlement record reads, settled at
+    /// `settled_at`; matched to the `claim_failed` entry nearest in time.
+    pub(crate) fn from_settlement_record(
+        settled_at: DateTime<Utc>,
+        evidence: String,
+        failure_class: Option<ClaimFailureClass>,
+        leaf_run: bool,
+        reason: String,
+    ) -> Self {
+        Self {
+            settled_at: Some(settled_at),
+            evidence,
+            failure_class,
+            leaf_run,
+            reason,
+        }
+    }
+}
+
 /// A history entry only a job run writes: worktree setup moving the task to
 /// `in-progress`, or a run outcome naming its run.
-pub(in crate::application) fn entry_marks_run(entry: &TaskHistoryEntry) -> bool {
+pub(crate) fn entry_marks_run(entry: &TaskHistoryEntry) -> bool {
     entry.event == "started"
         || entry.to_status == Some(TaskStatus::InProgress)
         || entry.note.as_deref().is_some_and(names_run)
@@ -124,40 +157,6 @@ fn names_run(note: &str) -> bool {
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         })
     })
-}
-
-/// What a claimed leaf's failure settlement recorded: from its owner's
-/// `claim_failed` note, or for an entry older than that note, from the
-/// claim's settlement record.
-#[derive(Debug, Clone)]
-pub(in crate::application) struct SettledFailure {
-    /// Set when the settlement was matched by time rather than read off the
-    /// entry; the entry it explains is the nearest.
-    settled_at: Option<DateTime<Utc>>,
-    evidence: String,
-    failure_class: Option<ClaimFailureClass>,
-    leaf_run: bool,
-    reason: String,
-}
-
-impl SettledFailure {
-    /// A failed claim's settlement as its settlement record reads, settled at
-    /// `settled_at`; matched to the `claim_failed` entry nearest in time.
-    pub(in crate::application) fn from_settlement_record(
-        settled_at: DateTime<Utc>,
-        evidence: String,
-        failure_class: Option<ClaimFailureClass>,
-        leaf_run: bool,
-        reason: String,
-    ) -> Self {
-        Self {
-            settled_at: Some(settled_at),
-            evidence,
-            failure_class,
-            leaf_run,
-            reason,
-        }
-    }
 }
 
 /// The settlement behind a `claim_failed` entry: the note it carries, else
@@ -189,7 +188,7 @@ fn settled_failure(
 /// Orbit automation (`system`, `system:*`), an unattributed write, or else a
 /// person (`human:<user>`, `operator`, an `ORBIT_ACTOR` label, or the
 /// machine of an operator's claim recovery).
-pub(in crate::application) fn actor_kind(by: &str) -> &'static str {
+pub(crate) fn actor_kind(by: &str) -> &'static str {
     let by = by.trim();
     if all_agent_families().contains(&by) {
         "agent"
@@ -206,7 +205,7 @@ pub(in crate::application) fn actor_kind(by: &str) -> &'static str {
 /// fields and, where no typed field names the cause, its note. The note of a
 /// run failure carries the run's `error_code` and error text, which the run
 /// failure classification reads.
-pub(in crate::application) fn classify_block(
+pub(crate) fn classify_block(
     entry: &TaskHistoryEntry,
     settlements: &[SettledFailure],
 ) -> BlockCause {

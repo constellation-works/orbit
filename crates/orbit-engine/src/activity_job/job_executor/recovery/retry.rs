@@ -1,11 +1,13 @@
 //! Recovery admission and the post-recovery retry loop.
+
+use orbit_types::workflow::AgentBlocker;
+use orbit_types::workflow::{PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY};
+
 use super::commit::commit_recovery_repair_for_retry;
 use super::decision::{PendingRecoveryAttempt, RecoveryAdmission, attempt_recovery_activity};
 use super::input::bind_recovery_context;
 use super::*;
 use crate::executor::automation::vcs::RecoveryCommitRefusal;
-use orbit_types::workflow::AgentBlocker;
-use orbit_types::workflow::{PR_CONFLICT_RECOVERY_ACTIVITY, STEP_FAILURE_RECOVERY_ACTIVITY};
 
 /// Most `pr_conflict_recovery` rounds one failing step gets [ORB-14332].
 ///
@@ -100,6 +102,16 @@ impl StepFailure {
             }),
         }
     }
+}
+
+/// How the post-recovery attempt of a failed step ended.
+enum PostRecovery {
+    /// Recovered, or failed for good with the original diagnostic attached.
+    Settled(Result<StepOutcome, DispatchError>),
+    /// The retry stopped on a different typed rebase conflict, or handed
+    /// over a newly admitted `--auto-fix` check repair, and a further
+    /// recovery round is admitted.
+    RecoverAgain(DispatchError),
 }
 
 pub(in crate::activity_job::job_executor) fn recover_or_return_original(
@@ -273,6 +285,18 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
                 emit_audit(pending_audit.take());
                 return failure.into_blocked(&blocker);
             }
+            RecoveryAdmission::Held(error) => {
+                emit_audit(pending_audit.take());
+                if matches!(error, DispatchError::ClaimedPrimaryCheckoutMoved { .. })
+                    && matches!(
+                        &failure,
+                        StepFailure::Error(DispatchError::WorktreeIntegrity { .. })
+                    )
+                {
+                    return failure.into_result();
+                }
+                return Err(error);
+            }
         };
         // [ORB-14822] The agent cannot commit its repair; the host does,
         // and the retry below runs on that commit.
@@ -318,6 +342,14 @@ pub(in crate::activity_job::job_executor) fn recover_or_return_original(
             PostRecovery::RecoverAgain(next) => {
                 failure = StepFailure::Error(next);
                 round += 1;
+            }
+            PostRecovery::Settled(Err(DispatchError::ClaimedPrimaryCheckoutMoved { .. }))
+                if matches!(
+                    &failure,
+                    StepFailure::Error(DispatchError::WorktreeIntegrity { .. })
+                ) =>
+            {
+                return failure.into_result();
             }
             PostRecovery::Settled(result) => return result,
         }
@@ -389,16 +421,6 @@ fn check_repair_hold_action(failure: &StepFailure) -> String {
     }
 }
 
-/// How the post-recovery attempt of a failed step ended.
-enum PostRecovery {
-    /// Recovered, or failed for good with the original diagnostic attached.
-    Settled(Result<StepOutcome, DispatchError>),
-    /// The retry stopped on a different typed rebase conflict, or handed
-    /// over a newly admitted `--auto-fix` check repair, and a further
-    /// recovery round is admitted.
-    RecoverAgain(DispatchError),
-}
-
 fn post_recovery_attempt(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
@@ -426,7 +448,12 @@ fn post_recovery_attempt(
         }
         // A typed stop the retry met is attributed as the stop it is, as a
         // direct one is on `step.finished`.
-        Err(DispatchError::ReviewEvidenceHold(_)) => ("held", None),
+        Err(DispatchError::ReviewEvidenceHold(_) | DispatchError::DeliveryRefused { .. }) => {
+            ("held", None)
+        }
+        Err(error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }) => {
+            ("held", Some(error.to_string()))
+        }
         Err(error @ DispatchError::ChildRunCancelled { .. }) => {
             ("cancelled", Some(error.to_string()))
         }
@@ -478,7 +505,10 @@ fn post_recovery_attempt(
         // [ORB-14313] A settled review awaiting named evidence holds the run
         // whether the first attempt or the retry after recovery reached it:
         // neither final recovery nor the failure handoff may run for it.
-        Err(hold @ DispatchError::ReviewEvidenceHold(_)) => PostRecovery::Settled(Err(hold)),
+        Err(
+            hold @ (DispatchError::ReviewEvidenceHold(_)
+            | DispatchError::ClaimedPrimaryCheckoutMoved { .. }),
+        ) => PostRecovery::Settled(Err(hold)),
         // [ORB-15202] Nor for a child the retry found cancelled: an
         // operator's cancel is not a parent failure. The original error
         // stays on the message for diagnosis.
@@ -495,6 +525,18 @@ fn post_recovery_attempt(
             PostRecovery::Settled(Err(DispatchError::OwnerRouteUnavailable {
                 action,
                 message: format!("{message}; original error before recovery: {original}"),
+            }))
+        }
+        // [ORB-27443] A transient forge read the post-recovery `pr_complete`
+        // met keeps its typed variant, as an initial one does: `execute` and
+        // final recovery hold it as `ForgeObservationUnavailable` instead of
+        // failing the run. The original diagnostic stays on the message.
+        Err(DispatchError::CompletionObservationUnavailable { action, message }) => {
+            PostRecovery::Settled(Err(DispatchError::CompletionObservationUnavailable {
+                action,
+                message: format!(
+                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
+                ),
             }))
         }
         // The unsuccessful-outcome form of the same failure: keep the

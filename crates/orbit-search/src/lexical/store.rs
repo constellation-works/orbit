@@ -1,10 +1,5 @@
 //! SQLite storage for task chunks and their FTS5 index.
-use super::{
-    SOURCE_KIND_TASK,
-    chunker::chunk_text,
-    migration,
-    task_fields::{TaskSidecarSearchText, task_fields_with_sidecars},
-};
+
 use orbit_common::OrbitError;
 use orbit_common::text::contains_lowercased;
 use orbit_types::task::Task;
@@ -15,33 +10,53 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::{
+    SOURCE_KIND_TASK,
+    chunker::chunk_text,
+    migration,
+    task_fields::{TaskSidecarSearchText, task_fields_with_sidecars},
+};
+
+/// Coverage of a task indexed from its [`Task`] fields alone.
+const FIELDS_VERSION_TASK_ONLY: i64 = 1;
+/// Coverage of a task also indexed with its comment bodies and artifact
+/// paths: every field the bundle matcher reads is in `chunks`. Version 2
+/// chunks joined words with single spaces and answered short needles with
+/// SQLite's ASCII-only `lower()`, so they do not preserve raw-whitespace
+/// or Unicode substring matches; only version 3 (raw-preserving chunks)
+/// counts as covered, and earlier rows fall back to the bundle matcher
+/// until a write or reindex rebuilds them.
+const FIELDS_VERSION_SIDECARS: i64 = 3;
+
 #[derive(Clone)]
 pub struct LexicalStore {
     conn: Arc<Mutex<Connection>>,
     fts_queries: Arc<AtomicU64>,
     read_only: bool,
 }
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchIndexStats {
     pub chunks: usize,
     pub tasks: usize,
 }
-fn err(error: rusqlite::Error) -> OrbitError {
-    orbit_common::storage::sqlite::sqlite_store_error(error)
-}
+
 impl LexicalStore {
     pub fn open(path: &Path) -> Result<Self, OrbitError> {
         let opened = orbit_common::storage::sqlite::open_private(path)?;
         let mut read_only = opened.read_only;
         let conn = opened.connection;
-        if let Err(error) = migration::ensure_schema(&conn) {
-            if !error.is_readonly_or_access_failure() || !migration::schema_present(&conn)? {
-                return Err(error);
+        match migration::migrate_search_index(&conn, Some(path)) {
+            Ok(forward_read_only) => read_only |= forward_read_only,
+            Err(error)
+                if error.is_readonly_or_access_failure() && migration::schema_present(&conn)? =>
+            {
+                // The schema is already built, so reads proceed; a storage layer
+                // that refused the migration write will refuse index writes too.
+                read_only = true;
+                tracing::warn!(%error, "search index migration requires writable storage");
             }
-            // The schema is already built, so reads proceed; a storage layer
-            // that refused the migration write will refuse index writes too.
-            read_only = true;
-            tracing::warn!(%error, "search index migration requires writable storage");
+            Err(error) => return Err(error),
         }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -60,11 +75,11 @@ impl LexicalStore {
     }
     pub fn open_in_memory() -> Result<Self, OrbitError> {
         let conn = Connection::open_in_memory().map_err(err)?;
-        migration::ensure_schema(&conn)?;
+        let read_only = migration::migrate_search_index(&conn, None)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             fts_queries: Arc::new(AtomicU64::new(0)),
-            read_only: false,
+            read_only,
         })
     }
     /// Whether this connection can never write: it was opened read-only, or
@@ -342,16 +357,10 @@ impl LexicalStore {
             .map_err(err)
     }
 }
-/// Coverage of a task indexed from its [`Task`] fields alone.
-const FIELDS_VERSION_TASK_ONLY: i64 = 1;
-/// Coverage of a task also indexed with its comment bodies and artifact
-/// paths: every field the bundle matcher reads is in `chunks`. Version 2
-/// chunks joined words with single spaces and answered short needles with
-/// SQLite's ASCII-only `lower()`, so they do not preserve raw-whitespace
-/// or Unicode substring matches; only version 3 (raw-preserving chunks)
-/// counts as covered, and earlier rows fall back to the bundle matcher
-/// until a write or reindex rebuilds them.
-const FIELDS_VERSION_SIDECARS: i64 = 3;
+
+fn err(error: rusqlite::Error) -> OrbitError {
+    orbit_common::storage::sqlite::sqlite_store_error(error)
+}
 
 /// The coverage version an index write records: sidecar coverage only when
 /// the caller indexed the sidecar text.

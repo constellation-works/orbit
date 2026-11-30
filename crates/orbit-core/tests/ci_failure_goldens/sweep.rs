@@ -10,8 +10,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use orbit_core::OrbitRuntime;
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -53,148 +54,14 @@ esac
 pub(crate) const JOB_NAME: &str = "Check / Clippy / Test";
 pub(crate) const FAILED_STEP: &str = "Test";
 
-#[test]
-fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
-    if !isolated_with_fake_gh(
-        "sweep::missing_failed_jobs_are_held_then_escalated_or_filed_when_available",
-    ) {
-        return;
-    }
-    let mut workspace = Workspace::new();
-    workspace.push_red_run(8100, 9200, &unbindable_log());
-    let view_path = workspace.state.join("run-8100.json");
-    let complete_view = std::fs::read_to_string(&view_path).unwrap();
-    let mut empty_view: Value = serde_json::from_str(&complete_view).unwrap();
-    empty_view["jobs"] = json!([]);
-    write_json(&view_path, &empty_view);
+const DECLARED_DOWNLOAD_CONFIG: &str = "[workflow]\nci_infrastructure_signatures = \
+     [\"ci-download: outcome=failed class=transient\"]\n";
 
-    for _ in 0..2 {
-        let (evidence, filed) = workspace.sweep();
-        assert!(
-            evidence["retryable_errors"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|error| {
-                    error["stage"] == "registration"
-                        && error["operation"] == "run_view"
-                        && error["message"] == "failed run returned no failed jobs"
-                }),
-            "{evidence:#}"
-        );
-        let filed = filed.expect("missing jobs should hold the sweep");
-        assert_eq!(filed["outcome"], "deferred", "{filed:#}");
-        assert_eq!(filed["filed_count"], 0, "{filed:#}");
-        assert!(open_sweep_tasks(&workspace.runtime).is_empty());
-    }
-    let incidents = workspace
-        .runtime
-        .audit_failure_incidents(&orbit_core::FailureIncidentQuery::default())
-        .unwrap();
-    assert_eq!(incidents.affected_runs_by_class.get("deferred"), Some(&2));
-    assert_eq!(incidents.affected_runs_by_class.get("unexpected"), None);
-    let (evidence, filed) = workspace.sweep();
-    assert_eq!(
-        evidence["landing_evidence_incomplete"][0]["consecutive_sweeps"], 3,
-        "{evidence:#}"
-    );
-    let filed = filed.unwrap();
-    assert_eq!(
-        filed["evidence_incomplete"].as_array().unwrap().len(),
-        1,
-        "{filed:#}"
-    );
-    let tasks = open_sweep_tasks(&workspace.runtime);
-    assert_eq!(tasks.len(), 1);
-    assert!(
-        tasks[0]
-            .tags
-            .iter()
-            .any(|tag| tag == "ci-evidence-incomplete")
-    );
+/// The merge commit the helper checkout lands, distinct from any workspace head
+/// these tests build.
+const HELPER_MERGE_COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-    let mut recovered = Workspace::new();
-    let log = [
-        "HEAD is now at {checkout} Merge into agent-main",
-        "##[group]Run cargo test",
-        "##[endgroup]",
-        "thread 'regression' panicked at src/lib.rs:9:5:",
-        "assertion `left == right` failed",
-        "error: test failed",
-        "##[error]Process completed with exit code 101.",
-    ]
-    .map(|line| format!("{JOB_NAME}\t{FAILED_STEP}\t2026-10-10T06:37:01.0000000Z {line}\n"))
-    .concat();
-    recovered.push_red_run(8101, 9201, &log);
-    let path = recovered.state.join("run-8101.json");
-    let complete = std::fs::read_to_string(&path).unwrap();
-    let mut empty: Value = serde_json::from_str(&complete).unwrap();
-    empty["jobs"] = json!([]);
-    write_json(&path, &empty);
-    assert_eq!(recovered.sweep().1.unwrap()["outcome"], "deferred");
-    std::fs::write(path, complete).unwrap();
-    let (_, filed) = recovered.sweep();
-    let filed = filed.unwrap();
-    assert_eq!(filed["filed_count"], 1, "{filed:#}");
-}
-
-/// Run `test` in a child whose `PATH` starts with the substitute `gh`.
-/// Returns true inside that child.
-pub(crate) fn isolated_with_fake_gh(test: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-
-    if std::env::var_os(CHILD_ENV).is_some() {
-        return true;
-    }
-    let sandbox = TempDir::new().unwrap();
-    let bin = sandbox.path().join("bin");
-    let state = sandbox.path().join("gh-state");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&state).unwrap();
-    let gh = bin.join("gh");
-    std::fs::write(&gh, FAKE_GH).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let primer = TempDir::new().unwrap();
-    std::fs::create_dir_all(primer.path().join("gh-state")).unwrap();
-    orbit_common::test_env::prime_executable(
-        std::process::Command::new(&gh)
-            .args(["auth", "status"])
-            .env("HOME", primer.path()),
-    );
-    let mut path = vec![bin];
-    path.extend(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    ));
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    orbit_common::test_env::clear_inherited_authority(|key| {
-        command.env_remove(key);
-    });
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if name.starts_with("GIT_") || name.starts_with("GH_") {
-            command.env_remove(name.as_ref());
-        }
-    }
-    command
-        .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env(CHILD_ENV, "1")
-        .env(STATE_ENV, &state)
-        .env("PATH", std::env::join_paths(path).unwrap())
-        .env_remove("GITHUB_TOKEN")
-        .env_remove("GITHUB_ENTERPRISE_TOKEN")
-        .env("HOME", sandbox.path())
-        .env("USERPROFILE", sandbox.path())
-        .current_dir(sandbox.path());
-    let logs = TempDir::new().unwrap();
-    let output = orbit_common::test_env::run_child_test(&mut command, test, logs.path());
-    orbit_common::test_env::assert_child_test_passed(
-        test,
-        output.status,
-        output.stdout,
-        output.stderr,
-    );
-    false
-}
+const HELPER_MERGE_PARENT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 /// A workspace whose `origin` holds `agent-main` and `main` at one commit.
 pub(crate) struct Workspace {
@@ -353,8 +220,7 @@ impl Workspace {
 
     /// One scheduled sweep: a fresh job run identity, collection, then filing.
     pub(crate) fn sweep(&self) -> (Value, Result<Value, String>) {
-        let job_run = self
-            .runtime
+        let job_run = orbit_core::test_support::EngineHost::new(&self.runtime)
             .insert_job_run(
                 "ci_failure_sweep_pipeline",
                 1,
@@ -364,7 +230,7 @@ impl Workspace {
             )
             .unwrap();
         let collected = orbit_engine::execute_deterministic_action(
-            &self.runtime,
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             "collect_ci_evidence",
             &json!({}),
             &json!({
@@ -380,8 +246,7 @@ impl Workspace {
         )
         .expect("collect CI evidence");
         let evidence = collected["ci_evidence"].clone();
-        let filed = self
-            .runtime
+        let filed = orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "file_ci_failure_tasks",
                 &json!({}),
@@ -392,6 +257,151 @@ impl Workspace {
             .map_err(|error| error.to_string());
         (evidence, filed)
     }
+}
+
+#[test]
+fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
+    if !isolated_with_fake_gh(
+        "sweep::missing_failed_jobs_are_held_then_escalated_or_filed_when_available",
+    ) {
+        return;
+    }
+    let mut workspace = Workspace::new();
+    workspace.push_red_run(8100, 9200, &unbindable_log());
+    let view_path = workspace.state.join("run-8100.json");
+    let complete_view = std::fs::read_to_string(&view_path).unwrap();
+    let mut empty_view: Value = serde_json::from_str(&complete_view).unwrap();
+    empty_view["jobs"] = json!([]);
+    write_json(&view_path, &empty_view);
+
+    for _ in 0..2 {
+        let (evidence, filed) = workspace.sweep();
+        assert!(
+            evidence["retryable_errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|error| {
+                    error["stage"] == "registration"
+                        && error["operation"] == "run_view"
+                        && error["gap"] == "no_failed_jobs"
+                        && error["message"] == "failed run returned no failed jobs"
+                }),
+            "{evidence:#}"
+        );
+        let filed = filed.expect("missing jobs should hold the sweep");
+        assert_eq!(filed["outcome"], "deferred", "{filed:#}");
+        assert_eq!(filed["filed_count"], 0, "{filed:#}");
+        assert!(open_sweep_tasks(&workspace.runtime).is_empty());
+    }
+    let incidents = orbit_core::app::audit::audit_failure_incidents(
+        &workspace.runtime,
+        &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
+    )
+    .unwrap();
+    assert_eq!(incidents.affected_runs_by_class.get("deferred"), Some(&2));
+    assert_eq!(incidents.affected_runs_by_class.get("unexpected"), None);
+    let (evidence, filed) = workspace.sweep();
+    assert_eq!(
+        evidence["landing_evidence_incomplete"][0]["consecutive_sweeps"], 3,
+        "{evidence:#}"
+    );
+    let filed = filed.unwrap();
+    assert_eq!(
+        filed["evidence_incomplete"].as_array().unwrap().len(),
+        1,
+        "{filed:#}"
+    );
+    let tasks = open_sweep_tasks(&workspace.runtime);
+    assert_eq!(tasks.len(), 1);
+    assert!(
+        tasks[0]
+            .tags
+            .iter()
+            .any(|tag| tag == "ci-evidence-incomplete")
+    );
+
+    let mut recovered = Workspace::new();
+    let log = [
+        "HEAD is now at {checkout} Merge into agent-main",
+        "##[group]Run cargo test",
+        "##[endgroup]",
+        "thread 'regression' panicked at src/lib.rs:9:5:",
+        "assertion `left == right` failed",
+        "error: test failed",
+        "##[error]Process completed with exit code 101.",
+    ]
+    .map(|line| format!("{JOB_NAME}\t{FAILED_STEP}\t2026-10-10T06:37:01.0000000Z {line}\n"))
+    .concat();
+    recovered.push_red_run(8101, 9201, &log);
+    let path = recovered.state.join("run-8101.json");
+    let complete = std::fs::read_to_string(&path).unwrap();
+    let mut empty: Value = serde_json::from_str(&complete).unwrap();
+    empty["jobs"] = json!([]);
+    write_json(&path, &empty);
+    assert_eq!(recovered.sweep().1.unwrap()["outcome"], "deferred");
+    std::fs::write(path, complete).unwrap();
+    let (_, filed) = recovered.sweep();
+    let filed = filed.unwrap();
+    assert_eq!(filed["filed_count"], 1, "{filed:#}");
+}
+
+/// Run `test` in a child whose `PATH` starts with the substitute `gh`.
+/// Returns true inside that child.
+pub(crate) fn isolated_with_fake_gh(test: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var_os(CHILD_ENV).is_some() {
+        return true;
+    }
+    let sandbox = TempDir::new().unwrap();
+    let bin = sandbox.path().join("bin");
+    let state = sandbox.path().join("gh-state");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, FAKE_GH).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let primer = TempDir::new().unwrap();
+    std::fs::create_dir_all(primer.path().join("gh-state")).unwrap();
+    orbit_common::test_env::prime_executable(
+        std::process::Command::new(&gh)
+            .args(["auth", "status"])
+            .env("HOME", primer.path()),
+    );
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|key| {
+        command.env_remove(key);
+    });
+    for (name, _) in std::env::vars_os() {
+        let name = name.to_string_lossy();
+        if name.starts_with("GIT_") || name.starts_with("GH_") {
+            command.env_remove(name.as_ref());
+        }
+    }
+    command
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(CHILD_ENV, "1")
+        .env(STATE_ENV, &state)
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GITHUB_ENTERPRISE_TOKEN")
+        .env("HOME", sandbox.path())
+        .env("USERPROFILE", sandbox.path())
+        .current_dir(sandbox.path());
+    let logs = TempDir::new().unwrap();
+    let output = orbit_common::test_env::run_child_test(&mut command, test, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        test,
+        output.status,
+        output.stdout,
+        output.stderr,
+    );
+    false
 }
 
 fn write_json(path: &Path, value: &Value) {
@@ -572,10 +582,11 @@ fn ci_agent_main_red_for_three_sweeps_always_has_an_open_task() {
         );
         assert!(open_sweep_tasks(&workspace.runtime).is_empty());
     }
-    let incidents = workspace
-        .runtime
-        .audit_failure_incidents(&orbit_core::FailureIncidentQuery::default())
-        .unwrap();
+    let incidents = orbit_core::app::audit::audit_failure_incidents(
+        &workspace.runtime,
+        &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
+    )
+    .unwrap();
     assert_eq!(
         incidents.affected_runs_by_class.get("deferred"),
         Some(&2),
@@ -684,10 +695,11 @@ fn ci_missing_checkout_sha_defers_then_escalates_on_landing_branch() {
             "{output:#}"
         );
     }
-    let incidents = workspace
-        .runtime
-        .audit_failure_incidents(&orbit_core::FailureIncidentQuery::default())
-        .unwrap();
+    let incidents = orbit_core::app::audit::audit_failure_incidents(
+        &workspace.runtime,
+        &orbit_types::telemetry::incident::FailureIncidentQuery::default(),
+    )
+    .unwrap();
     assert_eq!(
         incidents.affected_runs_by_class.get("deferred"),
         Some(&2),
@@ -933,9 +945,6 @@ fn shard_dependency_record() -> String {
     )
 }
 
-const DECLARED_DOWNLOAD_CONFIG: &str = "[workflow]\nci_infrastructure_signatures = \
-     [\"ci-download: outcome=failed class=transient\"]\n";
-
 /// The shard folds into infrastructure; the waiter keeps its own filed task.
 fn assert_waiter_filed_beside_infrastructure_shard(runtime: &OrbitRuntime, filed: &Value) {
     assert_eq!(filed["filed_count"], json!(1), "{filed:#}");
@@ -1002,6 +1011,317 @@ fn dependency_waiter_echoing_its_runner_command_folds_into_infrastructure() {
         "{filed:#}"
     );
     assert!(open_sweep_tasks(&runtime).is_empty());
+}
+
+/// Run 8200 under a bounded `max_job_log_reads`: the aggregate waiter (job
+/// 9301) was read and names `Test partition 9` (job 9300), whose log was not.
+fn waiter_beside_uncollected_shard(checkout: &str, shard_collected: bool) -> Value {
+    let record = json!({
+        "schema_version": 1, "kind": "dependency_failed", "run_id": 8_200,
+        "dependencies": [{
+            "job_id": 9_300, "job_name": "Test partition 9", "status": "completed",
+            "conclusion": "failure", "step": null,
+        }],
+    });
+    let mut waiter = crafted_job_run(
+        checkout,
+        9_301,
+        &format!(
+            "orbit-dependency-evidence:{record}\nci-await-api: listings=1 not_modified=0 paginated=false\n"
+        ),
+    );
+    waiter["failed_jobs"][0]["name"] = json!("Check / Clippy / Test");
+    waiter["failed_jobs"][0]["failed_steps"][0]["name"] =
+        json!("Await the test build and nextest shards");
+    let mut shard = crafted_job_run(
+        checkout,
+        9_300,
+        "FAIL [ 0.123s] suite::partition_nine_test\nthread 'partition_nine_test' panicked at src/lib.rs:9:1:\nboom\n",
+    );
+    shard["failed_jobs"][0]["name"] = json!("Test partition 9");
+    if !shard_collected {
+        shard["investigated"] = json!(false);
+        shard["evidence_state"] = json!("deferred");
+        shard["log_excerpt"] = json!("");
+    }
+    let errors = if shard_collected {
+        json!([])
+    } else {
+        json!([{
+            "stage": "investigation", "operation": "job_log_budget", "run_id": 8_200,
+            "job_id": 9_300, "retryable": true,
+            "message": "job evidence was not collected because max_job_log_reads was exhausted",
+        }])
+    };
+    json!({"runs": [shard, waiter], "retryable_errors": errors})
+}
+
+fn file_waiter_beside_shard(runtime: &OrbitRuntime, fixture: &Value) -> Value {
+    let runs = fixture["runs"].as_array().unwrap().clone();
+    let input = super::evidence_input(
+        runs,
+        json!({"retryable_errors": fixture["retryable_errors"].clone()}),
+    );
+    super::file_input(runtime, input).expect("file CI")
+}
+
+#[test]
+fn dependency_waiter_is_deferred_while_its_failed_shard_log_is_uncollected() {
+    if !super::isolated(
+        "sweep::dependency_waiter_is_deferred_while_its_failed_shard_log_is_uncollected",
+    ) {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let fixture = waiter_beside_uncollected_shard(&commits[0], false);
+    let filed = file_waiter_beside_shard(&runtime, &fixture);
+    assert_eq!(filed["outcome"], json!("deferred"), "{filed:#}");
+    assert_eq!(filed["filed_count"], json!(0), "{filed:#}");
+    assert_eq!(filed["pilot_candidate_count"], json!(0), "{filed:#}");
+    assert_eq!(filed["deferred_count"], json!(2), "{filed:#}");
+    let operations: Vec<_> = filed["deferred"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|entry| entry["reasons"].as_array().unwrap())
+        .map(|reason| (reason["job_id"].clone(), reason["operation"].clone()))
+        .collect();
+    assert!(
+        operations.contains(&(json!(9_301), json!("dependency_log_pending"))),
+        "{filed:#}"
+    );
+    assert!(open_sweep_tasks(&runtime).is_empty());
+}
+
+#[test]
+fn dependency_waiter_folds_into_its_shard_once_the_shard_log_is_collected() {
+    if !super::isolated(
+        "sweep::dependency_waiter_folds_into_its_shard_once_the_shard_log_is_collected",
+    ) {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let fixture = waiter_beside_uncollected_shard(&commits[0], true);
+    let filed = file_waiter_beside_shard(&runtime, &fixture);
+    assert_eq!(filed["filed_count"], json!(1), "{filed:#}");
+    assert_eq!(filed["folded_count"], json!(1), "{filed:#}");
+    assert_eq!(filed["deferred_count"], json!(0), "{filed:#}");
+    assert_eq!(open_sweep_tasks(&runtime).len(), 1, "{filed:#}");
+}
+
+/// Run 8200 with a transitive waiter chain (`outer -> mid -> shard`) where
+/// `outer` precedes `mid` in the snapshot so single-pass deferral would leak
+/// `outer` alone.
+fn chained_waiters_beside_shard(checkout: &str, shard_collected: bool) -> Value {
+    let mid_record = json!({
+        "schema_version": 1, "kind": "dependency_failed", "run_id": 8_200,
+        "dependencies": [{
+            "job_id": 9_300, "job_name": "Test partition 9", "status": "completed",
+            "conclusion": "failure", "step": null,
+        }],
+    });
+    let outer_record = json!({
+        "schema_version": 1, "kind": "dependency_failed", "run_id": 8_200,
+        "dependencies": [{
+            "job_id": 9_301, "job_name": "Check / Clippy / Test / Await the middle aggregate",
+            "status": "completed", "conclusion": "failure", "step": null,
+        }],
+    });
+    let mut mid = crafted_job_run(
+        checkout,
+        9_301,
+        &format!(
+            "orbit-dependency-evidence:{mid_record}\nci-await-api: listings=1 not_modified=0 paginated=false\n"
+        ),
+    );
+    mid["failed_jobs"][0]["name"] = json!("Check / Clippy / Test / Await the middle aggregate");
+    mid["failed_jobs"][0]["failed_steps"][0]["name"] = json!("Await the middle aggregate");
+    let mut outer = crafted_job_run(
+        checkout,
+        9_302,
+        &format!(
+            "orbit-dependency-evidence:{outer_record}\nci-await-api: listings=1 not_modified=0 paginated=false\n"
+        ),
+    );
+    outer["failed_jobs"][0]["name"] = json!("Check / Clippy / Test / Await the outer aggregate");
+    outer["failed_jobs"][0]["failed_steps"][0]["name"] = json!("Await the outer aggregate");
+    let mut shard = crafted_job_run(
+        checkout,
+        9_300,
+        "FAIL [ 0.123s] suite::partition_nine_test\nthread 'partition_nine_test' panicked at src/lib.rs:9:1:\nboom\n",
+    );
+    shard["failed_jobs"][0]["name"] = json!("Test partition 9");
+    if !shard_collected {
+        shard["investigated"] = json!(false);
+        shard["evidence_state"] = json!("deferred");
+        shard["log_excerpt"] = json!("");
+    }
+    let errors = if shard_collected {
+        json!([])
+    } else {
+        json!([{
+            "stage": "investigation", "operation": "job_log_budget", "run_id": 8_200,
+            "job_id": 9_300, "retryable": true,
+            "message": "job evidence was not collected because max_job_log_reads was exhausted",
+        }])
+    };
+    json!({"runs": [outer, mid, shard], "retryable_errors": errors})
+}
+
+#[test]
+fn dependency_waiter_chain_is_deferred_while_its_leaf_shard_is_uncollected() {
+    if !super::isolated(
+        "sweep::dependency_waiter_chain_is_deferred_while_its_leaf_shard_is_uncollected",
+    ) {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let deferred_fixture = chained_waiters_beside_shard(&commits[0], false);
+    let deferred = file_waiter_beside_shard(&runtime, &deferred_fixture);
+    assert_eq!(deferred["outcome"], json!("deferred"), "{deferred:#}");
+    assert_eq!(deferred["filed_count"], json!(0), "{deferred:#}");
+    assert_eq!(deferred["pilot_candidate_count"], json!(0), "{deferred:#}");
+    assert_eq!(deferred["deferred_count"], json!(3), "{deferred:#}");
+    let operations: Vec<_> = deferred["deferred"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|entry| entry["reasons"].as_array().unwrap())
+        .map(|reason| (reason["job_id"].clone(), reason["operation"].clone()))
+        .collect();
+    assert!(
+        operations.contains(&(json!(9_301), json!("dependency_log_pending")))
+            && operations.contains(&(json!(9_302), json!("dependency_log_pending"))),
+        "{deferred:#}"
+    );
+    assert!(open_sweep_tasks(&runtime).is_empty());
+
+    let collected_fixture = chained_waiters_beside_shard(&commits[0], true);
+    let collected = file_waiter_beside_shard(&runtime, &collected_fixture);
+    assert_eq!(collected["filed_count"], json!(1), "{collected:#}");
+    assert_eq!(collected["folded_count"], json!(2), "{collected:#}");
+    assert_eq!(collected["deferred_count"], json!(0), "{collected:#}");
+    assert_eq!(open_sweep_tasks(&runtime).len(), 1, "{collected:#}");
+}
+
+#[test]
+fn dependency_waiter_beside_escalated_incomplete_leaf_does_not_file_waiter_or_defer() {
+    if !super::isolated(
+        "sweep::dependency_waiter_beside_escalated_incomplete_leaf_does_not_file_waiter_or_defer",
+    ) {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let fixture = chained_waiters_beside_shard(&commits[0], false);
+    let runs = fixture["runs"].as_array().unwrap();
+    let outer = runs[0].clone();
+    let mid = runs[1].clone();
+    let mut escalated_leaf = runs[2].clone();
+    escalated_leaf["consecutive_sweeps"] = json!(3);
+    escalated_leaf["evidence_gaps"] = json!([{
+        "stage": "investigation",
+        "operation": "job_log_budget",
+        "run_id": 8_200,
+        "job_id": 9_300,
+        "retryable": false,
+        "persistent": true,
+        "consecutive_sweeps": 3,
+        "message": "job evidence was not collected because max_job_log_reads was exhausted",
+    }]);
+
+    let input = super::evidence_input(
+        vec![outer.clone(), mid.clone()],
+        json!({
+            "persistently_incomplete": [escalated_leaf.clone()],
+            "landing_evidence_incomplete": [escalated_leaf.clone()],
+        }),
+    );
+    let filed = super::file_input(&runtime, input).expect("escalated leaf should not fail");
+    assert_eq!(filed["outcome"], json!("current_failures"), "{filed:#}");
+    assert_eq!(filed["filed_count"], json!(0), "{filed:#}");
+    assert_eq!(filed["pilot_candidate_count"], json!(0), "{filed:#}");
+    assert_eq!(filed["pilot_candidates"], json!([]), "{filed:#}");
+    assert_eq!(filed["deferred_count"], json!(0), "{filed:#}");
+    assert_eq!(filed["folded_count"], json!(2), "{filed:#}");
+    assert_eq!(
+        filed["evidence_incomplete"][0]["outcome"],
+        json!("filed"),
+        "{filed:#}"
+    );
+    let escalation_id = filed["evidence_incomplete"][0]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let tasks = open_sweep_tasks(&runtime);
+    assert_eq!(tasks.len(), 1, "{filed:#}");
+    assert_eq!(tasks[0].id, escalation_id);
+    assert!(
+        tasks[0]
+            .tags
+            .iter()
+            .any(|tag| tag == "ci-evidence-incomplete")
+    );
+    for folded in filed["folded"].as_array().unwrap() {
+        assert_eq!(folded["covered_by_task_id"], json!(escalation_id));
+    }
+
+    // A later sweep with the same persistent leaf reuses the escalation owner
+    // and keeps the sweep non-deferred without filing a waiter task.
+    let repeat_input = super::evidence_input(
+        vec![outer.clone(), mid.clone()],
+        json!({
+            "persistently_incomplete": [escalated_leaf.clone()],
+            "landing_evidence_incomplete": [escalated_leaf.clone()],
+        }),
+    );
+    let repeated = super::file_input(&runtime, repeat_input).expect("repeat sweep");
+    assert_eq!(
+        repeated["outcome"],
+        json!("current_failures"),
+        "{repeated:#}"
+    );
+    assert_eq!(repeated["filed_count"], json!(0), "{repeated:#}");
+    assert_eq!(repeated["pilot_candidate_count"], json!(0), "{repeated:#}");
+    assert_eq!(repeated["deferred_count"], json!(0), "{repeated:#}");
+    assert_eq!(
+        repeated["evidence_incomplete"][0]["outcome"],
+        json!("existing"),
+        "{repeated:#}"
+    );
+    assert_eq!(open_sweep_tasks(&runtime).len(), 1, "{repeated:#}");
+
+    // Even when a leaf appears only in `persistently_incomplete` beside an
+    // unrelated complete failure, the waiter still does not file alone.
+    let (_root2, runtime2, commits2) = super::operator_commits("", 1);
+    let other_failure = crafted_job_run(
+        &commits2[0],
+        9_400,
+        "thread 'unrelated_test' panicked at src/lib.rs:5:1:\nbroke\n",
+    );
+    let mut leaf_only = escalated_leaf;
+    leaf_only["run_id"] = json!(8_201);
+    let mut waiter_only = mid;
+    waiter_only["run_id"] = json!(8_201);
+    waiter_only["actual_checkout_shas"] = json!([commits2[0]]);
+    waiter_only["event_reported_head_sha"] = json!(commits2[0]);
+    let mixed_input = super::evidence_input(
+        vec![waiter_only, other_failure],
+        json!({
+            "persistently_incomplete": [leaf_only],
+        }),
+    );
+    let mixed = super::file_input(&runtime2, mixed_input).expect("mixed snapshot");
+    assert_eq!(mixed["outcome"], json!("current_failures"), "{mixed:#}");
+    assert_eq!(mixed["filed_count"], json!(1), "{mixed:#}");
+    assert_eq!(mixed["pilot_candidate_count"], json!(1), "{mixed:#}");
+    assert_eq!(mixed["deferred_count"], json!(0), "{mixed:#}");
+    assert_eq!(mixed["folded_count"], json!(1), "{mixed:#}");
+    assert_eq!(
+        mixed["pilot_candidates"][0]["job"],
+        json!("build"),
+        "{mixed:#}"
+    );
+    assert_eq!(open_sweep_tasks(&runtime2).len(), 1, "{mixed:#}");
 }
 
 #[test]
@@ -1192,11 +1512,6 @@ fn ci_retired_ref_candidates_do_not_starve_an_agent_main_failure() {
     assert_eq!(output["outcome"], json!("current_failures"), "{output:#}");
     assert_eq!(open_sweep_tasks(&workspace.runtime).len(), 1);
 }
-
-/// The merge commit the helper checkout lands, distinct from any workspace head
-/// these tests build.
-const HELPER_MERGE_COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const HELPER_MERGE_PARENT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 fn gh_line(step: &str, payload: &str) -> String {
     format!("{JOB_NAME}\t{step}\t2026-10-10T06:37:01.0000000Z {payload}\n")

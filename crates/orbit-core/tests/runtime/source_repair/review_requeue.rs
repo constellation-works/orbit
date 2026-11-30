@@ -1,9 +1,10 @@
 //! Review-to-backlog updates authenticate a publication before admitting it.
 use super::*;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 
 fn put_in_review(f: &Fixture) {
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -23,7 +24,10 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
     put_in_review(&f);
     let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
     let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
-    let source = serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let source = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let refs = git(&f.repo, &["ls-remote", "origin"]);
     let answer = std::fs::read(&f.answer).unwrap();
     let update = handoff_requeue::plain_backlog(&f, false);
@@ -32,7 +36,7 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
         // than stopping at the incorrectly admitted task update.
         let (run, setup) = published_owner::next(&f);
         let error = execute_deterministic_action(
-            &f.runtime,
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "candidate_resume",
             &json!({}),
             &json!({"job_run_id":run.run_id,"task_ids":[f.task],
@@ -62,7 +66,10 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
         history
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+        )
+        .unwrap(),
         source
     );
     assert_eq!(git(&f.repo, &["ls-remote", "origin"]), refs);
@@ -74,8 +81,8 @@ fn review_publication_snapshot(f: &Fixture) -> Value {
     json!({
         "task": f.runtime.get_task(&f.task).unwrap(),
         "history": f.runtime.get_task_history(&f.task).unwrap(),
-        "source": f.runtime.read_run_state(&f.source.run_id).unwrap(),
-        "run": f.runtime.show_job_run_observed(&f.source.run_id).unwrap(),
+        "source": orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        "run": orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
         "refs": git(&f.repo, &["ls-remote", "origin"]),
         "refs_local": git(&f.repo, &["for-each-ref", "--format=%(refname):%(objectname)"]),
         "forge": std::fs::read(&f.answer).unwrap(),
@@ -200,7 +207,8 @@ fn review_returns_keep_publication_identity_scope_and_check_refusals() {
     ] {
         review_update_refused(&f, edits, "mixed specification and backlog update");
     }
-    let stopped = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let stopped =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     for case in ["live", "mixed tasks", "claimed"] {
         let mut run = stopped.clone();
         match case {
@@ -258,7 +266,7 @@ fn review_returns_refuse_ambiguous_or_unreadable_preservations() {
             "untrusted" => entry.by = "human".into(),
             _ => (),
         }
-        f.runtime
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -276,7 +284,7 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
         let (f, _) = failed_publication::escalated_handoff_fixture(None, None);
         put_in_review(&f);
         if case == "discarded" {
-            f.runtime
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -289,13 +297,15 @@ fn review_returns_refuse_discarded_candidates_and_newer_executions() {
                             to_status: None,
                             operation_id: None,
                             decision: None,
+                            surface: None,
+                            caller: None,
                         }],
                         ..Default::default()
                     },
                 )
                 .unwrap();
         } else {
-            f.runtime
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .insert_job_run(
                     "task_pr_pipeline",
                     1,

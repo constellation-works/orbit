@@ -1,11 +1,10 @@
 use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit};
 
+use super::super::*;
+use super::types;
 use crate::context::{FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate};
 use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
-
-use super::super::*;
-use super::types;
 
 /// Hand the host a `complete_no_diff` for a verified absorbed candidate's
 /// covering commit, as the decision no agent needed to make.
@@ -43,19 +42,26 @@ pub(super) fn settle_absorbed(
         workspace_path: worktree.workspace_path.into(),
         completion_done: ctx.input.get("completion").and_then(Value::as_str) == Some("done"),
         infrastructure: None,
+        completion_observation: false,
     };
     conclude(job, ctx, step, activity, &application, None, None)
 }
 
 pub(super) fn observe_repair_commit(
+    process_env: &orbit_common::Env,
     workspace_path: &str,
     head_before: Option<&str>,
 ) -> Option<FinalRecoveryRepairCommit> {
     let workspace_path = std::path::Path::new(workspace_path).canonicalize().ok()?;
     let head_sha_before = head_before?.to_string();
-    let head_sha = git_output(&workspace_path, &["rev-parse", "--verify", "HEAD^{commit}"]).ok()?;
+    let head_sha = git_output(
+        process_env,
+        &workspace_path,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    )
+    .ok()?;
     if head_sha == head_sha_before
-        || !is_ancestor(&workspace_path, &head_sha_before, &head_sha).ok()?
+        || !is_ancestor(process_env, &workspace_path, &head_sha_before, &head_sha).ok()?
     {
         return None;
     }
@@ -201,13 +207,13 @@ fn completion_hold(
     {
         return None;
     }
-    let rules = ctx.host.completion_hold_rules();
+    let rules = &ctx.host.run_settings().completion_hold_rules;
     if rules.is_empty() {
         return None;
     }
     let evaluated = ctx.host.get_task(&application.task_id).and_then(|task| {
         crate::executor::automation::vcs::completion_hold::evaluate_completion_hold(
-            &rules,
+            rules,
             std::slice::from_ref(&task),
             &crate::executor::automation::vcs::completion_hold::ChangedPaths::NoDiff,
             &ctx.run_id,

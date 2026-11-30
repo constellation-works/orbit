@@ -5,11 +5,11 @@
 //! derives one from evidence the automation would accept for the frozen
 //! batch, and from nothing else.
 
-use std::path::PathBuf;
-
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, TaskComplexity};
 use orbit_types::workflow::automation::CoverageEvidence;
+use std::path::PathBuf;
 
 use super::*;
 
@@ -39,12 +39,12 @@ fn clean_worktree(fixture: &Fixture, name: &str) -> PathBuf {
 }
 
 fn git_commit(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     run_id: &str,
     worktree: &Path,
 ) -> Result<Value, orbit_common::OrbitError> {
-    orbit_engine::execute_deterministic_action(
-        runtime,
+    orbit_core::test_support::fixture_engine::execute_deterministic_action(
+        &orbit_core::test_support::EngineHost::new(runtime),
         "git_commit",
         &json!({}),
         &json!({ "job_run_id": run_id, "workspace_path": worktree }),
@@ -120,8 +120,8 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
             ..Default::default()
         })
         .unwrap();
-    let plain_run = RuntimeHost::insert_job_run(
-        &runtime,
+    let plain_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "task-pr-pipeline",
         1,
         Utc::now(),
@@ -129,8 +129,8 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
         None,
     )
     .unwrap();
-    RuntimeHost::apply_task_automation_update(
-        &runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &plain.id,
         TaskAutomationUpdate {
             job_run_id: Some(plain_run.run_id.clone()),
@@ -197,7 +197,9 @@ fn a_derived_summary_leaves_the_batch_owed() {
 
     // An open review may still write its own summary, so nothing settles.
     with_pull_lookup(&fixture, || {
-        let definition = runtime.auto_task_show(REVIEW_CONSUMER).unwrap().unwrap();
+        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
+            .unwrap()
+            .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the open review");
@@ -210,7 +212,9 @@ fn a_derived_summary_leaves_the_batch_owed() {
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {
-        let definition = runtime.auto_task_show(REVIEW_CONSUMER).unwrap().unwrap();
+        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
+            .unwrap()
+            .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
@@ -224,9 +228,10 @@ fn a_derived_summary_leaves_the_batch_owed() {
     );
     assert!(
         runtime
-            .automation_store()
+            .sqlite_store()
             .unwrap()
-            .automation_receipts(&state.consumer, 10)
+            .read()
+            .and_then(|snapshot| snapshot.automation().receipts(&state.consumer, 10))
             .unwrap()
             .is_empty()
     );
@@ -276,7 +281,9 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         "task", "update", &action_id, "--status", "done", "--force", "--json",
     ]);
     with_pull_lookup(&fixture, || {
-        let definition = runtime.auto_task_show(REVIEW_CONSUMER).unwrap().unwrap();
+        let definition = orbit_core::app::auto_task::auto_task_show(&runtime, REVIEW_CONSUMER)
+            .unwrap()
+            .unwrap();
         evaluate_auto_task(&runtime, &definition, false, Utc::now())
     })
     .expect("evaluate the closed review");
@@ -285,9 +292,10 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
     assert_eq!(state.covered, attempt.batch.through_inclusive, "{state:#?}");
     assert!(state.active.is_none(), "no retry is spent: {state:#?}");
     let receipts = runtime
-        .automation_store()
+        .sqlite_store()
         .unwrap()
-        .automation_receipts(&state.consumer, 10)
+        .read()
+        .and_then(|snapshot| snapshot.automation().receipts(&state.consumer, 10))
         .unwrap();
     assert_eq!(receipts.len(), 1, "{receipts:#?}");
     assert!(

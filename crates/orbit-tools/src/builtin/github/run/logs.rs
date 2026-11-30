@@ -1,7 +1,9 @@
 use orbit_common::OrbitError;
+use orbit_common::protocol::tool_input;
 use serde_json::{Value, json};
 
 use super::super::logs::{LogReadBounds, RunLogRequests, read_run_log_guarded};
+use crate::Tool;
 
 /// Default excerpt size. Small enough that a routine failed-step read costs an
 /// executing agent a few thousand tokens rather than its whole context.
@@ -22,23 +24,15 @@ impl GithubRunLogsTool {
         ctx: &crate::ToolContext,
         input: &Value,
     ) -> Result<RunLogRequests, OrbitError> {
-        orbit_common::protocol::tool_input::reject_unknown_tool_fields(
-            input,
-            &[
-                "run",
-                "job",
-                "scope",
-                "max_bytes",
-                "repo",
-                "step",
-                "byte_start",
-                "byte_end",
-                "line_start",
-                "line_end",
-            ],
-        )?;
+        let schema = self.schema();
+        let fields = schema
+            .parameters
+            .iter()
+            .map(|param| param.name.as_str())
+            .collect::<Vec<_>>();
+        tool_input::reject_unknown_tool_fields(input, &fields)?;
         let requests = RunLogRequests::from_input(input)?
-            .with_log_cache(super::super::log_cache::LogCache::in_data_root());
+            .with_log_cache(super::super::log_cache::LogCache::in_data_root(&ctx.env));
         Ok(match super::super::tool_workspace_dir(ctx) {
             Some(dir) => requests.in_directory(&dir),
             None => requests,
@@ -46,7 +40,7 @@ impl GithubRunLogsTool {
     }
 }
 
-impl crate::Tool for GithubRunLogsTool {
+impl Tool for GithubRunLogsTool {
     fn schema(&self) -> orbit_types::tool::ToolSchema {
         super::super::gh_schema(
             "github.run.logs",
@@ -118,8 +112,13 @@ impl crate::Tool for GithubRunLogsTool {
                 as usize;
         let scope = requests.scope;
         let admission = super::super::quota_admission(ctx);
-        let read =
-            read_run_log_guarded(&requests, LogReadBounds::new(max_bytes), None, &admission)?;
+        let read = read_run_log_guarded(
+            &ctx.env,
+            &requests,
+            LogReadBounds::new(max_bytes),
+            None,
+            &admission,
+        )?;
         if let Some(refusal) = read.throttle_refusal() {
             return Err(refusal);
         }
@@ -141,9 +140,9 @@ impl crate::Tool for GithubRunLogsTool {
             "returned_bytes": log.returned_bytes,
             "total_bytes": log.total_bytes,
             // Which query the excerpt above came from, and — when the
-            // run-scoped read hit its empty/readiness blind spot — the job
-            // whose own log stood in for it, so a reader is never left
-            // guessing what these bytes describe.
+            // run-scoped read hit its empty, readiness or invalid-zip blind
+            // spot — the job whose own log stood in for it, so a reader is
+            // never left guessing what these bytes describe.
             "source": read.source,
             "source_jobs": read.source_jobs,
             "fallback_error": read.fallback_error,

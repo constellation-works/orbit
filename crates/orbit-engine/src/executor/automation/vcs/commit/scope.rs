@@ -1,15 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, claim_new_path_is_safe};
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task,
 };
-
-use crate::context::RuntimeHost;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use super::super::git::{git_output_exact_paths, git_output_paths};
+use crate::context::RunLifecycle;
 
 /// The run-scoped scratch root (`$ORBIT_SCRATCH_DIR`). Repositories normally
 /// ignore it; it is excluded here as well so no selector can deliver scratch.
@@ -37,6 +35,13 @@ pub(super) enum NewPathPolicy {
     Recovery,
 }
 
+/// The run, pipeline step and activity a selector widening records.
+pub(in crate::executor::automation::vcs) struct WideningProvenance<'a> {
+    pub(in crate::executor::automation::vcs) run_id: &'a str,
+    pub(in crate::executor::automation::vcs) step: ContextWideningStep,
+    pub(in crate::executor::automation::vcs) activity: &'a str,
+}
+
 /// Resolve the concrete paths a task run delivers: every tracked change and
 /// every untracked path outside the scratch root. Gitignored output is never
 /// listed. Refusing a path whose name is not UTF-8, a protected claimed path,
@@ -46,14 +51,17 @@ pub(super) enum NewPathPolicy {
 /// Rename detection stays off so both source deletions and destination
 /// additions are available for task attribution and path-scoped commits.
 pub(super) fn task_candidate_paths(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     policy: NewPathPolicy,
 ) -> Result<BTreeSet<String>, OrbitError> {
     let untracked = git_output_exact_paths(
+        process_env,
         workspace_path,
         &["ls-files", "--others", "--exclude-standard", "-z", "--"],
     )?;
     let tracked = git_output_exact_paths(
+        process_env,
         workspace_path,
         &[
             "diff",
@@ -105,7 +113,7 @@ pub(super) fn task_candidate_paths(
         // outside the sandbox. The crate-guide exception stays in this branch:
         // claimed partial snapshots and recovery call `irregular_candidate_paths`
         // directly and keep refusing every symlink.
-        let irregular = owner_refused_candidates(workspace_path, &candidates);
+        let irregular = owner_refused_candidates(process_env, workspace_path, &candidates);
         if !irregular.is_empty() {
             return Err(OrbitError::Execution(format!(
                 "task delivery refused non-regular candidate paths: {irregular:?}. Delivery \
@@ -124,10 +132,11 @@ pub(super) fn task_candidate_paths(
 /// listing when any name is not UTF-8. For listings that feed staging or a
 /// commit, where a lossy name would silently drop or misname a path.
 pub(super) fn exact_delivery_paths(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     args: &[&str],
 ) -> Result<Vec<String>, OrbitError> {
-    let listed = git_output_exact_paths(workspace_path, args)?;
+    let listed = git_output_exact_paths(process_env, workspace_path, args)?;
     refuse_unrepresentable_paths(&listed.unrepresentable)?;
     Ok(listed.paths)
 }
@@ -188,10 +197,14 @@ fn regular_or_removed(workspace_path: &Path, path: &str) -> bool {
 ///
 /// `irregular_candidate_paths` itself stays unconditional. Claimed partial
 /// snapshots and recovery commits call it and must keep refusing every symlink.
-fn owner_refused_candidates(workspace_path: &Path, candidates: &BTreeSet<String>) -> Vec<String> {
+fn owner_refused_candidates(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    candidates: &BTreeSet<String>,
+) -> Vec<String> {
     irregular_candidate_paths(workspace_path, candidates)
         .into_iter()
-        .filter(|path| !admitted_crate_guide_symlink(workspace_path, path, candidates))
+        .filter(|path| !admitted_crate_guide_symlink(process_env, workspace_path, path, candidates))
         .collect()
 }
 
@@ -204,6 +217,7 @@ fn owner_refused_candidates(workspace_path: &Path, candidates: &BTreeSet<String>
 /// directories. The sibling is accepted only as a regular file: a dangling
 /// link, a directory, or another symlink stays refused.
 fn admitted_crate_guide_symlink(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     path: &str,
     candidates: &BTreeSet<String>,
@@ -226,7 +240,7 @@ fn admitted_crate_guide_symlink(
     if !is_regular_file(&crate_dir.join("CLAUDE.md")) {
         return false;
     }
-    candidates.contains(&guide) || tracked_path(workspace_path, &guide)
+    candidates.contains(&guide) || tracked_path(process_env, workspace_path, &guide)
 }
 
 /// The single path component of `crates/<name>/AGENTS.md`, when `path` is
@@ -261,9 +275,10 @@ fn is_regular_file(path: &Path) -> bool {
 }
 
 /// Whether `path` is already in the index. A Git failure refuses the symlink.
-fn tracked_path(workspace_path: &Path, path: &str) -> bool {
+fn tracked_path(process_env: &orbit_common::Env, workspace_path: &Path, path: &str) -> bool {
     let spec = format!(":(literal){path}");
     let Ok(listed) = git_output_paths(
+        process_env,
         workspace_path,
         &["ls-files", "-z", "--error-unmatch", "--", spec.as_str()],
     ) else {
@@ -280,12 +295,14 @@ fn tracked_path(workspace_path: &Path, path: &str) -> bool {
 /// and the exact widening request from the
 /// original admission selectors: every added path they do not cover.
 pub fn validate_claim_new_paths(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     selectors: &[String],
     base: &str,
     candidate: &str,
 ) -> Result<(Vec<String>, Vec<String>), OrbitError> {
     let new_paths = git_output_paths(
+        process_env,
         workspace_path,
         &[
             "diff",
@@ -299,6 +316,7 @@ pub fn validate_claim_new_paths(
         ],
     )?;
     let type_changed_paths = git_output_paths(
+        process_env,
         workspace_path,
         &[
             "diff",
@@ -320,6 +338,7 @@ pub fn validate_claim_new_paths(
         // worktree has not checked out this commit. Inspect the immutable
         // Git tree mode, including replacements of existing tracked files.
         let entry = super::super::git::git_output(
+            process_env,
             workspace_path,
             &["--literal-pathspecs", "ls-tree", candidate, "--", path],
         )?;
@@ -357,17 +376,19 @@ pub fn validate_claim_new_paths(
 /// the first owner in bundle order. A path no selector covers goes to the
 /// task whose agent changed it, else the first task, and that task's
 /// selectors widen to cover it with `step` provenance.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::executor::automation::vcs) fn attribute_candidate_paths<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn attribute_candidate_paths<H: RunLifecycle + ?Sized>(
     host: &H,
-    run_id: &str,
-    step: ContextWideningStep,
-    activity: &str,
+    provenance: WideningProvenance<'_>,
     candidate_paths: &BTreeSet<String>,
     workspace_path: &Path,
     tasks: &[Task],
     unique: bool,
 ) -> BTreeMap<String, BTreeSet<String>> {
+    let WideningProvenance {
+        run_id,
+        step,
+        activity,
+    } = provenance;
     let mut assigned = tasks
         .iter()
         .map(|task| (task.id.clone(), BTreeSet::new()))
@@ -442,7 +463,7 @@ pub(in crate::executor::automation::vcs) fn attribute_candidate_paths<H: Runtime
 
 /// Which participating task's agent changed each path, from the widenings
 /// the tasks' histories record (the first recorded task wins).
-fn agent_changed_paths<'a, H: RuntimeHost + ?Sized>(
+fn agent_changed_paths<'a, H: RunLifecycle + ?Sized>(
     host: &H,
     tasks: &'a [Task],
 ) -> BTreeMap<String, &'a str> {

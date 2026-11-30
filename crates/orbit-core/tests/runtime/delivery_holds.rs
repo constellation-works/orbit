@@ -1,12 +1,14 @@
 //! Completion refusals through the real provider adapter, worker and finalizer.
+#![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 
 use chrono::{Duration, Utc};
-use orbit_core::TaskStatus;
-use orbit_core::application::job::JobRunListParams;
-use orbit_core::metrics::reliability::ReliabilityWindow;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::run::ReliabilityWindow;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
@@ -289,7 +291,7 @@ fn completion_outcome(
         _ => None,
     };
     if let Some(event) = provenance {
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -302,6 +304,8 @@ fn completion_outcome(
                         to_status: None,
                         operation_id: None,
                         decision: None,
+                        surface: None,
+                        caller: None,
                     }],
                     ..Default::default()
                 },
@@ -309,8 +313,7 @@ fn completion_outcome(
             .unwrap();
     }
     let input = json!({"workspace_path": fx.repo, "task_ids": [task]});
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run(
             "delivery_hold_fixture",
             1,
@@ -319,7 +322,7 @@ fn completion_outcome(
             None,
         )
         .unwrap();
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -332,12 +335,12 @@ fn completion_outcome(
             },
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
     if case == "deadline_parked" {
         let hit = fx.repo.join("deadline-hit");
         let _ = orbit_engine::test_support::with_prerequisite_clock(
@@ -352,7 +355,15 @@ fn completion_outcome(
                 if hit.exists() { now + 601_000 } else { now }
             },
             |_, _| {},
-            || fx.runtime.execute_pipeline_run_worker(&run.run_id),
+            || {
+                orbit_core::app::run::execute_pipeline_run_worker(
+                    &orbit_core::test_support::with_runtime_env(
+                        fx.runtime.clone(),
+                        orbit_common::Env::capture(),
+                    ),
+                    &run.run_id,
+                )
+            },
         );
     } else if case == "deadline_infrastructure" {
         let now = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
@@ -369,12 +380,26 @@ fn completion_outcome(
                     }
                 }
             },
-            || fx.runtime.execute_pipeline_run_worker(&run.run_id),
+            || {
+                orbit_core::app::run::execute_pipeline_run_worker(
+                    &orbit_core::test_support::with_runtime_env(
+                        fx.runtime.clone(),
+                        orbit_common::Env::capture(),
+                    ),
+                    &run.run_id,
+                )
+            },
         );
     } else {
-        let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            &run.run_id,
+        );
     }
-    let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     let expected = if refusal.is_some() {
         JobRunState::Held
     } else {
@@ -426,10 +451,8 @@ fn completion_outcome(
             !calls.contains("rerun"),
             "a deadline hold never dispatches a repair"
         );
-        let runs = fx
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
         assert_eq!(
             runs.iter()
                 .map(|row| row.run_id.as_str())
@@ -444,10 +467,14 @@ fn completion_outcome(
         "{case}: refusal preserves the task state"
     );
     if refusal.is_some() {
-        let waited = fx
-            .runtime
-            .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-            .unwrap();
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &fx.runtime,
+            std::slice::from_ref(&run.run_id),
+            1,
+            1,
+            None,
+        )
+        .unwrap();
         let parent = jobs.join("delivery_hold_parent.yaml");
         std::fs::write(&parent, json!({
         "schemaVersion": 2, "kind": "Job", "metadata": {"name": "delivery_hold_parent"},
@@ -458,27 +485,33 @@ fn completion_outcome(
     }).to_string()).unwrap();
         let mut child = serde_json::to_value(&waited.results[0]).unwrap();
         for _ in 0..2 {
-            let result = fx
-                .runtime
-                .run_job_v2_from_yaml(&parent, json!({"result": child}))
-                .unwrap();
+            let result = orbit_core::app::run::run_job_v2_from_yaml(
+                &fx.runtime,
+                &parent,
+                json!({"result": child}),
+            )
+            .unwrap();
             assert!(result.success, "{:?}", result.message);
             assert_eq!(
-                fx.runtime.show_job_run(&result.run_id).unwrap().state,
+                orbit_core::app::run::show_job_run(&fx.runtime, &result.run_id)
+                    .unwrap()
+                    .state,
                 JobRunState::Success
             );
             child = json!({"status": "success", "run_id": result.run_id});
         }
     }
     assert!(
-        fx.runtime
-            .list_job_runs(JobRunListParams {
+        orbit_core::app::run::list_job_runs(
+            &fx.runtime,
+            JobRunListParams {
                 state: Some(expected),
                 ..Default::default()
-            })
-            .unwrap()
-            .iter()
-            .any(|row| row.run_id == run.run_id)
+            }
+        )
+        .unwrap()
+        .iter()
+        .any(|row| row.run_id == run.run_id)
     );
     let metrics = fx
         .runtime
@@ -513,13 +546,16 @@ fn completion_outcome(
         // interrupt the resumed run this test executes in process.
         let released = fx.repo.join("resumed-worker-released");
         crate::worker_fixture::install(&released, "created");
-        let resumed = fx
-            .runtime
-            .submit_resume_run(&run.run_id, Some("operator"), None)
-            .expect("a run held on unreadable completion observations is resumable");
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            &run.run_id,
+            Some("operator"),
+            None,
+        )
+        .expect("a run held on unreadable completion observations is resumable");
         // This one-step job binds its task to the executing run; a pipeline's
         // batch id comes from its worktree checkpoint instead.
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -528,10 +564,16 @@ fn completion_outcome(
                 },
             )
             .unwrap();
-        let executed = fx.runtime.execute_pipeline_run_worker(&resumed.run_id);
+        let executed = orbit_core::app::run::execute_pipeline_run_worker(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            &resumed.run_id,
+        );
         std::fs::write(&released, "").unwrap();
         executed.unwrap();
-        let after = fx.runtime.show_job_run(&resumed.run_id).unwrap();
+        let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
         assert_eq!(fx.runtime.get_task(&task).unwrap().status, TaskStatus::Done);
         let calls = std::fs::read_to_string(&calls).unwrap();

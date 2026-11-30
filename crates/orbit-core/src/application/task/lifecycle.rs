@@ -10,16 +10,22 @@
 //! changes through them.
 
 use orbit_common::OrbitError;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
+use super::params::TaskUpdateParams;
 use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
+use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 
-use super::params::TaskUpdateParams;
+/// Status event recorded when Orbit settles a task to `done` from its delivery
+/// pull request merged outside Orbit (`external_merge`). Like the delivery
+/// pipeline's own completion, the settlement is not an edge of the table
+/// below: the forge's merge, not a caller's claim, is its evidence.
+pub use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 
 const UNAUTHORED_TASK_PLAN_PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
@@ -33,11 +39,93 @@ pub(crate) const FORCED_STATUS_EVENT: &str = "forced";
 /// crew's task without the lifecycle gates; the crew name follows.
 pub(crate) const HUMAN_CREW_BYPASS_NOTE: &str = "human-crew bypass: task is assigned to human crew";
 
-/// Status event recorded when Orbit settles a task to `done` from its delivery
-/// pull request merged outside Orbit (`external_merge`). Like the delivery
-/// pipeline's own completion, the settlement is not an edge of the table
-/// below: the forge's merge, not a caller's claim, is its evidence.
-pub use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+/// Statuses a deliberate claim recovery may choose, before the lifecycle
+/// table narrows them to the task's current status. Recovery fences the
+/// claimed attempt, so it never leaves the task `in-progress` (no run would
+/// own it) and never returns it to `proposed`.
+const CLAIM_RECOVERY_STATUSES: [TaskStatus; 7] = [
+    TaskStatus::Blocked,
+    TaskStatus::Backlog,
+    TaskStatus::Review,
+    TaskStatus::Done,
+    TaskStatus::Archived,
+    TaskStatus::Rejected,
+    TaskStatus::Someday,
+];
+
+/// Recovery guidance shown when a status change is refused because a local run
+/// still owns the task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunOwnershipRecovery {
+    /// Human CLI / dashboard surfaces that accept `--force` / `force: true`.
+    ForceAvailable,
+    /// Agent, MCP, and tool surfaces (`orbit.task.update` has no `force`).
+    WaitOrAskOperator,
+}
+
+/// Whether `label` is an application consent's actor (`application:<id>`).
+///
+/// A consent scope names no `force`, so its caller never gets `--force`
+/// guidance even though it writes as an operator-class decision.
+pub(crate) fn is_application_consent_actor(label: &str) -> bool {
+    label.trim().starts_with("application:")
+}
+
+/// Choose run-ownership refusal recovery for the current caller and surface.
+///
+/// Only human CLI and dashboard (`TaskWriteSurface::Web`) callers without an
+/// agent identity or envelope can pass `--force`; MCP (`TaskWriteSurface::Mcp`),
+/// attributed agent callers, agent envelopes, and application consent callers
+/// cannot.
+pub(crate) fn run_ownership_recovery_for_caller(
+    actor_kind: ActorKind,
+    operator_authority: bool,
+    canonical_agent: Option<&str>,
+    canonical_model: Option<&str>,
+) -> RunOwnershipRecovery {
+    let surface = super::current_task_write_provenance().and_then(|provenance| provenance.surface);
+    if surface == Some(orbit_types::task::TaskWriteSurface::Mcp) {
+        return RunOwnershipRecovery::WaitOrAskOperator;
+    }
+    let agent_declared = canonical_agent.is_some()
+        || canonical_model.is_some()
+        || actor_kind == ActorKind::Agent
+        || orbit_common::governance::authorization::agent_context_declared(
+            &orbit_common::Env::capture(),
+        );
+    if agent_declared {
+        return RunOwnershipRecovery::WaitOrAskOperator;
+    }
+    if operator_authority || surface == Some(orbit_types::task::TaskWriteSurface::Web) {
+        RunOwnershipRecovery::ForceAvailable
+    } else {
+        RunOwnershipRecovery::WaitOrAskOperator
+    }
+}
+
+/// Choose run-ownership refusal recovery for a caller whose identity was
+/// resolved by a guarded lifecycle write. `application_consent` marks a
+/// decision answered through an application consent: it writes as the
+/// runtime's own human actor, so its label does not show the consent.
+pub(crate) fn run_ownership_recovery_for_identity(
+    actor_kind: ActorKind,
+    canonical_agent: Option<&str>,
+    canonical_model: Option<&str>,
+    effective_label: &str,
+    application_consent: bool,
+) -> RunOwnershipRecovery {
+    let operator_authority = canonical_agent.is_none()
+        && canonical_model.is_none()
+        && actor_kind == ActorKind::Human
+        && !super::helpers::is_automation_actor(effective_label)
+        && !application_consent;
+    run_ownership_recovery_for_caller(
+        actor_kind,
+        operator_authority,
+        canonical_agent,
+        canonical_model,
+    )
+}
 
 /// Refuse an ordinary surface's status change while a local run owns the
 /// task. Call under the task write lock, before recording any field edits.
@@ -46,13 +134,20 @@ pub use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 pub(crate) fn ensure_status_change_not_run_owned(
     runtime: &OrbitRuntime,
     id: &str,
+    recovery: RunOwnershipRecovery,
 ) -> Result<(), OrbitError> {
     if let Some((run_id, state)) = live_local_run_owning(runtime, id)? {
+        let guidance = match recovery {
+            RunOwnershipRecovery::ForceAvailable => "stop the run first or use --force to override",
+            RunOwnershipRecovery::WaitOrAskOperator => {
+                "wait for the run to finish or ask the operator to stop it"
+            }
+        };
         return Err(OrbitError::force_overridable_run_owned(
             run_id.clone(),
             state.to_string(),
             format!(
-                "status change refused: local run '{run_id}' still owns this task ({state}); stop the run first or use --force to override"
+                "status change refused: local run '{run_id}' still owns this task ({state}); {guidance}"
             ),
         ));
     }
@@ -215,20 +310,6 @@ pub(crate) fn ensure_status_change_allowed(
     }
 }
 
-/// Statuses a deliberate claim recovery may choose, before the lifecycle
-/// table narrows them to the task's current status. Recovery fences the
-/// claimed attempt, so it never leaves the task `in-progress` (no run would
-/// own it) and never returns it to `proposed`.
-const CLAIM_RECOVERY_STATUSES: [TaskStatus; 7] = [
-    TaskStatus::Blocked,
-    TaskStatus::Backlog,
-    TaskStatus::Review,
-    TaskStatus::Done,
-    TaskStatus::Archived,
-    TaskStatus::Rejected,
-    TaskStatus::Someday,
-];
-
 /// The statuses a claim recovery may move `task` to: every recovery status
 /// the lifecycle table allows from the task's status, with `done` only when
 /// it would pass the ordinary completion gates now. Advisory for a picker:
@@ -330,16 +411,18 @@ pub(crate) fn ensure_completion_run_stopped(
         if run_id.is_empty() || !visited.insert(run_id.to_string()) {
             continue;
         }
-        let Some(run) = runtime.stored_job_run(run_id)? else {
+        let Some(run) = crate::app::port::TaskJob(runtime).stored_job_run(run_id)? else {
             continue;
         };
-        if Some(run_id) != calling_run_id && runtime.run_owner_verified(&run) {
+        if Some(run_id) != calling_run_id
+            && crate::app::port::TaskJob(runtime).run_owner_verified(&run)
+        {
             return Err(OrbitError::TaskCompletionLiveRun {
                 task_id: task.id.clone(),
                 run_id: run_id.to_string(),
             });
         }
-        if let Some(state) = runtime.stored_run_state(run_id)? {
+        if let Some(state) = crate::app::port::TaskJob(runtime).stored_run_state(run_id)? {
             pending.extend(
                 state
                     .child_dispatches
@@ -411,7 +494,7 @@ fn completion_evidence_present(
         return Ok(false);
     };
 
-    Ok(runtime
+    Ok(crate::app::port::TaskJob(runtime)
         .stored_job_run(job_run_id)?
         .is_some_and(|run| run.state == JobRunState::Success))
 }

@@ -1,11 +1,10 @@
 //! Shared fixture Git setup and reads must stay off an inherited repository.
 
+use orbit_common::test_env;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use orbit_common::test_env;
 use tempfile::tempdir;
 
 use crate::git_repo;

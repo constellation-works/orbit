@@ -1,26 +1,17 @@
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
 
+/// The environment variable a shell reads its attention wait grant from.
+/// A flag would put the token in the process list.
+pub use crate::env_vars::ORBIT_ATTENTION_WAIT_TOKEN as ATTENTION_WAIT_TOKEN_ENV;
+
 /// The MCP client name the federated aggregator initializes its hops with.
 /// A destination honours `candidate_read` only from a session that names it.
 pub const ATTENTION_AGGREGATOR_CLIENT: &str = "orbit-federated-mux";
-/// The environment variable a shell reads its attention wait grant from.
-/// A flag would put the token in the process list.
-pub const ATTENTION_WAIT_TOKEN_ENV: &str = "ORBIT_ATTENTION_WAIT_TOKEN";
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-operation_registry! {
-    noun: ATTENTION;
-    /// Attention operations.
-    pub enum AttentionVerb;
-    /// Shared attention operation registry.
-    pub const ATTENTION_OPERATIONS;
-    {
-        /// Derive current operator waits.
-        Query => QUERY,
-    }
-}
 /// Attention's root CLI and tool declaration.
 pub const ATTENTION: NounSpec<AttentionVerb> = NounSpec {
     cli_name: "attention",
@@ -38,9 +29,11 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("blocked"),
     EnumValue::plain("decision_open"),
     EnumValue::plain("review_waiting"),
+    EnumValue::plain("review_delivery_stalled"),
     EnumValue::plain("run_failed"),
     EnumValue::plain("run_stuck"),
     EnumValue::plain("claim_stale"),
+    EnumValue::plain("delivery_stale_base"),
     EnumValue::plain("ci_red"),
     EnumValue::plain("friction_untriaged"),
     EnumValue::plain("host_unhealthy"),
@@ -49,6 +42,8 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("routine_tripped"),
     EnumValue::plain("drain_paused"),
     EnumValue::plain("drain_breaker_open"),
+    EnumValue::plain("held_ready"),
+    EnumValue::plain("provider_limit_wait"),
 ];
 const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("low"),
@@ -60,7 +55,11 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     verb: AttentionVerb::Query,
     cli_path: &["query"],
     tool_name: "orbit.attention",
-    tool_description: "List operator waits and suggested next actions; use at session start or on-call triage, checking degraded sources before treating an empty result as clear. Details: installed Orbit skill `references/attention-reading.md`.",
+    tool_description: concat!(
+        "List operator waits and next actions, including `review_delivery_stalled`. ",
+        "Check degraded before trusting an empty result. ",
+        "See the Orbit skill's `references/attention-reading.md`.",
+    ),
     cli_about: "List what waits on an operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -180,3 +179,15 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+operation_registry! {
+    noun: ATTENTION;
+    /// Attention operations.
+    pub enum AttentionVerb;
+    /// Shared attention operation registry.
+    pub const ATTENTION_OPERATIONS;
+    {
+        /// Derive current operator waits.
+        Query => QUERY,
+    }
+}

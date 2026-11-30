@@ -2,25 +2,152 @@
 //! the body keeps refreshing; settings-only forks migrate back under
 //! management, and body forks are preserved and reported [ORB-14909].
 
+use chrono::Utc;
+use orbit_common::security::release::sha256_hex;
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_types::workflow::automation::{Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use chrono::Utc;
-use orbit_common::security::release::sha256_hex;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
-use orbit_types::workflow::automation::{Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK};
-use serde_json::{Value, json};
 
 use crate::isolated_cli_fixture::Fixture;
 
 const SETTINGS_FILE: &str = ".orbit-auto-task-settings.json";
 const MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
+const RUN_FAILURE: &str = "run-failure-patterns";
+
+const DELIVERY_TRIGGER: &str = concat!(
+    r#"{"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"#,
+    r#""coverage":"landed_code_review_v1","max_items":20,"retries":0}"#,
+);
+
+const UNRELATED_TRIGGER: &str = concat!(
+    r#"{"branch":"unrelated-delivery","threshold":1,"max_wait_minutes":60,"#,
+    r#""coverage":"landed_code_review_v1","max_items":20,"retries":0}"#,
+);
+
+/// Foreground `run_job_v2_from_yaml` refuses auto-task steps. Submit the job
+/// the way an operator does, and let this process's substitute worker execute
+/// the detached run until the step parks.
+const AUTO_TASK_JOB_WORKER: &str = "auto_task_settings_cli::execute_submitted_auto_task_job";
+
+const AUTO_TASK_WORKER_RUN_ENV: &str = "ORBIT_TEST_AUTO_TASK_RUN";
+
+/// How long a submitted auto-task step may take to park before the fixture
+/// terminates its worker.
+const AUTO_TASK_PARK_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Records the worker's own PID before `exec`, so the fixture knows the
+/// identity of the child it launched even if the worker stalls before it
+/// claims its run (the run records a PID only on that claim).
+const AUTO_TASK_WORKER_LAUNCH: &str = r#"echo $$ > "$0.tmp" && mv "$0.tmp" "$0" && exec "$@""#;
+
+/// Kills and reaps an unrelated bystander process on drop.
+struct Bystander(std::process::Child);
+
+impl Drop for Bystander {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Owns the detached substitute worker of one submitted run. Termination is
+/// bound to the PID the launched worker recorded for itself, never to a
+/// command-line pattern, so it cannot signal another run's worker. Dropping the
+/// guard (including on unwind) terminates and reaps that worker.
+struct AutoTaskWorkerGuard<'a> {
+    runtime: &'a orbit_core::runtime::OrbitRuntime,
+    run_id: String,
+    pid_file: PathBuf,
+}
+
+impl AutoTaskWorkerGuard<'_> {
+    /// The launched worker's PID, once it has recorded one.
+    fn worker_pid(&self, wait: Duration) -> Option<u32> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let recorded = fs::read_to_string(&self.pid_file)
+                .ok()
+                .and_then(|pid| pid.trim().parse().ok());
+            if let Some(pid) = recorded {
+                return Some(pid);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// SIGKILL the worker's process group if this process has not reaped it
+    /// yet, then wait for the launch observer to reap it. Returns whether the
+    /// worker is reaped. Idempotent, and never panics (it also runs while
+    /// unwinding).
+    fn terminate_and_reap(&self) -> bool {
+        let Some(pid) = self.worker_pid(Duration::from_secs(10)) else {
+            return false;
+        };
+        let workspace = &self.runtime.paths().repo_root;
+        let reaped = || {
+            orbit_core::test_support::pipeline_worker_observer_completed(
+                workspace,
+                &self.run_id,
+                pid,
+            )
+        };
+        // Until the observer reaps the child, its PID cannot be reused, so
+        // these signals can only reach the worker this fixture launched. The
+        // worker is its own session (and group) leader, so the group signal
+        // also ends anything it spawned.
+        if !reaped() {
+            // SAFETY: `pid` is this run's unreaped child; SIGKILL only ends it
+            // and its own process group.
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !reaped() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+}
+
+impl Drop for AutoTaskWorkerGuard<'_> {
+    fn drop(&mut self) {
+        self.terminate_and_reap();
+    }
+}
+
 fn definition_path(fixture: &Fixture, name: &str) -> PathBuf {
     let shown = fixture.json(&["auto-task", "show", name, "--json"]);
     PathBuf::from(shown["definition_source"]["path"].as_str().unwrap())
+}
+
+/// `run-failure-patterns` is a demoted default [ORB-27816]: a fresh workspace
+/// no longer seeds it, but an operator who kept a copy has one. Plant the
+/// bundled body as that copy beside the seeded definitions.
+fn kept_run_failure_copy(fixture: &Fixture) -> PathBuf {
+    let dir = definition_path(fixture, "qa-sweep")
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let path = dir.join(format!("{RUN_FAILURE}.yaml"));
+    fs::write(
+        &path,
+        include_str!("../../../orbit-core/assets/auto_tasks/run-failure-patterns.yaml"),
+    )
+    .unwrap();
+    path
 }
 
 fn read_json(path: &Path) -> Value {
@@ -281,6 +408,7 @@ fn settings_only_fork_migrates_and_a_body_fork_is_preserved_and_reported() {
 
 fn older_shipped_bodies_upgrade_with_settings_and_custom_bodies_stay_forked() {
     let fixture = Fixture::new();
+    kept_run_failure_copy(&fixture);
     let sources: Value = serde_json::from_str(include_str!(
         "../fixtures/auto-task-body-history/sources.json"
     ))
@@ -289,12 +417,11 @@ fn older_shipped_bodies_upgrade_with_settings_and_custom_bodies_stay_forked() {
     let doc_duties = sources["doc-duties"]["669d9bbdc91fd9e639394e35c826f26492a5a847"]
         .as_str()
         .unwrap();
+    // run-failure-patterns is a demoted default [ORB-27816]: sync releases its
+    // copy rather than upgrading it, so its older bodies are checked by the
+    // kept-copy tests below.
     for (name, older) in [
         ("doc-duties", doc_duties),
-        (
-            "run-failure-patterns",
-            include_str!("../fixtures/auto-task-body-history/run-failure-patterns.yaml"),
-        ),
         (
             "delivery-code-review",
             include_str!("../fixtures/auto-task-body-history/delivery-code-review.yaml"),
@@ -420,16 +547,123 @@ fn older_shipped_bodies_upgrade_with_settings_and_custom_bodies_stay_forked() {
         );
         assert!(!message.contains("stale shipped body"), "{message}");
         let sync = fixture.json(&["workspace", "sync", "--json"]);
-        assert_eq!(sync_outcome(&sync, "run-failure-patterns"), "preserved");
+        // An untracked kept copy has nothing for managed reconciliation to
+        // act on, so sync reports no action for it; the content checks below
+        // are what prove the edit survives.
+        assert_eq!(sync_outcome(&sync, "run-failure-patterns"), "");
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         let shown = fixture.json(&["auto-task", "show", "run-failure-patterns", "--json"]);
         assert_eq!(shown["layering"]["body"], "forked");
     }
 }
 
+/// The kept copy an upgraded workspace holds after `orbit workspace sync`: an
+/// older release tracked `body`'s bytes, then sync released that provenance.
+fn released_kept_run_failure_copy(fixture: &Fixture, body: &str) -> PathBuf {
+    let path = kept_run_failure_copy(fixture);
+    fs::write(&path, body).unwrap();
+    set_manifest_digest(
+        path.parent().unwrap(),
+        RUN_FAILURE,
+        Some(sha256_hex(body.as_bytes())),
+    );
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, RUN_FAILURE), "migrated");
+    path
+}
+
+#[test]
+fn kept_run_failure_settings_edit_after_sync_is_not_reported_stale() {
+    let fixture = Fixture::new();
+    let bundled = include_str!("../../../orbit-core/assets/auto_tasks/run-failure-patterns.yaml");
+    released_kept_run_failure_copy(&fixture, bundled);
+    // The operator edits only a setting, so the body still matches the bundle.
+    fixture.json(&[
+        "auto-task",
+        "update",
+        RUN_FAILURE,
+        "--crew",
+        "opus",
+        "--json",
+    ]);
+    // Sync cannot move a kept copy's settings, so doctor must not report them.
+    let row = auto_task_doctor_row(&fixture);
+    assert_eq!(row["status"], "ok", "{row}");
+}
+
+#[test]
+fn kept_run_failure_older_shipped_body_is_not_a_sync_remedy_before_or_after_sync() {
+    let fixture = Fixture::new();
+    let path = kept_run_failure_copy(&fixture);
+    let dir = path.parent().unwrap().to_path_buf();
+    // An older shipped body that omits the host-aware deduplication contract.
+    let older = include_str!("../fixtures/auto-task-body-history/run-failure-patterns.yaml");
+    fs::write(&path, older).unwrap();
+    set_manifest_digest(&dir, RUN_FAILURE, Some(sha256_hex(older.as_bytes())));
+
+    // Before sync the manifest still tracks these bytes.
+    assert_kept_run_failure_stale_contract_only(&auto_task_doctor_row(&fixture));
+
+    let sync = fixture.json(&["workspace", "sync", "--json"]);
+    assert_eq!(sync_outcome(&sync, RUN_FAILURE), "migrated");
+    // After sync the provenance is released and the file is left as it was.
+    assert_eq!(fs::read_to_string(&path).unwrap(), older);
+    assert_kept_run_failure_stale_contract_only(&auto_task_doctor_row(&fixture));
+}
+
+/// The older body is never a shipped default that sync upgrades, so the only
+/// finding is its stale contract, and its remedy is not `orbit workspace sync`.
+fn assert_kept_run_failure_stale_contract_only(row: &Value) {
+    assert_eq!(row["status"], "warning", "{row}");
+    let message = row["message"].as_str().unwrap();
+    let remediation = row["remediation"].as_str().unwrap();
+    assert!(!message.contains("stale shipped"), "{message}");
+    assert!(!message.contains("only in settings"), "{message}");
+    assert!(message.contains("Stale contract"), "{message}");
+    assert!(!remediation.contains("workspace sync"), "{remediation}");
+}
+
+#[test]
+fn unparsable_kept_run_failure_copy_is_faulty_without_a_collision_warning() {
+    let fixture = Fixture::new();
+    let path = kept_run_failure_copy(&fixture);
+    fs::write(&path, "name: run-failure-patterns\ntemplate: [unclosed\n").unwrap();
+    let row = auto_task_doctor_row(&fixture);
+    let message = row["message"].as_str().unwrap();
+    let remediation = row["remediation"].as_str().unwrap();
+    assert!(message.contains("faulty"), "{message}");
+    assert!(!message.contains("collides"), "{message}");
+    assert!(!remediation.contains("workspace sync"), "{remediation}");
+}
+
+#[test]
+fn kept_run_failure_body_fork_does_not_name_sync_as_its_remedy() {
+    let fixture = Fixture::new();
+    let bundled = include_str!("../../../orbit-core/assets/auto_tasks/run-failure-patterns.yaml");
+    // The bundled body carries the host-aware contract, so the fork's own remedy is what doctor reports.
+    let path = kept_run_failure_copy(&fixture);
+    let forked = bundled.replacen("title: ", "title: Operator body edit ", 1);
+    assert_ne!(forked, bundled);
+    fs::write(&path, &forked).unwrap();
+
+    let row = auto_task_doctor_row(&fixture);
+    let message = row["message"].as_str().unwrap();
+    assert!(
+        message.contains("`run-failure-patterns` is a body fork"),
+        "{message}"
+    );
+    let remediation = row["remediation"].as_str().unwrap();
+    assert!(
+        !remediation.contains("workspace sync"),
+        "a kept copy's body fork is not managed by sync: {remediation}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), forked);
+}
+
 #[test]
 fn stale_run_failure_contract_holds_mint_and_adopt_preserves_customizations() {
     let fixture = Fixture::new();
+    kept_run_failure_copy(&fixture);
     let path = definition_path(&fixture, "run-failure-patterns");
     let dir = path.parent().unwrap().to_path_buf();
     let bundled = fs::read_to_string(&path).unwrap();
@@ -575,10 +809,6 @@ fn stale_run_failure_contract_holds_mint_and_adopt_preserves_customizations() {
     assert_eq!(minted["title"], "[auto-task] Operator security title");
 }
 
-const RUN_FAILURE: &str = "run-failure-patterns";
-const DELIVERY_TRIGGER: &str = r#"{"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0}"#;
-const UNRELATED_TRIGGER: &str = r#"{"branch":"unrelated-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0}"#;
-
 /// Job-step admission, a condition fire and a due delivery all hold a stale
 /// run-failure body with the manual mint's error, and mint again once that
 /// body carries the bundled contract. An unrelated definition keeps minting.
@@ -595,6 +825,7 @@ fn stale_run_failure_contract_holds_job_step_and_automation_mints() {
             .copied(),
     );
     let fixture = Fixture::new();
+    kept_run_failure_copy(&fixture);
     write_stale_run_failure_body(&fixture);
     auto_task_tool(
         &fixture,
@@ -915,14 +1146,17 @@ fn assert_contract_present(fixture: &Fixture, task: &Value) {
     );
 }
 
-fn open_runtime(fixture: &Fixture) -> orbit_core::OrbitRuntime {
+fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap_or_else(|error| panic!("resolve roots: {error}"));
-    RegisteredRuntimeFactory::open_resolved_roots(roots)
+    orbit_cmd::test_support::open_resolved_roots(roots)
+        .map(orbit_core::composition::Opening::into_runtime)
         .unwrap_or_else(|error| panic!("runtime: {error}"))
-        .with_actor(orbit_core::ActorIdentity::human("fixture"))
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "fixture",
+        ))
 }
 
 fn runtime_roots(fixture: &Fixture) -> (PathBuf, PathBuf) {
@@ -931,16 +1165,6 @@ fn runtime_roots(fixture: &Fixture) -> (PathBuf, PathBuf) {
         fixture.root.clone(),
         PathBuf::from(shown["orbit_root"].as_str().unwrap()),
     )
-}
-
-/// Kills and reaps an unrelated bystander process on drop.
-struct Bystander(std::process::Child);
-
-impl Drop for Bystander {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 fn process_alive(pid: u32) -> bool {
@@ -954,7 +1178,11 @@ fn stalled_worker_pid(guard: &AutoTaskWorkerGuard<'_>) -> u32 {
         .unwrap_or_else(|| panic!("no worker pid for {}", guard.run_id))
 }
 
-fn assert_worker_terminated_and_reaped(runtime: &orbit_core::OrbitRuntime, run_id: &str, pid: u32) {
+fn assert_worker_terminated_and_reaped(
+    runtime: &orbit_core::runtime::OrbitRuntime,
+    run_id: &str,
+    pid: u32,
+) {
     assert!(
         orbit_core::test_support::pipeline_worker_observer_completed(
             &runtime.paths().repo_root,
@@ -992,7 +1220,7 @@ fn stalled_auto_task_worker_is_terminated_and_reaped_on_timeout_and_unwind() {
             "600".to_string(),
         ],
     );
-    let runtime = orbit_core::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("runtime: {error}"));
     let bystander = Bystander(
         std::process::Command::new("/bin/sleep")
@@ -1044,17 +1272,6 @@ fn stalled_auto_task_worker_is_terminated_and_reaped_on_timeout_and_unwind() {
     );
 }
 
-/// Foreground `run_job_v2_from_yaml` refuses auto-task steps. Submit the job
-/// the way an operator does, and let this process's substitute worker execute
-/// the detached run until the step parks.
-const AUTO_TASK_JOB_WORKER: &str = "auto_task_settings_cli::execute_submitted_auto_task_job";
-
-const AUTO_TASK_WORKER_RUN_ENV: &str = "ORBIT_TEST_AUTO_TASK_RUN";
-
-/// How long a submitted auto-task step may take to park before the fixture
-/// terminates its worker.
-const AUTO_TASK_PARK_TIMEOUT: Duration = Duration::from_secs(90);
-
 fn install_auto_task_job_worker(global: &Path, workspace: &Path) {
     orbit_common::test_env::assert_child_test_exists(AUTO_TASK_JOB_WORKER);
     let exe = std::env::current_exe().unwrap_or_else(|error| panic!("test exe: {error}"));
@@ -1077,11 +1294,6 @@ fn install_auto_task_job_worker(global: &Path, workspace: &Path) {
         ],
     );
 }
-
-/// Records the worker's own PID before `exec`, so the fixture knows the
-/// identity of the child it launched even if the worker stalls before it
-/// claims its run (the run records a PID only on that claim).
-const AUTO_TASK_WORKER_LAUNCH: &str = r#"echo $$ > "$0.tmp" && mv "$0.tmp" "$0" && exec "$@""#;
 
 fn auto_task_worker_pid_file(global: &Path, run_id: &str) -> PathBuf {
     global.join(format!("{run_id}.auto-task-worker.pid"))
@@ -1113,10 +1325,10 @@ fn execute_submitted_auto_task_job() {
     let workspace =
         std::env::var_os("ORBIT_TEST_AUTO_TASK_WORKSPACE").expect("worker workspace root");
     let run = std::env::var("ORBIT_TEST_AUTO_TASK_RUN").expect("worker run id");
-    let runtime = orbit_core::OrbitRuntime::from_roots(Path::new(&global), Path::new(&workspace))
-        .unwrap_or_else(|error| panic!("worker runtime: {error}"));
-    runtime
-        .execute_pipeline_run_worker(&run)
+    let runtime =
+        orbit_core::runtime::OrbitRuntime::from_roots(Path::new(&global), Path::new(&workspace))
+            .unwrap_or_else(|error| panic!("worker runtime: {error}"));
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
 
@@ -1136,7 +1348,7 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
     let path = write_auto_task_job(fixture, job, auto_task);
     let (global, workspace) = runtime_roots(fixture);
     install_auto_task_job_worker(&global, &workspace);
-    let runtime = orbit_core::OrbitRuntime::from_roots(&global, &workspace)
+    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(&global, &workspace)
         .unwrap_or_else(|error| panic!("{job} runtime: {error}"));
     let guard = submit_auto_task_job(&runtime, &global, &path, job, auto_task);
     await_auto_task_park(&runtime, job, &guard, AUTO_TASK_PARK_TIMEOUT)
@@ -1145,28 +1357,29 @@ fn run_auto_task_step(fixture: &Fixture, job: &str, auto_task: &str) -> String {
 /// Submit the job and own its worker from the moment the run exists, so an
 /// unwind anywhere after submission still terminates and reaps it.
 fn submit_auto_task_job<'a>(
-    runtime: &'a orbit_core::OrbitRuntime,
+    runtime: &'a orbit_core::runtime::OrbitRuntime,
     global: &Path,
     path: &Path,
     job: &str,
     auto_task: &str,
 ) -> AutoTaskWorkerGuard<'a> {
-    let submitted = runtime
-        .submit_job_run(
-            path.to_str().unwrap_or_else(|| panic!("{job} path")),
-            json!({}),
-            Some("test"),
-        )
-        .unwrap_or_else(|error| panic!("{job} ({auto_task}) submit: {error}"));
+    let submitted = orbit_core::app::run::submit_job_run(
+        runtime,
+        path.to_str().unwrap_or_else(|| panic!("{job} path")),
+        json!({}),
+        Some("test"),
+    )
+    .unwrap_or_else(|error| panic!("{job} ({auto_task}) submit: {error}"));
+    let pid_file = auto_task_worker_pid_file(global, &submitted.run_id);
     AutoTaskWorkerGuard {
         runtime,
-        pid_file: auto_task_worker_pid_file(global, &submitted.run_id),
         run_id: submitted.run_id,
+        pid_file,
     }
 }
 
 fn await_auto_task_park(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     job: &str,
     guard: &AutoTaskWorkerGuard<'_>,
     timeout: Duration,
@@ -1188,8 +1401,7 @@ fn await_auto_task_park(
     if let Some(reason) = parked_after_worker_exit(runtime, job, run_id) {
         return reason;
     }
-    let run = runtime
-        .show_job_run(run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     panic!(
         "{job} run {run_id} did not park within {timeout:?} ({:?}); worker terminated and reaped: {reaped}; worker log:\n{}",
@@ -1198,88 +1410,14 @@ fn await_auto_task_park(
     );
 }
 
-/// Owns the detached substitute worker of one submitted run. Termination is
-/// bound to the PID the launched worker recorded for itself, never to a
-/// command-line pattern, so it cannot signal another run's worker. Dropping the
-/// guard (including on unwind) terminates and reaps that worker.
-struct AutoTaskWorkerGuard<'a> {
-    runtime: &'a orbit_core::OrbitRuntime,
-    run_id: String,
-    pid_file: PathBuf,
-}
-
-impl AutoTaskWorkerGuard<'_> {
-    /// The launched worker's PID, once it has recorded one.
-    fn worker_pid(&self, wait: Duration) -> Option<u32> {
-        let deadline = Instant::now() + wait;
-        loop {
-            let recorded = fs::read_to_string(&self.pid_file)
-                .ok()
-                .and_then(|pid| pid.trim().parse().ok());
-            if let Some(pid) = recorded {
-                return Some(pid);
-            }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// SIGKILL the worker's process group if this process has not reaped it
-    /// yet, then wait for the launch observer to reap it. Returns whether the
-    /// worker is reaped. Idempotent, and never panics (it also runs while
-    /// unwinding).
-    fn terminate_and_reap(&self) -> bool {
-        let Some(pid) = self.worker_pid(Duration::from_secs(10)) else {
-            return false;
-        };
-        let workspace = &self.runtime.paths().repo_root;
-        let reaped = || {
-            orbit_core::test_support::pipeline_worker_observer_completed(
-                workspace,
-                &self.run_id,
-                pid,
-            )
-        };
-        // Until the observer reaps the child, its PID cannot be reused, so
-        // these signals can only reach the worker this fixture launched. The
-        // worker is its own session (and group) leader, so the group signal
-        // also ends anything it spawned.
-        if !reaped() {
-            // SAFETY: `pid` is this run's unreaped child; SIGKILL only ends it
-            // and its own process group.
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
-                libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !reaped() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        true
-    }
-}
-
-impl Drop for AutoTaskWorkerGuard<'_> {
-    fn drop(&mut self) {
-        self.terminate_and_reap();
-    }
-}
-
 /// The park text, once this process has reaped the substitute worker.
 /// A worker that exits without parking fails the test.
 fn parked_after_worker_exit(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     job: &str,
     run_id: &str,
 ) -> Option<String> {
-    let run = runtime
-        .show_job_run(run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     let pid = run.pid?;
     if !orbit_core::test_support::pipeline_worker_observer_completed(
@@ -1289,8 +1427,7 @@ fn parked_after_worker_exit(
     ) {
         return None;
     }
-    let parked = runtime
-        .read_run_state(run_id)
+    let parked = orbit_core::app::run::read_run_state(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} state {run_id}: {error}"))
         .and_then(|state| state.parked_wait().map(|park| park.reason.clone()));
     Some(parked.unwrap_or_else(|| {
@@ -1302,8 +1439,8 @@ fn parked_after_worker_exit(
     }))
 }
 
-fn worker_log(runtime: &orbit_core::OrbitRuntime, run_id: &str) -> String {
-    match runtime.read_pipeline_worker_log(run_id) {
+fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> String {
+    match orbit_core::app::run::read_pipeline_worker_log(runtime, run_id) {
         Ok(Some(snapshot)) => snapshot
             .content
             .unwrap_or_else(|| "(empty worker log)".to_string()),
@@ -1313,10 +1450,12 @@ fn worker_log(runtime: &orbit_core::OrbitRuntime, run_id: &str) -> String {
 }
 
 fn evaluate_named(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     name: &str,
 ) -> orbit_types::workflow::automation::AutomationDiagnostic {
-    let definition = runtime.auto_task_show(name).unwrap().expect(name);
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime, name)
+        .unwrap()
+        .expect(name);
     evaluate_auto_task(runtime, &definition, false, Utc::now())
         .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
@@ -1334,31 +1473,34 @@ fn commit_file(fixture: &Fixture, name: &str, content: &str) -> SourceRevision {
 
 fn land_delivery(
     fixture: &Fixture,
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     name: &str,
     branch: &str,
     file: &str,
 ) {
     let consumer = consumer_key(runtime, "auto-task", name).unwrap();
-    let store = runtime.automation_store().unwrap();
+    let store = runtime.sqlite_store().unwrap();
     let state = store
-        .automation_state(&consumer)
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
         .unwrap()
         .unwrap_or_else(|| panic!("{name} has no delivery state after baseline"));
     let landed = commit_file(fixture, file, "landed\n");
     store
-        .automation_record_delivery_intent(&Delivery {
-            key: format!("direct:{}:{branch}:{}", state.repository, landed.commit),
-            repository: state.repository.clone(),
-            branch: branch.to_string(),
-            before: state.observed.clone(),
-            after: landed.clone(),
-            commits: vec![landed.commit.clone()],
-            task_ids: Vec::new(),
-            unattributed: Some(UNATTRIBUTED_NO_LANDING_TASK.into()),
-            evidence_reference: format!("run:fixture-run:{}", landed.commit),
-            evidence_digest: "fixture-digest".into(),
-            landed_at: Utc::now(),
+        .write(|tx| {
+            tx.automation().insert_delivery_intent(&Delivery {
+                key: format!("direct:{}:{branch}:{}", state.repository, landed.commit),
+                repository: state.repository.clone(),
+                branch: branch.to_string(),
+                before: state.observed.clone(),
+                after: landed.clone(),
+                commits: vec![landed.commit.clone()],
+                task_ids: Vec::new(),
+                unattributed: Some(UNATTRIBUTED_NO_LANDING_TASK.into()),
+                evidence_reference: format!("run:fixture-run:{}", landed.commit),
+                evidence_digest: "fixture-digest".into(),
+                landed_at: Utc::now(),
+            })
         })
         .unwrap();
 }
@@ -1366,6 +1508,7 @@ fn land_delivery(
 #[test]
 fn adopt_on_a_compliant_managed_body_writes_nothing() {
     let fixture = Fixture::new();
+    kept_run_failure_copy(&fixture);
     // The shipped body already carries the host-aware contract, so adopting it
     // is a no-op: it must not record an operator edit stamp or settings entry.
     fixture.json(&[

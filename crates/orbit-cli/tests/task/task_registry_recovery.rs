@@ -3,14 +3,13 @@
 //! task-store repair (`orbit_cmd::task_store`) deletes no populated partition
 //! it cannot prove dead.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_cmd::task_store::{inspect_task_store_partitions, remove_unclaimed_task_stores};
 use orbit_cmd::task_store_partition_path;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {
@@ -24,13 +23,17 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempdir().expect("tempdir");
+        let home = temp.path().join("home");
+        let root = temp.path().join("orbit-root");
+        let alpha = temp.path().join("alpha");
+        // Beneath its own parent, so a case can make that parent unreadable.
+        let beta = temp.path().join("volume").join("beta");
         let fixture = Self {
-            home: temp.path().join("home"),
-            root: temp.path().join("orbit-root"),
-            alpha: temp.path().join("alpha"),
-            // Beneath its own parent, so a case can make that parent unreadable.
-            beta: temp.path().join("volume").join("beta"),
             _temp: temp,
+            home,
+            root,
+            alpha,
+            beta,
         };
         fs::create_dir_all(&fixture.home).expect("home");
         crate::git_repo::init(&fixture.alpha);

@@ -3,19 +3,17 @@
 //! `<type>: <summary> [ID]… (#PR)`, a prose body, and one final trailer
 //! block in registry order.
 
-use std::collections::BTreeMap;
-
 use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskRelationType};
 use orbit_types::workflow::{
     CommitMessage, CommitRole, CommitType, Trailer, TrailerKey, collect_trailers, compose_subject,
     orbit_identity, orbit_role_for_email, validate_subject,
 };
-
-use crate::context::PrConfig;
+use std::collections::BTreeMap;
 
 use super::super::attribution::orchestration_trailer;
 use super::super::conventions::{TaskValues, meaningful_execution_summary};
 use super::author::GitAuthor;
+use crate::context::PrConfig;
 
 /// The summary of the commit that keeps a stopped reviewer's edits; its
 /// subject is `<type>: partial reviewer repairs preserved [ID]`.

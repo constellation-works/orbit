@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use serde_json::{Value, json};
@@ -59,7 +59,7 @@ fn classify(runtime: &OrbitRuntime, drain: &str, extra: Value) -> Result<Value, 
         input.extend(extra);
     }
     crate::scenarios::with_immutable_host_load(|| {
-        runtime
+        orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -236,11 +236,13 @@ fn deferral_limit_on_an_admission_section() {
     );
 
     let limit = deferred["pass_deferred"]["limit"].as_u64().unwrap();
-    let mut state: PipelineState = runtime.read_run_state(&exhausted).unwrap().unwrap();
+    let mut state: PipelineState = orbit_core::app::run::read_run_state(&runtime, &exhausted)
+        .unwrap()
+        .unwrap();
     let mut streak: DrainAdmissionPass = serde_json::from_value(pass).unwrap();
     streak.consecutive_pass_failures = u32::try_from(limit - 1).unwrap();
     state.pull_drain.drain_last_pass = Some(streak);
-    runtime.write_run_state(&exhausted, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &exhausted, &state).unwrap();
     let failed =
         classify(&runtime, &exhausted, json!({})).expect_err("a pass at the deferral limit fails");
     assert!(
@@ -310,7 +312,7 @@ fn passes_held_out_by_a_shared_holder() {
     // Held out of the admission section, and the release of the wave's
     // reservations loses to the host store as well.
     let deferred = orbit_core::test_support::with_reservation_release_failure(
-        || orbit_core::OrbitError::Store("the host store is busy".into()),
+        || orbit_common::OrbitError::Store("the host store is busy".into()),
         || classify(&runtime, &unreleased, json!({})),
     )
     .expect("a failed release still leaves a lock-busy pass deferred");
@@ -367,8 +369,7 @@ fn passes_held_out_by_a_shared_holder() {
     let pass = last_pass(&runtime, &drain);
     assert_eq!(pass["consecutive_pass_failures"], 0, "{pass}");
     assert_eq!(pass.get("last_pass_error_code"), None, "{pass}");
-    let counters = runtime
-        .read_run_state(&drain)
+    let counters = orbit_core::app::run::read_run_state(&runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

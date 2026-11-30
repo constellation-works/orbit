@@ -19,19 +19,18 @@
 //! default set and reports a missing shipped default instead of calling the
 //! root healthy. Restoration remains `orbit init` / `orbit workspace sync`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_types::identity::lower_hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use crate::app::run::DEFAULT_JOB_FILES;
+use crate::app::skill::DEFAULT_SKILL_FILES;
 use crate::application::executor::DEFAULT_EXECUTOR_FILES;
-use crate::application::job::DEFAULT_JOB_FILES;
-use crate::application::skill::DEFAULT_SKILL_FILES;
 use crate::bootstrap::policy::DEFAULT_POLICY_FILES;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 

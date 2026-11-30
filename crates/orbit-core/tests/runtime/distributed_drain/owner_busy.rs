@@ -109,9 +109,7 @@ fn a_busy_owner_release_backs_the_drain_off_and_it_claims_again_in_the_window() 
     let failure = released_failure(&pair, &first);
     assert_eq!(failure["class"], "transient", "{failure}");
     assert_eq!(failure["owner_busy"], true, "{failure}");
-    let window = pair
-        .follower
-        .pull_drain_crew_window(&drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert_eq!(window.host_suppressed, None, "{window:#?}");
@@ -146,9 +144,7 @@ fn a_busy_owner_release_backs_the_drain_off_and_it_claims_again_in_the_window() 
         pulls,
         "a backed-off drain asks the owner for nothing: {pass}"
     );
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .and_then(|state| state.pull_drain.drain_last_pass)
         .and_then(|last| last.admission_refusal);
@@ -177,9 +173,7 @@ fn busy_owner_releases_past_the_episode_bound_suppress_the_host_naming_the_count
     let settled = pair.pass(&drain);
     assert_eq!(settled["admitted"], 0, "{settled}");
 
-    let window = pair
-        .follower
-        .pull_drain_crew_window(&drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     let suppressed = window
@@ -254,7 +248,7 @@ fn the_owner_honours_the_busy_owner_mark_only_on_a_transient_release() {
         let claim = record.receipt.unwrap().claim.unwrap();
         let settlement = ClaimMutation::Release(ClaimEvidence {
             summary: Some("released by follower drain: the owner's store stayed locked".into()),
-            failure: Some(orbit_store::contracts::ClaimFailure {
+            failure: Some(orbit_store::contract::ClaimFailure {
                 class,
                 review_decision_pending: false,
                 reason: "database is locked".into(),
@@ -264,6 +258,7 @@ fn the_owner_honours_the_busy_owner_mark_only_on_a_transient_release() {
                 provider_refusal: false,
                 owner_busy: true,
                 delivery_hold: false,
+                os_requirement: None,
             }),
             ..ClaimEvidence::default()
         });

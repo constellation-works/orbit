@@ -7,22 +7,22 @@
 //! [ORB-15643]. The wait runs on an injected clock, so its 4 h deadline
 //! passes at once and the child can be settled between two of its polls.
 
+use chrono::Utc;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{Recovery, RunLifecycle};
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::workflow::{ChildDispatchPhase, JobRunState, PipelineState};
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use chrono::Utc;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
-use orbit_types::workflow::{ChildDispatchPhase, JobRunState, PipelineState};
-use serde_json::{Value, json};
-
 use super::super::invoke::invoke_and_wait_with;
 use crate::OrbitRuntime;
-use crate::application::job::DEFAULT_JOB_FILES;
-use crate::application::job::pipeline::PipelineWaitClock;
-use crate::application::job::pipeline_actions::pipeline_success_guard;
+use crate::app::run::DEFAULT_JOB_FILES;
+use crate::app::run::PipelineWaitClock;
+use crate::app::run::pipeline_success_guard;
 use crate::application::task::TaskAddParams;
 use crate::application::test_support::runtime_with_workspace_config;
 
@@ -33,6 +33,29 @@ use crate::application::test_support::runtime_with_workspace_config;
 /// every content string replaced by filler; structure and duplication are the
 /// recorded run's.
 const RECORDED_SWEEP: &str = include_str!("fixtures/ci_sweep_four_pilots_state.json");
+
+/// The gate's dispatch timeout and poll interval, as `task_gate_pipeline`
+/// passes them.
+const GATE_TIMEOUT_SECONDS: u64 = 14_400;
+
+const GATE_POLL_SECONDS: u64 = 3_600;
+
+/// A wait clock whose sleeps pass instantly, running `on_sleep` first.
+struct FakeClock<'a> {
+    elapsed: Cell<Duration>,
+    on_sleep: &'a dyn Fn(Duration),
+}
+
+impl PipelineWaitClock for FakeClock<'_> {
+    fn elapsed(&self) -> Duration {
+        self.elapsed.get()
+    }
+
+    fn sleep(&self, duration: Duration, _exits_seen: u64) {
+        (self.on_sleep)(self.elapsed.get());
+        self.elapsed.set(self.elapsed.get() + duration);
+    }
+}
 
 #[test]
 fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
@@ -49,8 +72,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
     let recorded_bytes = serde_json::to_string(&recorded)
         .expect("encode recorded state")
         .len();
-    runtime
-        .write_run_state(&parent.run_id, &recorded)
+    crate::app::run::write_run_state(&runtime, &parent.run_id, &recorded)
         .expect("seed sweep state");
     let entries = recorded.pipeline["pilots"]
         .as_array()
@@ -99,7 +121,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
 
     // The fan-in checkpoint and the terminal write, as the engine makes them.
     let collected = Value::Array(summaries);
-    runtime
+    crate::adapter::engine_host::EngineHost::new(&runtime)
         .checkpoint_step(
             &parent.run_id,
             2,
@@ -131,8 +153,7 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
          encoding: {stored_bytes} of {recorded_bytes} bytes"
     );
 
-    let state = runtime
-        .read_run_state(&parent.run_id)
+    let state = crate::app::run::read_run_state(&runtime, &parent.run_id)
         .expect("read sweep")
         .expect("sweep state");
     assert!(state.step_outputs.is_empty() && state.compound_outputs.is_empty());
@@ -155,28 +176,6 @@ fn a_finished_ci_sweep_stores_child_summaries_and_no_resume_state() {
         lineage(&recorded),
         "child lineage survives"
     );
-}
-
-/// The gate's dispatch timeout and poll interval, as `task_gate_pipeline`
-/// passes them.
-const GATE_TIMEOUT_SECONDS: u64 = 14_400;
-const GATE_POLL_SECONDS: u64 = 3_600;
-
-/// A wait clock whose sleeps pass instantly, running `on_sleep` first.
-struct FakeClock<'a> {
-    elapsed: Cell<Duration>,
-    on_sleep: &'a dyn Fn(Duration),
-}
-
-impl PipelineWaitClock for FakeClock<'_> {
-    fn elapsed(&self) -> Duration {
-        self.elapsed.get()
-    }
-
-    fn sleep(&self, duration: Duration, _exits_seen: u64) {
-        (self.on_sleep)(self.elapsed.get());
-        self.elapsed.set(self.elapsed.get() + duration);
-    }
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -208,12 +207,12 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Option<Value>) -> Strin
         .expect("insert run");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("start run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), job.to_string(), json!({})),
-        )
-        .expect("seed run state");
+    crate::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), job.to_string(), json!({})),
+    )
+    .expect("seed run state");
     run.run_id
 }
 
@@ -247,7 +246,8 @@ fn dispatch_child(
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
-            let result = runtime.wait_pipeline_runs_with_clock(
+            let result = crate::app::run::wait_pipeline_runs_with_clock(
+                runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,
@@ -267,8 +267,7 @@ fn dispatch_record(
     parent: &str,
     child: &str,
 ) -> (ChildDispatchPhase, Option<String>) {
-    let state = runtime
-        .read_run_state(parent)
+    let state = crate::app::run::read_run_state(runtime, parent)
         .expect("read parent")
         .expect("parent state");
     let dispatch = state
@@ -280,8 +279,7 @@ fn dispatch_record(
 }
 
 fn run_state(runtime: &OrbitRuntime, run_id: &str) -> JobRunState {
-    runtime
-        .get_job_run_backend(run_id)
+    crate::app::run::get_job_run_backend(runtime, run_id)
         .expect("read run")
         .expect("run exists")
         .state
@@ -339,7 +337,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     // child an owned, verifiable worker rather than this test process.
     #[cfg(unix)]
     let owner = orbit_common::test_env::spawn_unrelated_process();
-    let mut child_run = runtime.get_job_run_backend(&child).unwrap().unwrap();
+    let mut child_run = crate::app::run::get_job_run_backend(&runtime, &child)
+        .unwrap()
+        .unwrap();
     #[cfg(unix)]
     {
         child_run.pid = Some(owner.pid());
@@ -355,9 +355,12 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &child_run, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&runtime.workspace_id().unwrap(), &child_run, None)
+        })
         .unwrap();
-    runtime
+    crate::adapter::engine_host::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -435,8 +438,7 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
         error.contains(&head),
         "the error names the candidate: {error}"
     );
-    let checkpoint = runtime
-        .read_run_state(&child)
+    let checkpoint = crate::app::run::read_run_state(&runtime, &child)
         .expect("read child")
         .expect("child state")
         .failure_activity_checkpoint

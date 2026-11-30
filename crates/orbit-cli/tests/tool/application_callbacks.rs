@@ -1,10 +1,11 @@
 //! Bound and read application callbacks: a plugin entry admitted under a
 //! constrained scope runs its Orbit callbacks under application authority,
 //! held to the entry's bound task and payload digest.
-use super::Fixture;
-use super::application_authority::{app_command, consent};
 use chrono::{Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
+
+use super::Fixture;
+use super::application_authority::{app_command, consent};
 
 const PAYLOAD: &str = "{\"kind\":\"knowledge\",\"marker\":\"bound-payload-5c1e\"}";
 
@@ -153,6 +154,7 @@ fn application_rows(fixture: &Fixture, tool: &str) -> Vec<(String, Value)> {
 #[test]
 fn application_bound_accept_runs_callbacks_and_refuses_another_task_or_unlisted_call() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "application_bound_accept_runs_callbacks_and_refuses_another_task_or_unlisted_call",
     ) {
         return;
@@ -316,7 +318,8 @@ fn application_callbacks_refuse_changed_artifact_and_second_pin_and_read_schema_
         );
         return;
     }
-    use orbit_core::{OrbitError, OrbitRuntime};
+    use orbit_common::OrbitError;
+    use orbit_core::runtime::OrbitRuntime;
     use orbit_tools::plugin::PluginCallbackSession;
     use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ReservationOwnerContext};
     use orbit_types::tool::{
@@ -546,6 +549,7 @@ fn copy_callback_row(
 #[test]
 fn audit_show_marks_callback_list_incomplete_past_display_limit() {
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "audit_show_marks_callback_list_incomplete_past_display_limit",
     ) {
         return;

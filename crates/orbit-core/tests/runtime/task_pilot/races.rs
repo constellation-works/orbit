@@ -1,7 +1,8 @@
 //! Admission and operator interleavings through the composed runtime.
 
-use orbit_core::TaskComplexity;
 use orbit_core::application::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskComplexity;
 
 use super::*;
 
@@ -74,8 +75,7 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
         .collect::<Vec<_>>();
     let prepared = workspace.prepare(&ids);
     for task in &tasks[..2] {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .admit_task_for_workflow(&task.id, "worktree_setup")
             .unwrap();
     }
@@ -150,8 +150,7 @@ fn human_material_edits_supersede_preparation_without_writes() {
                 .unwrap();
             let prepared = workspace.prepare(&[&task.id]);
             if admitted {
-                workspace
-                    .runtime
+                orbit_core::test_support::EngineHost::new(&workspace.runtime)
                     .admit_task_for_workflow(&task.id, "worktree_setup")
                     .unwrap();
             }
@@ -388,9 +387,9 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
             "{terminal}"
         );
     }
-    let held_ship = workspace
-        .runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+    let held_ship = orbit_core::app::run::submit_ship_run(
+        &workspace.runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: orbit_types::workflow::ShipMode::Local,
             base_branch: Some("main"),
             task_ids: std::slice::from_ref(&task.id),
@@ -403,8 +402,9 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
             review: None,
             operator_override: true,
             ignore_dependency_delivery: false,
-        })
-        .expect_err("named ship must report the active pilot hold");
+        },
+    )
+    .expect_err("named ship must report the active pilot hold");
     assert!(held_ship.to_string().contains(&task.id), "{held_ship}");
     assert!(held_ship.to_string().contains("task-pilot"), "{held_ship}");
     for input in [json!({}), json!({"task_ids": [task.id]})] {
@@ -430,10 +430,12 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
         .unwrap();
     }
     let job = assets.join("jobs/task_auto_pipeline.yaml");
-    let held = workspace
-        .runtime
-        .run_job_v2_from_yaml(&job, json!({"task_ids": [task.id], "mode": "local"}))
-        .expect_err("held named run must fail");
+    let held = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"task_ids": [task.id], "mode": "local"}),
+    )
+    .expect_err("held named run must fail");
     assert!(
         held.to_string().contains(&task.id)
             && held.to_string().contains("active_pilot_preparation"),
@@ -441,26 +443,32 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     );
     let runs = workspace.jobs.list_job_runs("task_auto_pipeline").unwrap();
     assert_eq!(runs.len(), 1);
-    let audit = workspace.runtime.show_job_run(&runs[0].run_id).unwrap();
+    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &runs[0].run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed);
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),
         "{audit:?}"
     );
-    let empty = workspace
-        .runtime
-        .run_job_v2_from_yaml(&job, json!({"mode": "local"}))
-        .unwrap();
+    let empty = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"mode": "local"}),
+    )
+    .unwrap();
     assert!(empty.success, "empty polling succeeds: {empty:?}");
     let wave = workspace.action(
         "classify_workspace_auto_tasks",
         json!({"max_active_leaf_runs": 1}),
     );
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave}");
-    let ready = workspace
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &workspace.runtime,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     assert_eq!(
         ready["tasks"][0]["reason"], "active_pilot_preparation",
         "{ready}"
@@ -483,7 +491,7 @@ fn pilot_overlap_gate_worker() {
     let run = std::env::var("ORBIT_TEST_PILOT_RUN").unwrap();
     let runtime = runtime_at(Path::new(&global), Path::new(&workspace));
     install_pilot_overlap_worker(&runtime);
-    runtime.execute_pipeline_run_worker(&run).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
 }
 
 fn install_pilot_overlap_worker(runtime: &OrbitRuntime) {
@@ -548,16 +556,17 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     std::fs::write(resources.join("jobs/task_gate_pipeline.yaml"), "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_gate_pipeline\nspec:\n  state: enabled\n  steps: []\n").unwrap();
     install_pilot_overlap_worker(&workspace.runtime);
     let request = |ids: &[String]| {
-        workspace
-            .runtime
-            .submit_ship_run(orbit_core::ShipRunRequest {
+        orbit_core::app::run::submit_ship_run(
+            &workspace.runtime,
+            orbit_core::app::run::ShipRunRequest {
                 mode: orbit_types::workflow::ShipMode::Local,
                 base_branch: Some("main"),
                 task_ids: ids,
                 operator_override: true,
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let mixed = request(&[held.id.clone(), eligible.id.clone()]);
     workspace
@@ -567,7 +576,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
             json!({"run_ids": [mixed.run_id], "timeout_seconds": 60}),
         )
         .unwrap();
-    let audit = workspace.runtime.show_job_run(&mixed.run_id).unwrap();
+    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &mixed.run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed, "{audit:?}");
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),

@@ -4,6 +4,8 @@
 # test-only synchronization channels and filesystem fixtures are outside
 # production rules.
 disallowed-methods = [
+    { path = "std::io::stdout", reason = "use the CLI output layer for standard output" },
+    { path = "std::io::stderr", reason = "use the CLI output layer for standard error" },
     { path = "std::sync::mpsc::channel", reason = "production channels must have a bounded capacity" },
     { path = "tokio::sync::mpsc::unbounded_channel", reason = "production channels must have a bounded capacity" },
     { path = "std::process::Command::output", reason = "a child wait needs a deadline, a process group and capped capture; use orbit_common::process::run_bounded or run_bounded_capped" },
@@ -13,6 +15,14 @@ disallowed-methods = [
     { path = "std::fs::create_dir", reason = "Orbit state directories must be owner-only regardless of umask; use orbit_common::fs::io::create_private_dir; external directories need a reasoned exception" },
     { path = "std::fs::File::sync_all", reason = "durability syncs go through orbit_common::fs::io::sync_file so test runs can relax them" },
     { path = "std::fs::File::sync_data", reason = "durability syncs go through orbit_common::fs::io::sync_file_data so test runs can relax them" },
+    { path = "std::env::var", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "std::env::var_os", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "std::env::vars", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "std::env::vars_os", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "std::env::set_var", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "std::env::remove_var", reason = "Use the process Env snapshot captured at startup instead of accessing ambient state" },
+    { path = "orbit_store::Store::open", reason = "composition opens the store once; receive the handle, or open another database through orbit_core::composition::store_opener" },
+    { path = "orbit_store::Store::open_read_only", reason = "composition opens the store once; receive the handle, or open another database through orbit_core::composition::store_opener" },
 ]
 
 # A file-lock guard must be released before suspension. ScopedEnv already
@@ -22,3 +32,26 @@ disallowed-methods = [
 await-holding-invalid-types = [
     { path = "orbit_common::fs::file_lock::FileLockGuard", reason = "release the advisory file lock before awaiting" },
 ]
+
+# min_ident_chars (STD-12 R2/R14): no one-letter binding is exempt; generic type
+# parameters and lifetimes are outside the lint. The desktop workspace enables
+# the lint; the main workspace enables it once its remaining bindings are renamed.
+allowed-idents-below-min-chars = []
+
+# STD-02 §R51: functions take at most seven parameters (receiver counted).
+too-many-arguments-threshold = 7
+
+# STD-12 §R20. Rustfmt sorts modules and imports within their groups.
+source-item-ordering = ["module"]
+module-item-order-groupings = [
+  ["modules", ["extern_crate", "mod", "foreign_mod"]],
+  ["use", ["use"]],
+  ["macros", ["macro"]],
+  ["constants", ["static", "const"]],
+  ["types", ["ty_alias", "enum", "struct", "union", "trait", "trait_alias", "impl"]],
+  ["functions", ["fn", "global_asm"]],
+]
+module-items-ordered-within-groupings = "none"
+
+# STD-12 §R23. Include mixed shorthand and explicit initializers.
+check-inconsistent-struct-field-initializers = true

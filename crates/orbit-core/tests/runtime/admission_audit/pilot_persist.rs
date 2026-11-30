@@ -2,15 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::engine_support::runtime_with_workspace_config;
-use orbit_core::OrbitRuntime;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
 
 const MATERIAL_DETAIL: &str = "task meaning or dependency evidence changed after preparation";
 
@@ -72,8 +72,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
 
 fn prepare(workspace: &Workspace, task_id: &str) -> Value {
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
-    workspace
-        .runtime
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -133,7 +132,7 @@ fn apply_naming_blockers(
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -693,8 +692,7 @@ fn missing_assessment_artifact_degrades_only_its_own_readout() {
     );
 
     // [ORB-25722] Automatic discovery excludes only the broken task.
-    let discovered = workspace
-        .runtime
+    let discovered = orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -766,10 +764,11 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             std::fs::remove_file(&blob).expect("remove blob");
             std::fs::create_dir(&blob).expect("replace blob with directory");
         }
-        let error = workspace
-            .runtime
-            .has_resolvable_pilot_admission_hold(&task.id)
-            .expect_err("admission must fail closed on unreadable evidence");
+        let error = orbit_core::app::task::has_resolvable_pilot_admission_hold(
+            &workspace.runtime,
+            &task.id,
+        )
+        .expect_err("admission must fail closed on unreadable evidence");
         if oversized {
             assert!(
                 matches!(error, orbit_common::OrbitError::InvalidInput(_)),
@@ -842,9 +841,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
             ),
             "variant {variant}: full bundle read must refuse damaged evidence"
         );
-        workspace
-            .runtime
-            .has_resolvable_pilot_admission_hold(&task.id)
+        orbit_core::app::task::has_resolvable_pilot_admission_hold(&workspace.runtime, &task.id)
             .expect_err("variant: admission must refuse damaged evidence");
         let shown = workspace
             .runtime

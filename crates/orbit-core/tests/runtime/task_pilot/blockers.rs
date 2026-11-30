@@ -1,7 +1,7 @@
 //! Prerequisite prose becomes durable dependencies at the real pilot boundary.
 
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{Task, TaskComplexity, TaskStatus};
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
 use super::{Workspace, races::apply_input};
@@ -35,10 +35,14 @@ fn apply(workspace: &Workspace, task: &Task, warnings: &[String]) -> Value {
 }
 
 fn readiness(workspace: &Workspace, task: &Task) -> Value {
-    let result = workspace
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let result = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &workspace.runtime,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     result["tasks"]
         .as_array()
         .unwrap()
@@ -102,9 +106,7 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
         assert_eq!(waiting["eligible"], false, "{waiting}");
         assert_eq!(waiting["reason"], "unmet_dependency", "{waiting}");
         assert_eq!(
-            workspace
-                .runtime
-                .task_pilot_blocker_warnings(&task.id)
+            orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id)
                 .unwrap(),
             warnings
         );
@@ -150,17 +152,13 @@ fn terminal_missing_foreign_and_free_text_blockers_remain_warnings() {
         assert!(current.dependencies().is_empty(), "{current:?}");
         assert_eq!(current.status, TaskStatus::Proposed);
         assert_eq!(
-            workspace
-                .runtime
-                .task_pilot_blocker_warnings(&task.id)
+            orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id)
                 .unwrap(),
             [warning]
         );
         apply(&workspace, &task, &[]);
         assert!(
-            workspace
-                .runtime
-                .task_pilot_blocker_warnings(&task.id)
+            orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id)
                 .unwrap()
                 .is_empty()
         );
@@ -242,9 +240,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
             "the atomic application history must retain its warning: {history:?}"
         );
         assert_eq!(
-            workspace
-                .runtime
-                .task_pilot_blocker_warnings(&task.id)
+            orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id)
                 .unwrap(),
             expected
         );
@@ -338,10 +334,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
         "a named non-ORB blocker must become a dependency"
     );
     assert_eq!(
-        workspace
-            .runtime
-            .task_pilot_blocker_warnings(&task.id)
-            .unwrap(),
+        orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id).unwrap(),
         warnings
     );
     workspace
@@ -364,10 +357,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
             .is_empty()
     );
     assert_eq!(
-        workspace
-            .runtime
-            .task_pilot_blocker_warnings(&free.id)
-            .unwrap(),
+        orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &free.id).unwrap(),
         ["Await DANI-abc"]
     );
 }

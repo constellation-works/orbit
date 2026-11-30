@@ -5,12 +5,15 @@
 //! Pool and crew names are fixture policy.
 
 use chrono::Utc;
+use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{
-    AutoTaskAddParams, OrbitRuntime, TaskComplexity, TaskPriority, TaskStatus, TaskType,
-};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Recovery;
+use orbit_types::task::TaskComplexity;
+use orbit_types::task::TaskPriority;
+use orbit_types::task::TaskStatus;
+use orbit_types::task::TaskType;
 use orbit_types::workflow::{
     ActivityCrewDraw, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, PipelineState,
 };
@@ -76,7 +79,7 @@ baseline_red_repair = ["purpose_claude"]
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 fn fixture(workflow: &str) -> Fixture {
@@ -91,7 +94,7 @@ fn fixture(workflow: &str) -> Fixture {
     )
     .unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -118,7 +121,7 @@ impl Fixture {
     }
 
     fn model_for(&self, input: Value) -> String {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .agent_crew_config_for_input(&input)
             .unwrap()
             .expect("a crew config")
@@ -134,7 +137,7 @@ impl Fixture {
             .activity_crew_draws
     }
 
-    fn task(&self, tags: &[&str], crew: Option<&str>) -> orbit_core::Task {
+    fn task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
         self.runtime
             .add_task(TaskAddParams {
                 title: "Purpose-filed task".into(),
@@ -150,9 +153,10 @@ impl Fixture {
             .unwrap()
     }
 
-    fn mint(&self, name: &str, tags: &[&str], crew: Option<&str>) -> orbit_core::Task {
-        self.runtime
-            .auto_task_add(AutoTaskAddParams {
+    fn mint(&self, name: &str, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
+        orbit_core::app::auto_task::auto_task_add(
+            &self.runtime,
+            AutoTaskAddParams {
                 name: name.into(),
                 description: "Purpose fixture".into(),
                 schedule: AutoTaskSchedule::every_minutes(60),
@@ -170,9 +174,10 @@ impl Fixture {
                     status: TaskStatus::Backlog,
                 },
                 dedupe: DedupePolicy::SkipIfOpen,
-            })
-            .unwrap();
-        self.runtime.auto_task_mint(name).unwrap()
+            },
+        )
+        .unwrap();
+        orbit_core::app::auto_task::auto_task_mint(&self.runtime, name).unwrap()
     }
 }
 
@@ -326,7 +331,7 @@ fn an_unset_purpose_resolves_as_it_did_before_purposes() {
     );
 
     // The existing per-purpose keys are the final-recovery and review pools.
-    let view = orbit_core::application::config::effective_view(&fx.runtime).unwrap();
+    let view = orbit_core::app::config::effective_view(&fx.runtime).unwrap();
     let rows = view["crew_purposes"].as_array().unwrap();
     let row = |purpose: &str| {
         rows.iter()
@@ -346,7 +351,7 @@ fn an_unset_purpose_resolves_as_it_did_before_purposes() {
 
 fn the_config_view_names_each_configured_purpose_pool_and_its_source() {
     let fx = fixture(PURPOSES);
-    let view = orbit_core::application::config::effective_view(&fx.runtime).unwrap();
+    let view = orbit_core::app::config::effective_view(&fx.runtime).unwrap();
     let rows = view["crew_purposes"].as_array().unwrap();
     let recovery = rows
         .iter()
@@ -387,8 +392,7 @@ fn allowed_crews_restricts_a_purpose_draw() {
     // An allowlist that excludes every member refuses the draw rather than
     // falling back to another pool, and freezes nothing.
     let run = fx.run("task_pr_pipeline");
-    let error = fx
-        .runtime
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "run_id": run, "crew_config_key": RECOVERY,
             "allowed_crews": ["medium_lane"],
@@ -398,8 +402,7 @@ fn allowed_crews_restricts_a_purpose_draw() {
     assert!(fx.draws(&run).is_empty());
 
     // An explicit activity crew is still held to the allowlist.
-    let error = fx
-        .runtime
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "run_id": run, "crew": "pinned", "crew_config_key": RECOVERY,
             "allowed_crews": ["purpose_codex"],

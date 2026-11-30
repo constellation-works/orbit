@@ -43,6 +43,8 @@ class BodyHistoryTests(unittest.TestCase):
         self.asset = self.root / ASSETS / "example.yaml"
         self.history = self.root / ASSETS / "body-history.json"
         self.sources = self.root / SOURCES
+        self.substituted = self.sources.with_name("substituted.json")
+        self.substituted.write_text("{}\n")
         self.asset.write_text("""schemaVersion: 1
 name: example
 schedule:
@@ -58,10 +60,11 @@ template:
         return subprocess.check_output(["git", *args], cwd=self.root, env=self.env,
                                        text=True, timeout=30)
 
-    def run_generator(self, *args, root=None, code=0):
+    def run_generator(self, *args, root=None, code=0, env=None):
         result = subprocess.run(
             [sys.executable, "scripts/update-auto-task-body-history.py", *args],
-            cwd=root or self.root, env=self.env, text=True, capture_output=True, timeout=30,
+            cwd=root or self.root, env=env or self.env, text=True, capture_output=True,
+            timeout=30,
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
@@ -78,6 +81,32 @@ template:
 
     def successor(self):
         self.asset.write_text(self.asset.read_text().replace("Original body", "Successor body"))
+
+    def create_substituted_history(self):
+        self.asset.write_text("""schemaVersion: 1
+name: example
+schedule:
+  every_minutes: 60
+template:
+  title: Substituted body
+  description: See docs/agents/corpus/retired-kind/example.md.
+""")
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Ship substituted body")
+        revision = self.git("rev-parse", "HEAD").strip()
+        self.asset.write_text("""schemaVersion: 1
+name: example
+schedule:
+  every_minutes: 60
+template:
+  title: Successor body
+""")
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede substituted body")
+        self.run_generator()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Record substituted body history")
+        return revision
 
     def test_missing_superseded_body_fails_read_only_and_regeneration_repairs_it(self):
         # Current bodies may be absent; no landed history has been superseded.
@@ -109,6 +138,12 @@ template:
         self.history.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
         self.sources.write_text(json.dumps(sources, indent=2, sort_keys=True) + "\n")
         self.run_generator("--check", code=1)
+
+    def test_write_mode_does_not_record_current_body(self):
+        self.run_generator()
+
+        self.assertEqual(json.loads(self.history.read_text())["example"], [])
+        self.assertEqual(json.loads(self.sources.read_text())["example"], {})
 
     def test_known_side_branch_body_is_not_retained_as_shipped(self):
         # A draft committed only on a side branch (e.g. pre-squash) is a
@@ -218,9 +253,15 @@ template:
         self.git("merge", "--squash", "draft")
         self.git("commit", "-qm", "Land successor")
         self.run_generator()
+        landed = self.git("rev-parse", "HEAD").strip()
+        self.assertNotIn(landed, [entry["revision"] for entry in
+                                  json.loads(self.history.read_text())["example"]])
+        self.asset.write_text(self.asset.read_text().replace("Successor body", "Latest body"))
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede landed successor")
+        self.run_generator()
         history = json.loads(self.history.read_text())
         sources = json.loads(self.sources.read_text())
-        landed = self.git("rev-parse", "HEAD").strip()
         for entry in history["example"]:
             if entry["revision"] == landed:
                 entry["revision"] = draft
@@ -246,6 +287,9 @@ template:
                 self.assertIn("deadbeef", str(caught.exception))
 
     def test_corrupt_source_fixture_fails_without_writing(self):
+        self.successor()
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede current body")
         self.run_generator()
         sources = json.loads(self.sources.read_text())
         sources["example"][self.original] += "# Not the shipped source\n"
@@ -254,7 +298,337 @@ template:
         self.run_generator("--check", code=1)
         self.assertEqual(self.snapshot(), before)
 
-    def test_shallow_check_refuses_incomplete_history_but_generation_retains_fixtures(self):
+    def test_removed_corpus_links_are_generic_without_changing_body_digest(self):
+        legacy = self.root / ASSETS / "legacy.yaml"
+        original = (
+            "schemaVersion: 1\n"
+            "name: legacy\n"
+            "schedule:\n"
+            "  every_minutes: 60\n"
+            "template:\n"
+            "  title: Original body\n"
+            "  description: Use docs/agents/corpus/retired-kind/example.md and "
+            "docs/agents/corpus/decisions/example.md here.\n"
+        )
+        decisions = self.root / "docs/agents/corpus/decisions"
+        decisions.mkdir(parents=True)
+        (decisions / "example.md").write_text("Current corpus document\n")
+        legacy.write_text(original)
+        self.git("add", str(ASSETS / "legacy.yaml"), "docs/agents/corpus/decisions/example.md")
+        self.git("commit", "-qm", "Ship legacy body")
+        revision = self.git("rev-parse", "HEAD").strip()
+        legacy.write_text(original.replace("Original body", "Successor body"))
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Supersede legacy body")
+
+        self.run_generator()
+        history = json.loads(self.history.read_text())["legacy"]
+        sources = json.loads(self.sources.read_text())["legacy"]
+        expected = self.record_for(original, revision)
+        self.assertIn(expected["digest"], [entry["digest"] for entry in history])
+        self.assertIn("<mapped-corpus-directory>/example.md", sources[revision])
+        self.assertNotIn("docs/agents/corpus/retired-kind/", sources[revision])
+        self.assertIn("docs/agents/corpus/decisions/example.md", sources[revision])
+        self.run_generator("--check")
+        original_history = self.history.read_bytes()
+        damaged = json.loads(original_history)
+        entry = next(item for item in damaged["legacy"] if item["revision"] == revision)
+        entry["digest"] = "0" * 64
+        damaged["legacy"].sort(key=lambda item: (item["digest"], item["revision"]))
+        self.history.write_text(json.dumps(damaged, indent=2, sort_keys=True) + "\n")
+        paths = (self.history, self.sources, self.substituted)
+        before_check = tuple(path.read_bytes() for path in paths)
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), before_check)
+        self.history.write_bytes(original_history)
+
+        self.assertIn(revision, json.loads(self.substituted.read_text())["legacy"])
+        self.git("add", ".")
+        self.git("commit", "-qm", "Record generic source fixture")
+        clone = self.root.parent / "shallow-corpus"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        before = (
+            (clone / ASSETS / "body-history.json").read_bytes(),
+            (clone / SOURCES).read_bytes(),
+        )
+        self.run_generator("--check", root=clone)
+        self.run_generator(root=clone)
+        self.assertEqual(
+            ((clone / ASSETS / "body-history.json").read_bytes(),
+             (clone / SOURCES).read_bytes()),
+            before,
+        )
+        history_path = clone / ASSETS / "body-history.json"
+        history = json.loads(history_path.read_text())
+        entry = next(item for item in history["legacy"] if item["revision"] == revision)
+        entry["digest"] = "0" * 64
+        history["legacy"].sort(key=lambda item: (item["digest"], item["revision"]))
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        paths = (history_path, clone / SOURCES, clone / SOURCES.with_name("substituted.json"))
+        changed = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), changed)
+
+    def test_malformed_unused_integration_snapshot_is_ignored_with_full_history(self):
+        self.create_substituted_history()
+        branch = self.git("branch", "--show-current").strip()
+        good_snapshot = self.git("rev-parse", "HEAD").strip()
+        self.git("branch", "agent-main", good_snapshot)
+        self.git("checkout", "-qb", "malformed-snapshot")
+        self.substituted.write_text("{malformed committed metadata\n")
+        self.git("add", str(self.substituted.relative_to(self.root)))
+        self.git("commit", "-qm", "Corrupt unused integration metadata")
+        malformed_snapshot = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "refs/remotes/origin/agent-main", malformed_snapshot)
+        self.git("checkout", "-q", branch)
+
+        paths = (self.history, self.sources, self.substituted)
+        before = tuple(path.read_bytes() for path in paths)
+        self.run_generator("--check")
+        self.assertEqual(tuple(path.read_bytes() for path in paths), before)
+
+    def test_missing_substituted_revision_requires_usable_baseline(self):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / "shallow-substituted"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        paths = (
+            clone / ASSETS / "body-history.json",
+            clone / SOURCES,
+            clone / SOURCES.with_name("substituted.json"),
+        )
+        before = tuple(path.read_bytes() for path in paths)
+        self.assertIn(revision, json.loads(paths[2].read_text())["example"])
+        self.run_generator("--check", root=clone)
+
+        def clone_git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(clone), *args], cwd=self.root, env=self.env,
+                text=True, timeout=30,
+            )
+
+        clone_git("config", "user.name", "Fixture")
+        clone_git("config", "user.email", "fixture@example.invalid")
+        paths[2].write_text("{malformed committed metadata\n")
+        clone_git("add", str(SOURCES.with_name("substituted.json")))
+        clone_git("commit", "-qm", "Corrupt committed substituted metadata")
+        malformed_snapshot = clone_git("rev-parse", "HEAD").strip()
+        clone_git("update-ref", "refs/heads/agent-main", malformed_snapshot)
+        clone_git("update-ref", "refs/remotes/origin/agent-main", malformed_snapshot)
+        paths[2].write_bytes(before[2])
+
+        corrected = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("agent-main", failure.stderr)
+        self.assertIn("substituted.json", failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), corrected)
+
+    def shallow_substituted_clone(self, name):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / name
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        paths = (
+            clone / ASSETS / "body-history.json",
+            clone / SOURCES,
+            clone / SOURCES.with_name("substituted.json"),
+        )
+        self.run_generator("--check", root=clone)
+        return revision, clone, paths
+
+    def test_shallow_check_rejects_removed_substituted_entries(self):
+        revision, clone, paths = self.shallow_substituted_clone("shallow-removed")
+        history_path, sources_path, marker_path = paths
+        original = tuple(path.read_bytes() for path in paths)
+
+        def write(path, value):
+            path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+        # Drop the history entry, the source fixture and the marker together.
+        history = json.loads(original[0])
+        history["example"] = [e for e in history["example"] if e["revision"] != revision]
+        write(history_path, history)
+        sources = json.loads(original[1])
+        del sources["example"][revision]
+        write(sources_path, sources)
+        write(marker_path, {})
+        removed = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), removed)
+
+        # Dropping only the marker and regenerating from the redacted fixture
+        # changes the recognized digest; the check must still reject it.
+        for path, content in zip(paths, original):
+            path.write_bytes(content)
+        write(marker_path, {})
+        self.run_generator(root=clone)
+        regenerated = json.loads(history_path.read_text())["example"]
+        self.assertNotEqual(regenerated, json.loads(original[0])["example"])
+        remarked = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("substitution marker", failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), remarked)
+
+        # Restoring the committed bytes validates again.
+        for path, content in zip(paths, original):
+            path.write_bytes(content)
+        self.run_generator("--check", root=clone)
+
+    def test_full_history_regenerates_removed_substituted_entries(self):
+        revision = self.create_substituted_history()
+        paths = (self.history, self.sources, self.substituted)
+        original = tuple(path.read_bytes() for path in paths)
+        self.substituted.write_text("{}\n")
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
+        self.run_generator()
+        self.assertEqual(tuple(path.read_bytes() for path in paths), original)
+        self.assertIn(revision, json.loads(self.substituted.read_text())["example"])
+
+    def test_substituted_baseline_is_read_from_one_commit_when_ref_advances(self):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / "shallow-race"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+
+        def clone_git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(clone), *args], cwd=self.root, env=self.env,
+                text=True, timeout=30,
+            ).strip()
+
+        clone_git("config", "user.name", "Fixture")
+        clone_git("config", "user.email", "fixture@example.invalid")
+        history_path = clone / ASSETS / "body-history.json"
+        sources_path = clone / SOURCES
+        snapshot_a = clone_git("rev-parse", "HEAD")
+        record_a = history_path.read_bytes()
+        fixture_a = sources_path.read_bytes()
+        # Snapshot B carries a different record and fixture for the same revision.
+        history = json.loads(record_a)
+        history["example"][0]["digest"] = "1" * 64
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        sources = json.loads(fixture_a)
+        sources["example"][revision] += "# Snapshot B fixture\n"
+        fixture_b = (json.dumps(sources, indent=2, sort_keys=True) + "\n").encode()
+        sources_path.write_bytes(fixture_b)
+        clone_git("commit", "-qam", "Integration snapshot B")
+        snapshot_b = clone_git("rev-parse", "HEAD")
+        clone_git("reset", "-q", "--hard", snapshot_a)
+        # The candidate mixes A's record with B's fixture: neither complete
+        # committed snapshot contains this pair.
+        sources_path.write_bytes(fixture_b)
+        integration = "refs/remotes/origin/agent-main"
+
+        for tip in (snapshot_a, snapshot_b):
+            clone_git("update-ref", integration, tip)
+            failure = self.run_generator("--check", root=clone, code=1)
+            self.assertIn("no usable committed baseline confirms", failure.stderr)
+
+        # Advance the integration ref from A to B right after the baseline's
+        # first blob read, using a Git wrapper so the interleaving is exact.
+        clone_git("update-ref", integration, snapshot_a)
+        real_git = shutil.which("git", path=self.env["PATH"])
+        marker = self.root.parent / "advanced"
+        shim = self.root.parent / "shim" / "git"
+        shim.parent.mkdir()
+        shim.write_text(
+            "#!/bin/sh\n"
+            '"$REAL_GIT" "$@"\n'
+            "status=$?\n"
+            'if [ "$1" = show ] && [ ! -e "$ADVANCED" ]; then\n'
+            '  case "$*" in *body-history.json*)\n'
+            '    : > "$ADVANCED"\n'
+            '    "$REAL_GIT" update-ref "$INTEGRATION" "$SNAPSHOT_B";;\n'
+            "  esac\n"
+            "fi\n"
+            "exit $status\n"
+        )
+        shim.chmod(0o755)
+        env = dict(
+            self.env, REAL_GIT=real_git, ADVANCED=str(marker), INTEGRATION=integration,
+            SNAPSHOT_B=snapshot_b, PATH=f"{shim.parent}{os.pathsep}{self.env['PATH']}",
+        )
+        before = (history_path.read_bytes(), sources_path.read_bytes())
+        failure = self.run_generator("--check", root=clone, code=1, env=env)
+        self.assertTrue(marker.exists(), "the ref never advanced between blob reads")
+        self.assertEqual(clone_git("rev-parse", integration), snapshot_b)
+        self.assertIn("no usable committed baseline confirms", failure.stderr)
+        self.assertEqual((history_path.read_bytes(), sources_path.read_bytes()), before)
+
+    def test_shallow_recomputes_literal_placeholder(self):
+        legacy = self.root / ASSETS / "legacy.yaml"
+        original = (
+            "schemaVersion: 1\nname: legacy\nschedule:\n  every_minutes: 60\n"
+            "template:\n  title: Literal <mapped-corpus-directory>\n"
+        )
+        legacy.write_text(original)
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Ship literal placeholder")
+        revision = self.git("rev-parse", "HEAD").strip()
+        expected = self.record_for(original, revision)
+        legacy.write_text(original.replace("Literal", "Successor"))
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Supersede literal placeholder")
+        self.run_generator()
+        history = json.loads(self.history.read_text())
+        entry = next(entry for entry in history["legacy"] if entry["revision"] == revision)
+        entry["digest"] = "0" * 64
+        self.history.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Seed stale fingerprint")
+        clone = self.root.parent / "shallow-literal"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        self.run_generator(root=clone)
+        generated = json.loads((clone / ASSETS / "body-history.json").read_text())
+        self.assertIn(expected, generated["legacy"])
+        self.assertNotIn("0" * 64, [entry["digest"] for entry in generated["legacy"]])
+
+    def test_deleted_entry_and_unreadable_blob_are_distinct(self):
+        self.run_generator()
+        self.successor()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Successor")
+        self.run_generator()
+        before = self.snapshot()
+        blob = self.git("rev-parse", f"{self.original}:{ASSETS / 'example.yaml'}").strip()
+        object_path = self.root / ".git/objects" / blob[:2] / blob[2:]
+        object_path.unlink()
+        failed = self.run_generator(code=1)
+        self.assertIn("cannot read", failed.stderr)
+        self.assertIn(self.original, failed.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_deleted_revision_has_no_source(self):
+        self.run_generator()
+        self.git("rm", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Delete asset")
+        revision = self.git("rev-parse", "HEAD").strip()
+        self.run_generator()
+        sources = json.loads(self.sources.read_text())["example"]
+        self.assertNotIn(revision, sources)
+        self.assertIn(self.original, sources)
+
+    def test_shallow_check_uses_saved_fixtures_and_generation_retains_them(self):
         self.run_generator()
         self.successor()
         self.git("add", ".")
@@ -267,10 +641,16 @@ template:
             ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
             check=True, capture_output=True, timeout=30,
         )
-        self.assertIn("full Git history", self.run_generator("--check", root=clone, code=1).stderr)
+        self.run_generator("--check", root=clone)
         before = (clone / SOURCES).read_bytes()
+        history_path = clone / ASSETS / "body-history.json"
+        history = json.loads(history_path.read_text())
+        history["example"][0]["digest"] = "0" * 64
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        self.assertIn("stale", self.run_generator("--check", root=clone, code=1).stderr)
         self.run_generator(root=clone)
         self.assertEqual((clone / SOURCES).read_bytes(), before)
+        self.run_generator("--check", root=clone)
 
 
 if __name__ == "__main__":

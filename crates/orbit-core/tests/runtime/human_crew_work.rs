@@ -6,20 +6,23 @@
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
-use orbit_core::application::agents::AgentQuery;
-use orbit_core::application::experiment::{
-    ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+use orbit_common::OrbitError;
+use orbit_core::app::agent::AgentQuery;
+use orbit_core::app::experiment::{
+    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
-use orbit_core::application::job::TaskPilotSubmitError;
+use orbit_core::app::run::TaskPilotSubmitError;
 use orbit_core::application::task::{
     TaskAddParams, TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen,
 };
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::crew::BundleCrews;
-use orbit_core::{JobRunState, OrbitError, OrbitRuntime};
-use orbit_core::{TaskComplexity, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_core::unit::crew_pool;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::Task;
+use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -100,7 +103,7 @@ impl HumanCrewFixture {
         &self,
         task: &str,
         status: TaskStatus,
-    ) -> Result<Task, orbit_core::OrbitError> {
+    ) -> Result<Task, orbit_common::OrbitError> {
         self.runtime
             .update_task_screened(
                 task,
@@ -116,7 +119,7 @@ impl HumanCrewFixture {
             .map(|written| written.task)
     }
 
-    fn update(&self, input: Value) -> Result<Value, orbit_core::OrbitError> {
+    fn update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {
         self.runtime.run_tool("orbit.task.update", input)
     }
 
@@ -128,7 +131,7 @@ impl HumanCrewFixture {
         if let Some(task_ids) = task_ids {
             input["task_ids"] = json!(task_ids);
         }
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "prepare_task_pilot",
                 &json!({}),
@@ -281,10 +284,13 @@ fn the_task_pilot_never_assesses_a_human_crew_task() {
     );
     assert_eq!(explicit["task_ids"], json!([]), "{explicit:#}");
 
-    let refusal = fx
-        .runtime
-        .submit_explicit_task_pilot(&human, None, JobRunTrigger::cli())
-        .expect_err("an explicit pilot request is refused");
+    let refusal = orbit_core::app::run::submit_explicit_task_pilot(
+        &fx.runtime,
+        &human,
+        None,
+        JobRunTrigger::cli(),
+    )
+    .expect_err("an explicit pilot request is refused");
     let TaskPilotSubmitError::Refused(refusal) = refusal else {
         panic!("expected a preflight refusal, got {refusal}");
     };
@@ -313,18 +319,17 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             None,
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &drain.run_id,
-            &PipelineState::new(
-                drain.run_id.clone(),
-                "workspace_auto_pipeline".into(),
-                json!({}),
-            ),
-        )
-        .unwrap();
-    let selection = fx
-        .runtime
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &drain.run_id,
+        &PipelineState::new(
+            drain.run_id.clone(),
+            "workspace_auto_pipeline".into(),
+            json!({}),
+        ),
+    )
+    .unwrap();
+    let selection = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
             "select_proposed_approvals",
             &json!({}),
@@ -375,9 +380,13 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             .jobs()
             .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
-        let resolved =
-            fx.runtime
-                .record_run_crew_for_job(&run.run_id, input, yaml, BundleCrews::Unanimous);
+        let resolved = crew_pool::record_run_crew_for_job(
+            &fx.runtime,
+            &run.run_id,
+            input,
+            yaml,
+            BundleCrews::Unanimous,
+        );
         (run.run_id, resolved)
     };
 
@@ -482,14 +491,14 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             None,
         )
         .unwrap();
-    fx.runtime
-        .record_run_crew_for_job(
-            &mixed_run.run_id,
-            &mixed,
-            &pilot_yaml,
-            BundleCrews::DrainPartitions,
-        )
-        .expect("a partition whose first crew is human keeps the agent crew");
+    crew_pool::record_run_crew_for_job(
+        &fx.runtime,
+        &mixed_run.run_id,
+        &mixed,
+        &pilot_yaml,
+        BundleCrews::DrainPartitions,
+    )
+    .expect("a partition whose first crew is human keeps the agent crew");
     assert_eq!(
         fx.runtime
             .stores()
@@ -506,16 +515,17 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
 fn named_human_work_reports_its_hold_at_submission() {
     let fx = HumanCrewFixture::new();
     let human = fx.task("Renew the domain", Some("dk"));
-    let error = fx
-        .runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
-            mode: orbit_core::ShipMode::Local,
+    let error = orbit_core::app::run::submit_ship_run(
+        &fx.runtime,
+        orbit_core::app::run::ShipRunRequest {
+            mode: orbit_core::app::run::ShipMode::Local,
             task_ids: std::slice::from_ref(&human),
             operator_override: true,
             ..Default::default()
-        })
-        .expect_err("a named human task must be reported at submission")
-        .to_string();
+        },
+    )
+    .expect_err("a named human task must be reported at submission")
+    .to_string();
     assert!(
         error.contains(&human) && error.contains("human_crew"),
         "{error}"
@@ -529,25 +539,23 @@ fn an_experiment_arm_cannot_draw_a_human_crew() {
         reason: None,
     };
     let overlay = json!({ "crew": { "pool": [{ "crew": "sol", "weight": 1 }, { "crew": "dk", "weight": 1 }] } });
-    let experiment = fx
-        .runtime
-        .create_experiment(
-            "human-arm",
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true },
-                    { "name": "treatment", "overlay": overlay }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
-    let refusal = fx
-        .runtime
-        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
-        .expect_err("a human crew in an arm pool refuses the start");
+    let experiment = experiment::create_experiment(
+        &fx.runtime,
+        "human-arm",
+        ExperimentDefinitionInput {
+            arms: Some(json!([
+                { "name": "control", "control": true },
+                { "name": "treatment", "overlay": overlay }
+            ])),
+            primary_metric: Some("total_tokens".into()),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    let refusal =
+        experiment::change_experiment(&fx.runtime, &experiment.id, ExperimentChange::Start, actor)
+            .expect_err("a human crew in an arm pool refuses the start");
     let message = refusal.to_string();
     assert!(message.contains("which is a human crew"), "{message}");
     assert!(message.contains("arm `treatment`"), "{message}");
@@ -564,14 +572,13 @@ fn crew_analytics_leave_human_crew_tasks_out() {
             .unwrap();
         fx.update(json!({ "id": task, "status": "done" })).unwrap();
     }
-    let export = fx
-        .runtime
-        .agent_per_task_export(
-            &AgentQuery::parse(Some("all"), None)
-                .and_then(|query| query.with_execution(Some("all")))
-                .unwrap(),
-        )
-        .unwrap();
+    let export = orbit_core::app::agent::per_task_export(
+        &fx.runtime,
+        &AgentQuery::parse(Some("all"), None)
+            .and_then(|query| query.with_execution(Some("all")))
+            .unwrap(),
+    )
+    .unwrap();
     let scored = |task: &str| {
         export["tasks"]
             .as_array()

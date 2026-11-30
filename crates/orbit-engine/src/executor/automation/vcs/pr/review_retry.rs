@@ -1,14 +1,17 @@
 //! Review-watch access to the existing completion retry and read-deferral path.
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::time::Duration;
+
 use super::super::checks::rerun_diagnostic::CiRerunDiagnostic;
 use super::super::remote_probe::fixed_wait;
 use super::answers::PullRequestStatus;
 use super::auto_fix::{
-    AutoFix, CiRerunRecovery, defer_throttled_read, owed_read_wait, recover_ci_rerun,
+    AutoFix, AutoFixPull, CiRerunRecovery, defer_throttled_read, owed_read_wait, recover_ci_rerun,
 };
-use crate::context::RuntimeHost;
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-use std::time::Duration;
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
     Observe,
@@ -18,7 +21,7 @@ pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
 
 /// Retry CI only. This does not call repair admission, merge or change status.
 pub(in crate::executor::automation::vcs) fn recover_review_ci(
-    host: &(impl RuntimeHost + ?Sized),
+    host: &(impl RunLifecycle + ReviewGate + HostEnvironment + ProcessEnvironment + ?Sized),
     input: &Value,
     task: &str,
     pr: &str,
@@ -46,12 +49,15 @@ pub(in crate::executor::automation::vcs) fn recover_review_ci(
     let mut diagnostic: Option<CiRerunDiagnostic> = None;
     match recover_ci_rerun(
         host,
-        &auto_fix,
-        &retry_input,
-        input["workspace_path"].as_str().unwrap_or_default(),
-        pr,
-        status,
+        AutoFixPull {
+            auto_fix: &auto_fix,
+            input: &retry_input,
+            workspace_path: input["workspace_path"].as_str().unwrap_or_default(),
+            pr_number: pr,
+            status,
+        },
         deadline_ms,
+        false,
         &mut diagnostic,
     ) {
         Ok(CiRerunRecovery::Retried | CiRerunRecovery::BackingOff(_)) => {

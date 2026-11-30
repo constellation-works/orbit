@@ -77,13 +77,6 @@
     "reason": "process_group(0) then supervise_child with a 120s bound. The test uses that supervisor, not run_child_test."
   },
   {
-    "path": "crates/orbit-cli/tests/task/auto_task_lifecycle_cli.rs",
-    "function": "doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure",
-    "call": ".output()",
-    "ordinal": 0,
-    "reason": "Isolated --exact child waited with .output() and assert_child_test_passed. Baselined until it moves to run_child_test."
-  },
-  {
     "path": "crates/orbit-cli/tests/task/review_after_landing_cli.rs",
     "function": "in_isolated_child",
     "call": ".output()",
@@ -196,35 +189,35 @@
     "reason": "Contract test of assert_child_test_passed. It must observe libtest's raw zero-test success; run_child_test would hide that."
   },
   {
-    "path": "crates/orbit-core/src/application/job/pipeline/worker/tests/usage/tree.rs",
+    "path": "crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs",
     "function": "spawn_child_tree",
     "call": ".spawn()",
     "ordinal": 0,
     "reason": "process_group(0) and OwnedChild; the parent polls a ready file, then kills the group including a grandchild."
   },
   {
-    "path": "crates/orbit-core/src/application/job/pipeline/worker/tests/usage/tree.rs",
+    "path": "crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs",
     "function": "hold_with_grandchild",
     "call": ".spawn()",
     "ordinal": 0,
     "reason": "Grandchild stays alive until a ready file, then the parent joins it. The measurement needs the live process."
   },
   {
-    "path": "crates/orbit-core/src/application/plugin/tests/fixture.rs",
+    "path": "crates/orbit-core/src/app/plugin/tests/fixture.rs",
     "function": "enter_isolated_child",
     "call": ".output()",
     "ordinal": 0,
     "reason": "Isolated --exact fixture waited with .output(). Baselined until it moves to run_child_test."
   },
   {
-    "path": "crates/orbit-core/src/application/pull_drain/tests/drain.rs",
+    "path": "crates/orbit-core/src/unit/pull_drain/tests/drain.rs",
     "function": "isolated_pull_test",
     "call": ".output()",
     "ordinal": 0,
     "reason": "Isolated child; the parent inspects stdout and stderr itself. Baselined raw .output()."
   },
   {
-    "path": "crates/orbit-core/src/application/task/tests/mod.rs",
+    "path": "crates/orbit-core/src/application/task/tests/task.rs",
     "function": "enter_isolated_child",
     "call": ".output()",
     "ordinal": 0,
@@ -371,28 +364,28 @@
     "reason": "Supervisor helper stays alive until a marker, then the parent sends SIGTERM. run_child_test would own that wait."
   },
   {
-    "path": "crates/orbit-runtime/src/recovery_authority/tests/worker.rs",
+    "path": "crates/orbit-runtime/src/stored/recovery_authority/tests/worker.rs",
     "function": "worker_process_binding_survives_descendants_and_forged_environment",
     "call": ".output()",
     "ordinal": 0,
     "reason": "Grandchild re-exec with a forged run id, waited with .output() and assert_child_test_passed."
   },
   {
-    "path": "crates/orbit-runtime/src/recovery_authority/tests/worker.rs",
+    "path": "crates/orbit-runtime/src/stored/recovery_authority/tests/worker.rs",
     "function": "worker_process_binding_survives_descendants_and_forged_environment",
     "call": ".spawn()",
     "ordinal": 0,
     "reason": "Live child with piped stdio so the parent can bind the worker pid before the child exits."
   },
   {
-    "path": "crates/orbit-runtime/src/recovery_authority/tests/worker.rs",
+    "path": "crates/orbit-runtime/src/stored/recovery_authority/tests/worker.rs",
     "function": "worker_process_binding_survives_descendants_and_forged_environment",
     "call": ".output()",
     "ordinal": 1,
     "reason": "Second isolated re-exec after the namespace binding, waited with .output() and assert_child_test_passed."
   },
   {
-    "path": "crates/orbit-runtime/src/tests/mod.rs",
+    "path": "crates/orbit-runtime/src/tests/lib.rs",
     "function": "run_isolated_test",
     "call": ".output()",
     "ordinal": 0,

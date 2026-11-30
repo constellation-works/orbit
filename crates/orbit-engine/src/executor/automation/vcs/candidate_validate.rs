@@ -50,9 +50,6 @@
 //! `skipped_light_delivery` and each task's history records why (see
 //! [`super::light_delivery`]). Any other changed path ignores the tag.
 
-use std::collections::BTreeSet;
-use std::time::Instant;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
@@ -62,9 +59,8 @@ use orbit_types::workflow::{
     BaselineRedFailures, BaselineRedHold, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
 };
 use serde_json::{Value, json};
-
-use crate::context::{RuntimeHost, TaskAutomationUpdate, ValidatedTree};
-use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use std::collections::BTreeSet;
+use std::time::Instant;
 
 use super::baseline::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
@@ -74,7 +70,7 @@ use super::claim::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
     require_clean_checkout,
 };
-use super::commit::attribute_candidate_paths;
+use super::commit::{WideningProvenance, attribute_candidate_paths};
 use super::deferred_sandbox::{deferred_replays, with_replays};
 use super::flaky::rerun_failed_tests;
 use super::git::{git_output, git_output_paths};
@@ -82,6 +78,11 @@ use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
 use super::validation_log::{FailureLog, rerun_log};
 use super::validation_scope::validation_scope;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment, TaskAutomationUpdate, ValidatedTree,
+};
+use crate::executor::automation::input::{input_string_field, required_job_run_id};
 
 /// Run the workspace's required commands on the owner's committed candidate
 /// and attach one captured log per command to every task the run delivers.
@@ -101,10 +102,13 @@ use super::validation_scope::validation_scope;
 /// decision is `passed_with_known_red` and `known_red` names them. A passing
 /// base also permits a bounded isolated failing-test replay: tests passing it
 /// are recorded in `flaky`, and delivery proceeds with the rerun evidence.
-pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation) fn candidate_validate<H>(
     host: &H,
     input: &Value,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
     let owned_paths = match input_string_field(input, "ownership_base_sha") {
         Some(ownership_base) => Some(attribute_reviewed_paths(host, input, &ownership_base)?),
         None => None,
@@ -149,7 +153,11 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
         .map(std::path::PathBuf::from)
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
 
-    let branch = git_output(&workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let branch = git_output(
+        &host.process_env(),
+        &workspace_path,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+    )?;
     if branch.trim().is_empty() || branch == "HEAD" {
         return Err(OrbitError::PolicyDenied(
             "required validation runs on a named candidate branch; this checkout has a \
@@ -157,10 +165,11 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
                 .to_string(),
         ));
     }
-    let candidate = git_output(&workspace_path, &["rev-parse", "HEAD"])?;
+    let candidate = git_output(&host.process_env(), &workspace_path, &["rev-parse", "HEAD"])?;
     let base_sha = input_string_field(input, "base_sha");
     if let Some(base_sha) = base_sha.as_deref()
         && !crate::executor::automation::vcs::git::is_ancestor(
+            &host.process_env(),
             &workspace_path,
             base_sha,
             &candidate,
@@ -170,7 +179,13 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
             "candidate '{candidate}' does not descend from synchronized base '{base_sha}'"
         )));
     }
-    require_clean_checkout(&workspace_path, &branch, &candidate, "the candidate")?;
+    require_clean_checkout(
+        &host.process_env(),
+        &workspace_path,
+        &branch,
+        &candidate,
+        "the candidate",
+    )?;
     if let Some(base_sha) = base_sha.as_deref()
         && let Some(decision) = light_delivery_decision(
             host,
@@ -200,6 +215,7 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
         }
     }
     let tree = git_output(
+        &host.process_env(),
         &workspace_path,
         &["rev-parse", "--verify", &format!("{candidate}^{{tree}}")],
     )?;
@@ -331,7 +347,13 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
             return Err(failure);
         }
         if let Some(recovered) = recovered {
-            require_clean_checkout(&workspace_path, &branch, &candidate, "the candidate")?;
+            require_clean_checkout(
+                &host.process_env(),
+                &workspace_path,
+                &branch,
+                &candidate,
+                "the candidate",
+            )?;
             attach_logs(host, &task_ids, &run_id, &logs)?;
             for task_id in &task_ids {
                 host.record_flaky_validation(task_id, recovered)?;
@@ -342,7 +364,13 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
         }
         if let Some(known) = known {
             record_known_red(host, &task_ids, &known)?;
-            require_clean_checkout(&workspace_path, &branch, &candidate, "the candidate")?;
+            require_clean_checkout(
+                &host.process_env(),
+                &workspace_path,
+                &branch,
+                &candidate,
+                "the candidate",
+            )?;
             known_red.push(known);
             continue;
         }
@@ -375,7 +403,13 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
                 &evidence,
             ));
         }
-        require_clean_checkout(&workspace_path, &branch, &candidate, "the candidate")?;
+        require_clean_checkout(
+            &host.process_env(),
+            &workspace_path,
+            &branch,
+            &candidate,
+            "the candidate",
+        )?;
         passed.push(run.command);
     }
 
@@ -435,7 +469,7 @@ pub(in crate::executor::automation) fn candidate_validate<H: RuntimeHost + ?Size
 /// none of the tasks' selectors covers widens the first task's selectors with
 /// review provenance rather than refusing. Shared ownership is accepted: a
 /// reviewer fix may touch a path two batched tasks both declare.
-fn attribute_reviewed_paths<H: RuntimeHost + ?Sized>(
+fn attribute_reviewed_paths<H: RunLifecycle + ProcessEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     ownership_base: &str,
@@ -450,6 +484,7 @@ fn attribute_reviewed_paths<H: RuntimeHost + ?Sized>(
         .map(std::path::PathBuf::from)
         .ok_or_else(|| OrbitError::InvalidInput("workspace_path is required".to_string()))?;
     let changed = git_output_paths(
+        &host.process_env(),
         &workspace_path,
         &[
             "diff",
@@ -469,9 +504,11 @@ fn attribute_reviewed_paths<H: RuntimeHost + ?Sized>(
     let run_id = required_job_run_id(input, "candidate_validate")?;
     attribute_candidate_paths(
         host,
-        run_id,
-        ContextWideningStep::Review,
-        "candidate_validate",
+        WideningProvenance {
+            run_id,
+            step: ContextWideningStep::Review,
+            activity: "candidate_validate",
+        },
         &changed,
         &workspace_path,
         &tasks,
@@ -482,7 +519,7 @@ fn attribute_reviewed_paths<H: RuntimeHost + ?Sized>(
 
 /// Record `known` on each delivered task's history, the decision `pr_open`
 /// reads for the pull request.
-fn record_known_red<H: RuntimeHost + ?Sized>(
+fn record_known_red<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
     known: &KnownRedValidation,
@@ -514,7 +551,7 @@ fn record_known_red<H: RuntimeHost + ?Sized>(
     Ok(())
 }
 
-fn attach_logs<H: RuntimeHost + ?Sized>(
+fn attach_logs<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     task_ids: &[String],
     run_id: &str,

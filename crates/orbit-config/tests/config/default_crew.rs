@@ -1,10 +1,6 @@
 //  Crew admission, seed compatibility, layering and environment projection
 //  through public config APIs. Cases that own the environment run in children.
 
-const KEY: &str = "workflow.default_crew";
-const PROVIDER_ENV: &str = "CONSTELLATION_DEFAULT_PROVIDER";
-const INVALID_PROVIDER: &str = "invalid-provider";
-
 fn default_crew_write_config(root: &Path, body: &str) {
     std::fs::create_dir_all(root).expect("config directory");
     std::fs::write(root.join("config.toml"), body).expect("config document");
@@ -16,13 +12,15 @@ fn assert_selected(
     source: ConfigValueSourceKind,
     source_path: Option<&Path>,
 ) {
-    let resolved = ResolvedConfig::load(roots).expect("runtime admission");
+    let resolved =
+        ResolvedConfig::load(&orbit_common::Env::capture(), roots).expect("runtime admission");
     assert_eq!(resolved.default_crew.as_deref(), Some(expected));
     assert_eq!(
         resolved.snapshot.workflow_default_crew,
         resolved.default_crew
     );
-    let effective = load_effective_config(roots).expect("effective admission");
+    let effective =
+        load_effective_config(&orbit_common::Env::capture(), roots).expect("effective admission");
     let row = effective
         .values()
         .iter()
@@ -135,13 +133,19 @@ fn default_crew_admission_and_provenance_do_not_depend_on_file_presence() {
             default_crew_write_config(roots.workspace(), body);
         }
         if provider.as_deref() == Some(INVALID_PROVIDER) {
-            assert_invalid_provider(ResolvedConfig::load(&roots).expect_err("invalid provider"));
-            assert_invalid_provider(load_effective_config(&roots).expect_err("invalid provider"));
+            assert_invalid_provider(
+                ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+                    .expect_err("invalid provider"),
+            );
+            assert_invalid_provider(
+                load_effective_config(&orbit_common::Env::capture(), &roots)
+                    .expect_err("invalid provider"),
+            );
         } else {
             assert_selected(&roots, expected, source, None);
             if workspace.is_some_and(|body| !body.is_empty()) {
                 assert_eq!(
-                    ResolvedConfig::load(&roots)
+                    ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
                         .expect("plugin-only file")
                         .plugin_enablement
                         .get("graph"),
@@ -171,14 +175,28 @@ fn default_crew_admission_and_provenance_do_not_depend_on_file_presence() {
     }
 }
 
-#[path = "default_crew/crew_pools.rs"]
-mod crew_pools;
-
-#[path = "default_crew/layering.rs"]
-mod layering;
-
-#[path = "default_crew/seed.rs"]
-mod seed;
-
-#[path = "default_crew/execution_env.rs"]
-mod execution_env;
+#[test]
+fn default_crew_refuses_a_lone_claude_crew_without_a_fallback() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let roots = ConfigRoots::new(
+        directory.path().join("global"),
+        directory.path().join("workspace"),
+    );
+    default_crew_write_config(
+        roots.global(),
+        "[crews.claude]\nprovider = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
+    );
+    // No provider variable: the refusal must not depend on the runner's environment.
+    let env = orbit_common::Env::from_vars(Vec::<(String, String)>::new());
+    let error =
+        ResolvedConfig::load(&env, &roots).expect_err("a lone claude crew must not be selected");
+    let OrbitError::InvalidInput(message) = error else {
+        panic!("expected default-crew refusal, got {error}");
+    };
+    assert!(
+        message.contains(
+            "[workflow].default_crew must be set when defining [crews.*]; choose one of: claude"
+        ),
+        "wrong refusal: {message}"
+    );
+}

@@ -1,7 +1,10 @@
 //! Graceful and forced drain cancel.
 
+use orbit_core::app::run::JobRunCancelOutcome;
+use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
+use orbit_engine::HostEnvironment;
+
 use super::*;
-use orbit_core::application::job::JobRunCancelOutcome;
 
 /// A dead owner cannot authorize releasing a live provider's ownership.
 /// Corrupting one audit row deterministically fails the actual store read while
@@ -16,7 +19,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         return;
     }
     use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
-    use orbit_store::contracts::V2AuditEventInsertParams;
+    use orbit_store::contract::V2AuditEventInsertParams;
 
     let cases = vec![
         (None, false),
@@ -72,10 +75,13 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
                 payload_json: payload.to_string(),
             })
             .unwrap();
-        let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-            pair.follower.global_root(),
-            pair.follower_repo.join(".orbit"),
-        ))
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(
+                pair.follower.global_root(),
+                pair.follower_repo.join(".orbit"),
+            ),
+        )
         .unwrap();
         let connection = rusqlite::Connection::open(database).unwrap();
         if audit_fault {
@@ -109,10 +115,14 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             "fixture owns an active reservation: {locks_before}"
         );
 
-        let error = pair
-            .follower
-            .cancel_job_run_with_reason(&leaf, "operator", "fixture", Some("stop provider"))
-            .expect_err("unconfirmed provider teardown must fail cancellation");
+        let error = orbit_core::app::run::cancel_job_run_with_reason(
+            &pair.follower,
+            &leaf,
+            "operator",
+            "fixture",
+            Some("stop provider"),
+        )
+        .expect_err("unconfirmed provider teardown must fail cancellation");
         let OrbitError::RunProviderTeardownUnconfirmed {
             pid: failed_pid,
             reason,
@@ -157,7 +167,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
             "UPDATE v2_audit_events SET schema_version = 1, payload_json = ?1 WHERE event_id = ?2 AND run_id = ?3",
             rusqlite::params![restored.to_string(), event_id, leaf],
         ).unwrap(), 1);
-        let cancelled = pair.follower.cancel_job_run(&leaf).unwrap();
+        let cancelled = orbit_core::app::run::cancel_job_run(&pair.follower, &leaf).unwrap();
         assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
         assert_eq!(cancelled.signal_outcome.as_deref(), Some("already_exited"));
         assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
@@ -260,10 +270,15 @@ fn cancelling_a_shared_group_owner_stops_only_the_owner() {
         }
         let run = pair.run_drain_with_worker(owner.pid);
 
-        let cancel = pair
-            .follower
-            .cancel_job_run_with_options(&run, "operator", "cli", None, true)
-            .expect("a shared-group owner can be stopped independently");
+        let cancel = orbit_core::app::run::cancel_job_run_with_options(
+            &pair.follower,
+            &run,
+            "operator",
+            "cli",
+            None,
+            true,
+        )
+        .expect("a shared-group owner can be stopped independently");
 
         assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled);
         assert_eq!(
@@ -349,11 +364,11 @@ fn worker_cleanup_retains_completion_and_joins_the_reaper() {
         let pid = worker.pid;
         let completion = Arc::clone(&worker.completion);
         let fixture = Fixture {
+            _worker: worker,
             _resources: Resources {
                 pid,
                 completion: Arc::clone(&completion),
             },
-            _worker: worker,
         };
         let (returned, on_returned) = mpsc::channel();
         let cleanup = std::thread::spawn(move || {
@@ -444,10 +459,15 @@ fn a_graceful_drain_cancel_releases_unlaunched_claims_and_waits_for_running_leav
     let queued = pair.queued_leaf(&drain, 2);
     let (running_task, queued_task) = (pair.claimed_task(&running), pair.claimed_task(&queued));
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), false)
-        .expect("cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        false,
+    )
+    .expect("cancel");
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelling);
     let waiting: Vec<_> = cancel
         .waiting_leaves
@@ -503,10 +523,8 @@ fn a_graceful_drain_cancel_releases_unlaunched_claims_and_waits_for_running_leav
         "the leaf's own success is delivered: {settles:?}"
     );
     assert_eq!(pair.run_state(&drain), JobRunState::Cancelled);
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
-    let state = pair
-        .follower
-        .read_run_state(&drain)
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
+    let state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .expect("state");
     assert!(
@@ -523,19 +541,27 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     let (running, worker) = pair.running_leaf_with_worker(&drain, 2);
     let queued = pair.queued_leaf(&drain, 2);
     let claims_before = pair.owner_claims();
-    let state_before = pair.follower.read_run_state(&drain).unwrap();
+    let state_before = orbit_core::app::run::read_run_state(&pair.follower, &drain).unwrap();
 
-    let error = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", None, true)
-        .expect_err("an unconfirmed drain stop cannot release claims");
+    let error = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        None,
+        true,
+    )
+    .expect_err("an unconfirmed drain stop cannot release claims");
     assert!(matches!(error, OrbitError::Execution(_)), "{error}");
     let diagnostic = error.to_string();
     assert!(diagnostic.contains(&drain), "{diagnostic}");
     assert!(diagnostic.contains("stopped"), "{diagnostic}");
     assert!(diagnostic.contains("self_not_signalled"), "{diagnostic}");
     assert_eq!(pair.run_state(&drain), JobRunState::Running);
-    assert_eq!(pair.follower.read_run_state(&drain).unwrap(), state_before);
+    assert_eq!(
+        orbit_core::app::run::read_run_state(&pair.follower, &drain).unwrap(),
+        state_before
+    );
     assert!(worker.running(), "the leaf is never signalled");
     assert_eq!(pair.run_state(&running), JobRunState::Running);
     assert_eq!(pair.run_state(&queued), JobRunState::Pending);
@@ -545,7 +571,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     }
     assert_eq!(pair.owner_claims(), claims_before);
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// An owner that already exited still permits forced leaf cancellation and
@@ -568,10 +594,15 @@ fn a_forced_drain_cancel_accepts_an_already_exited_drain_owner() {
         "the owner has exited and been reaped"
     );
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", None, true)
-        .expect("an already-exited owner permits forced cancellation");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        None,
+        true,
+    )
+    .expect("an already-exited owner permits forced cancellation");
     assert_eq!(cancel.signal_outcome.as_deref(), Some("already_exited"));
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled);
     assert_eq!(cancel.forced_runs, vec![running.clone()]);
@@ -590,7 +621,7 @@ fn a_forced_drain_cancel_accepts_an_already_exited_drain_owner() {
             .iter()
             .all(|settle| settle["settlement"].get("Release").is_some())
     );
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// [ORB-13892] `force` stops a running leaf instead of waiting for it: its
@@ -604,10 +635,15 @@ fn a_forced_drain_cancel_stops_running_leaves_and_returns_their_tasks_to_backlog
     let (running, worker) = pair.running_leaf_with_worker(&drain, 2);
     let queued = pair.queued_leaf(&drain, 2);
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), true)
-        .expect("forced cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        true,
+    )
+    .expect("forced cancel");
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled);
     assert!(
         drain_worker.stopped(),
@@ -647,7 +683,7 @@ fn a_forced_drain_cancel_stops_running_leaves_and_returns_their_tasks_to_backlog
             .all(|settle| settle["settlement"].get("Release").is_some()),
         "nothing is failed: {settles:?}"
     );
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// [ORB-13892] `force` stops only what the cancelled drain carries: a leaf
@@ -661,10 +697,15 @@ fn a_forced_drain_cancel_leaves_another_live_drains_leaves_alone() {
     let (mine, my_worker) = pair.running_leaf_with_worker(&cancelled, 2);
     let (theirs, their_worker) = pair.running_leaf_with_worker(&other, 2);
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&cancelled, "operator", "cli", None, true)
-        .expect("forced cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &cancelled,
+        "operator",
+        "cli",
+        None,
+        true,
+    )
+    .expect("forced cancel");
     assert_eq!(cancel.forced_runs, vec![mine.clone()]);
     assert!(my_worker.stopped());
     assert_eq!(pair.owner_status(&pair.claimed_task(&mine)), "backlog");
@@ -693,10 +734,15 @@ fn a_forced_drain_cancel_keeps_the_claim_of_a_leaf_it_cannot_confirm_stopped() {
     let leaf = pair.running_leaf(&drain, 1);
     let task = pair.claimed_task(&leaf);
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", None, true)
-        .expect("forced cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        None,
+        true,
+    )
+    .expect("forced cancel");
     assert!(cancel.forced_runs.is_empty(), "{cancel:?}");
     assert_eq!(cancel.unstopped_leaves.len(), 1, "{cancel:?}");
     assert_eq!(cancel.unstopped_leaves[0].leaf_run_id, leaf);
@@ -715,7 +761,7 @@ fn a_forced_drain_cancel_keeps_the_claim_of_a_leaf_it_cannot_confirm_stopped() {
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
 
     pair.leaf_hands_off(&leaf);
-    pair.follower.deliver_recorded_pull_settlements();
+    deliver_recorded_pull_settlements(&pair.follower);
     let settles = pair.wire.calls("orbit.drain.claim.settle");
     assert_eq!(settles.len(), 1, "{settles:?}");
     assert!(
@@ -734,8 +780,7 @@ fn the_mcp_stop_control_with_force_stops_claimed_leaves() {
     let (leaf, worker) = pair.running_leaf_with_worker(&drain, 1);
     let task = pair.claimed_task(&leaf);
 
-    let stopped = pair
-        .follower
+    let stopped = orbit_core::test_support::EngineHost::new(&pair.follower)
         .run_tool_with_context(
             "orbit.workflow.auto",
             json!({
@@ -788,7 +833,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
     let terminal = jobs
         .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
-    pair.follower.cancel_job_run(&terminal.run_id).unwrap();
+    orbit_core::app::run::cancel_job_run(&pair.follower, &terminal.run_id).unwrap();
     let missing = "jrun-missing-child";
     let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id, json!({}));
     for child in [
@@ -806,13 +851,16 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
             Utc::now(),
         ));
     }
-    pair.follower
-        .write_run_state(&drain.run_id, &state)
-        .unwrap();
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain.run_id, "operator", "cli", None, true)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &drain.run_id, &state).unwrap();
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain.run_id,
+        "operator",
+        "cli",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled);
     assert_eq!(cancel.final_state, "cancelled");
     assert_eq!(cancel.forced_runs, vec![stopped.run_id.clone()]);
@@ -845,10 +893,8 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
         false,
         Utc::now(),
     ));
-    pair.follower
-        .write_run_state(&another.run_id, &state)
-        .unwrap();
-    let error = pair.follower.run_tool_with_context(
+    orbit_core::app::run::write_run_state(&pair.follower, &another.run_id, &state).unwrap();
+    let error = orbit_core::test_support::EngineHost::new(&pair.follower).run_tool_with_context(
         "orbit.workflow.auto",
         json!({"workspace": pair.follower.workspace_id().unwrap(), "action": "stop", "force": true}),
         ToolContext {

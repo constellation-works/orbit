@@ -10,6 +10,7 @@
 //! the pipeline's final validation runs, so a managed implementer leaves only
 //! those to it [ORB-15963].
 
+use orbit_engine::{Dispatch, HostEnvironment};
 use orbit_types::workflow::{
     BUBBLEWRAP_NAMESPACE_PROBE, BUBBLEWRAP_NAMESPACE_REFUSAL, DeferredSandboxValidation,
     HostValidationGates, NamespaceProbe, ValidationGateSource, ValidationGates, deferral_handoff,
@@ -53,9 +54,14 @@ fn replica_gates() -> ValidationGates {
 /// validation, with or without the pipeline's `final_validation` input.
 fn final_validation_commands(host: &OrbitRuntime, task: &str, final_validation: bool) -> Value {
     let input = json!({"task_id": task, "final_validation": final_validation});
-    RuntimeHost::task_context_for_agent_input(host, "jrun-envelope", "implement", &input)
-        .expect("the envelope builds")
-        .expect("a task envelope")["final_validation_commands"]
+    Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(host),
+        "jrun-envelope",
+        "implement",
+        &input,
+    )
+    .expect("the envelope builds")
+    .expect("a task envelope")["final_validation_commands"]
         .clone()
 }
 
@@ -104,15 +110,20 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
     assert!(receipt.request.ship.review.is_none(), "review is off");
     assert_eq!(receipt.gates, Some(owner_gates()));
 
-    let gates = RuntimeHost::validation_gates(&leaf.bound);
+    let gates =
+        HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(&leaf.bound));
     assert_eq!(gates.source, ValidationGateSource::OwnerContract);
     assert_eq!(gates.gates, owner_gates());
     assert_eq!(
-        RuntimeHost::required_validation_commands(&leaf.bound),
+        HostEnvironment::required_validation_commands(&orbit_core::test_support::EngineHost::new(
+            &leaf.bound
+        )),
         vec!["make owner-check".to_string()]
     );
     assert_eq!(
-        RuntimeHost::review_baseline_commands(&leaf.bound),
+        HostEnvironment::review_baseline_commands(&orbit_core::test_support::EngineHost::new(
+            &leaf.bound
+        )),
         vec!["make owner-affected".to_string()]
     );
     let base = leaf.base.commit.as_str();
@@ -121,7 +132,10 @@ fn a_claimed_leaf_applies_the_owners_captured_gates_over_its_own() {
     assert_eq!(record.command, "make owner-affected");
     // The owner itself still validates its own runs against its own config.
     assert_eq!(
-        RuntimeHost::validation_gates(&leaf.pair.wire.owner).source,
+        HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(
+            &leaf.pair.wire.owner
+        ))
+        .source,
         ValidationGateSource::LocalConfig
     );
 
@@ -166,7 +180,8 @@ fn a_claim_without_captured_gates_falls_back_to_the_replica_config() {
     });
     assert_eq!(leaf.pair.admission(&leaf.leaf).receipt.unwrap().gates, None);
 
-    let gates = RuntimeHost::validation_gates(&leaf.bound);
+    let gates =
+        HostEnvironment::validation_gates(&orbit_core::test_support::EngineHost::new(&leaf.bound));
     assert_eq!(gates.source, ValidationGateSource::ReplicaConfig);
     assert_eq!(gates.gates, replica_gates());
     assert!(
@@ -342,7 +357,9 @@ fn every_pipeline_that_hands_over_its_gates_validates_after_implementing() {
 fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     let drifted = Pair::with_configs(OWNER_GATES, REPLICA_GATES, &[]);
     let drain = run_windowless_drain(&drifted, 1, &[]);
-    let drift = drifted.follower.pull_gate_drift(&drain).unwrap().unwrap();
+    let drift = orbit_core::unit::distributed::pull_gate_drift(&drifted.follower, &drain)
+        .unwrap()
+        .unwrap();
     for expected in [
         "`workflow.required_validation_commands` is [`make replica-check`] here but \
          [`make owner-check`] on the owner",
@@ -354,12 +371,17 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
 
     let matched = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     let drain = run_windowless_drain(&matched, 1, &[]);
-    assert_eq!(matched.follower.pull_gate_drift(&drain).unwrap(), None);
+    assert_eq!(
+        orbit_core::unit::distributed::pull_gate_drift(&matched.follower, &drain).unwrap(),
+        None
+    );
 
     let older = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     *older.wire.gateless.lock().unwrap() = true;
     let drain = run_windowless_drain(&older, 1, &[]);
-    let drift = older.follower.pull_gate_drift(&drain).unwrap().unwrap();
+    let drift = orbit_core::unit::distributed::pull_gate_drift(&older.follower, &drain)
+        .unwrap()
+        .unwrap();
     assert!(drift.contains("reported no validation gates"), "{drift}");
 }
 

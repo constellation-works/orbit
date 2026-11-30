@@ -2,9 +2,19 @@
 
 ## What attention lists
 
-`orbit attention` / `orbit.attention` is a read-only derived view. It lists `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`, `run_failed`, `run_stuck`, `claim_stale`, `ci_red`, `friction_untriaged`, `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and `drain_breaker_open`.
+`orbit attention` / `orbit.attention` is a read-only derived view. It lists
+`pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`,
+`review_delivery_stalled`, `run_failed`,
+`run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
+`host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
+`drain_breaker_open`, `held_ready` and `provider_limit_wait`.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
+
+`review_delivery_stalled` names the owner-side PR, blocker and next action
+when landing stopped or its current head has been conflicting or failing a
+required check for 30 minutes without an active delivery or repair. The task
+board shows the same warning. See [Review waits](attention-kinds.md#review-waits).
 
 ## Kind filters and scope
 
@@ -16,7 +26,13 @@ A session bound to one host-qualified workspace stays on that checkout only when
 
 A host that does not answer, answers under another machine id, or lacks the tool is a `host_unhealthy` item (`critical` when it owns an in-scope workspace) plus a `degraded` entry; `--exclude-kind host_unhealthy` hides the item, never the `degraded` entry. A bound MCP session refuses `all`, `host` and other workspaces with `scope_not_permitted`.
 
-Agents can read task-level kinds; `run_failed`, `run_stuck`, `claim_stale` and `host_unhealthy` need the Operator capability and otherwise report `degraded` code `capability`. A live resident cycle also reads them, read-only, for the workspaces its mandate covers and no others (host health is withheld while any selected workspace is outside the mandate); this gives it no write capability.
+An active `orbit host offline` mark lists the host once under `acknowledged`, with the operator's reason and any deadline. Attention skips probing that host. Treat the entry as planned downtime until the deadline or until the operator runs `orbit host online`.
+
+Agents can read task-level kinds; `run_failed`, `run_stuck`, `claim_stale`,
+`delivery_stale_base` and `host_unhealthy` need the Operator capability and otherwise report
+`degraded` code `capability`. A live resident cycle also reads them, read-only, for the workspaces
+its mandate covers and no others (host health is withheld while any selected workspace is outside
+the mandate); this gives it no write capability.
 
 While its home workspace has a pending task commit, the cycle cannot verify its scope and these runtime kinds report `capability` degradation until an ordinary task read recovers the commit. Attention leaves the pending commit untouched. Replica records are never substituted for their owner.
 

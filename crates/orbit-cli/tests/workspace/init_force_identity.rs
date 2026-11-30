@@ -1,12 +1,11 @@
 //! Forced init must validate its replacement identity before deleting the root.
 
-use std::fs;
-use std::path::PathBuf;
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_registry::load_machine_identity;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {
@@ -25,10 +24,12 @@ impl Fixture {
 
     fn empty() -> Self {
         let temp = tempdir().expect("fixture tempdir");
+        let home = temp.path().join("home");
+        let work = temp.path().join("work");
         let fixture = Self {
-            home: temp.path().join("home"),
-            work: temp.path().join("work"),
             _temp: temp,
+            home,
+            work,
         };
         fs::create_dir_all(&fixture.home).expect("fixture home");
         fixture

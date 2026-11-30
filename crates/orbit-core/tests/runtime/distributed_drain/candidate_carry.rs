@@ -14,8 +14,8 @@
 //!
 //! [ORB-14905] An owner-local run whose candidate a red base held carries it
 //! to the same durable ref, and the task's next claim on another host resumes
-//! it; when that push is refused the task is still held, and says the
-//! candidate is host-local.
+//! it; when that push is refused the task is still held, and its typed record
+//! says the candidate is host-local.
 //!
 //! [ORB-15308] A claim that pushed its candidate and opened a pull request,
 //! then failed in its before-landing review, is blocked; returned to the
@@ -26,6 +26,8 @@
 //! rejected review never pushed, the failure hook carries the reviewer-fixed
 //! tip to the durable ref, and the next claim on another host resumes it.
 
+use orbit_core::runtime::JobRuns;
+use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{CANDIDATE_RESUME_EVENT, TaskDecision, TaskStatus};
 use orbit_types::workflow::{BaselineRedHold, CANDIDATE_HELD_EVENT};
@@ -42,7 +44,7 @@ const UNRELATED: &str = "0123456789abcdef0123456789abcdef01234567";
 
 pub(super) fn engine_action(host: &OrbitRuntime, action: &str, input: &Value) -> Value {
     orbit_engine::execute_deterministic_action(
-        host,
+        &orbit_core::test_support::EngineHost::new(host),
         action,
         &json!({}),
         input,
@@ -144,7 +146,9 @@ fn committed_then_stopped(
              is missing",
         )
     };
-    let mut state = pair.follower.read_run_state(&leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
@@ -166,7 +170,7 @@ fn committed_then_stopped(
         failed_step.into(),
         carry.clone(),
     );
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, error);
     pair.pass_over(&drain, json!({"window_expired": true}));
     (drain, leaf, head, carry)
@@ -198,7 +202,7 @@ pub(super) fn settled_candidate(pair: &Pair, leaf: &str, kind: &str) -> Value {
 pub(super) fn claim_candidate(
     pair: &Pair,
     leaf: &str,
-) -> Option<orbit_store::contracts::ClaimCandidateRef> {
+) -> Option<orbit_store::contract::ClaimCandidateRef> {
     pair.admission(leaf)
         .receipt
         .and_then(|receipt| receipt.task)
@@ -365,8 +369,8 @@ fn returned_to_backlog(pair: &Pair, task: &str) {
         .expect("back to the backlog");
 }
 
-fn owner_jobs(pair: &Pair) -> Arc<dyn JobRunStoreBackend> {
-    orbit_store::compose::workspace_job_run_store(
+fn owner_jobs(pair: &Pair) -> Arc<JobRuns> {
+    orbit_core::runtime::JobRuns::shared(
         pair.wire.owner.sqlite_store().unwrap(),
         pair.wire.owner.workspace_id().unwrap(),
     )
@@ -407,7 +411,7 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
             "task_spec_digest": owner.get_task(task).unwrap().spec_digest(),
         }),
     );
-    owner.write_run_state(run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(owner, run_id, &state).unwrap();
 }
 
 /// The owner's own `task_pr_pipeline` run through worktree setup, which stamps
@@ -470,8 +474,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     owner_jobs(&pair)
         .finalize_job_run(&local, JobRunState::Cancelled, Utc::now(), None)
         .unwrap();
-    pair.wire
-        .owner
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -515,8 +518,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     owner_jobs(&pair)
         .finalize_job_run(&current, JobRunState::Cancelled, Utc::now(), None)
         .unwrap();
-    pair.wire
-        .owner
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .apply_task_automation_update(
             &task,
             TaskAutomationUpdate {
@@ -687,7 +689,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
             "dependency_delivery": "ignore",
         }),
     );
-    owner
+    orbit_core::test_support::EngineHost::new(owner)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -740,6 +742,21 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
         Some(held.text()),
         "the note is unchanged beside the decision"
     );
+    let comments = owner.get_task_comments(task).unwrap();
+    let comment = comments
+        .iter()
+        .find(|comment| {
+            comment
+                .message
+                .starts_with("Validation failed because the base")
+        })
+        .expect("the hold comment points to the run");
+    assert_eq!(comment.message.lines().count(), 1);
+    assert!(
+        comment
+            .message
+            .contains(&format!("orbit run show {run} --json"))
+    );
     (run, head, handoff)
 }
 
@@ -778,11 +795,6 @@ fn a_red_base_hold_carries_its_candidate_to_another_hosts_claim() {
         git(&bare(&pair), &["rev-parse", &reference]).trim(),
         head,
         "origin holds the held candidate at its durable ref"
-    );
-    assert!(
-        comments_of(&pair.owner_task(&task)).contains(&reference),
-        "the hold comment names the durable ref: {}",
-        pair.owner_task(&task)
     );
     hold_superseded(&pair, &task);
 
@@ -831,9 +843,10 @@ fn a_red_base_hold_carries_its_candidate_to_another_hosts_claim() {
 }
 
 /// [ORB-14905] When `origin` refuses the held candidate's push, the task is
-/// still held, the hold's output and comment say the candidate is host-local
-/// with the push diagnostic, and a claim on another host implements fresh
-/// for that typed reason.
+/// still held. The hold's output has `carry: failed`, the push diagnostic as
+/// `carry_failure` and no `durable_ref`, and the hold's comment is the one line
+/// naming the run. Another host's claim implements fresh, and the owner's
+/// history records that with a `not_durable` reason.
 fn a_red_base_hold_whose_push_is_refused_stays_host_local() {
     let pair = Pair::new(1);
     let task = pair.tasks[0].clone();
@@ -865,18 +878,6 @@ fn a_red_base_hold_whose_push_is_refused_stays_host_local() {
             .stdout
             .is_empty(),
         "nothing reached origin"
-    );
-    let comments = pair.wire.owner.get_task_comments(&task).unwrap();
-    let hold = comments
-        .iter()
-        .rev()
-        .map(|comment| comment.message.as_str())
-        .find(|message| message.starts_with("## Red base"))
-        .expect("the hold comment");
-    assert!(hold.contains("host-local"), "{hold}");
-    assert!(
-        hold.contains(failure),
-        "the comment carries the push diagnostic: {hold}"
     );
     hold_superseded(&pair, &task);
 
@@ -1067,7 +1068,9 @@ fn landing_review_stopped(
     terminal: JobRunState,
 ) -> Value {
     let task = pair.claimed_task(leaf);
-    let mut state = pair.follower.read_run_state(leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+        .unwrap()
+        .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
@@ -1089,7 +1092,7 @@ fn landing_review_stopped(
         "landing_review_gate_settle".into(),
         carry.clone(),
     );
-    pair.follower.write_run_state(leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
     let now = Utc::now();
     pair.follower_jobs
         .complete_job_run_step(

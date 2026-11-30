@@ -52,10 +52,7 @@ fn host_validated(leaf: &ReviewedLeaf, exit_code: i32, known_red: Option<KnownRe
     let head = git(&leaf.pair.follower_repo, &["rev-parse", "HEAD"])
         .trim()
         .to_string();
-    let mut state = leaf
-        .pair
-        .follower
-        .read_run_state(&leaf.leaf)
+    let mut state = orbit_core::app::run::read_run_state(&leaf.pair.follower, &leaf.leaf)
         .unwrap()
         .unwrap_or_else(|| PipelineState::new(leaf.leaf.clone(), LEAF_JOB.to_string(), json!({})));
     state.pipeline["validate"] = json!({
@@ -72,10 +69,7 @@ fn host_validated(leaf: &ReviewedLeaf, exit_code: i32, known_red: Option<KnownRe
         "validated_base": leaf.base.commit,
         "replayed": false,
     });
-    leaf.pair
-        .follower
-        .write_run_state(&leaf.leaf, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&leaf.pair.follower, &leaf.leaf, &state).unwrap();
 }
 
 /// The reviewer's in-sandbox run of the required gate, which a nested

@@ -21,32 +21,6 @@
 //!
 //! Runs under `cargo nextest run -p orbit-engine --test engine -E 'test(/^v2_cli_agent::/)'`.
 
-use std::fs;
-use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
-use orbit_engine::activity_job::{
-    AssetLoadError, CatalogError, V2ActivityCatalog, load_activity_asset, load_job_asset,
-};
-use orbit_engine::{
-    DispatchError, ResolvedCliExecutor, RuntimeHost, V2AuditWriter, V2DispatchInput,
-    dispatch_v2_activity, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
-};
-use orbit_store::{Store, V2AuditEventFilter};
-use orbit_types::workflow::activity_job::{
-    ActivityV2, ActivityV2Spec, AgentLoopSpec, DeterministicSpec, JobV2StepBody, Provider,
-    ToolAllowlistError, V2AuditEvent,
-};
-use serde_json::Value;
-use tempfile::TempDir;
-
-const CLAUDE_REVOKED_TOKEN: &str = r#"{"is_error":true,"api_error_status":401,"result":"Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."}"#;
-
 #[cfg(unix)]
 mod build_budget;
 #[cfg(unix)]
@@ -70,7 +44,274 @@ mod stderr_failure;
 #[cfg(unix)]
 mod tag_instructions;
 #[cfg(unix)]
+mod task_identity;
+#[cfg(unix)]
 mod truncated_envelope;
+
+use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
+use orbit_engine::activity_job::{
+    AssetLoadError, CatalogError, V2ActivityCatalog, load_activity_asset, load_job_asset,
+};
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{
+    DispatchError, ResolvedCliExecutor, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
+    execute_job_with_resume, resolve_job_catalog_refs_for_execution,
+};
+use orbit_store::{Store, V2AuditEventFilter};
+use orbit_types::workflow::activity_job::{
+    ActivityV2, ActivityV2Spec, AgentLoopSpec, DeterministicSpec, JobV2StepBody, Provider,
+    ToolAllowlistError, V2AuditEvent,
+};
+use serde_json::Value;
+use std::fs;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+const CLAUDE_REVOKED_TOKEN: &str = r#"{"is_error":true,"api_error_status":401,"result":"Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."}"#;
+
+#[cfg(unix)]
+const CANARY_MISS_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \
+ '{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"canary\":\"KT2NJ4\"},\"error\":null}'\n";
+
+/// Read the staged PNG the way the provider receives it (`--image`) and return
+/// the code it draws. The script fails closed if it cannot read the file.
+#[cfg(unix)]
+const CANARY_READER_SCRIPT: &str = r#"#!/bin/sh
+cat >/dev/null
+exec /usr/bin/python3 - "$@" <<'PY'
+import struct, sys, zlib
+path = None
+args = sys.argv[1:]
+for index, arg in enumerate(args):
+    if arg == "--image" and index + 1 < len(args):
+        path = args[index + 1]
+if not path:
+    sys.stderr.write("canary reader: no --image argument\n")
+    sys.exit(2)
+data = open(path, "rb").read()
+if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+    sys.stderr.write("canary reader: not a png\n")
+    sys.exit(2)
+pos, width, height, idat = 8, None, None, b""
+while pos + 8 <= len(data):
+    length = struct.unpack(">I", data[pos:pos + 4])[0]
+    kind = data[pos + 4:pos + 8]
+    chunk = data[pos + 8:pos + 8 + length]
+    if kind == b"IHDR":
+        width, height = struct.unpack(">II", chunk[:8])
+    elif kind == b"IDAT":
+        idat += chunk
+    elif kind == b"IEND":
+        break
+    pos += 12 + length
+raw = zlib.decompress(idat)
+scale, margin, glyph_width, glyph_height = 12, 3, 5, 7
+glyphs = {
+    "A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+    "C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+    "E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+    "F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+    "H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+    "J": [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+    "K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+    "M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+    "N": [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
+    "P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+    "Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+    "R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+    "T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+    "U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+    "V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+    "W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
+    "X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+    "Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+    "3": [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+    "4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+    "7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+    "9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+}
+def ink(column, row):
+    x = column * scale + scale // 2
+    y = row * scale + scale // 2
+    return raw[y * (width + 1) + 1 + x] == 0
+code = []
+for index in range(6):
+    bits = []
+    for row in range(glyph_height):
+        byte = 0
+        for offset in range(glyph_width):
+            if ink(margin + index * (glyph_width + 1) + offset, margin + row):
+                byte |= 0x10 >> offset
+        bits.append(byte)
+    match = [char for char, glyph in glyphs.items() if glyph == bits]
+    if len(match) != 1:
+        sys.stderr.write("canary reader: unreadable glyph %s\n" % bits)
+        sys.exit(2)
+    code.append(match[0])
+sys.stdout.write('{"schemaVersion":1,"status":"success","result":{"canary":"%s"},"error":null}\n' % "".join(code))
+PY
+"#;
+
+#[cfg(unix)]
+struct CanaryDispatch {
+    success: bool,
+    message: Option<String>,
+    returned: Option<String>,
+    canary_seen: Option<bool>,
+    audit_seen: Option<bool>,
+}
+
+/// Outcome of one threaded image-input dispatch: `error_display` is `None`
+/// when dispatch returned `Ok` and names the error otherwise.
+#[cfg(unix)]
+struct ThreadedImageReport {
+    error_display: Option<String>,
+    outcome_message: Option<String>,
+    marker_spawned: bool,
+    invocation_started: bool,
+    elapsed: Duration,
+}
+
+/// Write a shell-script "fake CLI" into a tempdir using the chosen basename
+/// so `AgentConfig::from_cli_config` resolves it to the matching factory.
+/// The struct retains ownership of the `TempDir` so the file lives for the
+/// whole scenario.
+#[cfg(unix)]
+pub(super) struct FakeCli {
+    _tempdir: TempDir,
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+impl FakeCli {
+    pub(super) fn cli_path(&self) -> &Path {
+        &self.path
+    }
+}
+
+// Hosts --------------------------------------------------------------------
+
+struct ScriptHost {
+    command: String,
+    args: Vec<String>,
+    /// Behave as a macOS host: Claude must bring its own credential.
+    requires_claude_credential: bool,
+    /// Variables the host's allowlist admits, beyond the baseline.
+    admitted_env: Vec<(String, String)>,
+    image_input: Option<orbit_types::workflow::ExecutorImageInput>,
+}
+impl ScriptHost {
+    fn new(path: &Path) -> Self {
+        Self::new_with_args(path, Vec::new())
+    }
+
+    fn new_with_args(path: &Path, args: Vec<String>) -> Self {
+        Self {
+            command: path.to_string_lossy().into_owned(),
+            args,
+            requires_claude_credential: false,
+            admitted_env: Vec::new(),
+            image_input: None,
+        }
+    }
+
+    fn with_image_input(mut self, declaration: orbit_types::workflow::ExecutorImageInput) -> Self {
+        self.image_input = Some(declaration);
+        self
+    }
+
+    fn requiring_claude_credential(mut self, admitted_env: &[(&str, &str)]) -> Self {
+        self.requires_claude_credential = true;
+        self.admitted_env = admitted_env
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+        self
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for ScriptHost {
+        fn run_deterministic(
+            &self,
+            _action: &str,
+            _config: &Value,
+            _input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            Err(DispatchError::DeterministicActionNotRegistered(
+                "unused".to_string(),
+            ))
+        }
+
+        fn resolve_cli_executor(
+            &self,
+            _provider: &str,
+        ) -> Result<ResolvedCliExecutor, DispatchError> {
+            Ok(ResolvedCliExecutor {
+                command: self.command.clone(),
+                args: self.args.clone(),
+                inspection_args: None,
+                image_input: self.image_input.clone(),
+            })
+        }
+    }
+}
+
+impl_test_host! {
+    impl HostEnvironment for ScriptHost {
+        fn agent_subprocess_environment(
+            &self,
+            required_env_vars: &[&str],
+        ) -> Vec<(String, String)> {
+            let mut env = orbit_common::security::child_env::allowlisted_child_env(
+                &orbit_common::Env::capture(),
+                &[],
+                required_env_vars,
+            );
+            env.extend(self.admitted_env.iter().cloned());
+            env
+        }
+    }
+}
+
+impl_test_host! {
+    impl RuntimeHostRunSettings for ScriptHost {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            std::sync::Arc::new(orbit_engine::RunSettings {
+                requires_claude_worker_credential: self.requires_claude_credential,
+                ..orbit_engine::RunSettings::default()
+            })
+        }
+    }
+}
+
+impl_test_host! { impl RunLifecycle for ScriptHost {} }
+
+impl_test_host! {
+    impl Recovery for ScriptHost {
+        fn tool_context_for_activity(
+            &self,
+            _run_id: Option<&str>,
+            _fs_profile: Option<&str>,
+            _fs_audit: Option<std::sync::Arc<dyn orbit_tools::FsAuditLogger>>,
+            _proc_allowed_programs: Option<&[String]>,
+        ) -> orbit_tools::ToolContext {
+            orbit_tools::ToolContext::default()
+        }
+    }
+}
+
+impl_test_host! { impl ReviewGate for ScriptHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for ScriptHost {}
+}
 
 /// Provider failures are control-plane evidence; transcripts and Orbit work
 /// failures must never exclude a crew. Recorded Claude payload: ORB-13965.
@@ -680,7 +921,14 @@ fn cli_dispatch_hands_workers_only_a_verified_browser_kit() -> Result<(), Box<dy
     let shell = root.join("browsers/chromium_headless_shell-1248");
     fs::create_dir_all(&shell)?;
     fs::write(shell.join("INSTALLATION_COMPLETE"), "")?;
-    fs::write(shell.join("chrome-headless-shell"), "fixture")?;
+    // The installer leaves the shell executable; a worker launches it.
+    let executable = shell.join("chrome-headless-shell");
+    fs::write(&executable, "fixture")?;
+    let set_mode = |mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(mode))
+    };
+    set_mode(0o755)?;
     fs::create_dir_all(root.join("root/usr/lib/x86_64-linux-gnu"))?;
     fs::write(root.join("env.sh"), "export LD_LIBRARY_PATH=/kit/libs\n")?;
 
@@ -707,6 +955,27 @@ fn cli_dispatch_hands_workers_only_a_verified_browser_kit() -> Result<(), Box<dy
             layout.env_script().display()
         ),
         "a verified kit reaches workers through its locators alone"
+    );
+
+    // Losing the execute bits after the recorded verify withdraws the kit.
+    // Root may execute a file with any execute bit.
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let denied_mode = if unsafe { libc::geteuid() } == 0 {
+        0o000
+    } else {
+        0o001
+    };
+    set_mode(denied_mode)?;
+    let non_executable = observe(home.path(), "browser-kit-non-executable")?;
+    assert_eq!(
+        non_executable, unverified,
+        "a shell workers cannot launch reaches no worker"
+    );
+    set_mode(0o755)?;
+    assert_eq!(
+        observe(home.path(), "browser-kit-restored")?,
+        verified,
+        "a healthy kit still reaches workers"
     );
     Ok(())
 }
@@ -1256,15 +1525,6 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
 }
 
 #[cfg(unix)]
-struct CanaryDispatch {
-    success: bool,
-    message: Option<String>,
-    returned: Option<String>,
-    canary_seen: Option<bool>,
-    audit_seen: Option<bool>,
-}
-
-#[cfg(unix)]
 fn dispatch_canary(
     activity_name: &str,
     run_id: &str,
@@ -1329,89 +1589,6 @@ fn attach_image_declaration() -> orbit_types::workflow::ExecutorImageInput {
     }
 }
 
-#[cfg(unix)]
-const CANARY_MISS_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \
- '{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"canary\":\"KT2NJ4\"},\"error\":null}'\n";
-
-/// Read the staged PNG the way the provider receives it (`--image`) and return
-/// the code it draws. The script fails closed if it cannot read the file.
-#[cfg(unix)]
-const CANARY_READER_SCRIPT: &str = r#"#!/bin/sh
-cat >/dev/null
-exec /usr/bin/python3 - "$@" <<'PY'
-import struct, sys, zlib
-path = None
-args = sys.argv[1:]
-for index, arg in enumerate(args):
-    if arg == "--image" and index + 1 < len(args):
-        path = args[index + 1]
-if not path:
-    sys.stderr.write("canary reader: no --image argument\n")
-    sys.exit(2)
-data = open(path, "rb").read()
-if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-    sys.stderr.write("canary reader: not a png\n")
-    sys.exit(2)
-pos, width, height, idat = 8, None, None, b""
-while pos + 8 <= len(data):
-    length = struct.unpack(">I", data[pos:pos + 4])[0]
-    kind = data[pos + 4:pos + 8]
-    chunk = data[pos + 8:pos + 8 + length]
-    if kind == b"IHDR":
-        width, height = struct.unpack(">II", chunk[:8])
-    elif kind == b"IDAT":
-        idat += chunk
-    elif kind == b"IEND":
-        break
-    pos += 12 + length
-raw = zlib.decompress(idat)
-scale, margin, glyph_width, glyph_height = 12, 3, 5, 7
-glyphs = {
-    "A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-    "C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-    "E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-    "F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-    "H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-    "J": [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
-    "K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-    "M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
-    "N": [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
-    "P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-    "Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-    "R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-    "T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-    "U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-    "V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
-    "W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
-    "X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
-    "Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
-    "3": [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
-    "4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
-    "7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
-    "9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
-}
-def ink(column, row):
-    x = column * scale + scale // 2
-    y = row * scale + scale // 2
-    return raw[y * (width + 1) + 1 + x] == 0
-code = []
-for index in range(6):
-    bits = []
-    for row in range(glyph_height):
-        byte = 0
-        for offset in range(glyph_width):
-            if ink(margin + index * (glyph_width + 1) + offset, margin + row):
-                byte |= 0x10 >> offset
-        bits.append(byte)
-    match = [char for char, glyph in glyphs.items() if glyph == bits]
-    if len(match) != 1:
-        sys.stderr.write("canary reader: unreadable glyph %s\n" % bits)
-        sys.exit(2)
-    code.append(match[0])
-sys.stdout.write('{"schemaVersion":1,"status":"success","result":{"canary":"%s"},"error":null}\n' % "".join(code))
-PY
-"#;
-
 /// Image-input declaration shared by the staging regression tests: canary
 /// plus one image on a `native_read` lane.
 #[cfg(unix)]
@@ -1425,17 +1602,6 @@ fn image_test_declaration() -> orbit_types::workflow::ExecutorImageInput {
         max_images: 5,
         attach_args: None,
     }
-}
-
-/// Outcome of one threaded image-input dispatch: `error_display` is `None`
-/// when dispatch returned `Ok` and names the error otherwise.
-#[cfg(unix)]
-struct ThreadedImageReport {
-    error_display: Option<String>,
-    outcome_message: Option<String>,
-    marker_spawned: bool,
-    invocation_started: bool,
-    elapsed: Duration,
 }
 
 /// Run one image-input dispatch on a worker thread and wait at most 20
@@ -1689,7 +1855,7 @@ fn agent_relay_uses_an_independent_persistent_feed() {
         test_env::assert_child_test_passed(NAME, output.status, &output.stdout, &output.stderr);
         return;
     }
-    logging::init_subscriber_with_file_filter("warn", "info");
+    logging::init_subscriber_with_file_filter(&orbit_common::Env::capture(), "warn", "info");
     let audit = tempfile::tempdir().unwrap();
     let (writer, _) = build_writer(audit.path(), "relay-volume").unwrap();
     let payload = "x".repeat(256);
@@ -1709,7 +1875,7 @@ fn agent_relay_uses_an_independent_persistent_feed() {
     .unwrap();
     assert!(outcome.success, "fake agent must complete: {outcome:?}");
     logging::shutdown_jsonl_writer();
-    let operational = logging::global_jsonl_log_path().unwrap();
+    let operational = logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap();
     let agent = logging::agent_jsonl_log_path(&operational).unwrap();
     let bytes = fs::read_to_string(agent).unwrap();
     let records: Vec<Value> = bytes
@@ -1768,7 +1934,7 @@ pub(super) fn build_writer(
     let store = Arc::new(Store::open_in_memory()?);
     let writer = V2AuditWriter::with_disk_sinks(
         &audit_root,
-        store.clone(),
+        (*store).clone(),
         "ws_smoke",
         run_id,
         "smoke".to_string(),
@@ -1782,7 +1948,9 @@ pub(super) fn events_snapshot(
     run_id: &str,
 ) -> Result<Vec<V2AuditEvent>, Box<dyn std::error::Error>> {
     store
-        .list_v2_audit_events(&V2AuditEventFilter {
+        .read()?
+        .v2_audit()
+        .list(&V2AuditEventFilter {
             workspace_id: "ws_smoke".to_string(),
             run_id: Some(run_id.to_string()),
             source: Some("v2_envelope".to_string()),
@@ -1791,22 +1959,6 @@ pub(super) fn events_snapshot(
         .into_iter()
         .map(|row| serde_json::from_str(&row.payload_json).map_err(Into::into))
         .collect()
-}
-
-/// Write a shell-script "fake CLI" into a tempdir using the chosen basename
-/// so `AgentConfig::from_cli_config` resolves it to the matching factory.
-/// The struct retains ownership of the `TempDir` so the file lives for the
-/// whole scenario.
-#[cfg(unix)]
-pub(super) struct FakeCli {
-    _tempdir: TempDir,
-    path: PathBuf,
-}
-#[cfg(unix)]
-impl FakeCli {
-    pub(super) fn cli_path(&self) -> &Path {
-        &self.path
-    }
 }
 
 #[cfg(unix)]
@@ -1824,87 +1976,4 @@ pub(super) fn fake_cli(basename: &str, body: &str) -> Result<FakeCli, Box<dyn st
         _tempdir: tempdir,
         path,
     })
-}
-
-// Hosts --------------------------------------------------------------------
-
-struct ScriptHost {
-    command: String,
-    args: Vec<String>,
-    /// Behave as a macOS host: Claude must bring its own credential.
-    requires_claude_credential: bool,
-    /// Variables the host's allowlist admits, beyond the baseline.
-    admitted_env: Vec<(String, String)>,
-    image_input: Option<orbit_types::workflow::ExecutorImageInput>,
-}
-impl ScriptHost {
-    fn new(path: &Path) -> Self {
-        Self::new_with_args(path, Vec::new())
-    }
-
-    fn new_with_args(path: &Path, args: Vec<String>) -> Self {
-        Self {
-            command: path.to_string_lossy().into_owned(),
-            args,
-            requires_claude_credential: false,
-            admitted_env: Vec::new(),
-            image_input: None,
-        }
-    }
-
-    fn with_image_input(mut self, declaration: orbit_types::workflow::ExecutorImageInput) -> Self {
-        self.image_input = Some(declaration);
-        self
-    }
-
-    fn requiring_claude_credential(mut self, admitted_env: &[(&str, &str)]) -> Self {
-        self.requires_claude_credential = true;
-        self.admitted_env = admitted_env
-            .iter()
-            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
-            .collect();
-        self
-    }
-}
-impl orbit_engine::test_support::NullRuntimeHost for ScriptHost {
-    fn requires_claude_worker_credential(&self) -> bool {
-        self.requires_claude_credential
-    }
-
-    fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {
-        let mut env =
-            orbit_common::security::child_env::allowlisted_child_env(&[], required_env_vars);
-        env.extend(self.admitted_env.iter().cloned());
-        env
-    }
-
-    fn run_deterministic(
-        &self,
-        _action: &str,
-        _config: &Value,
-        _input: &Value,
-        _tool_context: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        Err(DispatchError::DeterministicActionNotRegistered(
-            "unused".to_string(),
-        ))
-    }
-    fn resolve_cli_executor(&self, _provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
-        Ok(ResolvedCliExecutor {
-            command: self.command.clone(),
-            args: self.args.clone(),
-            inspection_args: None,
-            image_input: self.image_input.clone(),
-        })
-    }
-
-    fn tool_context_for_activity(
-        &self,
-        _run_id: Option<&str>,
-        _fs_profile: Option<&str>,
-        _fs_audit: Option<std::sync::Arc<dyn orbit_tools::FsAuditLogger>>,
-        _proc_allowed_programs: Option<&[String]>,
-    ) -> orbit_tools::ToolContext {
-        orbit_tools::ToolContext::default()
-    }
 }

@@ -1,5 +1,7 @@
-use super::*;
 use orbit_types::task::TaskHistoryEntry;
+
+use super::*;
+use crate::application::task::TaskNoticePort;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
 /// comment, the acting identity, whether a `blocked` task may be rejected, and
@@ -11,6 +13,8 @@ struct RejectionRecord {
     model: Option<String>,
     allow_blocked: bool,
     append_history: Vec<TaskHistoryEntry>,
+    /// The triage decision was answered through an application consent.
+    application_consent: bool,
 }
 
 impl OrbitRuntime {
@@ -41,6 +45,7 @@ impl OrbitRuntime {
         note: String,
         comment: Option<String>,
         answered: Vec<TaskHistoryEntry>,
+        application_consent: bool,
     ) -> Result<DeferredApprovalEffects, OrbitError> {
         let (task, previous_status, reason) = self.reject_task_recording(
             id,
@@ -51,6 +56,7 @@ impl OrbitRuntime {
                 model: None,
                 allow_blocked: true,
                 append_history: answered,
+                application_consent,
             },
         )?;
         Ok(DeferredApprovalEffects::after_rejection(
@@ -89,8 +95,11 @@ impl OrbitRuntime {
                 model,
                 allow_blocked,
                 append_history: Vec::new(),
+                application_consent: false,
             },
         )?;
+        crate::app::port::TaskNotice(self)
+            .close_resident_status_line_for_ended_mandate(result.id.as_str());
         self.close_task_prs_after_transition(previous_status, &result, Some(&reason));
 
         Ok(result)
@@ -111,6 +120,7 @@ impl OrbitRuntime {
             model,
             allow_blocked,
             append_history,
+            application_consent,
         } = record;
         self.ensure_coordination_task_write_permitted()?;
         let (canonical_agent, canonical_model) =
@@ -142,7 +152,14 @@ impl OrbitRuntime {
             #[cfg(test)]
             self.apply_transition_read_hook(id)?;
             if allow_blocked {
-                ensure_status_change_not_run_owned(self, id)?;
+                let recovery = run_ownership_recovery_for_identity(
+                    self.actor().kind,
+                    canonical_agent.as_deref(),
+                    canonical_model.as_deref(),
+                    effective_label.as_str(),
+                    application_consent,
+                );
+                ensure_status_change_not_run_owned(self, id, recovery)?;
             }
             let previous_status = task.status;
             let status_event = match task.status {
@@ -164,8 +181,8 @@ impl OrbitRuntime {
                     status: Some(TaskStatus::Rejected),
                     status_event: Some(status_event.to_string()),
                     status_note: Some(reason.clone()),
-                    append_comments: append_comments.clone(),
                     append_history: append_history.clone(),
+                    append_comments: append_comments.clone(),
                     expected_status: Some(vec![task.status]),
                     ..Default::default()
                 },
@@ -202,7 +219,14 @@ impl OrbitRuntime {
                 )
                 .map(|_| ());
         }
-        ensure_status_change_not_run_owned(self, id)?;
+        let recovery = run_ownership_recovery_for_identity(
+            self.actor().kind,
+            None,
+            None,
+            self.actor().label.as_str(),
+            false,
+        );
+        ensure_status_change_not_run_owned(self, id, recovery)?;
         // The preflight can go stale while a local run starts owning the
         // task. Re-read ownership under the task write lock and hold it
         // through the archive write, like `delete_task_guarded` does.
@@ -211,7 +235,7 @@ impl OrbitRuntime {
             self.apply_transition_read_hook(id)?;
             #[cfg(any(test, feature = "test-support"))]
             self.apply_transition_run_hook(id)?;
-            ensure_status_change_not_run_owned(self, id)?;
+            ensure_status_change_not_run_owned(self, id, recovery)?;
             self.archive_task(id)
         })
     }

@@ -1,7 +1,7 @@
 //! Owner, routed-owner and launcher adapters for the pull drain
 //! [ORB-12616, ORB-13625].
 //!
-//! [`PullDrain`](crate::application::pull_drain::drain::PullDrain) was proven
+//! `PullDrain` was proven
 //! against injected doubles when the foundation landed; these are the
 //! production implementations of its seams, which the drain obtains through
 //! [`PullTransportPort`] [ORB-22004].
@@ -22,10 +22,8 @@
 //! bound run and phase against inside its own transaction, with the machine
 //! taken from the trusted session rather than from anything a follower sends.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
-use orbit_store::contracts::{
+use orbit_store::contract::{
     AdmissionLookup, AdmissionReceipt, AdmissionRequest, ClaimMutation, ExecutionClaim,
     LocalPullAdmission, PullDestination,
 };
@@ -33,10 +31,11 @@ use orbit_tools::DrainOwnerTransport;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::OrbitRuntime;
-use crate::application::job::pipeline::WorkerLaunchError;
-use crate::application::pull_drain::drain::{
+use crate::app::run::WorkerLaunchError;
+use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
 };
 
@@ -54,19 +53,6 @@ impl PullTransportPort for OrbitRuntime {
     fn bound_leaf_launcher(&self) -> Box<dyn PullLauncher + '_> {
         Box::new(LeafPullLauncher { runtime: self })
     }
-}
-
-fn refused(message: impl Into<String>) -> OrbitError {
-    OrbitError::PolicyDenied(message.into())
-}
-
-/// The claim an admission record is acting on.
-fn admitted_claim(admission: &LocalPullAdmission) -> Result<ExecutionClaim, OrbitError> {
-    admission
-        .receipt
-        .as_ref()
-        .and_then(|receipt| receipt.claim.clone())
-        .ok_or_else(|| refused("this admission holds no claim to act on"))
 }
 
 /// The follower half of the pull protocol: every call is delivered to the
@@ -90,28 +76,19 @@ impl RoutedPullPeer<'_> {
     ) -> Result<Value, OrbitError> {
         self.transport
             .call(&destination.selector, tool, input)
-            .map_err(crate::application::distributed::owner_protocol_error)
+            .map_err(crate::unit::distributed::owner_protocol_error)
     }
-}
-
-fn decode<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, OrbitError> {
-    serde_json::from_value(value)
-        .map_err(|error| OrbitError::Store(format!("owner {what} response: {error}")))
-}
-
-fn encode<T: serde::Serialize>(value: &T) -> Result<Value, OrbitError> {
-    serde_json::to_value(value).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
 impl PullPeer for RoutedPullPeer<'_> {
     fn prepare(&self, request: &AdmissionRequest) -> Result<bool, OrbitError> {
-        self.runtime.prepare_pull_capacity(request)
+        crate::unit::distributed::prepare_pull_capacity(self.runtime, request)
     }
     fn capacity(&self, admission: &LocalPullAdmission) -> Result<bool, OrbitError> {
-        self.runtime.reconcile_pull_capacity(admission)
+        crate::unit::distributed::reconcile_pull_capacity(self.runtime, admission)
     }
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
-        self.runtime.release_pull_capacity(request)
+        crate::unit::distributed::release_pull_capacity(self.runtime, request)
     }
 
     fn request(
@@ -145,7 +122,10 @@ impl PullPeer for RoutedPullPeer<'_> {
         Ok(())
     }
 
-    fn settle(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
+    fn settle(
+        &self,
+        admission: &LocalPullAdmission,
+    ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError> {
         let claim = admitted_claim(admission)?;
         let settlement = admission
             .settlement
@@ -181,12 +161,12 @@ impl PullPeer for RoutedPullPeer<'_> {
             .flatten();
         if let (Some(leaf), Some(object)) = (leaf, input.as_object_mut()) {
             let attribution = leaf_attribution(&leaf);
-            let worktree = self.runtime.recorded_run_worktree(&leaf.run_id);
-            if let Some(effort) = self.runtime.leaf_reported_effort(&leaf) {
+            let worktree = crate::app::run::recorded_run_worktree(self.runtime, &leaf.run_id);
+            if let Some(effort) = crate::app::agent::leaf_reported_effort(self.runtime, &leaf) {
                 object.insert(
                     "reasoning_effort".into(),
                     Value::String(effort.unwrap_or_else(|| {
-                        orbit_store::contracts::PROVIDER_DEFAULT_REPORTED_EFFORT.to_string()
+                        orbit_store::contract::PROVIDER_DEFAULT_REPORTED_EFFORT.to_string()
                     })),
                 );
             }
@@ -201,8 +181,12 @@ impl PullPeer for RoutedPullPeer<'_> {
                 }
             }
         }
-        self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
-        Ok(())
+        let response = self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
+        response
+            .get("phase")
+            .filter(|value| !value.is_null())
+            .map(|value| decode(value.clone(), "settlement phase"))
+            .transpose()
     }
 
     fn lookup(
@@ -260,7 +244,7 @@ impl LeafPullLauncher<'_> {
             .as_ref()
             .and_then(|receipt| receipt.claim.clone())
             .ok_or_else(|| refused("launching requires an admitted claim"))?;
-        crate::application::experiment::validate_claimed_experiment_capture(
+        crate::app::experiment::validate_claimed_experiment_capture(
             admission
                 .receipt
                 .as_ref()
@@ -320,10 +304,11 @@ impl PullLauncher for LeafPullLauncher<'_> {
     fn launch(&self, admission: &LocalPullAdmission) -> Result<(), WorkerLaunchError> {
         let bound = self.bound_runtime(admission)?;
         let run_id = bound
-            .worker_invocation()
-            .map(|binding| binding.bound_run_id.clone())
+            .role()
+            .claimed_run()
+            .map(str::to_owned)
             .ok_or_else(|| refused("bound runtime lost its worker invocation"))?;
-        bound.spawn_claimed_leaf_worker(&run_id)
+        crate::app::run::spawn_claimed_leaf_worker(&bound, &run_id)
     }
 
     /// Cancel a released admission's queued leaf through the ordinary run
@@ -351,7 +336,8 @@ impl PullLauncher for LeafPullLauncher<'_> {
             }
             None => return Ok(()),
         }
-        self.runtime.cancel_job_run_with_reason(
+        crate::app::run::cancel_job_run_with_reason(
+            self.runtime,
             run_id,
             "pull_drain",
             "pull_drain_release",
@@ -394,4 +380,26 @@ impl orbit_tools::OwnerCoordinator for LocalOwnerCoordinator {
         self.runtime
             .execute_owner_coordination(name, input, session)
     }
+}
+
+fn refused(message: impl Into<String>) -> OrbitError {
+    OrbitError::PolicyDenied(message.into())
+}
+
+/// The claim an admission record is acting on.
+fn admitted_claim(admission: &LocalPullAdmission) -> Result<ExecutionClaim, OrbitError> {
+    admission
+        .receipt
+        .as_ref()
+        .and_then(|receipt| receipt.claim.clone())
+        .ok_or_else(|| refused("this admission holds no claim to act on"))
+}
+
+fn decode<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, OrbitError> {
+    serde_json::from_value(value)
+        .map_err(|error| OrbitError::Store(format!("owner {what} response: {error}")))
+}
+
+fn encode<T: serde::Serialize>(value: &T) -> Result<Value, OrbitError> {
+    serde_json::to_value(value).map_err(|error| OrbitError::Store(error.to_string()))
 }

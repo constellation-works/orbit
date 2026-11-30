@@ -15,6 +15,11 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
   const list = document.getElementById('global-search-results');
   const status = document.getElementById('global-search-status');
   const unavailableLine = document.getElementById('global-search-unavailable');
+  const phone = window.matchMedia('(max-width: 760px)');
+  const topbar = wrap.closest('.topbar');
+  const openButton = document.getElementById('phone-search-open');
+  const closeButton = document.getElementById('phone-search-close');
+  const isOverlaySearch = () => phone.matches || Boolean(topbar?.classList.contains('topbar-fit-search'));
   let generation = 0;
   let controller = null;
   let debounce = null;
@@ -46,6 +51,23 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
     list.replaceChildren();
     status.textContent = '';
     showUnavailable([]);
+  }
+
+  function showSearchField() {
+    if (isOverlaySearch()) {
+      wrap.classList.add('search-open');
+      openButton.setAttribute('aria-expanded', 'true');
+    }
+    input.focus();
+    input.select();
+  }
+
+  function closePhoneSearch({ restoreFocus = false } = {}) {
+    closeSearchResults();
+    if (!wrap.classList.contains('search-open')) return;
+    wrap.classList.remove('search-open');
+    openButton.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) openButton.focus();
   }
 
   // One line counts the workspaces that could not be read; its tooltip names them.
@@ -126,6 +148,26 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
       window.location.hash = hash;
     }
     input.blur();
+    closePhoneSearch();
+  }
+
+  // A decision hit opens its request under Knowledge in the hit's workspace.
+  function openSearchDecision(decision) {
+    clearGlobalSearch();
+    const hash = `#knowledge/decisions/${encodeURIComponent(decision.id)}`;
+    if (decision.workspace_id && decision.workspace_id !== getWorkspace()) {
+      pushScopedHash(hash, { workspace: decision.workspace_id, remember: true });
+      workspaceChanged();
+    } else {
+      window.location.hash = hash;
+    }
+    input.blur();
+    closePhoneSearch();
+  }
+
+  function openSearchHit(hit) {
+    if (hit.kind === 'decision') openSearchDecision(hit);
+    else openSearchTask(hit);
   }
 
   function highlightSearchResult(index) {
@@ -140,8 +182,9 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
 
   function paintSearchResults(payload) {
     keyboardSelection = false;
-    matches = payload.items;
+    matches = [...payload.items, ...(payload.decisions || [])];
     list.replaceChildren(...matches.map((task, index) => {
+      const isDecision = task.kind === 'decision';
       const metadata = [el('span', { class: 'mono', text: task.id })];
       // Name the workspace on every row in All workspaces, otherwise only on
       // rows from a workspace other than the selected one.
@@ -153,14 +196,15 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
           el('span', { class: 'global-search-title', text: task.title }),
           el('span', { class: 'global-search-meta' }, metadata),
         ]),
-        el('span', { class: 'global-search-task-status', 'data-status': task.status, text: STATUS_LABELS[task.status] || task.status }),
+        el('span', { class: 'global-search-task-status', 'data-status': task.status, text: STATUS_LABELS[task.status] || (isDecision ? task.status.charAt(0).toUpperCase() + task.status.slice(1) : task.status) }),
       ]);
       option.addEventListener('pointerdown', event => event.preventDefault());
-      option.addEventListener('click', () => openSearchTask(task));
+      option.addEventListener('click', () => openSearchHit(task));
       return option;
     }));
-    const more = Math.max(0, payload.total - matches.length);
-    status.textContent = more ? `${more} more` : matches.length ? '' : 'No tasks match';
+    // `total` counts task matches only; decision hits are listed beside them.
+    const more = Math.max(0, payload.total - payload.items.length);
+    status.textContent = more ? `${more} more` : matches.length ? '' : 'No matches';
     status.dataset.kind = '';
     showUnavailable((payload.unavailable || []).map(source => source.workspace_name));
     wrap.classList.remove('error');
@@ -180,7 +224,7 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
       const payload = await searchJson(`/api/tasks/search?${params}`, request);
       if (!request.current()) return;
       paintSearchResults(payload);
-      if (chooseFirst && matches.length) openSearchTask(matches[0]);
+      if (chooseFirst && matches.length) openSearchHit(matches[0]);
     } catch (error) {
       showSearchFailure(error, request);
     }
@@ -237,6 +281,7 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
           navigateToRun(id);
         }
         input.blur();
+        closePhoneSearch();
       }
     } catch (error) {
       showSearchFailure(error, request);
@@ -253,7 +298,7 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
   });
   input.addEventListener('keydown', event => {
     if (event.isComposing) return;
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !isOverlaySearch()) {
       event.preventDefault();
       event.stopPropagation();
       if (!popover.hidden) closeSearchResults(); else clearGlobalSearch();
@@ -266,33 +311,41 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const query = input.value.trim();
-      if (keyboardSelection && !popover.hidden && matches[highlighted]) openSearchTask(matches[highlighted]);
+      if (keyboardSelection && !popover.hidden && matches[highlighted]) openSearchHit(matches[highlighted]);
       else if (TASK_ID.test(query)) lookupSearchId(query.toUpperCase(), 'task');
       else if (RUN_ID.test(query)) lookupSearchId(query.toLowerCase(), 'run');
-      else if (!popover.hidden && matches[highlighted]) openSearchTask(matches[highlighted]);
+      else if (!popover.hidden && matches[highlighted]) openSearchHit(matches[highlighted]);
       else requestSearchResults({ chooseFirst: true });
     }
+  });
+  openButton.addEventListener('click', showSearchField);
+  closeButton.addEventListener('click', () => closePhoneSearch({ restoreFocus: true }));
+  wrap.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.isComposing || !isOverlaySearch()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePhoneSearch({ restoreFocus: true });
   });
   document.getElementById('task-search-clear').addEventListener('click', () => {
     clearGlobalSearch();
     input.focus();
   });
   document.addEventListener('pointerdown', event => {
-    if (!wrap.contains(event.target)) closeSearchResults();
+    if (!wrap.contains(event.target)) closePhoneSearch();
   });
   document.addEventListener('focusin', event => {
-    if (!wrap.contains(event.target)) closeSearchResults();
+    if (!wrap.contains(event.target)) closePhoneSearch();
   });
   document.addEventListener('keydown', event => {
     if (event.key !== '/' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const target = event.target;
     if (target?.isContentEditable || target?.closest('input, textarea, select, dialog[open]')) return;
     event.preventDefault();
-    input.focus();
-    input.select();
+    showSearchField();
   });
   onWorkspaceChange(clearGlobalSearch);
-  window.addEventListener('hashchange', closeSearchResults);
-  window.addEventListener('popstate', closeSearchResults);
+  phone.addEventListener('change', () => closePhoneSearch());
+  window.addEventListener('hashchange', () => closePhoneSearch());
+  window.addEventListener('popstate', () => closePhoneSearch());
   return id => lookupSearchId(id, 'task');
 }

@@ -7,12 +7,13 @@ use std::time::Duration;
 #[cfg(unix)]
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::OrbitRuntime;
+use orbit_core::app::gc::test_support as gc;
+use orbit_core::runtime::OrbitRuntime;
 #[cfg(unix)]
-use orbit_engine::RuntimeHost;
+use orbit_engine::RunLifecycle;
 use orbit_store::Store;
 #[cfg(unix)]
-use orbit_store::contracts::V2AuditEventInsertParams;
+use orbit_store::contract::V2AuditEventInsertParams;
 #[cfg(unix)]
 use orbit_types::workflow::JobRunState;
 use rusqlite::Connection;
@@ -111,13 +112,13 @@ fn retention_retries_busy_batches_and_keeps_live_rows() {
         )
         .unwrap();
     }
-    let audit = with_concurrent_writer(&store, || runtime.gc_audit(true, Some(30)));
+    let audit = with_concurrent_writer(&store, || gc::gc_audit(&runtime, true, Some(30)));
     assert_eq!(audit.tables[0].rows_removed, 2001);
     assert_eq!(
         audit.writes.batches, 3,
         "each audit batch removes at most 1,000 rows"
     );
-    let runs = with_concurrent_writer(&store, || runtime.gc_runs(true, Some(30)));
+    let runs = with_concurrent_writer(&store, || gc::gc_runs(&runtime, true, Some(30)));
     assert_eq!(runs.runs_archived, 1);
     assert_eq!(
         runs.resource_minutes
@@ -142,7 +143,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
         let (_root, runtime) = gc_runtime();
         let owner = orbit_common::test_env::spawn_unrelated_process();
         let started = Utc::now() - chrono::Duration::minutes(9);
-        let run = runtime
+        let run = orbit_core::test_support::EngineHost::new(&runtime)
             .insert_job_run("store_gc_pipeline", 1, started, None, None)
             .unwrap();
         runtime
@@ -167,7 +168,9 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             })
             .unwrap();
         assert_eq!(
-            runtime.show_job_run(&run.run_id).unwrap().state,
+            orbit_core::app::run::show_job_run(&runtime, &run.run_id)
+                .unwrap()
+                .state,
             JobRunState::Running,
             "audit silence must not interrupt a live worker"
         );
@@ -185,7 +188,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             ).unwrap();
         }
         let before_reconciliation = Utc::now();
-        let shown = runtime.show_job_run(&run.run_id).unwrap();
+        let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).unwrap();
         assert_eq!(shown.state, JobRunState::Interrupted);
         assert!(
             shown.duration_ms.unwrap() >= 538_000,

@@ -1,16 +1,16 @@
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
+use orbit_types::workspace::WorkspaceRegistry;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
-pub use orbit_common::fs::path::global_orbit_dir;
-use orbit_types::workspace::WorkspaceRegistry;
 
 use super::{
     WorkspaceRegistryMachineContext, parse_workspace_registry, validate_workspace_registry,
 };
 use crate::{MachineIdentityState, inspect_machine_identity};
+
+pub use orbit_common::fs::path::global_orbit_dir;
 
 const REGISTRY_FILE_NAME: &str = "workspaces.json";
 
@@ -34,6 +34,25 @@ pub enum WorkspaceValidationMode {
     /// Persist migrations, but ignore a failed checkout-status save. Load,
     /// migration, and lock failures still propagate to the caller.
     BestEffort,
+}
+
+/// A parsed registry together with the validated path it was read from, so a
+/// migrating caller writes back to exactly the file it read. The path is
+/// `None` only when the global root does not exist yet, which also means no
+/// migration can be pending.
+struct RegistrySnapshot {
+    load: ReadOnlyRegistryLoad,
+    path: Option<PathBuf>,
+}
+
+impl From<&MachineIdentityState> for WorkspaceRegistryMachineContext {
+    /// Only a complete identity contributes validation facts; an uninitialized
+    /// machine validates as a standalone installation.
+    fn from(identity: &MachineIdentityState) -> Self {
+        Self {
+            machine_id: identity.id().map(ToOwned::to_owned),
+        }
+    }
 }
 
 /// Load a registry and validate local checkout status against the filesystem.
@@ -93,7 +112,9 @@ fn load_validated_registry_with_context(
 
 /// Return the path to the machine-global workspace registry.
 pub fn registry_path() -> Result<PathBuf, OrbitError> {
-    Ok(registry_path_for(&global_orbit_dir()?))
+    Ok(registry_path_for(&global_orbit_dir(
+        &orbit_common::Env::capture(),
+    )?))
 }
 
 /// Return the workspace registry path under an already-resolved global root.
@@ -185,15 +206,6 @@ pub(crate) fn load_registry_from_with_context_and_writer(
         let current = read_registry_snapshot(path, context_for)?;
         persist_migration(current, writer)
     })
-}
-
-/// A parsed registry together with the validated path it was read from, so a
-/// migrating caller writes back to exactly the file it read. The path is
-/// `None` only when the global root does not exist yet, which also means no
-/// migration can be pending.
-struct RegistrySnapshot {
-    load: ReadOnlyRegistryLoad,
-    path: Option<PathBuf>,
 }
 
 /// Validate `path` once, then read and parse the registry under it with the
@@ -343,16 +355,6 @@ fn registry_machine_context(path: &Path) -> Result<WorkspaceRegistryMachineConte
         ))
     })?;
     Ok((&inspect_machine_identity(global_root)?).into())
-}
-
-impl From<&MachineIdentityState> for WorkspaceRegistryMachineContext {
-    /// Only a complete identity contributes validation facts; an uninitialized
-    /// machine validates as a standalone installation.
-    fn from(identity: &MachineIdentityState) -> Self {
-        Self {
-            machine_id: identity.id().map(ToOwned::to_owned),
-        }
-    }
 }
 
 fn write_registry(registry: &WorkspaceRegistry, path: &Path) -> Result<(), OrbitError> {

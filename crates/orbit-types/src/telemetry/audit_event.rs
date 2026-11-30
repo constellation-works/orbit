@@ -1,10 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{Display, Formatter};
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Formatter};
+use std::str::FromStr;
 
 use crate::plugin::{PluginProvenance, PluginSecretUpdateStatus};
 use crate::telemetry::audit_actor::{CanonicalActor, canonical_actor_for_role_label};
@@ -139,25 +138,25 @@ pub struct AuditEvent {
     pub self_reported_actor: Option<String>,
     /// The plugin that backed this tool call, when one did: name, version and
     /// manifest digest, written together by plugin dispatch [design
-    /// `docs/design/plugins/1_scope.md` §4.4]. Absent for built-in tools and
+    /// `docs/design/plugins/2_design.md` §4.4]. Absent for built-in tools and
     /// for every row written before the plugin standard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<PluginProvenance>,
     /// The names of the declared secrets this plugin call's request carried
-    /// (design `docs/design/plugins/1_scope.md` §3, "Plugin secrets"). Names
+    /// (design `docs/design/plugins/2_design.md` §3, "Plugin secrets"). Names
     /// only — a value is never written to an audit row. Empty for every
     /// other call and for rows written before secret delivery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_secrets: Vec<String>,
     /// Each secret the plugin's backend asked to rotate through
     /// `secret_updates`, by name, and whether the update was applied or
-    /// refused (design `docs/design/plugins/1_scope.md` §3, "Plugin
+    /// refused (design `docs/design/plugins/2_design.md` §3, "Plugin
     /// secrets"). Names and outcomes only — never a value. Empty for every
     /// call that rotated nothing and for rows written before rotation.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_secret_updates: BTreeMap<String, PluginSecretUpdateStatus>,
     /// Whether a run's plugin broker executed this call on behalf of a
-    /// sandboxed agent (design `docs/design/plugins/2_agent_call_broker.md`
+    /// sandboxed agent (design `docs/design/plugins/specs/agent-call-broker.md`
     /// §4.4). `false` for every in-process call and for rows written before
     /// the broker ran calls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -173,6 +172,10 @@ pub struct AuditEvent {
     /// column existed.
     #[serde(default)]
     pub session_model: Option<String>,
+    /// The human answer a plugin decision request's apply call, and every
+    /// callback it made, ran under. `None` for every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<crate::task::DecisionApplyProvenance>,
 }
 
 impl AuditEvent {
@@ -187,11 +190,22 @@ impl AuditEvent {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuditStats {
+    pub total: i64,
+    pub success_count: i64,
+    pub failure_count: i64,
+    pub denied_count: i64,
+    pub avg_duration_ms: f64,
+    pub p95_duration_ms: i64,
+    pub max_duration_ms: i64,
+}
+
 /// The audit fields every JSON projection shares, under their wire names. Each
 /// surface appends only the keys it alone carries, so the shared keys keep one
 /// order and one encoding across the CLI and the dashboard API.
 pub fn audit_event_base_json(event: &AuditEvent) -> Value {
-    json!({
+    let mut value = json!({
         "id": event.id,
         "execution_id": event.execution_id,
         "timestamp": event.timestamp.to_rfc3339(),
@@ -230,16 +244,9 @@ pub fn audit_event_base_json(event: &AuditEvent) -> Value {
         "activity_id": event.activity_id,
         "step_index": event.step_index,
         "session_model": event.session_model,
-    })
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct AuditStats {
-    pub total: i64,
-    pub success_count: i64,
-    pub failure_count: i64,
-    pub denied_count: i64,
-    pub avg_duration_ms: f64,
-    pub p95_duration_ms: i64,
-    pub max_duration_ms: i64,
+    });
+    if let Some(decision) = &event.decision {
+        value["decision"] = json!(decision);
+    }
+    value
 }

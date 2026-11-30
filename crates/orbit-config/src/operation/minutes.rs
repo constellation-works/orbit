@@ -1,6 +1,5 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::keys::{LEGACY_REVIEW_MINUTES_KEY, REVIEW_MINUTES_KEY};
 use crate::config_document;

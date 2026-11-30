@@ -31,7 +31,7 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, TASK_SHOW, require_claimed_task};
 use crate::OrbitRuntime;
-use crate::application::job::claimed::ClaimedLeaf;
+use crate::app::run::ClaimedLeaf;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// The before-PR gate's artifacts a claimed leaf's final recovery reads: the
@@ -62,9 +62,7 @@ fn recovering_leaf(
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    runtime
-        .claimed_leaf_in_final_recovery(job_run_id)
-        .map_err(reason)
+    crate::app::run::claimed_leaf_in_final_recovery(runtime, job_run_id).map_err(reason)
 }
 
 /// The claimed leaf this run belongs to, while it holds its claim.
@@ -76,7 +74,7 @@ fn live_leaf(
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    runtime.live_claimed_leaf(job_run_id).map_err(reason)
+    crate::app::run::live_claimed_leaf(runtime, job_run_id).map_err(reason)
 }
 
 fn reason(error: OrbitError) -> String {
@@ -181,7 +179,7 @@ pub(super) fn delivery(
 ) -> Result<Value, OrbitError> {
     if requested_fields(object) != [TASK_SHOW_DELIVERY_FIELD] {
         return Err(OrbitError::InvalidInput(format!(
-            "`{TASK_SHOW_DELIVERY_FIELD}` cannot be combined with other fields"
+            "`{TASK_SHOW_DELIVERY_FIELD}` cannot be combined with other fields; pass `field: \"{TASK_SHOW_DELIVERY_FIELD}\"` alone. Optional `run_id` is allowed only with this selection."
         )));
     }
     require_leaf_delivery_run(object, binding)?;
@@ -192,7 +190,7 @@ pub(super) fn delivery(
     }
     .map_err(|why| super::owner::denied(&why))?;
     runtime.authorize_tool_operation(TASK_SHOW, &session, CapabilityEnforcement::McpSessionOnly)?;
-    let observation = runtime.observe_claimed_leaf_delivery(&leaf)?;
+    let observation = crate::app::run::observe_claimed_leaf_delivery(runtime, &leaf)?;
     serde_json::to_value(observation)
         .map_err(|error| OrbitError::Execution(format!("serialize task delivery: {error}")))
 }

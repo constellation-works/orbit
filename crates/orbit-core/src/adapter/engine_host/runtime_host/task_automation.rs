@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{RunLifecycle, RuntimeHostRunSettings};
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{
     GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskStatus, push_external_ref_if_missing,
@@ -59,7 +60,7 @@ pub(super) fn apply_locked_task_automation_update(
                 runtime, task_id, update,
             )?);
             if holds_evidence {
-                crate::application::review::evidence::resume_evidence_hold(runtime, task_id)?;
+                crate::app::review::evidence::resume_evidence_hold(runtime, task_id)?;
             }
             Ok(())
         })?;
@@ -103,7 +104,10 @@ fn apply_task_automation_update_under_lock(
         update.agent.as_deref(),
         update.model.as_deref(),
     );
-    let runtime_model_identity = <OrbitRuntime as RuntimeHost>::actor_model_identity(runtime);
+    let runtime_model_identity =
+        RuntimeHostRunSettings::run_settings(&super::EngineHost::new(runtime))
+            .actor_model_identity
+            .clone();
     let attribution = assemble_task_attribution(
         &existing_task,
         TaskAttributionInput {
@@ -155,15 +159,15 @@ fn apply_task_automation_update_under_lock(
                     .as_deref()
                     .map(orbit_common::security::redaction::redact_all),
                 status_decision: update.status_decision.clone(),
-                append_comments: update.append_comments.clone(),
                 append_history: update.append_history.clone(),
+                append_comments: update.append_comments.clone(),
                 expected_status: Some(vec![existing_task.status]),
                 ..StoreTaskUpdateParams::from(TaskUpdateParams {
-                    execution_summary: update.execution_summary.clone(),
                     plan: update.plan.clone(),
-                    context_files: update.context_files.clone(),
+                    execution_summary: update.execution_summary.clone(),
                     status: update.status,
                     job_run_id: update.job_run_id.clone().map(Some),
+                    context_files: update.context_files.clone(),
                     upsert_artifacts: update.upsert_artifacts.clone(),
                     ..Default::default()
                 })
@@ -183,11 +187,11 @@ pub(super) fn apply_task_automation_update(
     task_id: &str,
     update: TaskAutomationUpdate,
 ) -> Result<(), OrbitError> {
-    if let Some(binding) = runtime.worker_invocation() {
+    if let Some(owner) = runtime.run().claim_owner() {
         if update
             .job_run_id
             .as_ref()
-            .is_some_and(|run| run != &binding.bound_run_id)
+            .is_some_and(|run| run != &owner.binding().bound_run_id)
         {
             return Err(OrbitError::PolicyDenied(
                 "worker run binding mismatch".into(),
@@ -201,13 +205,13 @@ pub(super) fn apply_task_automation_update(
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-        let worker_update = orbit_store::contracts::ClaimWorkerUpdate {
+        let worker_update = orbit_store::contract::ClaimWorkerUpdate {
             status: update.status,
             plan: update.plan,
             context_files: update.context_files,
             external_refs: update.external_refs,
             status_note: update.status_note,
-            evidence: orbit_store::contracts::ClaimEvidence {
+            evidence: orbit_store::contract::ClaimEvidence {
                 summary: update.execution_summary,
                 comment,
                 ..Default::default()
@@ -218,7 +222,7 @@ pub(super) fn apply_task_automation_update(
         // through the separately fenced artifact adapter so transport errors
         // surface to callers (such as `persist_uncommitted_diff_artifact`).
         if !update.upsert_artifacts.is_empty() {
-            runtime.route_worker_tool(
+            owner.call(
                 "orbit.task.artifact.put",
                 serde_json::json!({
                     "id": task_id,
@@ -226,11 +230,11 @@ pub(super) fn apply_task_automation_update(
                 }),
                 Default::default(),
             )?;
-            if worker_update == orbit_store::contracts::ClaimWorkerUpdate::default() {
+            if worker_update == orbit_store::contract::ClaimWorkerUpdate::default() {
                 return Ok(());
             }
         }
-        runtime.route_worker_host_tool(
+        owner.host_call(
             "orbit.task.update",
             serde_json::json!({
                 "id": task_id,
@@ -251,12 +255,13 @@ pub(super) fn reject_invalid_finding(
     report: &FindingInvalidReport,
     base_branch: &str,
 ) -> Result<(), OrbitError> {
-    if runtime.worker_invocation().is_some() {
+    if runtime.role().is_worker() {
         return Err(OrbitError::PolicyDenied(
             "a claimed run cannot reject the owner's review finding".to_string(),
         ));
     }
-    let crew = RuntimeHost::get_job_run(runtime, &report.run_id)?.and_then(|run| run.resolved_crew);
+    let crew = RunLifecycle::get_job_run(&super::EngineHost::new(runtime), &report.run_id)?
+        .and_then(|run| run.resolved_crew);
     let finding = InvalidFinding {
         source: VerdictSource::Implementer,
         analyzed: AnalyzedFinding {

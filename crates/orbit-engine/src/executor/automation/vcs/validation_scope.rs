@@ -4,7 +4,7 @@
 //! whole required list. When `workflow.unlocked_path_validation_commands` is
 //! set, [`validation_scope`] compares the candidate's tree with the last tree
 //! this run passed the full list on, as the host recorded it
-//! ([`RuntimeHost::record_validated_tree`]). A difference confined to paths
+//! ([`crate::HostEnvironment::record_validated_tree`]). A difference confined to paths
 //! matching `workflow.unlocked_context_paths` runs only the configured
 //! commands; any other difference runs the full list. The decision is the
 //! tree diff alone, never what an agent reports it changed: a rebase onto a
@@ -15,14 +15,12 @@
 //! `validation_scope`, naming the scope, why it was chosen, and the trees it
 //! compared, so review and landing can audit it.
 
-use std::path::Path;
-
 use orbit_common::fs::path_glob::RelativePathGlob;
 use serde_json::{Value, json};
-
-use crate::context::{RuntimeHost, ValidatedTree};
+use std::path::Path;
 
 use super::git::git_output_raw;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, ValidatedTree};
 
 /// The most changed paths a scope record lists; the count is always exact.
 const MAX_RECORDED_PATHS: usize = 50;
@@ -42,7 +40,9 @@ pub(super) struct ValidationScope {
 /// command list (deferred-sandbox replays included). A host error reading
 /// the record, or a tree diff Git cannot produce, falls back to the full
 /// list: narrowing is an optimization and never a reason to fail.
-pub(super) fn validation_scope<H: RuntimeHost + ?Sized>(
+pub(super) fn validation_scope<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace_path: &Path,
     run_id: &str,
@@ -61,7 +61,7 @@ pub(super) fn validation_scope<H: RuntimeHost + ?Sized>(
             record,
         }
     };
-    let unlocked = host.unlocked_path_validation();
+    let unlocked = &host.run_settings().unlocked_path_validation;
     if unlocked.commands.is_empty() {
         return full_scope("unlocked_path_validation_unset", json!({}));
     }
@@ -88,7 +88,7 @@ pub(super) fn validation_scope<H: RuntimeHost + ?Sized>(
         // since: that validation is not this one's.
         return full_scope("validated_tree_out_of_scope", compared);
     }
-    let changed = match changed_paths(workspace_path, &validated.tree, tree) {
+    let changed = match changed_paths(&host.process_env(), workspace_path, &validated.tree, tree) {
         Ok(changed) => changed,
         Err(detail) => {
             let mut extra = compared;
@@ -137,7 +137,7 @@ pub(super) fn validation_scope<H: RuntimeHost + ?Sized>(
         record.extend(extra.clone());
     }
     ValidationScope {
-        commands: unlocked.commands,
+        commands: unlocked.commands.clone(),
         full: false,
         record,
     }
@@ -160,8 +160,14 @@ fn describes(
 
 /// Every path whose content differs between the two trees, renames as a
 /// deletion and an addition, so both sides are judged.
-fn changed_paths(workspace_path: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+fn changed_paths(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    from: &str,
+    to: &str,
+) -> Result<Vec<String>, String> {
     let output = git_output_raw(
+        process_env,
         workspace_path,
         &[
             "diff",

@@ -4,19 +4,17 @@
 //! with captured logs; Git state must still agree before the commit step may
 //! finish clean without inventing a commit or pointing at unrelated history.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::handoff::NoDiffEvidence;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
 
-use crate::context::RuntimeHost;
-
-use super::already_landed::{log_matches, run_in_lineage};
+use super::already::landed::{log_matches, run_in_lineage};
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(super) const ARTIFACT: &str = "no-diff.json";
 
@@ -37,7 +35,9 @@ impl Verifier for NoDiff {
         evidence_changed: "accepted no-diff evidence changed; rerun the commit verification step",
     };
 
-    fn verify_at_revision<H: RuntimeHost + ?Sized>(
+    fn verify_at_revision<
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    >(
         host: &H,
         task: &Task,
         _workspace: &Path,
@@ -80,7 +80,7 @@ impl Verifier for NoDiff {
     }
 }
 
-fn verify_checks<H: RuntimeHost + ?Sized>(
+fn verify_checks<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
     evidence: &NoDiffEvidence,

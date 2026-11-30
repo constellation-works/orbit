@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
+    DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption, DecisionRequest,
     FINAL_RECOVERY_DECIDED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
     decision_option_answers,
 };
@@ -23,12 +23,22 @@ use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use super::{FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskCorpusPort, TaskJobPort, TaskRecords};
+use crate::application::task::{TaskJobPort, TaskRecords};
 
 pub(in super::super) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 const REJECTED_EVENT: &str = "final_recovery_rejected";
 const ARCHIVED_EVENT: &str = "final_recovery_archived";
 const ESCALATED_EVENT: &str = "final_recovery_escalated";
+
+/// The one answer a held completion observation's request offers: it keeps
+/// the task blocked for this episode and applies nothing.
+const HELD_OBSERVATION_ANSWER_ID: &str = "dismiss";
+
+#[cfg(test)]
+thread_local! {
+    pub(in super::super) static FAIL_SIDE_EFFECT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in super::super) static FAIL_REQUEUE_COUNT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// One planned write: the status, its history event and note, and the
 /// comment that records the decision.
@@ -49,6 +59,173 @@ pub(super) struct Plan {
     pub(super) history: Vec<TaskHistoryEntry>,
     /// The decision request a blocked task carries for its human.
     pub(super) raise: Option<RaisedDecision>,
+}
+
+impl Plan {
+    fn refused(
+        task: &Task,
+        request: &FinalRecoveryRequest,
+        decision: &FinalRecoveryDecision,
+        reason: String,
+    ) -> Self {
+        Self {
+            status: task.status,
+            event: ESCALATED_EVENT,
+            note: String::new(),
+            comment: format!(
+                "{} outcome=refused\nreason: {reason}",
+                comment_header(request, decision)
+            ),
+            execution_summary: None,
+            outcome: FinalRecoveryOutcome::Refused { reason },
+            infra: None,
+            readmitted: false,
+            history: Vec::new(),
+            raise: None,
+        }
+    }
+
+    pub(super) fn escalated(
+        request: &FinalRecoveryRequest,
+        header: &str,
+        diagnosis: &str,
+        detail: &str,
+        override_reason: Option<String>,
+    ) -> Self {
+        Self {
+            status: TaskStatus::Blocked,
+            event: ESCALATED_EVENT,
+            note: format!(
+                "final recovery (run_id={}) escalated: {diagnosis}",
+                request.run_id
+            ),
+            comment: format!("{header} outcome=escalated\ndiagnosis: {diagnosis}\n{detail}"),
+            execution_summary: None,
+            outcome: FinalRecoveryOutcome::Escalated {
+                reason: override_reason,
+            },
+            infra: None,
+            readmitted: false,
+            history: Vec::new(),
+            raise: None,
+        }
+    }
+
+    /// An escalation that opens `raise`, the request that carries what the
+    /// human is asked. Its comment is the header and diagnosis, any `facts`
+    /// the request does not carry, then the request's id (see [`OrbitRuntime::raise_final_recovery_decision`]).
+    pub(super) fn escalated_with_decision(
+        request: &FinalRecoveryRequest,
+        header: &str,
+        diagnosis: &str,
+        facts: &str,
+        override_reason: Option<String>,
+        mut raise: RaisedDecision,
+    ) -> Self {
+        raise.comment_head = format!("{header} outcome=escalated\ndiagnosis: {diagnosis}");
+        if !facts.is_empty() {
+            raise.comment_head.push('\n');
+            raise.comment_head.push_str(facts);
+        }
+        Self {
+            comment: raise.comment_head.clone(),
+            raise: Some(raise),
+            ..Self::escalated(request, header, diagnosis, "", override_reason)
+        }
+    }
+
+    /// An escalation that asks only for an action outside Orbit: a request
+    /// of `summary`, the exact `human_action` and one "Done — requeue"
+    /// answer.
+    pub(super) fn escalated_asking_action(
+        request: &FinalRecoveryRequest,
+        header: &str,
+        diagnosis: &str,
+        facts: &str,
+        override_reason: Option<String>,
+        summary: &str,
+        human_action: &str,
+    ) -> Self {
+        Self::escalated_with_decision(
+            request,
+            header,
+            diagnosis,
+            facts,
+            override_reason,
+            RaisedDecision {
+                summary: summary.trim().to_string(),
+                answers: vec![DecisionAnswer {
+                    risk_tier: Default::default(),
+                    id: "done".to_string(),
+                    label: "Done — requeue".to_string(),
+                    consequence: "Confirms the action was taken; the task returns to backlog."
+                        .to_string(),
+                    option: Some(DecisionOption {
+                        summary: "Done — requeue".to_string(),
+                        rewrite: None,
+                        action: Some(DecisionAction::Requeue),
+                    }),
+                }],
+                recommended: Some("done".to_string()),
+                human_action: Some(human_action.trim().to_string()),
+                comment_head: String::new(),
+            },
+        )
+    }
+
+    /// Re-ask a requeue-only question for a run the engine will end `held`
+    /// on a read-only completion observation.
+    ///
+    /// A park applied for such a run leaves it `held` as
+    /// `delivery_forge_observation_unavailable`. A requeue of a held source
+    /// is refused (it is not a conclusively stopped failed delivery), so a
+    /// "Done — requeue" answer could never apply. The request instead keeps
+    /// the task blocked and names the candidate-preserving route: resuming
+    /// the held run re-reads the pull request at its published head and
+    /// readmits the task. Requests with options of their own are left as
+    /// they are.
+    pub(super) fn held_on_completion_observation(&mut self, request: &FinalRecoveryRequest) {
+        let Some(raise) = self.raise.as_mut() else {
+            return;
+        };
+        let requeue_only = !raise.answers.is_empty()
+            && raise.answers.iter().all(|answer| {
+                answer
+                    .option
+                    .as_ref()
+                    .is_some_and(|option| option.action == Some(DecisionAction::Requeue))
+            });
+        if !requeue_only {
+            return;
+        }
+        let run_id = &request.run_id;
+        raise.answers = vec![DecisionAnswer {
+            risk_tier: Default::default(),
+            id: HELD_OBSERVATION_ANSWER_ID.to_string(),
+            label: "Keep blocked — resume the held run".to_string(),
+            consequence: format!(
+                "The task stays blocked and its pull request is kept; nothing is requeued. \
+                 Resume run {run_id} with `orbit job resume {run_id}` once the forge answers."
+            ),
+            option: None,
+        }];
+        raise.recommended = Some(HELD_OBSERVATION_ANSWER_ID.to_string());
+        let earlier = raise
+            .human_action
+            .take()
+            .filter(|action| !action.trim().is_empty());
+        let mut action = format!(
+            "Run {run_id} ends held on a read-only forge observation \
+             (delivery_forge_observation_unavailable); its pull request and published head are \
+             kept, and a requeue is refused while it is held. Once the forge answers, run \
+             `orbit job resume {run_id}`: it reads the pull request again at its published head \
+             and readmits the task on the same candidate."
+        );
+        if let Some(earlier) = earlier {
+            action.push_str(&format!(" If the candidate itself must change: {earlier}"));
+        }
+        raise.human_action = Some(action);
+    }
 }
 
 /// The decision request an escalation opens on the task it blocks.
@@ -85,18 +262,22 @@ impl OrbitRuntime {
         request: &FinalRecoveryRequest,
         output: Option<&Value>,
     ) -> Result<FinalRecoveryOutcome, OrbitError> {
-        self.apply_classified_final_recovery(request, output, None)
+        self.apply_classified_final_recovery(request, output, None, false)
     }
 
     /// [`Self::apply_final_recovery`] for a decision the engine made itself
     /// after classifying the failure as transient infrastructure. `infra`
     /// is set only by that engine path, never from an agent's output; an
     /// `escalate` it accompanies is recorded as an infra block.
+    /// `completion_observation` is the engine's report that the failed step
+    /// was a read-only completion observation, whose park ends the run
+    /// `held` ([`Plan::held_on_completion_observation`]).
     pub(crate) fn apply_classified_final_recovery(
         &self,
         request: &FinalRecoveryRequest,
         output: Option<&Value>,
         infra: Option<TransientInfraBlock>,
+        completion_observation: bool,
     ) -> Result<FinalRecoveryOutcome, OrbitError> {
         let decision = FinalRecoveryDecision::from_output(output);
         // Recorded beside the decision; a decision without one, such as an
@@ -130,10 +311,13 @@ impl OrbitRuntime {
                 }
                 let task = self.get_task(&request.task_id)?;
                 let current = self.final_recovery_revision_after(&request.observed, &task)?;
-                let plan = match refusal(&task, &current, request) {
+                let mut plan = match refusal(&task, &current, request) {
                     Some(reason) => Plan::refused(&task, request, &decision, reason),
                     None => self.plan(&task, request, &decision, infra.as_ref())?,
                 };
+                if completion_observation {
+                    plan.held_on_completion_observation(request);
+                }
                 // Completion checks guard a transition into done. `Plan::refused`
                 // copies the current status, so an already-done task is not a
                 // completion: the refusal comment and decision must still be
@@ -170,16 +354,6 @@ impl OrbitRuntime {
             self.close_task_prs_after_transition(previous_status, &task, Some(&note));
         }
         Ok(outcome)
-    }
-
-    fn final_recovery_side_effect_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        #[cfg(test)]
-        if FAIL_SIDE_EFFECT_READ.with(|fail| fail.replace(false)) {
-            return Err(OrbitError::Execution(
-                "injected post-lock task read failure".to_string(),
-            ));
-        }
-        self.get_task(task_id)
     }
 
     /// The revision `task` is at now, for a later [`Self::apply_final_recovery`]
@@ -220,9 +394,35 @@ impl OrbitRuntime {
         task_id: &str,
         run_id: &str,
     ) -> Result<Option<FinalRecoveryOutcome>, OrbitError> {
-        let history = self.get_task_history(task_id)?;
-        Ok(helpers::authoritative_recovery_outcome(&history, run_id)
+        self.recorded_final_recovery_with(task_id, run_id, None)
+    }
+
+    pub(crate) fn recorded_final_recovery_with(
+        &self,
+        task_id: &str,
+        run_id: &str,
+        history: Option<&[TaskHistoryEntry]>,
+    ) -> Result<Option<FinalRecoveryOutcome>, OrbitError> {
+        let loaded;
+        let history = match history {
+            Some(history) => history,
+            None => {
+                loaded = self.get_task_history(task_id)?;
+                &loaded
+            }
+        };
+        Ok(helpers::authoritative_recovery_outcome(history, run_id)
             .map(|outcome| FinalRecoveryOutcome::from(outcome.clone())))
+    }
+
+    fn final_recovery_side_effect_task(&self, task_id: &str) -> Result<Task, OrbitError> {
+        #[cfg(test)]
+        if FAIL_SIDE_EFFECT_READ.with(|fail| fail.replace(false)) {
+            return Err(OrbitError::Execution(
+                "injected post-lock task read failure".to_string(),
+            ));
+        }
+        self.get_task(task_id)
     }
 
     fn plan(
@@ -253,25 +453,26 @@ impl OrbitRuntime {
                          '{}'",
                         request.run_id, request.base_ref
                     );
+                    let execution_summary = task.execution_summary.trim().is_empty().then(|| {
+                        format!(
+                            "Outcome: success\nAlready delivered on '{}' by {commit} \
+                             (verified by final recovery, run_id={}).\n{}",
+                            request.base_ref,
+                            request.run_id,
+                            rationale.trim()
+                        )
+                    });
                     Plan {
                         status,
                         event: FINAL_RECOVERY_COMPLETED_EVENT,
-                        execution_summary: task.execution_summary.trim().is_empty().then(|| {
-                            format!(
-                                "Outcome: success\nAlready delivered on '{}' by {commit} \
-                                 (verified by final recovery, run_id={}).\n{}",
-                                request.base_ref,
-                                request.run_id,
-                                rationale.trim()
-                            )
-                        }),
+                        note,
                         comment: format!(
                             "{header} outcome=completed status={status}\n\
-                             evidence_commit: {commit}\nbase_ref: {}\nrationale: {}",
+                         evidence_commit: {commit}\nbase_ref: {}\nrationale: {}",
                             request.base_ref,
                             rationale.trim()
                         ),
-                        note,
+                        execution_summary,
                         outcome: FinalRecoveryOutcome::Completed {
                             status,
                             evidence_commit: commit,
@@ -525,7 +726,9 @@ impl OrbitRuntime {
         header: &str,
         step: &str,
     ) -> Result<Option<Plan>, OrbitError> {
-        let Some(reason) = self.published_requeue_identity_refusal(task, &request.run_id)? else {
+        let Some(reason) = crate::app::port::TaskJob(self)
+            .published_requeue_identity_refusal(task, &request.run_id)?
+        else {
             return Ok(None);
         };
         let diagnosis = format!(
@@ -562,6 +765,8 @@ impl OrbitRuntime {
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         });
         Ok(Some(plan))
     }
@@ -605,13 +810,16 @@ impl OrbitRuntime {
                 fault_evidence: fault.fault_evidence.clone(),
                 fault_judged_by: fault.judged_by.clone(),
             }),
+            surface: None,
+            caller: None,
         });
-        let published =
-            if matches!(plan.outcome, FinalRecoveryOutcome::Requeued) && !plan.readmitted {
-                self.published_owner_preservation(task, &request.run_id)?
-            } else {
-                None
-            };
+        let published = if matches!(plan.outcome, FinalRecoveryOutcome::Requeued)
+            && !plan.readmitted
+        {
+            crate::app::port::TaskJob(self).published_owner_preservation(task, &request.run_id)?
+        } else {
+            None
+        };
         let infra = plan
             .infra
             .as_ref()
@@ -625,6 +833,8 @@ impl OrbitRuntime {
                     to_status: None,
                     operation_id: None,
                     decision: None,
+                    surface: None,
+                    caller: None,
                 })
             })
             .transpose()
@@ -634,36 +844,30 @@ impl OrbitRuntime {
         // backlog. Its event must guard cleanup and count toward the bound.
         let record_status = !plan.readmitted
             && (transition || matches!(plan.outcome, FinalRecoveryOutcome::Requeued));
-        let corpus_appends = plan
-            .infra
-            .as_ref()
-            .map(|infra| self.task_corpus_appends_for_recovery(&task.id, infra, "escalated"))
-            .transpose()?
-            .unwrap_or_default();
+        let append_comments = if raised.is_some() {
+            Vec::new()
+        } else {
+            vec![comment.clone()]
+        };
         self.stores().task_records().update(
             &task.id,
             StoreTaskUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
+                execution_summary: plan.execution_summary.clone(),
                 status: transition.then_some(plan.status),
                 status_event: record_status.then(|| plan.event.to_string()),
                 status_note: record_status.then(|| plan.note.clone()),
                 status_decision: record_status.then(|| TaskDecision::RunTransition {
                     run_id: request.run_id.clone(),
                 }),
-                execution_summary: plan.execution_summary.clone(),
-                append_comments: if raised.is_some() {
-                    Vec::new()
-                } else {
-                    vec![comment.clone()]
-                },
                 append_history: decided
                     .clone()
                     .into_iter()
                     .chain(published.clone())
                     .chain(infra.clone())
-                    .chain(corpus_appends.clone())
                     .chain(plan.history.clone())
                     .collect(),
+                append_comments,
                 expected_status: (!plan.readmitted).then(|| vec![task.status]),
                 ..Default::default()
             },
@@ -705,10 +909,35 @@ impl OrbitRuntime {
             return Ok(());
         };
         let now = Utc::now().max(blocked.at);
+        let mut answers = raise.answers.clone();
+        let task = self.get_task(task_id)?;
+        if self.handoff_receipt(&task)?.is_none()
+            && !self.run_published_through_pipeline(&task)?
+            && self.held_candidate_requeue(&task)?.is_none()
+            && self
+                .kept_claim_requeue(&task)
+                .is_ok_and(|kept| kept.is_none())
+            && let Err(error) = self.guard_uncommitted_requeue(&task)
+        {
+            for answer in &mut answers {
+                if answer.option.as_ref().is_some_and(|option| {
+                    !matches!(
+                        option.action,
+                        Some(
+                            DecisionAction::Reject | DecisionAction::Land | DecisionAction::Archive
+                        )
+                    )
+                }) {
+                    answer.consequence = format!(
+                        "This answer's backlog return is refused while the retained worktree needs attention. {error}"
+                    );
+                }
+            }
+        }
         let mut request = DecisionRequest::new(
             task_id.to_string(),
             DecisionGate::BlockTriage,
-            raise.answers.clone(),
+            answers,
             DecisionBinding::BlockEpisode {
                 episode: blocked
                     .at
@@ -728,8 +957,8 @@ impl OrbitRuntime {
             task_id,
             StoreTaskUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
-                append_comments: vec![comment],
                 append_history: vec![entry.clone()],
+                append_comments: vec![comment],
                 expected_status: Some(vec![TaskStatus::Blocked]),
                 ..Default::default()
             },
@@ -763,125 +992,6 @@ fn first_sentences(text: &str) -> &str {
         end -= 1;
     }
     &text[..end]
-}
-
-#[cfg(test)]
-thread_local! {
-    pub(in super::super) static FAIL_SIDE_EFFECT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    pub(in super::super) static FAIL_REQUEUE_COUNT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-impl Plan {
-    fn refused(
-        task: &Task,
-        request: &FinalRecoveryRequest,
-        decision: &FinalRecoveryDecision,
-        reason: String,
-    ) -> Self {
-        Self {
-            status: task.status,
-            event: ESCALATED_EVENT,
-            note: String::new(),
-            comment: format!(
-                "{} outcome=refused\nreason: {reason}",
-                comment_header(request, decision)
-            ),
-            execution_summary: None,
-            outcome: FinalRecoveryOutcome::Refused { reason },
-            infra: None,
-            readmitted: false,
-            history: Vec::new(),
-            raise: None,
-        }
-    }
-
-    pub(super) fn escalated(
-        request: &FinalRecoveryRequest,
-        header: &str,
-        diagnosis: &str,
-        detail: &str,
-        override_reason: Option<String>,
-    ) -> Self {
-        Self {
-            status: TaskStatus::Blocked,
-            event: ESCALATED_EVENT,
-            note: format!(
-                "final recovery (run_id={}) escalated: {diagnosis}",
-                request.run_id
-            ),
-            comment: format!("{header} outcome=escalated\ndiagnosis: {diagnosis}\n{detail}"),
-            execution_summary: None,
-            outcome: FinalRecoveryOutcome::Escalated {
-                reason: override_reason,
-            },
-            infra: None,
-            readmitted: false,
-            history: Vec::new(),
-            raise: None,
-        }
-    }
-
-    /// An escalation that opens `raise`, the request that carries what the
-    /// human is asked. Its comment is the header and diagnosis, any `facts`
-    /// the request does not carry, then the request's id (see [`OrbitRuntime::raise_final_recovery_decision`]).
-    pub(super) fn escalated_with_decision(
-        request: &FinalRecoveryRequest,
-        header: &str,
-        diagnosis: &str,
-        facts: &str,
-        override_reason: Option<String>,
-        mut raise: RaisedDecision,
-    ) -> Self {
-        raise.comment_head = format!("{header} outcome=escalated\ndiagnosis: {diagnosis}");
-        if !facts.is_empty() {
-            raise.comment_head.push('\n');
-            raise.comment_head.push_str(facts);
-        }
-        Self {
-            comment: raise.comment_head.clone(),
-            raise: Some(raise),
-            ..Self::escalated(request, header, diagnosis, "", override_reason)
-        }
-    }
-
-    /// An escalation that asks only for an action outside Orbit: a request
-    /// of `summary`, the exact `human_action` and one "Done — requeue"
-    /// answer.
-    pub(super) fn escalated_asking_action(
-        request: &FinalRecoveryRequest,
-        header: &str,
-        diagnosis: &str,
-        facts: &str,
-        override_reason: Option<String>,
-        summary: &str,
-        human_action: &str,
-    ) -> Self {
-        Self::escalated_with_decision(
-            request,
-            header,
-            diagnosis,
-            facts,
-            override_reason,
-            RaisedDecision {
-                summary: summary.trim().to_string(),
-                answers: vec![DecisionAnswer {
-                    risk_tier: Default::default(),
-                    id: "done".to_string(),
-                    label: "Done — requeue".to_string(),
-                    consequence: "Confirms the action was taken; the task returns to backlog."
-                        .to_string(),
-                    option: Some(DecisionOption {
-                        summary: "Done — requeue".to_string(),
-                        rewrite: None,
-                        action: Some(orbit_types::task::DecisionAction::Requeue),
-                    }),
-                }],
-                recommended: Some("done".to_string()),
-                human_action: Some(human_action.trim().to_string()),
-                comment_head: String::new(),
-            },
-        )
-    }
 }
 
 /// Why the decision may not be applied to `task`, at `current`, at all, if

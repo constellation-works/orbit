@@ -1,33 +1,425 @@
 // Identity allocation and coordinated admission through the store's public composition: task ids are monotonic, never wrapped past the ceiling and exhausted cleanly (including an imported maximum); job-run ids are never reminted after archive/delete; local pull admission holds one slot per request under the drain's live ceiling; the commit boundary admits at most one claim per request/task under concurrent pulls; a handoff is authorized only by its admission policy over unchanged evidence; settled claims' receipts are pruned past retention while claim/lifecycle rows stay (pruned replays are refused); claimed evidence stores canonical paths and racing report revisions are each retained; typed mutation receipts replay (text receipts still do); a pull is granted only listed, executor-runnable work (census rows land with receipts and stay live while claiming); a hard path lease defers and names itself, an advisory one holds nothing. Every test re-runs itself in a child with inherited Orbit authority cleared, a disposable `HOME`, a bounded wait.
 
-#[path = "allocation_admission/claim_reads.rs"]
-mod claim_reads;
-#[path = "allocation_admission/claim_retention.rs"]
-mod claim_retention;
-#[path = "allocation_admission/dependencies.rs"]
-mod dependencies;
-#[path = "allocation_admission/handoff_compatibility.rs"]
-mod handoff_compatibility;
-#[path = "allocation_admission/import_relations.rs"]
-mod import_relations;
-#[path = "allocation_admission/known_red.rs"]
-mod known_red;
-#[path = "allocation_admission/mutation_receipts.rs"]
-mod mutation_receipts;
-#[path = "allocation_admission/ordering.rs"]
-mod ordering;
-#[path = "allocation_admission/path_leases.rs"]
-mod path_leases;
-#[path = "allocation_admission/reservation_grants.rs"]
-mod reservation_grants;
-#[path = "allocation_admission/task_index.rs"]
-mod task_index;
-#[path = "allocation_admission/unscoped_claim_writes.rs"]
-mod unscoped_claim_writes;
-#[path = "allocation_admission/work_fit.rs"]
-mod work_fit;
+// Keep each test's exact-name child and deadline; only its setup guard is shared.
+macro_rules! allocation_test {
+    ($name:ident, $body:block) => {
+        #[test]
+        fn $name() {
+            if allocation_admission_isolated(stringify!($name)) $body
+        }
+    };
+}
+
 /// How long one isolated test may run before it is killed and fails.
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
+// --------------------------------------------------------------------------- Task id allocation
+// ---------------------------------------------------------------------------
+const PARTITION_ID: &str = "orbit-test-123456";
+const OWNER_POLICY: &str = "workspace-config:workflow.distributed_completion";
+const REPOSITORY: &str = "owner/repository";
+const REVIEW_CREW: &str = "reviewer";
+
+// The store integration binary includes this fragment first. Keep the fixture
+// declarations here so the later includes can share the crate's function group.
+const VALIDATE_FAILURE: &str =
+    "required check 'make check' did not pass on candidate 9f8e7d6c5b4a: check exited 2";
+
+/// The retention batch size the runtime applies.
+const BATCH_ROWS: usize = 1_000;
+
+const LEDGER_PARTITION: &str = "ws_prior";
+
+/// The registry ledger this binary ships, as `(version, name)`. Every entry
+/// is additive, so adoption applies all of them and keeps the pre-ledger fence.
+const SHIPPED: [(u32, &str); 3] = [
+    (1, "registry_baseline"),
+    (2, "index_task_type"),
+    (3, "decision_snapshots"),
+];
+
+/// The ledger version a newer binary would add after [`SHIPPED`].
+const NEWER: u32 = SHIPPED.len() as u32 + 1;
+
+type ClaimResult = Result<ClaimMutationResult, OrbitError>;
+/// One owner composition over a root; a second open on the same root is a second process/restart.
+struct Coordinated {
+    registry: TaskRegistryStore,
+    backends: CoordinatedWorkspaceBackends,
+    orbit_dir: PathBuf,
+    _root: Option<TempDir>,
+}
+impl Coordinated {
+    fn fixture() -> Self {
+        let root = TempDir::new().unwrap();
+        let mut owner = Self::open(root.path());
+        owner._root = Some(root);
+        owner
+    }
+    fn open(root: &Path) -> Self {
+        Self::open_bound(root, PARTITION_ID, None)
+    }
+    fn open_with_fingerprint(root: &Path, partition_id: &str, fingerprint: &str) -> Self {
+        Self::open_bound(root, partition_id, Some(fingerprint))
+    }
+    fn open_bound(root: &Path, partition_id: &str, fingerprint: Option<&str>) -> Self {
+        let registry = registry_at(root);
+        let binding = bind_workspace(&registry, root, partition_id, fingerprint);
+        let store = Store::open(&root.join("state.sqlite")).unwrap();
+        let backends =
+            workspace_coordinated_backends(registry.clone(), binding.partition_id, store)
+                .expect("compose");
+        Self {
+            registry,
+            backends,
+            orbit_dir: binding.orbit_dir,
+            _root: None,
+        }
+    }
+    fn root(&self) -> &Path {
+        self.orbit_dir.parent().unwrap().parent().unwrap()
+    }
+    fn reopen(&self) -> Self {
+        Self::open(self.root())
+    }
+    fn task_store(&self) -> &Arc<orbit_store::TaskV2Store> {
+        &self.backends.task.task
+    }
+    fn artifact_store(&self) -> &orbit_store::TaskArtifactRepository {
+        &self.backends.task.artifact
+    }
+    fn task(&self, id: &str) -> orbit_types::task::Task {
+        self.task_store().get_task(id).unwrap().unwrap()
+    }
+    fn artifacts(&self, id: &str) -> Vec<TaskArtifact> {
+        self.artifact_store()
+            .get_task_artifacts(id)
+            .unwrap()
+            .unwrap()
+    }
+    fn artifact(&self, id: &str, path: &str) -> Option<TaskArtifact> {
+        self.artifact_store().get_task_artifact(id, path).unwrap()
+    }
+    fn mutate(&self, auth: &ClaimInvocation, id: &str, mutation: &ClaimMutation) -> ClaimResult {
+        let boundary = &self.backends.commit_boundary;
+        boundary.mutate_execution_claim(Some(auth), id, mutation)
+    }
+    fn put_evidence(
+        &self,
+        auth: &ClaimInvocation,
+        id: &str,
+        arts: Vec<TaskArtifact>,
+    ) -> ClaimResult {
+        let mutation = ClaimMutation::Evidence(claim_evidence(arts));
+        self.mutate(auth, id, &mutation)
+    }
+    fn bind_claim(
+        &self,
+        auth: &ClaimInvocation,
+        claim: &ExecutionClaim,
+        ship: AdmissionShipContract,
+    ) -> ClaimResult {
+        let mutation = ClaimMutation::Bind {
+            run: leaf_run(claim),
+            ship,
+        };
+        self.mutate(auth, "bind", &mutation)
+    }
+    fn create_task(&self, title: &str) -> orbit_types::task::Task {
+        self.create_task_in(title, &["src/lib.rs"])
+    }
+    fn create_task_in(&self, title: &str, selectors: &[&str]) -> orbit_types::task::Task {
+        self.create_task_with_status(title, selectors, TaskStatus::Backlog, None)
+    }
+    fn create_task_with_status(
+        &self,
+        title: &str,
+        selectors: &[&str],
+        status: TaskStatus,
+        parent_id: Option<String>,
+    ) -> orbit_types::task::Task {
+        let params = TaskCreateParams {
+            parent_id,
+            status,
+            ..task_params(title, selectors)
+        };
+        self.task_store().create_task(params).expect("create task")
+    }
+    fn task_status(&self, id: &str) -> TaskStatus {
+        self.task(id).status
+    }
+    fn active_reservations(&self) -> Vec<ActiveTaskReservation> {
+        self.backends
+            .reservation
+            .inspect_active_task_reservations(&self.orbit_dir.to_string_lossy(), Some(PARTITION_ID))
+            .unwrap()
+    }
+    fn claims(&self) -> Vec<ExecutionClaim> {
+        self.backends.commit_boundary.execution_claims().unwrap()
+    }
+    fn try_pull(&self, request: &AdmissionRequest) -> Result<AdmissionLookup, OrbitError> {
+        self.try_pull_with_ordering(request, &AdmissionOrdering::default())
+    }
+    fn try_pull_with_ordering(
+        &self,
+        request: &AdmissionRequest,
+        ordering: &AdmissionOrdering,
+    ) -> Result<AdmissionLookup, OrbitError> {
+        self.try_pull_as("machine-a", request, ordering)
+    }
+    fn try_pull_as(
+        &self,
+        machine_id: &str,
+        request: &AdmissionRequest,
+        ordering: &AdmissionOrdering,
+    ) -> Result<AdmissionLookup, OrbitError> {
+        let location = ExecutionLocation {
+            machine_id: machine_id.into(),
+            machine_name: Some("display".into()),
+        };
+        self.backends.commit_boundary.admit_task(orbit_store::AdmissionCall {
+            identity: &AdmissionIdentity::trusted_remote(location),
+            request,
+            ordering,
+            owner_version: "test",
+            repo_root: self.orbit_dir.parent().unwrap(),
+            orbit_dir: &self.orbit_dir,
+            admission_holds: &BTreeMap::new(),
+            held: &BTreeMap::new(),
+            validation_hold: &|_, _, _| Ok(None),
+            effective_task: None,
+            guidance_capture: None,
+        })
+    }
+    fn pull(&self, request: &AdmissionRequest) -> AdmissionReceipt {
+        match self.try_pull(request).expect("pull") {
+            AdmissionLookup::Found { receipt, .. } => *receipt,
+            other => panic!("expected a receipt: {other:?}"),
+        }
+    }
+    fn landing_starts(&self) -> Vec<LandingStartRequest> {
+        self.task_store().landing_start_requests().unwrap()
+    }
+    fn stored_task(&self, id: &str) -> Option<orbit_types::task::Task> {
+        self.task_store().get_task(id).unwrap()
+    }
+    fn bundle_path(&self, task_id: &str) -> PathBuf {
+        self.registry
+            .canonical_task_bundle_path(PARTITION_ID, task_id)
+            .unwrap()
+    }
+    fn update_evidence(
+        &self,
+        auth: &ClaimInvocation,
+        id: &str,
+        arts: Vec<TaskArtifact>,
+    ) -> ClaimResult {
+        let mutation = ClaimMutation::Update(ClaimWorkerUpdate {
+            evidence: claim_evidence(arts),
+            ..Default::default()
+        });
+        self.mutate(auth, id, &mutation)
+    }
+    fn upsert_artifacts(
+        &self,
+        task_id: &str,
+        artifacts: Vec<TaskArtifact>,
+    ) -> Result<(), OrbitError> {
+        let params = TaskArtifactUpdateParams {
+            write_provenance: None,
+            origin: None,
+            actor: "codex".to_string(),
+            owner_run_id: None,
+            writer: None,
+            upsert_artifacts: artifacts,
+        };
+        self.artifact_store().upsert_task_artifacts(task_id, params)
+    }
+    fn fail_claim(
+        &self,
+        auth: &ClaimInvocation,
+        id: &str,
+        summary: &str,
+        artifacts: Vec<TaskArtifact>,
+    ) -> ClaimResult {
+        let mutation = ClaimMutation::Fail(ClaimEvidence {
+            summary: Some(summary.to_string()),
+            artifacts,
+            ..Default::default()
+        });
+        self.mutate(auth, id, &mutation)
+    }
+}
+/// One way a handoff's review evidence is spoiled before acceptance.
+type Tamper = fn(&mut Delivery);
+/// An admitted, bound claim with owner-held validation logs and its worker handoff.
+struct Delivery {
+    owner: Coordinated,
+    claim: ExecutionClaim,
+    handoff: TaskHandoff,
+    /// The owner's `workflow.required_validation_commands`.
+    required: Vec<String>,
+    /// The owner's own judgement of the handoff's known-red logs.
+    known_red: Vec<KnownRedObservation>,
+}
+impl Delivery {
+    fn admit(ship: AdmissionShipContract) -> Self {
+        Self::admit_requiring(ship, &["src/lib.rs"], &["build", "test"])
+    }
+    /// Admit a claim whose owner requires `required`, with one passing log per command.
+    fn admit_requiring(ship: AdmissionShipContract, selectors: &[&str], required: &[&str]) -> Self {
+        let owner = Coordinated::fixture();
+        owner.create_task_in("typed handoff", selectors);
+        let mut request = owner_request("first");
+        request.ship = ship.clone();
+        request.review_gate = ship.before_pr || ship.before_landing;
+        let claim = owner.pull(&request).claim.expect("claim");
+        let unbound = claim_worker(&claim, false);
+        owner.bind_claim(&unbound, &claim, ship).expect("bind");
+        let handoff = handoff_with_logs(&owner, &claim, required);
+        Self {
+            owner,
+            claim,
+            handoff,
+            required: required.iter().map(ToString::to_string).collect(),
+            known_red: Vec::new(),
+        }
+    }
+    fn assert_status(&self, status: TaskStatus) {
+        let got = self.owner.task_status(&self.claim.task_id);
+        assert_eq!(got, status, "{}", self.claim.task_id);
+    }
+    fn observation(&self, policy: Option<&str>) -> HandoffObservation {
+        let review = self
+            .handoff
+            .review
+            .evidence()
+            .map(|evidence| HandoffReviewObservation {
+                reviewed_base_sha: evidence.reviewed_base_sha.clone(),
+                reviewed_base_is_ancestor: true,
+                repository: REPOSITORY.into(),
+            });
+        HandoffObservation {
+            footprint_widening: self.handoff.footprint_widening.clone(),
+            candidate: self.handoff.candidate.clone(),
+            required_commands: self.required.clone(),
+            owner_completion_authority: policy.map(str::to_string),
+            review,
+            known_red: self.known_red.clone(),
+            light_delivery: Vec::new(),
+        }
+    }
+    fn worker(&self) -> ClaimInvocation {
+        claim_worker(&self.claim, true)
+    }
+    fn operator(&self) -> ClaimInvocation {
+        ClaimInvocation::trusted_operator(
+            self.claim.task_id.clone(),
+            self.claim.claim_id.clone(),
+            "owner-operator".into(),
+        )
+    }
+    fn accept(&self, policy: Option<&str>) -> ClaimResult {
+        self.accept_observed(self.observation(policy))
+    }
+    fn accept_observed(&self, observation: HandoffObservation) -> ClaimResult {
+        let worker = self.worker().with_handoff_observation(observation);
+        let mutation = ClaimMutation::AcceptHandoff(self.handoff.clone());
+        self.owner.mutate(&worker, "handoff", &mutation)
+    }
+    /// Persist `certificate` as claim evidence and carry it as the handoff's before-PR review.
+    fn reviewed(&mut self, certificate: &ReviewCertificate) {
+        let content = serde_json::to_vec(certificate).unwrap();
+        let reference = HandoffArtifactRef {
+            path: REVIEW_GATE_ARTIFACT.into(),
+            sha256: lower_hex(Sha256::digest(&content)),
+        };
+        let artifacts = vec![json_artifact(reference.path.clone(), content)];
+        let id = format!("review-certificate-{}", certificate.verdict.as_str());
+        self.owner
+            .put_evidence(&self.worker(), &id, artifacts)
+            .expect("persist the certificate on the owner");
+        let evidence = HandoffReviewEvidence {
+            attempt_id: certificate.attempt_id.clone(),
+            verdict: certificate.verdict,
+            reviewed_head_sha: self.handoff.candidate.candidate.commit.clone(),
+            reviewed_base_sha: certificate.base.commit.clone(),
+            reviewer_commit: certificate
+                .repair_commits
+                .last()
+                .map(|repair| repair.commit.clone()),
+            reviewer_crew: certificate.reviewer.crew.clone(),
+            reviewer_run_id: "leaf".into(),
+            certificate: reference,
+            artifacts: vec![],
+            host_evidence: vec![],
+        };
+        self.handoff.review = HandoffReview {
+            selective_receipt: None,
+            policy: ReviewTiming::BeforePr,
+            disposition: HandoffReviewDisposition::BeforePr(Box::new(evidence)),
+        };
+    }
+    fn review_evidence(&mut self) -> &mut HandoffReviewEvidence {
+        match &mut self.handoff.review.disposition {
+            HandoffReviewDisposition::BeforePr(evidence)
+            | HandoffReviewDisposition::BeforeLanding(evidence) => evidence,
+            HandoffReviewDisposition::NotRequired => panic!("the handoff carries no review"),
+        }
+    }
+    fn approve(&self) -> ClaimResult {
+        let boundary = &self.owner.backends.commit_boundary;
+        let accepted = boundary.accepted_handoff(&self.claim.claim_id)?;
+        let operator = self
+            .operator()
+            .with_handoff_observation(self.observation(None));
+        let mutation = ClaimMutation::ApproveHandoff {
+            handoff_id: accepted.handoff_id,
+            candidate: self.handoff.candidate.clone(),
+        };
+        self.owner.mutate(&operator, "approval", &mutation)
+    }
+    fn merge_intent(&self, policy: Option<&str>) -> ClaimResult {
+        let operator = self
+            .operator()
+            .with_handoff_observation(self.observation(policy));
+        let mutation = ClaimMutation::MergeIntent {
+            intent_id: "sent-merge".into(),
+            resolved: false,
+            evidence: "pinned provider request".into(),
+        };
+        self.owner.mutate(&operator, "merge-intent", &mutation)
+    }
+}
+
+struct IncidentRow<'a> {
+    surface: &'a str,
+    role: &'a str,
+    run: &'a str,
+    minute: i64,
+    message: Option<&'a str>,
+    activity: Option<&'a str>,
+    denied: bool,
+}
+
+impl<'a> IncidentRow<'a> {
+    fn new(surface: &'a str, run: &'a str, minute: i64, message: &'a str) -> Self {
+        Self {
+            surface,
+            role: "codex",
+            run,
+            minute,
+            message: Some(message),
+            activity: None,
+            denied: false,
+        }
+    }
+}
+
+struct Snapshot {
+    envelope: TaskEnvelopeV2,
+    events: Vec<TaskEventRowV2>,
+}
+
 /// Run `test` alone in a child with authority cleared and a disposable `HOME`; `true` inside the child.
 fn allocation_admission_isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_TEST_STORE_ALLOCATION_CHILD";
@@ -50,17 +442,6 @@ fn allocation_admission_isolated(test: &str) -> bool {
     test_env::assert_child_test_passed(test, output.status, output.stdout, output.stderr);
     false
 }
-// Keep each test's exact-name child and deadline; only its setup guard is shared.
-macro_rules! allocation_test {
-    ($name:ident, $body:block) => {
-        #[test]
-        fn $name() {
-            if allocation_admission_isolated(stringify!($name)) $body
-        }
-    };
-}
-type ClaimResult = Result<ClaimMutationResult, OrbitError>;
-type JobRun = orbit_types::workflow::JobRun;
 fn registry_at(root: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(root)).unwrap()
 }
@@ -68,7 +449,7 @@ fn export_all(
     registry: &TaskRegistryStore,
     workspace: &str,
     dest: &Path,
-) -> Result<orbit_store::workflow::task::ExportOutcome, OrbitError> {
+) -> Result<orbit_store::migrate::task::ExportOutcome, OrbitError> {
     export_tasks(
         registry,
         workspace,
@@ -85,80 +466,9 @@ fn json_artifact(path: String, content: Vec<u8>) -> TaskArtifact {
         created_by: None,
     }
 }
-/// One pull-admission fixture: a store, its drain parent and destination.
-struct PullFixture {
-    _root: TempDir,
-    jobs: Arc<dyn JobRunStoreBackend>,
-    parent: JobRun,
-    destination: PullDestination,
-}
-impl PullFixture {
-    fn new(job: &str, limits: Option<(u32, u32)>) -> Self {
-        let root = TempDir::new().unwrap();
-        let jobs =
-            workspace_job_run_store(Store::open(&root.path().join("pull.db")).unwrap(), "ws");
-        let parent = jobs.insert_job_run(job, 1, Utc::now(), None, None).unwrap();
-        let (run_id, job_id) = (parent.run_id.clone(), parent.job_id.clone());
-        let mut state = PipelineState::new(run_id, job_id, serde_json::json!({}));
-        if let Some((retuned, submitted)) = limits {
-            assert!(state.set_drain_worker_limit(retuned, submitted, "cli".into(), None, None));
-        }
-        jobs.write_run_state(&parent.run_id, &state).unwrap();
-        let destination = PullDestination {
-            owner_machine_id: "owner".into(),
-            owner_workspace_id: "ws".into(),
-            selector: "owner/ws".into(),
-            execution_machine_id: "owner".into(),
-        };
-        Self {
-            _root: root,
-            destination,
-            jobs,
-            parent,
-        }
-    }
-    fn admit(&self, request_id: &str, ceiling: usize) -> bool {
-        let request = pull_request(&self.parent.run_id, request_id);
-        self.jobs
-            .allocate_pull_request(&self.destination, &request, ceiling)
-            .unwrap()
-            .is_some()
-    }
-    fn occupancy(&self) -> orbit_store::contracts::DrainLeafOccupancy {
-        self.jobs.drain_leaf_occupancy().unwrap()
-    }
-    fn mark_retrying(&self, run_id: &str) {
-        let store = Store::open(&self._root.path().join("pull.db")).unwrap();
-        let run_id = run_id.to_string();
-        store
-            .with_transaction(|tx| {
-                let changed = tx.connection().execute(
-                    "UPDATE job_runs SET state = 'retrying' WHERE workspace_id = ?1 AND run_id = ?2",
-                    ["ws", run_id.as_str()],
-                ).unwrap();
-                assert_eq!(changed, 1, "retrying fixture run exists");
-                Ok(())
-            })
-            .unwrap();
-    }
-    fn leaf(&self, job: &str, task: &str) -> JobRun {
-        self.jobs
-            .insert_job_run(
-                job,
-                1,
-                Utc::now(),
-                Some(serde_json::json!({ "task_ids": [task] })),
-                None,
-            )
-            .unwrap()
-    }
-}
 fn is_exhausted<T: std::fmt::Debug>(result: Result<T, OrbitError>) -> bool {
     matches!(result, Err(OrbitError::Store(ref message)) if message.contains("exhausted"))
 }
-// --------------------------------------------------------------------------- Task id allocation
-// ---------------------------------------------------------------------------
-const PARTITION_ID: &str = "orbit-test-123456";
 fn bind(registry: &TaskRegistryStore, root: &Path, partition_id: &str) -> WorkspaceCheckoutBinding {
     bind_workspace(registry, root, partition_id, None)
 }
@@ -359,6 +669,7 @@ allocation_test!(
                 "{publication_id}: initialize publication"
             );
             publish_task_snapshot(
+                &orbit_common::Env::capture(),
                 &publisher.registry,
                 PublicationPublishRequest {
                     workspace_id: workspace.into(),
@@ -393,6 +704,7 @@ allocation_test!(
                 let cache = target_root.path().join("restore_cache");
                 std::fs::create_dir_all(&cache).unwrap();
                 let outcome = restore_publication(
+                    &orbit_common::Env::capture(),
                     &target,
                     PublicationRestoreRequest {
                         task_workspace_id: "ws_target".into(),
@@ -430,61 +742,6 @@ allocation_test!(
         }
     }
 );
-// Job-run ids and pull occupancy.
-fn finish(jobs: &dyn JobRunStoreBackend, run_id: &str) {
-    let at = Utc::now();
-    let running = jobs.mark_job_run_running(run_id, at, 42).unwrap();
-    assert!(running.owns_execution());
-    assert!(
-        jobs.finalize_job_run(run_id, JobRunState::Success, at, Some(1))
-            .unwrap()
-    );
-}
-// [ORB-13599] Archive/delete remove a run's row; its id stays reserved and is never reminted in the same minute.
-allocation_test!(removed_job_run_ids_are_never_reallocated, {
-    let root = TempDir::new().unwrap();
-    let db = root.path().join("orbit.db");
-    let open = || workspace_job_run_store(Store::open(&db).unwrap(), "ws_a");
-    let mut minted = Vec::new();
-    for delete in [false, true] {
-        // The id stem is the wall-clock minute; retry the cycle if it crossed a minute boundary, which
-        // would make the comparison vacuous.
-        let (removed, next) = (0..3)
-            .find_map(|_| {
-                let jobs = open();
-                let removed = jobs
-                    .insert_job_run("job-a", 1, Utc::now(), None, None)
-                    .unwrap();
-                finish(jobs.as_ref(), &removed.run_id);
-                if delete {
-                    jobs.delete_job_run(&removed.run_id).unwrap();
-                } else {
-                    jobs.archive_job_run(&removed.run_id).unwrap();
-                }
-                assert!(jobs.get_job_run(&removed.run_id).unwrap().is_none());
-                drop(jobs);
-                // Deleted identities also stay reserved for another workspace
-                // opening its own connection to the host's database.
-                let reopened = if delete {
-                    workspace_job_run_store(Store::open(&db).unwrap(), "ws_b")
-                } else {
-                    open()
-                };
-                let next = reopened
-                    .insert_job_run("job-a", 1, Utc::now(), None, None)
-                    .unwrap();
-                (removed.run_id.rsplit_once('-').unwrap().0
-                    == next.run_id.rsplit_once('-').unwrap().0)
-                    .then_some((removed.run_id, next.run_id))
-            })
-            .expect("two runs minted within one minute");
-        assert_ne!(next, removed, "a removed run's id was minted again");
-        minted.extend([removed, next]);
-    }
-    let unique = minted.iter().collect::<HashSet<_>>();
-    let got = unique.len();
-    assert_eq!(got, minted.len(), "every id minted once: {minted:?}");
-});
 fn admission_request(
     request_id: &str,
     caller_version: &str,
@@ -497,7 +754,7 @@ fn admission_request(
         labels: Vec::new(),
         request_id: request_id.into(),
         caller_version: caller_version.into(),
-        caller_schema: orbit_store::contracts::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
+        caller_schema: orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
         caller_fingerprint: None,
         caller_before_pr: false,
         review_gate: false,
@@ -527,195 +784,6 @@ fn ship_contract(mode: &str, branch: &str) -> AdmissionShipContract {
         review: None,
     }
 }
-fn pull_request(run_id: &str, request_id: &str) -> AdmissionRequest {
-    admission_request(
-        request_id,
-        "1",
-        run_id,
-        "workspace_auto_pipeline",
-        None,
-        ship_contract("local", "main"),
-    )
-}
-// Twelve connections race for pull admission under a ceiling of three: exactly three are admitted, one slot each.
-allocation_test!(concurrent_pull_admission_obeys_the_shared_ceiling, {
-    const RACERS: usize = 12;
-    const CEILING: usize = 3;
-    let fixture = PullFixture::new("workspace_auto_pipeline", None);
-    let db = fixture._root.path().join("pull.db");
-    let (jobs, parent, destination) = (
-        fixture.jobs.clone(),
-        fixture.parent.clone(),
-        fixture.destination.clone(),
-    );
-    let barrier = Arc::new(Barrier::new(RACERS));
-    let racers = (0..RACERS)
-        .map(|index| {
-            let jobs = workspace_job_run_store(Store::open(&db).unwrap(), "ws");
-            let destination = destination.clone();
-            let request = pull_request(&parent.run_id, &format!("request-{index}"));
-            let barrier = Arc::clone(&barrier);
-            std::thread::spawn(move || {
-                barrier.wait();
-                jobs.allocate_pull_request(&destination, &request, CEILING)
-                    .unwrap()
-                    .is_some()
-            })
-        })
-        .collect::<Vec<_>>();
-    let admitted = racers
-        .into_iter()
-        .map(|racer| usize::from(racer.join().unwrap()))
-        .sum::<usize>();
-    assert_eq!(admitted, CEILING);
-    assert_eq!(jobs.local_pull_admissions().unwrap().len(), CEILING);
-    assert_eq!(fixture.occupancy().occupied, CEILING);
-    let inherited = |run_id: &str| jobs.drain_leaf_occupancy_for_run(run_id).unwrap().inherited;
-    assert_eq!(inherited(&parent.run_id), Some(0));
-    let replacement = jobs
-        .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
-        .unwrap();
-    assert_eq!(inherited(&replacement.run_id), Some(CEILING));
-    let ok = !fixture.admit("late", CEILING);
-    assert!(ok, "a full ceiling admits nothing more");
-});
-// The drain's live (retuned) limit is the only ceiling on pulled leaves, past any per-leaf limit.
-allocation_test!(pull_admission_is_bound_only_by_the_drains_live_limit, {
-    const SUBMITTED: usize = 3;
-    const RETUNED: u32 = 24;
-    let fixture = PullFixture::new("workspace_pull_pipeline", Some((RETUNED, SUBMITTED as u32)));
-    let admitted = (0..RETUNED + 6)
-        .filter(|index| fixture.admit(&format!("request-{index}"), SUBMITTED))
-        .count();
-    assert_eq!(admitted, RETUNED as usize, "the retuned limit governs");
-    let occupancy = fixture.occupancy();
-    assert_eq!(occupancy.occupied, RETUNED as usize);
-    assert_eq!(
-        occupancy.per_pipeline.get("task_claimed_local_pipeline"),
-        Some(&(RETUNED as usize)),
-        "one leaf definition holds every slot, with no ceiling of its own"
-    );
-});
-// A retrying claimed leaf owns one drain slot; terminal leaf history releases its slot.
-allocation_test!(
-    retrying_claimed_leaf_occupies_capacity_and_terminal_history_does_not,
-    {
-        const CEILING: usize = 1;
-        let fixture = PullFixture::new(
-            "workspace_pull_pipeline",
-            Some((CEILING as u32, CEILING as u32)),
-        );
-        let retrying = fixture.leaf("task_claimed_local_pipeline", "ORB-TEST");
-        let terminal = fixture.leaf("task_claimed_pr_pipeline", "ORB-OLD");
-        finish(fixture.jobs.as_ref(), &terminal.run_id);
-        fixture.mark_retrying(&retrying.run_id);
-        let occupancy = fixture.occupancy();
-        assert_eq!(
-            occupancy.occupied, CEILING,
-            "the retrying leaf occupies capacity and the terminal leaf is excluded"
-        );
-        let got = occupancy.per_pipeline.get("task_claimed_local_pipeline");
-        assert_eq!(
-            got,
-            Some(&1),
-            "retrying claimed leaves count toward their pipeline"
-        );
-        let got = occupancy.per_pipeline.get("task_claimed_pr_pipeline");
-        assert_eq!(got, None, "terminal leaf history does not count");
-        let ok = !fixture.admit("retrying-leaf-at-capacity", CEILING);
-        assert!(
-            ok,
-            "a retrying claimed leaf prevents admission at the ceiling"
-        );
-    }
-);
-/// Record a schema-valid before-landing admission result, as the leaf's
-/// `landing_review_gate_admit` checkpoint does.
-fn checkpoint_landing_review(jobs: &dyn JobRunStoreBackend, run_id: &str, applies: bool) {
-    let mut state = PipelineState::new(
-        run_id.into(),
-        "task_claimed_pr_pipeline".into(),
-        serde_json::json!({}),
-    );
-    let output = if applies {
-        let admitted: orbit_types::workflow::ReviewGateAdmitted =
-            serde_json::from_value(serde_json::json!({
-                "decision": "admitted", "first_task_id": "ORB-REVIEW",
-                "attempt_id": "attempt", "attempt_index": 1, "lineage_key": "lineage",
-                "timing": "before-landing", "timing_source": "workspace",
-                "reviewer": {"crew": "reviewers", "crew_source": "workspace",
-                    "provider": "codex", "model": "review-model"},
-                "base_sha": "0".repeat(40), "base_tree": "0".repeat(40),
-                "head_sha": "1".repeat(40), "head_tree": "1".repeat(40),
-                "implementation_commit_count": 1, "task_meaning_digest": "digest",
-                "task_selectors": {}, "manifest_artifact": "manifest.json",
-                "report_artifact": "report.md",
-                "budget": orbit_types::workflow::ReviewBudget::default(),
-                "remaining": {"seconds": 1800}, "started_at": Utc::now(),
-            }))
-            .unwrap();
-        let admitted =
-            orbit_types::workflow::ReviewGateAdmissionOutput::Admitted(Box::new(admitted));
-        serde_json::to_value(admitted).unwrap()
-    } else {
-        let na =
-            orbit_types::workflow::ReviewGateNotApplicable::new("review_before_landing_off", None);
-        serde_json::to_value(orbit_types::workflow::ReviewGateAdmissionOutput::NotApplicable(na))
-            .unwrap()
-    };
-    state.record_pipeline_output("landing_review_gate_admit", output);
-    jobs.write_run_state(run_id, &state).unwrap();
-}
-// [ORB-15194] A reviewing claimed leaf keeps its slot but admits one replacement, up to the ceiling of reviewing leaves.
-allocation_test!(
-    reviewing_claimed_leaves_admit_replacements_up_to_the_ceiling,
-    {
-        const CEILING: usize = 2;
-        let fixture = PullFixture::new("workspace_pull_pipeline", None);
-        let jobs = fixture.jobs.clone();
-        let leaf = |task: &str| fixture.leaf("task_claimed_pr_pipeline", task).run_id;
-        let mut requests = 0;
-        let mut admit = || {
-            requests += 1;
-            fixture.admit(&format!("request-{requests}"), CEILING)
-        };
-        let implementing = leaf("ORB-IMPL");
-        checkpoint_landing_review(jobs.as_ref(), &implementing, false);
-        let reviewing = leaf("ORB-REVIEW");
-        checkpoint_landing_review(jobs.as_ref(), &reviewing, true);
-        let occupancy = fixture.occupancy();
-        assert_eq!(
-            (occupancy.occupied, occupancy.reviewing),
-            (CEILING, 1),
-            "the reviewing leaf still occupies its slot and is reported apart"
-        );
-        let ok = admit();
-        assert!(
-            ok,
-            "a full drain admits a replacement beside its reviewing leaf"
-        );
-        assert!(!admit(), "only one replacement per reviewing leaf");
-        // The other leaf reaches its review too: one more replacement.
-        checkpoint_landing_review(jobs.as_ref(), &implementing, true);
-        assert!(admit(), "each reviewing leaf admits its own replacement");
-        assert!(!admit());
-        // A reviewing leaf past the ceiling's worth frees nothing more.
-        let third = leaf("ORB-REVIEW-3");
-        checkpoint_landing_review(jobs.as_ref(), &third, true);
-        let occupancy = fixture.occupancy();
-        let got = (occupancy.occupied, occupancy.reviewing);
-        assert_eq!(
-            got,
-            (CEILING + 3, 3),
-            "every live leaf and admission still occupies a slot"
-        );
-        let ok = !admit();
-        assert!(
-            ok,
-            "at most the ceiling of reviewing leaves admit replacements"
-        );
-    }
-);
 // --------------------------------------------------------------------------- Coordinated
 // admission and handoff
 // ---------------------------------------------------------------------------
@@ -759,211 +827,6 @@ allocation_test!(reserved_key_publishes_a_new_bundle_before_replaying, {
     }
     assert_eq!(owner.task_store().list_tasks().unwrap().len(), 2);
 });
-/// One owner composition over a root; a second open on the same root is a second process/restart.
-struct Coordinated {
-    registry: TaskRegistryStore,
-    backends: CoordinatedWorkspaceBackends,
-    orbit_dir: PathBuf,
-    _root: Option<TempDir>,
-}
-impl Coordinated {
-    fn fixture() -> Self {
-        let root = TempDir::new().unwrap();
-        let mut owner = Self::open(root.path());
-        owner._root = Some(root);
-        owner
-    }
-    fn open(root: &Path) -> Self {
-        Self::open_bound(root, PARTITION_ID, None)
-    }
-    fn open_with_fingerprint(root: &Path, partition_id: &str, fingerprint: &str) -> Self {
-        Self::open_bound(root, partition_id, Some(fingerprint))
-    }
-    fn open_bound(root: &Path, partition_id: &str, fingerprint: Option<&str>) -> Self {
-        let registry = registry_at(root);
-        let binding = bind_workspace(&registry, root, partition_id, fingerprint);
-        let store = Store::open(&root.join("state.sqlite")).unwrap();
-        let backends =
-            workspace_coordinated_backends(registry.clone(), binding.partition_id, store)
-                .expect("compose");
-        Self {
-            registry,
-            backends,
-            orbit_dir: binding.orbit_dir,
-            _root: None,
-        }
-    }
-    fn root(&self) -> &Path {
-        self.orbit_dir.parent().unwrap().parent().unwrap()
-    }
-    fn reopen(&self) -> Self {
-        Self::open(self.root())
-    }
-    fn task_store(&self) -> &Arc<dyn orbit_store::contracts::TaskStoreBackend> {
-        &self.backends.task.task
-    }
-    fn artifact_store(&self) -> &Arc<dyn orbit_store::contracts::TaskArtifactStoreBackend> {
-        &self.backends.task.artifact
-    }
-    fn task(&self, id: &str) -> orbit_types::task::Task {
-        self.task_store().get_task(id).unwrap().unwrap()
-    }
-    fn artifacts(&self, id: &str) -> Vec<TaskArtifact> {
-        self.artifact_store()
-            .get_task_artifacts(id)
-            .unwrap()
-            .unwrap()
-    }
-    fn artifact(&self, id: &str, path: &str) -> Option<TaskArtifact> {
-        self.artifact_store().get_task_artifact(id, path).unwrap()
-    }
-    fn mutate(&self, auth: &ClaimInvocation, id: &str, mutation: &ClaimMutation) -> ClaimResult {
-        let boundary = &self.backends.commit_boundary;
-        boundary.mutate_execution_claim(Some(auth), id, mutation)
-    }
-    fn put_evidence(
-        &self,
-        auth: &ClaimInvocation,
-        id: &str,
-        arts: Vec<TaskArtifact>,
-    ) -> ClaimResult {
-        let mutation = ClaimMutation::Evidence(claim_evidence(arts));
-        self.mutate(auth, id, &mutation)
-    }
-    fn bind_claim(
-        &self,
-        auth: &ClaimInvocation,
-        claim: &ExecutionClaim,
-        ship: AdmissionShipContract,
-    ) -> ClaimResult {
-        let mutation = ClaimMutation::Bind {
-            run: leaf_run(claim),
-            ship,
-        };
-        self.mutate(auth, "bind", &mutation)
-    }
-    fn create_task(&self, title: &str) -> orbit_types::task::Task {
-        self.create_task_in(title, &["src/lib.rs"])
-    }
-    fn create_task_in(&self, title: &str, selectors: &[&str]) -> orbit_types::task::Task {
-        self.create_task_with_status(title, selectors, TaskStatus::Backlog, None)
-    }
-    fn create_task_with_status(
-        &self,
-        title: &str,
-        selectors: &[&str],
-        status: TaskStatus,
-        parent_id: Option<String>,
-    ) -> orbit_types::task::Task {
-        let params = TaskCreateParams {
-            parent_id,
-            status,
-            ..task_params(title, selectors)
-        };
-        self.task_store().create_task(params).expect("create task")
-    }
-    fn task_status(&self, id: &str) -> TaskStatus {
-        self.task(id).status
-    }
-    fn active_reservations(&self) -> Vec<ActiveTaskReservation> {
-        self.backends
-            .reservation
-            .inspect_active_task_reservations(&self.orbit_dir.to_string_lossy(), Some(PARTITION_ID))
-            .unwrap()
-    }
-    fn claims(&self) -> Vec<ExecutionClaim> {
-        self.backends.commit_boundary.execution_claims().unwrap()
-    }
-    fn try_pull(&self, request: &AdmissionRequest) -> Result<AdmissionLookup, OrbitError> {
-        self.try_pull_with_ordering(request, &AdmissionOrdering::default())
-    }
-    fn try_pull_with_ordering(
-        &self,
-        request: &AdmissionRequest,
-        ordering: &AdmissionOrdering,
-    ) -> Result<AdmissionLookup, OrbitError> {
-        self.try_pull_as("machine-a", request, ordering)
-    }
-    fn try_pull_as(
-        &self,
-        machine_id: &str,
-        request: &AdmissionRequest,
-        ordering: &AdmissionOrdering,
-    ) -> Result<AdmissionLookup, OrbitError> {
-        let location = ExecutionLocation {
-            machine_id: machine_id.into(),
-            machine_name: Some("display".into()),
-        };
-        self.backends.commit_boundary.admit_task(
-            &AdmissionIdentity::trusted_remote(location),
-            request,
-            ordering,
-            "test",
-            self.orbit_dir.parent().unwrap(),
-            &self.orbit_dir,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &|_, _, _| Ok(None),
-        )
-    }
-    fn pull(&self, request: &AdmissionRequest) -> AdmissionReceipt {
-        match self.try_pull(request).expect("pull") {
-            AdmissionLookup::Found { receipt, .. } => *receipt,
-            other => panic!("expected a receipt: {other:?}"),
-        }
-    }
-    fn landing_starts(&self) -> Vec<LandingStartRequest> {
-        self.task_store().landing_start_requests().unwrap()
-    }
-    fn stored_task(&self, id: &str) -> Option<orbit_types::task::Task> {
-        self.task_store().get_task(id).unwrap()
-    }
-    fn bundle_path(&self, task_id: &str) -> PathBuf {
-        self.registry
-            .canonical_task_bundle_path(PARTITION_ID, task_id)
-            .unwrap()
-    }
-    fn update_evidence(
-        &self,
-        auth: &ClaimInvocation,
-        id: &str,
-        arts: Vec<TaskArtifact>,
-    ) -> ClaimResult {
-        let mutation = ClaimMutation::Update(ClaimWorkerUpdate {
-            evidence: claim_evidence(arts),
-            ..Default::default()
-        });
-        self.mutate(auth, id, &mutation)
-    }
-    fn upsert_artifacts(
-        &self,
-        task_id: &str,
-        artifacts: Vec<TaskArtifact>,
-    ) -> Result<(), OrbitError> {
-        let params = TaskArtifactUpdateParams {
-            origin: None,
-            actor: "codex".to_string(),
-            owner_run_id: None,
-            writer: None,
-            upsert_artifacts: artifacts,
-        };
-        self.artifact_store().upsert_task_artifacts(task_id, params)
-    }
-    fn fail_claim(
-        &self,
-        auth: &ClaimInvocation,
-        id: &str,
-        summary: &str,
-        artifacts: Vec<TaskArtifact>,
-    ) -> ClaimResult {
-        let mutation = ClaimMutation::Fail(ClaimEvidence {
-            summary: Some(summary.to_string()),
-            artifacts,
-            ..Default::default()
-        });
-        self.mutate(auth, id, &mutation)
-    }
-}
 fn task_params(title: &str, selectors: &[&str]) -> TaskCreateParams {
     TaskCreateParams {
         actor: "codex".into(),
@@ -1041,150 +904,6 @@ allocation_test!(
         assert_eq!(owner.claims().len(), 1);
     }
 );
-const OWNER_POLICY: &str = "workspace-config:workflow.distributed_completion";
-const REPOSITORY: &str = "owner/repository";
-const REVIEW_CREW: &str = "reviewer";
-/// One way a handoff's review evidence is spoiled before acceptance.
-type Tamper = fn(&mut Delivery);
-/// An admitted, bound claim with owner-held validation logs and its worker handoff.
-struct Delivery {
-    owner: Coordinated,
-    claim: ExecutionClaim,
-    handoff: TaskHandoff,
-    /// The owner's `workflow.required_validation_commands`.
-    required: Vec<String>,
-    /// The owner's own judgement of the handoff's known-red logs.
-    known_red: Vec<KnownRedObservation>,
-}
-impl Delivery {
-    fn admit(ship: AdmissionShipContract) -> Self {
-        Self::admit_requiring(ship, &["src/lib.rs"], &["build", "test"])
-    }
-    /// Admit a claim whose owner requires `required`, with one passing log per command.
-    fn admit_requiring(ship: AdmissionShipContract, selectors: &[&str], required: &[&str]) -> Self {
-        let owner = Coordinated::fixture();
-        owner.create_task_in("typed handoff", selectors);
-        let mut request = owner_request("first");
-        request.ship = ship.clone();
-        request.review_gate = ship.before_pr || ship.before_landing;
-        let claim = owner.pull(&request).claim.expect("claim");
-        let unbound = claim_worker(&claim, false);
-        owner.bind_claim(&unbound, &claim, ship).expect("bind");
-        let handoff = handoff_with_logs(&owner, &claim, required);
-        Self {
-            owner,
-            claim,
-            handoff,
-            required: required.iter().map(ToString::to_string).collect(),
-            known_red: Vec::new(),
-        }
-    }
-    fn assert_status(&self, status: TaskStatus) {
-        let got = self.owner.task_status(&self.claim.task_id);
-        assert_eq!(got, status, "{}", self.claim.task_id);
-    }
-    fn observation(&self, policy: Option<&str>) -> HandoffObservation {
-        let review = self
-            .handoff
-            .review
-            .evidence()
-            .map(|evidence| HandoffReviewObservation {
-                reviewed_base_sha: evidence.reviewed_base_sha.clone(),
-                reviewed_base_is_ancestor: true,
-                repository: REPOSITORY.into(),
-            });
-        HandoffObservation {
-            footprint_widening: self.handoff.footprint_widening.clone(),
-            candidate: self.handoff.candidate.clone(),
-            required_commands: self.required.clone(),
-            owner_completion_authority: policy.map(str::to_string),
-            review,
-            known_red: self.known_red.clone(),
-            light_delivery: Vec::new(),
-        }
-    }
-    fn worker(&self) -> ClaimInvocation {
-        claim_worker(&self.claim, true)
-    }
-    fn operator(&self) -> ClaimInvocation {
-        ClaimInvocation::trusted_operator(
-            self.claim.task_id.clone(),
-            self.claim.claim_id.clone(),
-            "owner-operator".into(),
-        )
-    }
-    fn accept(&self, policy: Option<&str>) -> ClaimResult {
-        self.accept_observed(self.observation(policy))
-    }
-    fn accept_observed(&self, observation: HandoffObservation) -> ClaimResult {
-        let worker = self.worker().with_handoff_observation(observation);
-        let mutation = ClaimMutation::AcceptHandoff(self.handoff.clone());
-        self.owner.mutate(&worker, "handoff", &mutation)
-    }
-    /// Persist `certificate` as claim evidence and carry it as the handoff's before-PR review.
-    fn reviewed(&mut self, certificate: &ReviewCertificate) {
-        let content = serde_json::to_vec(certificate).unwrap();
-        let reference = HandoffArtifactRef {
-            path: REVIEW_GATE_ARTIFACT.into(),
-            sha256: lower_hex(Sha256::digest(&content)),
-        };
-        let artifacts = vec![json_artifact(reference.path.clone(), content)];
-        let id = format!("review-certificate-{}", certificate.verdict.as_str());
-        self.owner
-            .put_evidence(&self.worker(), &id, artifacts)
-            .expect("persist the certificate on the owner");
-        let evidence = HandoffReviewEvidence {
-            attempt_id: certificate.attempt_id.clone(),
-            verdict: certificate.verdict,
-            reviewed_head_sha: self.handoff.candidate.candidate.commit.clone(),
-            reviewed_base_sha: certificate.base.commit.clone(),
-            reviewer_commit: certificate
-                .repair_commits
-                .last()
-                .map(|repair| repair.commit.clone()),
-            reviewer_crew: certificate.reviewer.crew.clone(),
-            reviewer_run_id: "leaf".into(),
-            certificate: reference,
-            artifacts: vec![],
-            host_evidence: vec![],
-        };
-        self.handoff.review = HandoffReview {
-            selective_receipt: None,
-            policy: ReviewTiming::BeforePr,
-            disposition: HandoffReviewDisposition::BeforePr(Box::new(evidence)),
-        };
-    }
-    fn review_evidence(&mut self) -> &mut HandoffReviewEvidence {
-        match &mut self.handoff.review.disposition {
-            HandoffReviewDisposition::BeforePr(evidence)
-            | HandoffReviewDisposition::BeforeLanding(evidence) => evidence,
-            HandoffReviewDisposition::NotRequired => panic!("the handoff carries no review"),
-        }
-    }
-    fn approve(&self) -> ClaimResult {
-        let boundary = &self.owner.backends.commit_boundary;
-        let accepted = boundary.accepted_handoff(&self.claim.claim_id)?;
-        let operator = self
-            .operator()
-            .with_handoff_observation(self.observation(None));
-        let mutation = ClaimMutation::ApproveHandoff {
-            handoff_id: accepted.handoff_id,
-            candidate: self.handoff.candidate.clone(),
-        };
-        self.owner.mutate(&operator, "approval", &mutation)
-    }
-    fn merge_intent(&self, policy: Option<&str>) -> ClaimResult {
-        let operator = self
-            .operator()
-            .with_handoff_observation(self.observation(policy));
-        let mutation = ClaimMutation::MergeIntent {
-            intent_id: "sent-merge".into(),
-            resolved: false,
-            evidence: "pinned provider request".into(),
-        };
-        self.owner.mutate(&operator, "merge-intent", &mutation)
-    }
-}
 fn claim_worker(claim: &ExecutionClaim, bound: bool) -> ClaimInvocation {
     ClaimInvocation::trusted_worker(
         claim.task_id.clone(),
@@ -1492,7 +1211,7 @@ allocation_test!(
                         .backends
                         .reservation
                         .reserve_task_reservation(
-                            orbit_store::contracts::TaskReservationReserveParams {
+                            orbit_store::contract::TaskReservationReserveParams {
                                 workspace_orbit_dir: owner.orbit_dir.to_string_lossy().into_owned(),
                                 workspace_id: Some(PARTITION_ID.into()),
                                 task_ids: vec![competitor.id.clone()],
@@ -1512,7 +1231,7 @@ allocation_test!(
                         .backends
                         .commit_boundary
                         .commit_task_transition(
-                            &orbit_store::contracts::TaskCoordinationCommitParams {
+                            &orbit_store::contract::TaskCoordinationCommitParams {
                                 task_id: competitor.id.clone(),
                                 actor: "owner".into(),
                                 expected_status: vec![TaskStatus::Backlog],

@@ -25,6 +25,7 @@ These options work before or after a subcommand, except where that subcommand al
 | `orbit init` | Set up the global Orbit root (`~/.orbit`), this machine's identity and task-ID prefix, and a [human crew](/reference/config/#human-crews). `--non-interactive` skips prompts; `--force` resets the root to shipped defaults. |
 | `orbit workspace init` | Register the current repository as a workspace. Common options: `--name`, `--base-branch`, `--ship-mode pr\|local`, `--role owner\|replica`, `--mcp`, `--preset <file>` ([presets](/reference/config/#workspace-presets)). |
 | `orbit workspace list\|show` | List registered workspaces, or show the current one. |
+| `orbit workspace readiness [--json]` | Run on a replica checkout: report whether it can pull work from its owner. Each row (registration, owner host, owner probe, forge, providers, clock, pull and drain) gives its state and message, and a `fix` command when it has one. Exits 1 when a row fails; `--json` prints the report as JSON, with `"fix": null` for a row without one. |
 | `orbit workspace rebind --path <dir> [--dry-run]` | [Rebind this host to an already moved checkout](/how-to/workspace-maintenance/#rebind-a-moved-checkout) (distinct from [source-remote rebind](/how-to/workspace-maintenance/#rebind-a-moved-source-git-remote)). `--dry-run` leaves the checkout binding, pending rebind record and audit log unchanged; generation admission and registry lock bookkeeping can still write when the store exists. A missing host store is refused before generation admission and writes nothing. |
 | `orbit workspace sync [--check] [--all]` | [Converge managed artifacts](/how-to/workspace-maintenance/#synchronize-shipped-defaults) on the defaults this binary ships. `--check` writes nothing; `--all` covers every workspace on this host. |
 | `orbit workspace role <workspace> <owner\|replica>` | Validate or reassert this checkout's role. |
@@ -34,7 +35,7 @@ These options work before or after a subcommand, except where that subcommand al
 | `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit`; `teardown --confirm` removes all Orbit artifacts from it. |
 | `orbit config show\|keys\|path` \| `get <key>` \| `set <key> <value>` | Read and write [configuration](/reference/config/). `set --global` targets `~/.orbit/config.toml`. |
 | `orbit config browser-kit status\|install\|verify\|remove` | [Manage the headless browser kit](/getting-started/install/#prepare-a-browser-kit-for-ui-tasks) that workers use to check UIs. |
-| `orbit host add <ssh-target>` \| `list` \| `show <host>` \| `rename <host> <new-name>` \| `remove <host>` | Register and inspect the [remote Orbit hosts](/how-to/multi-host/) this machine reaches over SSH. |
+| `orbit host add <ssh-target>` \| `list` \| `show <host>` \| `offline --reason <REASON> [--until <TIMESTAMP>] <HOST>` \| `online <HOST>` \| `rename <host> <new-name>` \| `remove <host>` | Register and inspect the [remote Orbit hosts](/how-to/multi-host/), or [acknowledge planned downtime](/how-to/multi-host/#acknowledge-planned-downtime) while keeping a host registered. |
 | `orbit plugin add <source>` \| `upgrade\|enable\|disable\|remove\|show <name>` \| `list\|doctor\|sync` | [Install, grant and manage plugins](/how-to/plugins/). |
 | `orbit plugin secret set\|rm <plugin> <name>` \| `list <plugin>` | Manage a plugin's [declared secrets](/how-to/plugins/#set-secrets); values are never shown. |
 | `orbit plugin validate\|test <dir>` \| `scaffold <namespace>` \| `migrate <binary>` | [Author a plugin](/reference/plugin-manifest/): check a source, run its conformance cases, generate a starter, or convert v1 tool sidecars. |
@@ -55,7 +56,7 @@ with `--host <host>` when it is on another host. An unknown prefix fails with
 | Command | Purpose |
 |---|---|
 | `orbit task add --title <title> --complexity <low\|medium\|hard\|xhard>` | Create a task. Common options: `--description`, `--acceptance-criteria`, `--context`, `--crew`. |
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step; `--status` follows the [transition rules](/concepts/tasks/#transition-rules) unless you add `--force`. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step; `--status` follows the [transition rules](/concepts/tasks/#transition-rules) unless you add `--force`. Set `--hold-reason` and `--hold-until` together to keep a task out of automatic drains; `--release-hold` releases it. |
 | `orbit task repilot <id>` | Request one new pilot assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. If a live local run owns it, archiving requires `--force`. Restore it with `orbit task update <id> --status <status> --force`. |
 | `orbit task list` | List tasks, 50 by default. Filter with `--status`, `--tag`, `--type`, `--path`, `--ready` or `--scheduled`. |
@@ -107,7 +108,7 @@ an exact time.
 | Command | Purpose |
 |---|---|
 | `orbit friction add --body <text> --model <model>` \| `list\|stats\|tags` \| `show\|update\|resolve <id>` \| `rehome <id> --to-workspace <workspace>` | [Report and triage friction](/how-to/friction/) records. `rehome` moves a record to the workspace that owns it. |
-| `orbit search <query>` | Search tasks and frictions. `--all` includes every status; `--workspaces <selector>` or `--all-workspaces` searches other registered workspaces. |
+| `orbit search <query>` | Search tasks, frictions and decision requests. Decision requests default to answered; `--all` includes every status. `--workspaces <selector>` or `--all-workspaces` searches other registered workspaces. |
 | `orbit search reindex` | Rebuild the task search index after an import or restore. |
 
 ## Operate
@@ -121,7 +122,7 @@ an exact time.
 | `orbit run auto --approve-proposed` | Also [approve `proposed` tasks](/how-to/continuous-delivery/#2-authorize-the-backlog) that pass task-pilot verification. |
 | `orbit run auto --auto-fix` | Also [repair failing checks and conflicts](/how-to/continuous-delivery/#repair-blocked-pull-requests) on the pull requests the drain opens. |
 | `orbit run auto --pull <selector>` | On a replica, [claim work from the owner's backlog](/how-to/distributed-drain/) and hand results back as pull requests. |
-| `orbit run auto --stop` | Stop admitting new work. Running tasks continue. A hand stop also pauses the opt-in [standing-drain keeper](/reference/config/#settable-keys) (`workflow.standing_drain`); only a hand start sets it back on. |
+| `orbit run auto --stop` | Stop admitting new work. Running tasks continue. A hand stop also pauses the opt-in [standing drain](/how-to/continuous-delivery/#standing-drain); only a hand start sets it back on. |
 | `orbit run ship\|auto --complete` | Also [finish delivery](/getting-started/workflows/#completing-work-with---complete) and move shipped tasks to `done` instead of `review`. |
 | `orbit run ship\|auto --review <layer>` | [Add `before-landing` review](/concepts/tasks/#adding-review-to-one-run) to this run when workspace policy applies none. |
 | `orbit run ship\|auto --allow-crew <crew>` | Restrict the run to tasks on these crews. |
@@ -147,7 +148,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 
 | Command | Purpose |
 |---|---|
-| `orbit run cancel <run_id> --confirm` | Cancel a pending or running run. A cancelled task returns to `backlog` unless you pass `--block`. |
+| `orbit run cancel <run_id> --confirm` | Cancel a pending, running or retrying run. A cancelled task returns to `backlog` unless you pass `--block`. |
 | `orbit run extend <run_id> --for <duration>` \| `concurrency <run_id> --set <n>` | Lengthen a live drain's window, or change how many tasks it keeps in flight, without restarting it. |
 | `orbit gc worktrees` | Job-run worktrees whose task has settled. `--reclaim` targets only the `worktree.reclaim` paths and keeps the checkout. |
 | `orbit gc tmp` | This checkout's scratch contents (`.orbit/tmp/`), when no job runs are active. |
@@ -248,14 +249,14 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit decision list` \| `show <id>` \| `answer <id> <answer>` | List open decision requests (`--all` adds answered, superseded and expired ones), show one with its allowed answers, or answer one as the operator. |
+| `orbit decision list` \| `show <id>` \| `answer <id> <answer>` | List open decision requests. `--all` adds answered, superseded and expired ones; a listing that includes a closed state is newest first and shows 50 requests per page by default. Narrow with `--state` (repeatable), `--gate`, `--task`, `--topic` or `--q` (every term must match), or pass `--projection summary` for one row per request. Page with `--limit` (1 to 200) and `--offset`; `--json` then reports `total` and `truncated`. `show` prints one request with its allowed answers, and `answer` answers one as the operator. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task) on a human-crew task. |
 | `orbit decision reverse <id>` | Re-open a request that a precedent or a model answer settled. Operator only. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
-| `orbit decision consolidate [--since <YYYY-MM-DD>]` | Propose corpus rule edits from human answers. Writes nothing. |
 | `orbit decision submit <id> <answer> --channel <channel> --token <token>` | Submit a human's answer through a registered decision channel. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
 | `orbit decision channel register <channel> --human <human> --plugin <plugin>` \| `list` \| `revoke\|rotate-key <channel>` | Register, list, revoke and rotate this host's decision channels. |
+| `orbit decision apply-tool allow\|revoke <ns>.<verb>` \| `list` | Allow, revoke and list the plugin tools a plugin decision answer may apply on this host. An entry is pinned to the plugin's manifest digest; an upgrade suspends it until you allow it again. |
 
 ### Experiments
 

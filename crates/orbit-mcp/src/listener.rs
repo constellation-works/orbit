@@ -10,24 +10,23 @@
 //! lines in a browser's HTTP POST body. Loopback alone does not stop a page
 //! visited on the same machine from reaching the socket.
 
+#[path = "listener_peer.rs"]
+mod peer;
+
+use orbit_common::OrbitError;
+use orbit_types::tool::ToolSessionContext;
+use rmcp::ServiceExt;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_types::tool::ToolSessionContext;
-use rmcp::ServiceExt;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{McpHost, OrbitToolServer};
-
-#[path = "listener_peer.rs"]
-mod peer;
 
 /// Loopback port `orbit mcp listen` binds when no address is given.
 pub const DEFAULT_MCP_LISTEN_PORT: u16 = 7879;
@@ -270,6 +269,53 @@ impl McpListener {
     }
 }
 
+/// Fails a read once a message (the bytes since the last newline) outgrows
+/// `limit`, which ends the rmcp session before the message is buffered whole.
+struct MessageLimited<R> {
+    inner: R,
+    limit: usize,
+    line_bytes: usize,
+}
+
+impl<R> MessageLimited<R> {
+    fn new(inner: R, limit: usize) -> Self {
+        Self {
+            inner,
+            limit,
+            line_bytes: 0,
+        }
+    }
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for MessageLimited<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let before = buf.filled().len();
+        match Pin::new(&mut this.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) => {}
+            other => return other,
+        }
+        for byte in &buf.filled()[before..] {
+            if *byte == b'\n' {
+                this.line_bytes = 0;
+            } else {
+                this.line_bytes += 1;
+                if this.line_bytes > this.limit {
+                    return Poll::Ready(Err(std::io::Error::new(
+                        ErrorKind::InvalidData,
+                        format!("mcp message exceeds {} bytes", this.limit),
+                    )));
+                }
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
 fn ensure_bind_allowed(addr: SocketAddr, exposure: ListenerExposure) -> Result<(), OrbitError> {
     if exposure == ListenerExposure::AnyInterface || addr.ip().is_loopback() {
         return Ok(());
@@ -333,53 +379,6 @@ async fn serve_connection(
         };
     if let Err(error) = running.waiting().await {
         tracing::warn!(peer = %peer, error = %error, "mcp listener session ended with an error");
-    }
-}
-
-/// Fails a read once a message (the bytes since the last newline) outgrows
-/// `limit`, which ends the rmcp session before the message is buffered whole.
-struct MessageLimited<R> {
-    inner: R,
-    limit: usize,
-    line_bytes: usize,
-}
-
-impl<R> MessageLimited<R> {
-    fn new(inner: R, limit: usize) -> Self {
-        Self {
-            inner,
-            limit,
-            line_bytes: 0,
-        }
-    }
-}
-
-impl<R: AsyncRead + Unpin> AsyncRead for MessageLimited<R> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        let this = &mut *self;
-        let before = buf.filled().len();
-        match Pin::new(&mut this.inner).poll_read(cx, buf) {
-            Poll::Ready(Ok(())) => {}
-            other => return other,
-        }
-        for byte in &buf.filled()[before..] {
-            if *byte == b'\n' {
-                this.line_bytes = 0;
-            } else {
-                this.line_bytes += 1;
-                if this.line_bytes > this.limit {
-                    return Poll::Ready(Err(std::io::Error::new(
-                        ErrorKind::InvalidData,
-                        format!("mcp message exceeds {} bytes", this.limit),
-                    )));
-                }
-            }
-        }
-        Poll::Ready(Ok(()))
     }
 }
 

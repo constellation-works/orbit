@@ -16,11 +16,10 @@
 //! outrank it and a compatible explicit `--format json` keeps its bytes. Contradictory
 //! formats are usage errors, covered by `global_json`.
 
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::Path;
 use tempfile::TempDir;
 
 /// Commands with a `--json` flag whose output must not shift. Each is a list

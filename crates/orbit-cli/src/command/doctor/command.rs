@@ -1,10 +1,11 @@
 use clap::{Args, Subcommand};
-use orbit_core::OrbitRuntime;
+use orbit_common::Env;
+use orbit_core::Core;
 
 use super::admission_receipts::{self, AdmissionReceiptsArgs};
 use super::fs_access::{self, FsAccessArgs};
 use super::providers::{self, ProvidersArgs};
-use crate::command::{CommandOut, Execute};
+use crate::command::CommandOut;
 
 /// `orbit doctor` — workspace-level self-diagnostics [ORB-10005].
 #[derive(Args)]
@@ -64,7 +65,10 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub fix_stale_artifacts: bool,
 
-    /// Delete empty unclaimed task-store partitions, and populated partitions whose bound checkout is confirmed absent (including their task bundles). Unowned or unreachable populated partitions are never touched. Requires --confirm.
+    /// Delete empty unclaimed task-store partitions, and populated partitions whose bound
+    /// checkout is absent beneath a populated, readable immediate parent directory (including
+    /// their task bundles). Unowned or unreachable populated partitions (including empty, missing,
+    /// or unreadable checkout parents) are never touched. Requires --confirm.
     #[arg(long)]
     pub fix_orphan_task_stores: bool,
 
@@ -97,20 +101,20 @@ pub enum DoctorSubcommand {
     FsAccess(FsAccessArgs),
 }
 
-impl Execute for DoctorCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl DoctorCommand {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
         match self.command {
             Some(DoctorSubcommand::AdmissionReceipts(args)) => {
-                return admission_receipts::admission_receipts(runtime, args.compact);
+                return admission_receipts::admission_receipts(core, args.compact);
             }
             Some(DoctorSubcommand::Providers(_)) => {
-                return providers::provider_diagnostics(runtime);
+                return providers::provider_diagnostics(core);
             }
             Some(DoctorSubcommand::FsAccess(args)) => {
-                return fs_access::fs_access(runtime, &args.profile, &args.path);
+                return fs_access::fs_access(core, args.profile, args.path);
             }
             None => {}
         }
-        self.workspace_checks(runtime)
+        self.workspace_checks(core, env)
     }
 }

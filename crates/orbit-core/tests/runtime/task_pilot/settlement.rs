@@ -6,6 +6,7 @@
 use super::races::apply_input;
 use super::source_moves::{apply_claim, claimed, prepare_claim};
 use super::*;
+use orbit_engine::Dispatch;
 
 /// Mark `attempt`'s run running, as its worker does before any step.
 fn start_run(workspace: &Workspace, attempt: &MemberAttempt) -> String {
@@ -33,9 +34,14 @@ fn assert_assessed(workspace: &Workspace, attempt: &MemberAttempt, task: &Task) 
     assert_eq!(members.assessed[&task.id].receipt_id, attempt.id);
     let receipt = workspace
         .runtime
-        .automation_store()
+        .sqlite_store()
         .unwrap()
-        .automation_receipt(&attempt.consumer, &attempt.id)
+        .read()
+        .and_then(|snapshot| {
+            snapshot
+                .automation()
+                .receipt(&attempt.consumer, &attempt.id)
+        })
         .unwrap()
         .expect("settlement records a receipt");
     assert_eq!(
@@ -179,7 +185,9 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
             ("inserted_before_apply", &Value::Null),
         ],
     );
-    let state = workspace.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state.step_states.get(&shipped_apply),
         Some(&JobRunState::Success),
@@ -300,8 +308,7 @@ fn a_one_task_apply_rejected_after_repair_is_held_not_failed() {
 fn other_apply_failures_still_fail_and_partial_apply_still_holds() {
     let workspace = Workspace::new();
     let guard = |input: Value| {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .run_deterministic(
                 "pipeline_success_guard",
                 &json!({}),
@@ -468,8 +475,12 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
         admitted.pending_commits = vec![after.commit.clone()];
         admitted.pending = vec![delivery];
         admitted.active = Some(attempt.clone());
-        let store = workspace.runtime.automation_store().unwrap();
-        assert!(store.automation_commit(&state, &admitted, None).unwrap());
+        let store = workspace.runtime.sqlite_store().unwrap();
+        assert!(
+            store
+                .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &admitted, None))
+                .unwrap()
+        );
         // A completed child supplies a conclusively stopped owner without
         // relying on a guessed PID, timing, or load on this shared host.
         let mut owner = crate::git_test_support::command()
@@ -490,7 +501,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             .jobs
             .finalize_job_run(&run.run_id, terminal, now, Some(1))
             .unwrap();
-        let stopped = workspace.runtime.show_job_run(&run.run_id).unwrap();
+        let stopped = orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id).unwrap();
         assert_eq!(stopped.state, terminal);
         // The run was only marked running and finalized, never executed.
         assert!(stopped.steps.is_empty(), "{:?}", stopped.steps);
@@ -504,7 +515,11 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             )
             .unwrap();
             assert_eq!(result.reason, "needs_attention", "{terminal:?}: {result:?}");
-            let persisted = store.automation_state(&state.consumer).unwrap().unwrap();
+            let persisted = store
+                .read()
+                .and_then(|snapshot| snapshot.automation().state(&state.consumer))
+                .unwrap()
+                .unwrap();
             let active = persisted.active.as_ref().unwrap();
             assert_eq!(active.state, BatchState::Failed, "{terminal:?}: {active:?}");
             assert_eq!(

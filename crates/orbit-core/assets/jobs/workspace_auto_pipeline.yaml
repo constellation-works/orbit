@@ -5,13 +5,26 @@
 # that entered `backlog` after the run started still ships.
 #
 # Throughput model
-# - Leaves are dispatched *detached*, and the number of live
-#   `task_auto_pipeline` runs is the concurrency ceiling.
-#   `classify_workspace_auto_tasks` counts those runs, offers only as many
-#   leaves as there are free slots, and excludes tasks that a live child is
-#   already carrying — a detached leaf stays `backlog` until its child moves
-#   it to `in-progress`, so the child's run input is the only claim record in
-#   between.
+# - Admission uses the store's shared leaf occupancy against
+#   `max_active_leaf_runs`, not a raw count of live `task_auto_pipeline`
+#   wrappers. Each live delivery leaf takes one slot. A capacity-holding pull
+#   admission takes one while no live leaf represents it, and holds it until
+#   it settles. A live legacy wrapper takes one slot while its dispatch lineage
+#   reaches neither a counted delivery leaf nor a capacity-holding pull
+#   admission's bound leaf. Once either represents the work, the wrapper is not
+#   charged again, so a live delivery leaf and its wrapper occupy one slot
+#   together.
+# - Leaves are dispatched *detached*. `classify_workspace_auto_tasks` offers
+#   only as many as there are free slots and excludes tasks that a live child
+#   is already carrying. A detached leaf stays `backlog` until its child moves
+#   it to `in-progress`. Until then, the child's run input is the claim record
+#   for the task it carries, which the next wave and the local live-wrapper
+#   duplicate check read. Before dispatch, the wave also writes a temporary
+#   owner-wave row keyed by task ID with the admitted footprint. That row is a
+#   reservation, not an execution claim: it keeps pull admission off the task
+#   and any overlapping footprint for the gap until the gate's first
+#   reservation, and it lapses after 15 minutes. The gate's context lock,
+#   taken later by `reserve_locks`, is separate from both.
 # - The drain therefore tops the slots up from the whole backlog as each
 #   individual child finishes. It used to wait on the entire fan-out before
 #   re-listing, which meant one slow leaf held every other slot closed for as
@@ -110,8 +123,11 @@ spec:
   default_input:
     max_tasks: 50
     for_seconds: 0
-    # Live `task_auto_pipeline` runs allowed at once. The leaf jobs declare no
-    # active-run ceiling of their own, so this is the only bound.
+    # Local delivery occupancy slots allowed at once (default 5). The live
+    # drain can change this ceiling with `orbit run concurrency`. Shared
+    # occupancy includes live leaves and capacity-holding pull admissions;
+    # `task_auto_pipeline` declares `max_active_runs: 0`, so it has no separate
+    # active-run ceiling.
     #
     # ORB-11253: this is the ceiling the run *starts* with, not a fixed one.
     # `orbit run concurrency <run_id> --set N` records a live ceiling on this

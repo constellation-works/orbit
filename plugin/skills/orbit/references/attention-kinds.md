@@ -11,6 +11,9 @@ Contents:
 - [Stalled residents](#stalled-residents)
 - [Tripped routines](#tripped-routines)
 - [Standing-drain keeper](#standing-drain-keeper)
+- [Held ready tasks](#held-ready-tasks)
+- [Provider-limit waits](#provider-limit-waits)
+- [Stale owner base](#stale-owner-base)
 
 ## Review waits
 
@@ -23,6 +26,17 @@ A delivery hold names the refusal code (`detail.code`), the pull request (`detai
 A completion hold names the rule (`detail.rule`), the field, the configured value and what matched (`detail.field`, `detail.pattern`, `detail.matched`); `next` is to merge the pull request and approve the task. A delivery hold is reported ahead of a completion hold on the same task.
 
 A completion hold is low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
+
+`review_delivery_stalled` lists a task in `review` with an open delivery PR
+and no active delivery or repair. An owner landing stop or a recorded
+base-suspect or base-red hold can appear immediately. A conflicting PR or a
+failed required check qualifies after 30 minutes, measured from the later of
+the head ref update and the last completed check on that head. Severity
+starts at medium and rises through the regular age thresholds. The item
+names the PR, head and blocker. Check the suggested action to re-dispatch
+stopped landing when the base is green or repair the PR otherwise. The
+same state supplies the task board pill and detail banner. It clears
+when repair starts, the PR closes or merges, or the task leaves review.
 
 ## Red CI
 
@@ -56,6 +70,7 @@ run that names a task is still listed and `run_failed` is `degraded` with code
 `source_unavailable` (task records on a replica are not authoritative; read the workspace
 owner). A failed run that names no task is not degraded for that reason.
 
+A failed PR watcher is marked `detail.superseded` and directs the reader to the current task when the owner task points to a newer verified delivery for that task. The current attempt and unverified run IDs retain ordinary advice.
 `detail.held_claim`
 is true only while a claim for the run is still live. `detail.claimed_leaf` is true when the
 run was a claimed leaf, including after the claim settled as `failed`, `landed` or `revoked`.
@@ -72,6 +87,12 @@ owner before reconciliation or a run beyond its bound:
 - a run that declares
   no bound is stuck beyond 120 minutes.
 
+Either cause also carries `detail.current_step_id` and `detail.current_step_status`: the id
+and state of the latest step the run has recorded, so you can tell an active run from an
+abandoned one without the operator-only `orbit.run` show. A step is recorded when it ends, so
+this is the last finished step, and the step now in flight is not yet named. Both are null
+when the run has recorded no step. No step output or log text is included.
+
 Linux uses
 `/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps`
 fallback. Unavailable identity is not proof of death; the age bound still applies. Active
@@ -84,7 +105,9 @@ diagnostics. A remote run missing locally proves nothing.
 Its recovery advice uses
 `orbit.task.recover` action `recover_claim`, with `claim_id` and `workspace` known; `needs` declares `reason`,
 `request_key`, `expected_phase` and `status` (a status the task lifecycle allows, such as blocked or backlog). Read `detail.phase` and inspect
-the claim before supplying operator inputs. Attention never executes recovery, resume or
+the claim before supplying operator inputs. The advice's summary says who may call it: an
+operator, or a resident cycle holding `recover` once the reservation has expired and the
+claiming host reports no live run. Attention never executes recovery, resume or
 cancellation. Generic resume advice preserves the action's ordinary admission guards.
 
 ## Host health
@@ -120,3 +143,25 @@ The sweep lets one trial fire through after a backoff (15 minutes, doubling per 
 `drain_breaker_open` (high) reports that the keeper stopped submitting because `max_failed_resubmits` of its drains ended failed or interrupted within an hour, and stays open until a hand start however much time passes; `detail` carries `failed_in_last_hour` (the failures inside the hour that tripped it) and `threshold`, and `since` is the newest failure.
 
 Both are default-selected; `next` suggests starting a drain by hand (`orbit run auto --for 24h`), which lifts the pause or closes the breaker, with `orbit run readiness` as the follow-up. Reading them starts nothing.
+
+## Held ready tasks
+
+`held_ready` lists a `backlog` task that carries `no-drain` and would otherwise be ready: every dependency is `done`, it is not on a human crew and its `not_before` has passed. It appears once all of that has held for two hours, and only on the workspace owner. A `proposed` task is never listed. Only the tag is judged, so releasing the hold does not promise a drain starts the task: a footprint conflict, a busy crew or host routing can still make it wait.
+
+With a hold recorded the item is low and stays low however old it is; `reason` is the hold's reason and release condition. With the tag alone it is medium, high after 24 hours, and `reason` is `tagged no-drain with no hold recorded`. `detail` carries `task_hold` (the record, or `null`) and `ready_since`, the latest of the move to `backlog`, the last dependency finishing, `not_before` and the hold's `set_at`.
+
+`next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
+
+## Provider-limit waits
+
+`provider_limit_wait` lists a `backlog` task that no live executor takes because the crew it would run as is over a provider usage limit. It is the wait owner readiness reports as `provider_limit`: an executor that declared what it can run in the last ten minutes holds the crew back for a live limit, and none of them could run the crew, or another member of its pool when the crew was drawn from one. With no drain of its own, the owner's own readings count as one more executor. Only the workspace owner reports it; a replica degrades it like the other task-level kinds.
+
+It appears only once the task has waited at least an hour since it became ready and the limit resets more than an hour later. `ready` means it moved to `backlog`, its last dependency finished or its `not_before` passed. A shorter wait, or one whose reset is within the hour, raises nothing. A task tagged `no-drain`, scheduled ahead or with unfinished dependencies is not listed.
+
+The item is low, medium after the first age threshold, then high. `reason` names the crew, the provider, the reset time and the host whose reading holds it. `detail` carries `crew`, `provider`, `reading` (the reading against the limit, as that host words it), `resets_at`, `host`, `pool_drawn` and `waiting_since`.
+
+For a pool-drawn crew, `next` is `orbit.task.update` with `crew: ""`, which draws again from the task's pool; `also` offers setting another crew and `orbit.task.show`. For an explicit crew, `next` is `orbit.task.update` with `needs: ["crew"]` to set another crew. Waiting for the reset is always an option: the item clears by itself once the task can run. Reading attention changes nothing.
+
+## Stale owner base
+
+`delivery_stale_base` reports held deliveries when the owner base diverges from origin or a behind checkout has tracked changes. Inspect the owner-only commits and preserve them and any tracked work before reconciling the base and retrying. The item uses local remote-tracking refs and clears when setup admits again.

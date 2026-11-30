@@ -7,9 +7,6 @@
 //! testable at all — the flow runs the installed binary, so the installed
 //! binary has to be something a test can write and observe.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
 use orbit_cmd::update::channel::{InstallChannel, release_archive_name};
 use orbit_cmd::update::source::{DirectoryReleaseSource, MIRROR_LATEST_FILE};
@@ -22,6 +19,8 @@ use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use sha2::Sha256;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A throwaway keypair generated for these tests. It is not the release
@@ -64,40 +63,6 @@ R7dTEa7m1rPGwS7jBMC+avb7EOPmVyZuIRqHwzDITTeCpT+R1YWu0DyFJdZyvPvB
 23oO0DJ/uusklfzfjOstoF//Cf9QOfWn/dfAS1DN7BtmCsAUMn7uHxAbJX3O1gDr
 6QIDAQAB
 -----END PUBLIC KEY-----";
-
-/// Materialize the throwaway signing pair in one isolated installation. These
-/// cases exercise release verification, not key generation; retain real RSA
-/// signatures without paying for fresh random primes for each contract row.
-pub(super) fn write_signing_keypair(directory: &Path) -> (PathBuf, PathBuf) {
-    let private = directory.join("release-test.pem");
-    let public = directory.join("release-test.pub");
-    std::fs::write(&private, TEST_PRIVATE_KEY_PEM).expect("test private key");
-    std::fs::write(&public, TEST_PUBLIC_KEY_PEM).expect("test public key");
-    (private, public)
-}
-
-/// Make each contract row observable in libtest and isolated-child output.
-/// A thread-scoped subscriber avoids changing other fixtures' tracing state.
-pub(super) fn trace_contract_rows() -> tracing::subscriber::DefaultGuard {
-    tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .without_time()
-            .with_ansi(false)
-            .with_writer(std::io::stderr)
-            .finish(),
-    )
-}
-
-/// Test trust set carrying the throwaway key above.
-pub(super) fn test_trusted_keys() -> &'static [TrustedReleaseKey] {
-    &[TrustedReleaseKey {
-        id: "orbit-test-key-1",
-        not_after: "2099-12-31",
-        revoked_at: None,
-        public_key_pem: TEST_PUBLIC_KEY_PEM,
-    }]
-}
 
 /// The release target the fixture publishes for.
 pub(super) const TEST_TARGET: &str = "x86_64-unknown-linux-gnu";
@@ -250,6 +215,7 @@ impl Fixture {
                 cwd,
             }),
             bundled_bwrap_installed: false,
+            probe_timeout: std::time::Duration::from_secs(30),
         }
     }
 
@@ -257,8 +223,11 @@ impl Fixture {
     pub(super) fn installed_reports(&self) -> String {
         format!(
             "orbit {}",
-            orbit_cmd::update::converge::probe_version(&self.executable)
-                .expect("run installed binary")
+            orbit_cmd::update::converge::probe_version(
+                &self.executable,
+                std::time::Duration::from_secs(30),
+            )
+            .expect("run installed binary")
         )
     }
 
@@ -289,6 +258,40 @@ impl Fixture {
         std::fs::write(format!("{}.repaired", self.invocation_log.display()), b"")
             .expect("write repaired marker");
     }
+}
+
+/// Materialize the throwaway signing pair in one isolated installation. These
+/// cases exercise release verification, not key generation; retain real RSA
+/// signatures without paying for fresh random primes for each contract row.
+pub(super) fn write_signing_keypair(directory: &Path) -> (PathBuf, PathBuf) {
+    let private = directory.join("release-test.pem");
+    let public = directory.join("release-test.pub");
+    std::fs::write(&private, TEST_PRIVATE_KEY_PEM).expect("test private key");
+    std::fs::write(&public, TEST_PUBLIC_KEY_PEM).expect("test public key");
+    (private, public)
+}
+
+/// Make each contract row observable in libtest and isolated-child output.
+/// A thread-scoped subscriber avoids changing other fixtures' tracing state.
+pub(super) fn trace_contract_rows() -> tracing::subscriber::DefaultGuard {
+    tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .without_time()
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .finish(),
+    )
+}
+
+/// Test trust set carrying the throwaway key above.
+pub(super) fn test_trusted_keys() -> &'static [TrustedReleaseKey] {
+    &[TrustedReleaseKey {
+        id: "orbit-test-key-1",
+        not_after: "2099-12-31",
+        revoked_at: None,
+        public_key_pem: TEST_PUBLIC_KEY_PEM,
+    }]
 }
 
 /// A default request: latest version, apply, no downgrade.

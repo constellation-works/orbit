@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::Workspace;
-
 use super::WorkflowError;
+use crate::workspace::Workspace;
 
 /// Pipeline mode for shipping work: open a PR or apply locally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,15 +28,6 @@ impl ShipMode {
             ))),
         }
     }
-}
-
-/// Resolve a workspace's effective ship mode, defaulting safely to PR mode.
-pub fn resolved_ship_mode(workspace: &Workspace) -> ShipMode {
-    workspace
-        .ship_mode
-        .as_deref()
-        .and_then(|value| ShipMode::parse(value).ok())
-        .unwrap_or(ShipMode::Pr)
 }
 
 /// How far a submitted run is authorized to carry the work it delivers.
@@ -76,4 +66,13 @@ impl CompletionPolicy {
             ))),
         }
     }
+}
+
+/// Resolve a workspace's effective ship mode, defaulting safely to PR mode.
+pub fn resolved_ship_mode(workspace: &Workspace) -> ShipMode {
+    workspace
+        .ship_mode
+        .as_deref()
+        .and_then(|value| ShipMode::parse(value).ok())
+        .unwrap_or(ShipMode::Pr)
 }

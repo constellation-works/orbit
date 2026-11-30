@@ -14,14 +14,10 @@
 //! route either, so that run takes the same skip. [ORB-19224] So does one
 //! whose required check its own sandbox refuses (`validation_route_unavailable`).
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::allowlisted_child_env;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, JobOutcome,
     ResolvedCliExecutor, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
@@ -39,35 +35,17 @@ use orbit_types::workflow::{
     is_provider_refusal, is_provider_unavailable, is_validation_route_unavailable,
 };
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 const CAPACITY: &str = "Selected model is at capacity. Please try a different model.";
 
-/// What Codex wrote when `gpt-6.1-sol` was at capacity (run
-/// jrun-20261005-0456-c6): its own `error` and `turn.failed` frames after the
-/// turn's tool traffic.
-fn codex_capacity_frames() -> String {
-    format!(
-        r#"{{"type":"item.completed","item":{{"id":"item_1","type":"command_execution","command":"cargo test","aggregated_output":"","exit_code":0,"status":"completed"}}}}
-{{"type":"error","message":"{CAPACITY}"}}
-{{"type":"turn.failed","error":{{"message":"{CAPACITY}"}}}}"#
-    )
-}
-
 const CONTENT_FILTER: &str = "This content was flagged for possible cybersecurity risk. If this \
      seems wrong, try rephrasing your request. To get authorized for security work, join the \
      Trusted Access for Cyber program: https://chatgpt.com/cyber";
-
-/// What Codex wrote when its cybersecurity content filter ended a review of
-/// sandbox code (runs jrun-20261006-0104-c24/c29): its own `error` and
-/// `turn.failed` frames after the turn's tool traffic.
-fn codex_content_filter_frames() -> String {
-    format!(
-        r#"{{"type":"item.completed","item":{{"id":"item_1","type":"command_execution","command":"rg sandbox","aggregated_output":"","exit_code":0,"status":"completed"}}}}
-{{"type":"error","message":"{CONTENT_FILTER}"}}
-{{"type":"turn.failed","error":{{"message":"{CONTENT_FILTER}"}}}}"#
-    )
-}
 
 pub(super) const SUCCESS_ENVELOPE: &str =
     r#"{"schemaVersion":1,"status":"success","result":{},"error":null}"#;
@@ -125,34 +103,6 @@ impl FakeProvider {
     }
 }
 
-pub(super) fn agent_spec(provider: Provider) -> AgentLoopSpec {
-    AgentLoopSpec::for_provider("implement the task".to_string(), provider, 30)
-}
-
-pub(super) fn writer(root: &Path, run_id: &str) -> Arc<V2AuditWriter> {
-    let audit = root.join("audit");
-    fs::create_dir_all(&audit).unwrap();
-    V2AuditWriter::with_disk_sinks(
-        &audit,
-        Arc::new(Store::open_in_memory().unwrap()),
-        "ws_capacity",
-        run_id,
-        "capacity".to_string(),
-        None,
-    )
-    .unwrap()
-}
-
-/// Classification and host telemetry rows do not observe audit persistence.
-/// Job rows keep `writer` for their durable envelope/readback assertions.
-pub(super) fn outcome_writer(run_id: &str) -> Arc<V2AuditWriter> {
-    Arc::new(V2AuditWriter::new(
-        run_id,
-        "capacity",
-        Arc::new(orbit_agent::loop_engine::audit::NullSink),
-    ))
-}
-
 /// Stands in for Core: resolves the fake provider, records deterministic
 /// actions, and admits final recovery so a skip is the executor's own.
 pub(super) struct CapacityHost {
@@ -198,119 +148,222 @@ impl CapacityHost {
     }
 }
 
-impl orbit_engine::test_support::NullRuntimeHost for CapacityHost {
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _config: &Value,
-        input: &Value,
-        _tool_context: orbit_tools::ToolContext,
-    ) -> Result<Value, DispatchError> {
-        self.actions
-            .lock()
-            .unwrap()
-            .push((action.to_string(), input.clone()));
-        if action == "test_stub_red_base_validate" {
-            let hold = BaselineRedHold {
-                base_ref: "origin/main".to_string(),
-                base_sha: "b".repeat(40),
-                command: "make ci-lint".to_string(),
-                run_id: String::new(),
-                selection: None,
-                failures: Default::default(),
-            };
-            return Err(DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: hold.text("required validation 'make ci-lint' fails on the base too"),
-            });
-        }
-        if action == "test_stub_candidate_validate" {
-            return Err(DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: "required validation 'make test' did not pass on candidate head"
-                    .to_string(),
-            });
-        }
-        if action == "test_stub_post_recovery_owner_route" {
-            // The current call was recorded above: the first attempt is an
-            // ordinary failure, the post-recovery attempt loses its owner route.
-            let count = self
-                .actions
+impl_test_host! {
+    impl Dispatch for CapacityHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            input: &Value,
+            _tool_context: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            self.actions
                 .lock()
                 .unwrap()
-                .iter()
-                .filter(|(name, _)| name == action)
-                .count();
-            if count >= 2 {
-                return Err(DispatchError::OwnerRouteUnavailable {
+                .push((action.to_string(), input.clone()));
+            if action == "test_stub_red_base_validate" {
+                let hold = BaselineRedHold {
+                    base_ref: "origin/main".to_string(),
+                    base_sha: "b".repeat(40),
+                    command: "make ci-lint".to_string(),
+                    run_id: String::new(),
+                    selection: None,
+                    failures: Default::default(),
+                };
+                return Err(DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
-                    message: "the coordinator could not be reached".to_string(),
+                    message: hold.text("required validation 'make ci-lint' fails on the base too"),
                 });
             }
-            return Err(DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: "tests failed".to_string(),
-            });
+            if action == "test_stub_candidate_validate" {
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: "required validation 'make test' did not pass on candidate head"
+                        .to_string(),
+                });
+            }
+            if action == "test_stub_post_recovery_owner_route" {
+                // The current call was recorded above: the first attempt is an
+                // ordinary failure, the post-recovery attempt loses its owner route.
+                let count = self
+                    .actions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(name, _)| name == action)
+                    .count();
+                if count >= 2 {
+                    return Err(DispatchError::OwnerRouteUnavailable {
+                        action: action.to_string(),
+                        message: "the coordinator could not be reached".to_string(),
+                    });
+                }
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: "tests failed".to_string(),
+                });
+            }
+            if action == "test_stub_post_recovery_completion_observation" {
+                // The first attempt is an ordinary failure; the post-recovery
+                // attempt meets a transient forge read failure.
+                let count = self
+                    .actions
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(name, _)| name == action)
+                    .count();
+                if count >= 2 {
+                    return Err(DispatchError::CompletionObservationUnavailable {
+                        action: action.to_string(),
+                        message: "net/http: TLS handshake timeout".to_string(),
+                    });
+                }
+                return Err(DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: "tests failed".to_string(),
+                });
+            }
+            Ok(match action {
+                "setup" => json!({ "workspace_path": self.worktree, "base_ref": "main" }),
+                _ => json!({ "action": action }),
+            })
         }
-        Ok(match action {
-            "setup" => json!({ "workspace_path": self.worktree, "base_ref": "main" }),
-            _ => json!({ "action": action }),
-        })
-    }
 
-    fn agent_subprocess_environment(&self, required_env_vars: &[&str]) -> Vec<(String, String)> {
-        let mut env = allowlisted_child_env(&[], required_env_vars);
-        // Fake Grok runs must never read the host's real login or billing API.
-        if required_env_vars.contains(&"GROK_HOME") {
-            env.push((
-                "GROK_HOME".to_string(),
-                self.worktree.join("grok-home").display().to_string(),
-            ));
+        fn resolve_cli_executor(
+            &self,
+            _provider: &str,
+        ) -> Result<ResolvedCliExecutor, DispatchError> {
+            *self.provider_dispatches.lock().unwrap() += 1;
+            Ok(ResolvedCliExecutor {
+                command: self.cli.to_string_lossy().into_owned(),
+                args: Vec::new(),
+                inspection_args: None,
+                image_input: None,
+            })
         }
-        env.extend(self.agent_env.iter().cloned());
-        env
     }
+}
 
-    fn resolve_cli_executor(&self, _provider: &str) -> Result<ResolvedCliExecutor, DispatchError> {
-        *self.provider_dispatches.lock().unwrap() += 1;
-        Ok(ResolvedCliExecutor {
-            command: self.cli.to_string_lossy().into_owned(),
-            args: Vec::new(),
-            inspection_args: None,
-            image_input: None,
-        })
-    }
+impl_test_host! {
+    impl HostEnvironment for CapacityHost {
+        fn agent_subprocess_environment(
+            &self,
+            required_env_vars: &[&str],
+        ) -> Vec<(String, String)> {
+            let mut env =
+                allowlisted_child_env(&orbit_common::Env::capture(), &[], required_env_vars);
+            // Fake Grok runs must never read the host's real login or billing API.
+            if required_env_vars.contains(&"GROK_HOME") {
+                env.push((
+                    "GROK_HOME".to_string(),
+                    self.worktree.join("grok-home").display().to_string(),
+                ));
+            }
+            env.extend(self.agent_env.iter().cloned());
+            env
+        }
 
-    fn tool_context_for_activity(
-        &self,
-        _run_id: Option<&str>,
-        _fs_profile: Option<&str>,
-        _fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
-        _proc_allowed_programs: Option<&[String]>,
-    ) -> orbit_tools::ToolContext {
-        orbit_tools::ToolContext::default()
+        fn record_provider_limit(
+            &self,
+            observation: &ProviderLimitObservation,
+        ) -> Result<(), OrbitError> {
+            self.limits.lock().unwrap().push(observation.clone());
+            Ok(())
+        }
     }
+}
 
-    fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
-        Ok(None)
-    }
+impl_test_host! { impl RuntimeHostRunSettings for CapacityHost {} }
 
-    fn admit_final_recovery(
-        &self,
-        _run_id: &str,
-        _request: &FinalRecoveryAdmissionRequest,
-    ) -> Result<FinalRecoveryAdmission, OrbitError> {
-        *self.final_recovery_admissions.lock().unwrap() += 1;
-        Ok(FinalRecoveryAdmission::Admitted)
-    }
+impl_test_host! { impl RunLifecycle for CapacityHost {} }
 
-    fn record_provider_limit(
-        &self,
-        observation: &ProviderLimitObservation,
-    ) -> Result<(), OrbitError> {
-        self.limits.lock().unwrap().push(observation.clone());
-        Ok(())
+impl_test_host! {
+    impl Recovery for CapacityHost {
+        fn tool_context_for_activity(
+            &self,
+            _run_id: Option<&str>,
+            _fs_profile: Option<&str>,
+            _fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
+            _proc_allowed_programs: Option<&[String]>,
+        ) -> orbit_tools::ToolContext {
+            orbit_tools::ToolContext::default()
+        }
+
+        fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
+            Ok(None)
+        }
+
+        fn admit_final_recovery(
+            &self,
+            _run_id: &str,
+            _request: &FinalRecoveryAdmissionRequest,
+        ) -> Result<FinalRecoveryAdmission, OrbitError> {
+            *self.final_recovery_admissions.lock().unwrap() += 1;
+            Ok(FinalRecoveryAdmission::Admitted)
+        }
     }
+}
+
+impl_test_host! { impl ReviewGate for CapacityHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for CapacityHost {}
+}
+
+pub(super) struct JobRun {
+    pub(super) outcome: Result<JobOutcome, DispatchError>,
+    pub(super) events: Vec<V2AuditEvent>,
+}
+
+/// What Codex wrote when `gpt-6.1-sol` was at capacity (run
+/// jrun-20261005-0456-c6): its own `error` and `turn.failed` frames after the
+/// turn's tool traffic.
+fn codex_capacity_frames() -> String {
+    format!(
+        r#"{{"type":"item.completed","item":{{"id":"item_1","type":"command_execution","command":"cargo test","aggregated_output":"","exit_code":0,"status":"completed"}}}}
+{{"type":"error","message":"{CAPACITY}"}}
+{{"type":"turn.failed","error":{{"message":"{CAPACITY}"}}}}"#
+    )
+}
+
+/// What Codex wrote when its cybersecurity content filter ended a review of
+/// sandbox code (runs jrun-20261006-0104-c24/c29): its own `error` and
+/// `turn.failed` frames after the turn's tool traffic.
+fn codex_content_filter_frames() -> String {
+    format!(
+        r#"{{"type":"item.completed","item":{{"id":"item_1","type":"command_execution","command":"rg sandbox","aggregated_output":"","exit_code":0,"status":"completed"}}}}
+{{"type":"error","message":"{CONTENT_FILTER}"}}
+{{"type":"turn.failed","error":{{"message":"{CONTENT_FILTER}"}}}}"#
+    )
+}
+
+pub(super) fn agent_spec(provider: Provider) -> AgentLoopSpec {
+    AgentLoopSpec::for_provider("implement the task".to_string(), provider, 30)
+}
+
+pub(super) fn writer(root: &Path, run_id: &str) -> Arc<V2AuditWriter> {
+    let audit = root.join("audit");
+    fs::create_dir_all(&audit).unwrap();
+    V2AuditWriter::with_disk_sinks(
+        &audit,
+        Store::open_in_memory().unwrap(),
+        "ws_capacity",
+        run_id,
+        "capacity".to_string(),
+        None,
+    )
+    .unwrap()
+}
+
+/// Classification and host telemetry rows do not observe audit persistence.
+/// Job rows keep `writer` for their durable envelope/readback assertions.
+pub(super) fn outcome_writer(run_id: &str) -> Arc<V2AuditWriter> {
+    Arc::new(V2AuditWriter::new(
+        run_id,
+        "capacity",
+        Arc::new(orbit_agent::loop_engine::audit::NullSink),
+    ))
 }
 
 fn deterministic_activity(name: &str) -> ActivityV2 {
@@ -348,11 +401,6 @@ pub(super) fn implementation_job(spec: AgentLoopSpec) -> JobV2 {
     job.final_recovery_activity = Some("decide".to_string());
     job.resolved_final_recovery_activity = Some(deterministic_activity("decide"));
     job
-}
-
-pub(super) struct JobRun {
-    pub(super) outcome: Result<JobOutcome, DispatchError>,
-    pub(super) events: Vec<V2AuditEvent>,
 }
 
 pub(super) fn run_job(job: &JobV2, host: &CapacityHost, run_id: &str) -> JobRun {
@@ -779,6 +827,54 @@ fn a_declared_owner_route_failure_skips_recovery() {
         "the skip is audited"
     );
     assert_eq!(host.calls("handoff").len(), 1);
+}
+
+/// [ORB-27443] An ordinary failure reaches recovery; the post-recovery
+/// attempt then meets a transient forge read failure. The typed
+/// `CompletionObservationUnavailable` survives `post_recovery_attempt` with
+/// both diagnostics, so the executor holds the run as
+/// `ForgeObservationUnavailable` instead of failing it as `JobExecution`.
+fn post_recovery_completion_observation_failures_hold() {
+    let worktree = tempfile::tempdir().unwrap();
+    let fake = FakeProvider::new("claude", "", "", 0, "");
+    let host = CapacityHost::new(&fake.path, worktree.path());
+    let mut job = implementation_job(agent_spec(Provider::Claude));
+    job.final_recovery_activity = None;
+    job.resolved_final_recovery_activity = None;
+    let JobV2StepBody::Target(target) = &mut job.steps[1].body else {
+        panic!("the deterministic fixture is a target step");
+    };
+    target.spec = ActivityV2Spec::Deterministic(DeterministicSpec {
+        action: "test_stub_post_recovery_completion_observation".to_string(),
+        config: json!({}),
+    });
+    let run = run_job(&job, &host, "post-recovery-completion-observation");
+    let Err(error) = &run.outcome else {
+        panic!("the hold is an error: {:?}", run.outcome);
+    };
+    let DispatchError::DeliveryRefused {
+        refusal, message, ..
+    } = error
+    else {
+        panic!("the run holds instead of failing as JobExecution: {error}");
+    };
+    assert_eq!(
+        *refusal,
+        orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable
+    );
+    assert!(
+        message.contains("TLS handshake timeout")
+            && message.contains("post-recovery attempt error")
+            && message.contains("tests failed"),
+        "post-recovery and original diagnostics are retained: {message}"
+    );
+    assert_eq!(
+        host.calls("test_stub_post_recovery_completion_observation")
+            .len(),
+        2
+    );
+    assert_eq!(host.calls("step_fix").len(), 1, "step recovery ran once");
+    assert!(host.calls("handoff").is_empty(), "no failure handoff runs");
 }
 
 /// [ORB-23470] An ordinary failure reaches recovery; the post-recovery
@@ -1322,6 +1418,10 @@ fn provider_failure_contracts_2() {
             (
                 "post_recovery_owner_route_failures_keep_their_code",
                 post_recovery_owner_route_failures_keep_their_code,
+            ),
+            (
+                "post_recovery_completion_observation_failures_hold",
+                post_recovery_completion_observation_failures_hold,
             ),
             (
                 "a_declared_validation_route_failure_skips_recovery",

@@ -1,6 +1,8 @@
 //! Guarded desktop task contracts. Caller JSON never supplies actor authority.
-use crate::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus};
+
 use serde::{Deserialize, Serialize};
+
+use crate::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,10 +125,6 @@ pub struct DesktopTaskWriteResult {
     pub replayed: bool,
 }
 
-fn default_priority() -> TaskPriority {
-    TaskPriority::Medium
-}
-
 /// Registered artifact information exposed without its private blob location.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopArtifactMetadata {
@@ -136,4 +134,8 @@ pub struct DesktopArtifactMetadata {
     pub sha256: String,
     pub created_by: String,
     pub created_at: String,
+}
+
+fn default_priority() -> TaskPriority {
+    TaskPriority::Medium
 }

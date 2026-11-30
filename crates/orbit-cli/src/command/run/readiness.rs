@@ -2,13 +2,15 @@
 
 use chrono::Utc;
 use clap::Args;
-use orbit_core::application::task::ProviderLimitReading;
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::run::{Command, exec};
+use orbit_core::app::task::{ProviderLimitReading, ProviderUsageStatus};
 use orbit_types::workflow::ResourceThrottle;
 use serde_json::Value;
 
 use super::format::{WaitingTaskFormatter, waiting_reason};
-use crate::command::{Block, CommandOut, Execute, Payload};
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 
 const DEFAULT_LIMIT: usize = 50;
 
@@ -36,16 +38,20 @@ pub struct ReadinessCommand {
     pub allow_crew: Vec<String>,
 }
 
-impl Execute for ReadinessCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl ExecuteCore for ReadinessCommand {
+    fn execute(self, core: &Core) -> CommandOut {
         validate_task_ids(&self.task_ids)?;
-        let payload = runtime.workspace_auto_readiness(
-            &self.task_ids,
-            self.concurrency,
-            self.limit,
-            &self.allow_crew,
-        )?;
-        readiness_payload(payload, &WaitingTaskFormatter::new(runtime))
+        let (payload, tasks) = exec(
+            core,
+            Command::readiness(
+                &self.task_ids,
+                self.concurrency,
+                self.limit,
+                &self.allow_crew,
+            ),
+        )?
+        .value;
+        readiness_payload(payload, &WaitingTaskFormatter::new(tasks))
     }
 }
 
@@ -61,6 +67,37 @@ fn validate_task_ids(task_ids: &[String]) -> Result<(), OrbitError> {
     Ok(())
 }
 
+/// `pilot: off` and the unprepared backlog tasks a drain admits without a
+/// file lock or an assessment; nothing while a task pilot is enabled.
+fn task_pilot_lines(block: &Value) -> Vec<String> {
+    if block["state"].as_str() != Some("off") {
+        return Vec::new();
+    }
+    let unprepared = &block["unprepared"];
+    let total = unprepared["total"].as_u64().unwrap_or(0);
+    let mut lines = vec![format!(
+        "Task pilot: off. A drain admits unprepared backlog tasks beside other work without file locks ({total} now)."
+    )];
+    for task in unprepared["tasks"].as_array().into_iter().flatten() {
+        let gaps = task["gaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "  {}: {gaps}",
+            task["task_id"].as_str().unwrap_or("-")
+        ));
+    }
+    let shown = unprepared["tasks"].as_array().map_or(0, Vec::len) as u64;
+    if shown < total {
+        lines.push(format!("  and {} more; use --limit N", total - shown));
+    }
+    lines
+}
+
 fn readiness_payload(payload: Value, formatter: &WaitingTaskFormatter) -> CommandOut {
     let lines = readiness_lines(&payload, formatter);
     Ok(Payload::blocks(payload, vec![Block::prose(lines.join("\n"))]).into())
@@ -73,6 +110,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
         "Snapshot only — eligible does not guarantee a task will start. Active leaf runs: {}/{}; free slots: {}.",
         capacity["active_leaf_runs"], capacity["max_active_leaf_runs"], capacity["free_slots"],
     )];
+    lines.extend(crate::command::host::acknowledged_host_lines(payload));
     for warning in payload["crew_pool_warnings"]
         .as_array()
         .into_iter()
@@ -108,6 +146,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
     if let Some(line) = drain_keeper_line(&payload["drain_keeper"]) {
         lines.push(line);
     }
+    lines.extend(task_pilot_lines(&payload["task_pilot"]));
     if let Some(run_id) = capacity["pull_drain_run_id"].as_str() {
         let stopped = if capacity["pull_drain_admissions_stopped"].as_bool() == Some(true) {
             " (admissions stopped)"
@@ -175,9 +214,8 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
     ));
     lines.extend(provider_limit_lines(&payload["provider_limits"]));
     let now = Utc::now();
-    if let Ok(providers) = serde_json::from_value::<
-        Vec<orbit_core::application::task::ProviderUsageStatus>,
-    >(payload["provider_pressures"].clone())
+    if let Ok(providers) =
+        serde_json::from_value::<Vec<ProviderUsageStatus>>(payload["provider_pressures"].clone())
     {
         lines.extend(providers.iter().map(|provider| {
             format!(
@@ -187,7 +225,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
             )
         }));
     }
-    if let Ok(crews) = serde_json::from_value::<Vec<orbit_core::application::task::CrewUsagePressure>>(
+    if let Ok(crews) = serde_json::from_value::<Vec<orbit_core::app::task::CrewUsagePressure>>(
         payload["crew_pressures"].clone(),
     ) {
         lines.extend(
@@ -239,6 +277,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
                     | "awaiting_footprint"
                     | "awaiting_exclusive_slot"
                     | "perf_lane_busy"
+                    | "dependency_not_delivered"
             ) {
                 let detail = if reason == "host_os_mismatch" {
                     task["host_os_wait"]

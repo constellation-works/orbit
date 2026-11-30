@@ -9,12 +9,70 @@
 //! unresolvable host does; a routing mode can strip or alter the remote's
 //! discovery envelope to stand in for an older or skewed build.
 
-use std::fs;
-
 use serde_json::{Value, json};
+use std::fs;
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, host_row};
+
+#[test]
+fn doctor_bounds_one_nonresponsive_probe_per_peer() {
+    let fleet = Fleet::new();
+    let healthy = fleet.install("healthy", "healthy", "HE");
+    let stalled = fleet.install("stalled", "stalled", "ST");
+    fleet.route("healthy", &healthy, "plain");
+    fleet.route("stalled", &stalled, "plain");
+    fleet.json(&["host", "add", "healthy", "--json"]);
+    fleet.json(&["host", "add", "stalled", "--json"]);
+    fleet.orbit(&fleet.local_repo, &["task", "list"]);
+    let run = || {
+        let output = fleet.orbit(&fleet.local_repo, &["doctor", "--json"]);
+        serde_json::from_slice::<Value>(&output.stdout).expect("doctor JSON")
+    };
+    let control = run();
+    fleet.route("stalled", &stalled, "no-response");
+    let calls = fleet.routes.with_extension("calls");
+    let before = fs::read_to_string(&calls)
+        .expect("probe log")
+        .lines()
+        .count();
+    let start = std::time::Instant::now();
+    let delayed = run();
+    let elapsed = start.elapsed();
+    let log = fs::read_to_string(calls).expect("probe log");
+    let new_calls: Vec<_> = log.lines().skip(before).collect();
+    tracing::info!(%control, %delayed, ?elapsed, ?new_calls, "doctor fixture timings");
+    assert_eq!(
+        new_calls.iter().filter(|name| **name == "stalled").count(),
+        1
+    );
+    assert_eq!(
+        new_calls.iter().filter(|name| **name == "healthy").count(),
+        1
+    );
+    let host = |rows: &Value| {
+        rows.as_array()
+            .expect("rows")
+            .iter()
+            .find(|row| row["check"] == "hosts" || row["check_name"] == "hosts")
+            .expect("hosts row")
+            .clone()
+    };
+    assert_eq!(host(&control)["status"], "ok");
+    assert_eq!(host(&delayed)["status"], "warning");
+    assert!(
+        host(&delayed)["message"]
+            .as_str()
+            .expect("message")
+            .contains("stalled")
+    );
+    assert!(
+        host(&delayed)["message"]
+            .as_str()
+            .expect("message")
+            .contains("timed out")
+    );
+}
 
 fn tilde_root_host_list_matches_the_absolute_root_with_a_registered_remote() {
     let fleet = Fleet::new();
@@ -314,7 +372,42 @@ fn host_list_show_rename_and_remove_report_live_state_and_dependents() {
         init["owner_host"], "primary",
         "replica init names the owner's host entry: {init}"
     );
+    // A stale running pull must remain stored as running, and an older layout
+    // marker must not be advanced by either dependent-inspection path.
+    let config: serde_yaml::Value = serde_yaml::from_slice(
+        &fs::read(replica.join(".orbit/config.yaml")).expect("replica config"),
+    )
+    .expect("parse replica config");
+    let workspace_id = config["workspace_id"].as_str().expect("workspace id");
+    let db = rusqlite::Connection::open(fleet.local.home.join(".orbit/orbit.db"))
+        .expect("open host store");
+    db.execute(
+        "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, input_json, \
+         scheduled_at, started_at, created_at, pid) VALUES \
+         ('jrun-host-stale', ?1, 'workspace_pull_pipeline', 1, 'running', '{}', \
+         '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z', 99999999)",
+        [workspace_id],
+    )
+    .expect("seed stale pull run");
+    let marker = replica.join(".orbit/state/layout.version");
+    fs::write(&marker, "8\n").expect("rewind layout marker");
+    let assert_observational = || {
+        assert_eq!(fs::read_to_string(&marker).expect("layout marker"), "8\n");
+        let state: String = db
+            .query_row(
+                "SELECT state FROM job_runs WHERE run_id = 'jrun-host-stale'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("pull run state");
+        assert_eq!(state, "running");
+    };
     let shown = fleet.json(&["host", "show", "primary", "--json"]);
+    assert_observational();
+    assert_eq!(
+        shown["dependents"]["pull_drains"][0]["run_id"], "jrun-host-stale",
+        "{shown}"
+    );
     assert_eq!(
         shown["dependents"]["replica_checkouts"][0]["workspace_name"], "primary-replica",
         "{shown}"
@@ -324,7 +417,14 @@ fn host_list_show_rename_and_remove_report_live_state_and_dependents() {
     assert_eq!(code, "host_in_use", "{message}");
     assert!(message.contains("primary-replica"), "{message}");
     assert_eq!(fleet.hosts_bytes(), before);
+    assert!(message.contains("jrun-host-stale"), "{message}");
+    assert_observational();
     let removed = fleet.json(&["host", "remove", "primary", "--force", "--json"]);
+    assert_observational();
+    assert_eq!(
+        removed["orphaned"]["pull_drains"][0]["run_id"], "jrun-host-stale",
+        "{removed}"
+    );
     assert_eq!(removed["action"], "removed", "{removed}");
     assert_eq!(
         removed["orphaned"]["replica_checkouts"][0]["workspace_name"], "primary-replica",
@@ -397,6 +497,36 @@ fn doctor_never_reports_a_match_for_a_host_that_omits_its_version_and_protocol()
     );
 }
 
+#[test]
+fn doctor_hosts_reports_probe_failed_for_a_local_ssh_defaults_write_error() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+
+    // A directory at the generated config path makes the local defaults write
+    // fail before ssh is invoked, reproducing an I/O probe failure.
+    let ssh_dir = fleet.local.home.join(".orbit/ssh");
+    for name in ["absolute.conf", "relative.conf"] {
+        let path = ssh_dir.join(name);
+        if path.is_file() {
+            fs::remove_file(&path).expect("remove generated SSH defaults file");
+        }
+        fs::create_dir(&path).expect("block generated SSH defaults path");
+    }
+
+    let doctor = fleet.doctor_hosts_row();
+    let message = doctor["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("alpha probe failed (probe_failed):"),
+        "{doctor}"
+    );
+    assert!(!message.contains("alpha is unreachable"), "{doctor}");
+    orbit_common::test_env::record_scenario_pass(
+        "doctor_hosts_reports_probe_failed_for_a_local_ssh_defaults_write_error",
+    );
+}
+
 fn host_file_hand_edits_are_validated_without_rewriting() {
     let fleet = Fleet::new();
     let alpha = fleet.install("alpha", "alpha", "AL");
@@ -437,6 +567,154 @@ fn host_file_hand_edits_are_validated_without_rewriting() {
     }
 }
 
+fn acknowledged_downtime_suppresses_unreachable_attention_until_clear_or_expiry() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+    let registration = fleet.hosts_bytes();
+    fleet.unroute("alpha");
+
+    let attention = |local| {
+        let args: &[&str] = &[
+            "attention",
+            "--host",
+            "alpha",
+            "--kind",
+            "host_unhealthy",
+            "--json",
+        ];
+        let mut command = fleet.orbit_in(&fleet.local.home, &fleet.local_repo, &[]);
+        if local {
+            command.arg("--root").arg(fleet.local.home.join(".orbit"));
+        }
+        let output = command
+            .args(args)
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success();
+        serde_json::from_slice::<Value>(&output.get_output().stdout).expect("attention JSON")
+    };
+    let unreachable = attention(false);
+    assert_eq!(
+        unreachable["items"][0]["kind"], "host_unhealthy",
+        "{unreachable}"
+    );
+    assert_eq!(
+        unreachable["degraded"][0]["code"], "unreachable_destination",
+        "{unreachable}"
+    );
+    let calls = fleet.routes.with_extension("calls");
+    let before = fs::read(&calls).expect("recorded SSH calls");
+
+    for reason in ["", "   "] {
+        assert_eq!(
+            fleet
+                .refused(&["host", "offline", "alpha", "--reason", reason])
+                .0,
+            "invalid_input"
+        );
+    }
+    assert_eq!(
+        fleet.hosts_bytes(),
+        registration,
+        "refusals leave the registration alone"
+    );
+    let reason = "planned maintenance";
+    let until = "2099-01-01T00:00:00Z";
+    let marked = fleet.json(&[
+        "host", "offline", "ALPHA", "--reason", reason, "--until", until, "--json",
+    ]);
+    let mark = &marked["entry"]["offline"];
+    assert_eq!(mark["reason"], reason, "{marked}");
+    assert_eq!(mark["until"], until, "{marked}");
+    assert!(
+        mark["set_by"]
+            .as_str()
+            .is_some_and(|actor| !actor.is_empty())
+    );
+    assert!(mark["since"].is_string());
+
+    for local in [false, true] {
+        let response = attention(local);
+        let acknowledged = response["acknowledged"]
+            .as_array()
+            .expect("acknowledgements");
+        assert_eq!(acknowledged.len(), 1, "{response}");
+        assert_eq!(acknowledged[0]["reason"], reason, "{response}");
+        assert_eq!(
+            acknowledged[0]["machine_id"], alpha.machine_id,
+            "{response}"
+        );
+        assert_eq!(acknowledged[0]["since"], mark["since"], "{response}");
+        assert_eq!(acknowledged[0]["until"], until, "{response}");
+        assert_eq!(response["degraded"], json!([]), "{response}");
+        assert_eq!(response["counts"]["matching"], 0, "{response}");
+    }
+    let list = fleet.json(&["host", "list", "--no-probe", "--json"]);
+    let host = host_row(&list, "alpha");
+    assert_eq!(host["offline"], *mark, "{list}");
+    assert_eq!(host["ssh"], "alpha", "{list}");
+    assert_eq!(host["task_prefix"], "AL", "{list}");
+    let readiness = fleet.orbit_ok(&fleet.local_repo, &["run", "readiness", "--json"]);
+    let readiness: Value = serde_json::from_slice(&readiness.stdout).expect("readiness JSON");
+    assert_eq!(
+        readiness["acknowledged"][0]["reason"], reason,
+        "{readiness}"
+    );
+    assert_eq!(
+        fs::read(&calls).expect("recorded SSH calls"),
+        before,
+        "observational reads must skip SSH"
+    );
+
+    let doctor = fleet.doctor_hosts_row();
+    assert_eq!(doctor["status"], "ok", "{doctor}");
+    assert!(
+        doctor["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(reason),
+        "{doctor}"
+    );
+    fleet.route("alpha", &alpha, "plain");
+    let show = fleet.json(&["host", "show", "alpha", "--json"]);
+    assert_eq!(show["offline"], *mark, "{show}");
+    assert_eq!(show["reachable"], true, "{show}");
+    fleet.unroute("alpha");
+
+    // Move the recorded window into the past without waiting for a timer.
+    let text = fs::read_to_string(fleet.hosts_file()).expect("marked host file");
+    let expired = text
+        .replace(
+            mark["since"].as_str().expect("set time"),
+            "2020-01-01T00:00:00Z",
+        )
+        .replace(until, "2020-01-02T00:00:00Z");
+    fs::write(fleet.hosts_file(), &expired).expect("expire the mark");
+    let response = attention(false);
+    assert!(response["acknowledged"].is_null(), "{response}");
+    assert_eq!(
+        response["degraded"][0]["code"], "unreachable_destination",
+        "{response}"
+    );
+    assert_eq!(fleet.hosts_bytes().as_deref(), Some(expired.as_bytes()));
+
+    fleet.json(&["host", "offline", "alpha", "--reason", reason, "--json"]);
+    fleet.json(&["host", "online", &alpha.machine_id, "--json"]);
+    let online = fleet.json(&["host", "online", "alpha", "--json"]);
+    assert_eq!(online["action"], "already_online", "{online}");
+    assert_eq!(
+        fleet.hosts_bytes(),
+        registration,
+        "clear restores the original entry"
+    );
+    assert_eq!(
+        attention(false)["degraded"][0]["code"],
+        "unreachable_destination"
+    );
+}
+
 #[test]
 fn host_registry_contracts_0() {
     for (name, check) in [
@@ -468,5 +746,9 @@ fn host_registry_contracts_1() {
     host_file_hand_edits_are_validated_without_rewriting();
     orbit_common::test_env::record_scenario_pass(
         "host_file_hand_edits_are_validated_without_rewriting",
+    );
+    acknowledged_downtime_suppresses_unreachable_attention_until_clear_or_expiry();
+    orbit_common::test_env::record_scenario_pass(
+        "acknowledged_downtime_suppresses_unreachable_attention_until_clear_or_expiry",
     );
 }

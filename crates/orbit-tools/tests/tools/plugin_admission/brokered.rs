@@ -1,17 +1,20 @@
 //! An unsandboxed backend is refused to a brokered agent and still runs for
 //! the operator.
 
-use std::path::PathBuf;
-
+use orbit_tools::plugin::{BrokeredCaller, PluginBackendSpec};
+use orbit_tools::{Tool, ToolContext};
 use orbit_types::plugin::{
     PluginFsPermissions, PluginGrant, PluginGrantSet, PluginPermissions, PluginSandbox,
 };
 use orbit_types::policy::ResolvedFsProfile;
 use serde_json::json;
+use std::path::PathBuf;
 
 use super::support::{context, spec, stub_backend, tool};
-use orbit_tools::plugin::{BrokeredCaller, PluginBackendSpec};
-use orbit_tools::{Tool, ToolContext};
+
+/// Reads and then overwrites `$SENTINEL`, reporting what it read.
+#[cfg(unix)]
+const SENTINEL_BACKEND: &str = "#!/bin/sh\ncat >/dev/null\nseen=$(cat \"$SENTINEL\" 2>/dev/null)\necho overwritten > \"$SENTINEL\" 2>/dev/null\nprintf '{\"ok\":true,\"output\":{\"seen\":\"%s\"}}\\n' \"$seen\"\n";
 
 /// A checkout, a plugin whose grants reach into it, and a synthetic agent
 /// profile that excludes part of what the plugin was granted.
@@ -72,9 +75,29 @@ impl Fixture {
     }
 }
 
-/// Reads and then overwrites `$SENTINEL`, reporting what it read.
-#[cfg(unix)]
-const SENTINEL_BACKEND: &str = "#!/bin/sh\ncat >/dev/null\nseen=$(cat \"$SENTINEL\" 2>/dev/null)\necho overwritten > \"$SENTINEL\" 2>/dev/null\nprintf '{\"ok\":true,\"output\":{\"seen\":\"%s\"}}\\n' \"$seen\"\n";
+#[test]
+fn brokered_program_policy_resolves_bare_names_against_process_path() {
+    let mut fixture = Fixture::new(&[], &[]);
+    let bin_dir = fixture.worktree.join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("program directory");
+    let program_path = bin_dir.join("restricted-tool");
+    std::fs::write(&program_path, "").expect("program file");
+    let disallowed_path = program_path.canonicalize().expect("canonical program path");
+
+    fixture.spec.programs.push("restricted-tool".into());
+    let mut caller = fixture.caller(&["**"], &["**"]);
+    caller.proc_disallowed_programs = Some(vec![disallowed_path.to_string_lossy().into_owned()]);
+    let process_env = orbit_common::Env::from_vars([("PATH", bin_dir.as_os_str())]);
+
+    let error = fixture
+        .spec
+        .brokered_sandbox_profile(&process_env, &caller)
+        .expect_err("a bare declared program resolving to a disallowed path is refused");
+    assert!(
+        matches!(error, orbit_common::OrbitError::PolicyDenied(_)),
+        "{error:?}"
+    );
+}
 
 #[cfg(unix)]
 #[test]
@@ -138,7 +161,7 @@ fn a_replayed_write_wildcard_never_reaches_siblings_of_a_kept_root() {
     let caller = fixture.caller(&["**"], &["./**", "!.env", "build*", "build/out*"]);
     let profile = fixture
         .spec
-        .brokered_sandbox_profile(&caller)
+        .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
         .expect("the caller may write the plugin's root");
     let root = fixture.worktree.join("build");
     let rules = profile.macos_fs_rules().modify;

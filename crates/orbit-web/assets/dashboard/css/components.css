@@ -114,7 +114,8 @@ th,
 
 #task-search,
 #audit-search,
-#friction-search {
+#friction-search,
+#decisions-search {
   flex: 0 1 280px;
   min-width: 140px;
   background: var(--bg);
@@ -131,14 +132,16 @@ th,
 
 #task-search:focus,
 #audit-search:focus,
-#friction-search:focus {
+#friction-search:focus,
+#decisions-search:focus {
   border-color: var(--accent);
 }
 /* Text fields drop the browser ring for a border colour change, which is easy
    to miss on the dark surface; keep a real ring for keyboard focus too. */
 #task-search:focus-visible,
 #audit-search:focus-visible,
-#friction-search:focus-visible {
+#friction-search:focus-visible,
+#decisions-search:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -215,7 +218,7 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
   50% { opacity: 0.5; }
 }
 .skeleton {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-hover);
   border-radius: var(--radius-xs);
   animation: pulse-skeleton 1.5s infinite ease-in-out;
 }
@@ -367,21 +370,20 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 .action:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .action.approve {
-  border-color: #24493e;
-  background: #0f1f18;
-  color: #bdf0d6;
+  border-color: var(--success-line);
+  background: var(--success-wash);
+  color: var(--state-success);
 }
 .action.approve:hover:not(:disabled) {
   border-color: var(--state-success);
-  color: #d8fbe9;
 }
 
 .action.reject {
   border-color: var(--border);
-  color: #e7b8b1;
+  color: var(--danger-fg);
 }
 .action.reject:hover:not(:disabled) {
-  border-color: #5a2a27;
+  border-color: var(--danger-line);
   background: var(--danger-wash);
   color: var(--danger-fg);
 }
@@ -392,7 +394,7 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 }
 .action.archive:hover:not(:disabled),
 .action.comment:hover:not(:disabled) {
-  border-color: #3a3a44;
+  border-color: var(--border-strong);
   color: var(--fg);
 }
 
@@ -405,7 +407,7 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 }
 .action.ship:hover:not(:disabled) {
   border-color: var(--accent);
-  color: #fff;
+  color: var(--fg-strong);
 }
 
 .action.save {
@@ -429,10 +431,10 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 .action.run-cancel {
   border-color: var(--border);
   background: var(--bg-elev);
-  color: #e7b8b1;
+  color: var(--danger-fg);
 }
 .action.run-cancel:hover:not(:disabled) {
-  border-color: #5a2a27;
+  border-color: var(--danger-line);
   background: var(--danger-wash);
   color: var(--danger-fg);
 }
@@ -441,7 +443,7 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
 .spinner {
   display: inline-block;
   width: 12px; height: 12px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
+  border: 2px solid color-mix(in srgb, var(--fg) 30%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -462,7 +464,7 @@ button.chip:disabled { opacity: 0.55; cursor: default; }
   font-size: var(--text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: rgba(239, 68, 68, 0.1);
+  background: color-mix(in srgb, var(--state-failed) 10%, transparent);
 }
 
 .action-error-toggle {
@@ -649,8 +651,8 @@ a.pill:hover, a.badge:hover { text-decoration: underline; }
     background:
       linear-gradient(to right, var(--bg-elev) 30%, transparent) left center / 28px 100% no-repeat local,
       linear-gradient(to left, var(--bg-elev) 30%, transparent) right center / 28px 100% no-repeat local,
-      radial-gradient(farthest-side at 0 50%, rgba(255, 255, 255, 0.16), transparent) left center / 12px 100% no-repeat scroll,
-      radial-gradient(farthest-side at 100% 50%, rgba(255, 255, 255, 0.16), transparent) right center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 0 50%, var(--scroll-glow), transparent) left center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--scroll-glow), transparent) right center / 12px 100% no-repeat scroll,
       var(--bg-elev);
   }
   table.scoreboard-table th { z-index: 2; }
@@ -668,10 +670,10 @@ a.pill:hover, a.badge:hover { text-decoration: underline; }
   table.scoreboard-table td:first-child { z-index: 1; }
   table.scoreboard-table tr.clickable:hover td:first-child,
   table.scoreboard-table tr.audit-row:hover td:first-child {
-    background: color-mix(in srgb, white 3%, var(--bg-elev));
+    background: color-mix(in srgb, var(--fg) 3%, var(--bg-elev));
   }
   table.scoreboard-table tr.audit-row.expanded td:first-child {
-    background: color-mix(in srgb, #6e9fff 5%, var(--bg-elev));
+    background: color-mix(in srgb, var(--accent) 5%, var(--bg-elev));
   }
 }
 
@@ -703,8 +705,8 @@ a.pill:hover, a.badge:hover { text-decoration: underline; }
     overflow-wrap: anywhere;
   }
   table.card-table tbody tr.clickable:hover,
-  table.card-table tbody tr.audit-row:hover { background: rgba(255, 255, 255, 0.03); }
-  table.card-table tbody tr.audit-row.expanded { background: rgba(110, 159, 255, 0.05); }
+  table.card-table tbody tr.audit-row:hover { background: var(--bg-hover); }
+  table.card-table tbody tr.audit-row.expanded { background: var(--accent-wash); }
 }
 
 .empty-state.compact {
@@ -745,7 +747,7 @@ table.scoreboard-table tbody tr {
   transition: background-color 0.2s ease;
 }
 table.scoreboard-table tbody tr:hover { 
-  background: rgba(255, 255, 255, 0.03); 
+  background: var(--bg-hover);
 }
 
 table.scoreboard-table td.agent { font-weight: 500; color: var(--accent-hover); }
@@ -767,15 +769,15 @@ td.stderr {
   font-size: var(--text-sm);
 }
 tr.clickable { cursor: pointer; }
-tr.clickable:hover td { background: rgba(255, 255, 255, 0.03); }
+tr.clickable:hover td { background: var(--bg-hover); }
 
 @keyframes highlight-changed {
-  0% { background-color: rgba(16, 185, 129, 0.12); }
+  0% { background-color: color-mix(in srgb, var(--state-success) 12%, transparent); }
   100% { background-color: transparent; }
 }
 
 @keyframes highlight-new {
-  0% { background-color: rgba(59, 130, 246, 0.12); }
+  0% { background-color: var(--accent-wash); }
   100% { background-color: transparent; }
 }
 
@@ -854,6 +856,7 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
 }
 .pinned-hint-trigger:hover > .info-hint-text,
 .pinned-hint-trigger:focus > .info-hint-text,
+.pinned-hint-trigger:focus-within > .info-hint-text,
 .info-hint:hover > .info-hint-text,
 .info-hint:focus > .info-hint-text {
   left: var(--hint-left, 0);
@@ -870,7 +873,7 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   color: var(--fg-soft);
   font: 400 var(--text-sm)/1.45 var(--font-sans);
   overflow-wrap: anywhere;
@@ -891,6 +894,14 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
 .info-hint-pinned:focus > .info-hint-text {
   position: fixed; left: var(--hint-tip-left, 12px); right: auto; top: var(--hint-tip-top, 0);
   width: max-content; max-width: var(--hint-tip-width, 280px); z-index: 30;
+}
+
+.info-hint-pinned.fleet-notice-hint:focus-within > .info-hint-text {
+  position: fixed; left: var(--hint-tip-left, 12px); right: auto; top: var(--hint-tip-top, 0);
+  width: max-content; max-width: var(--hint-tip-width, 280px); z-index: 30;
+}
+.info-hint-pinned.fleet-notice-hint:is(:hover, :focus-within) > .info-hint-text {
+  box-sizing: border-box; max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain;
 }
 
 /* One strip for lifecycle, run stages and claim delivery; view classes never
@@ -924,8 +935,9 @@ a.progress-strip-hint:hover .progress-strip-label { text-decoration: underline; 
 .progress-strip-step[data-state="failed"] { --strip-tone: var(--state-failed); }
 .progress-strip-step[data-state="cancelled"] { --strip-tone: var(--state-cancelled); }
 .progress-strip-step[data-state="awaiting"] { --strip-tone: var(--warn-fg); }
-.progress-strip-step:is([data-state="failed"], [data-state="cancelled"], [data-state="awaiting"]) .progress-strip-bar { background: var(--strip-tone); }
-.progress-strip-step:is([data-state="failed"], [data-state="cancelled"], [data-state="awaiting"]) .progress-strip-hint { color: var(--strip-tone); }
+.progress-strip-step[data-state="held"] { --strip-tone: var(--state-held); }
+.progress-strip-step:is([data-state="failed"], [data-state="cancelled"], [data-state="awaiting"], [data-state="held"]) .progress-strip-bar { background: var(--strip-tone); }
+.progress-strip-step:is([data-state="failed"], [data-state="cancelled"], [data-state="awaiting"], [data-state="held"]) .progress-strip-hint { color: var(--strip-tone); }
 
 /* Shared search stays in the top bar; only task creation follows the route. */
 .topbar-task-actions { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-8); min-width: 0; }
@@ -960,7 +972,7 @@ a.progress-strip-hint:hover .progress-strip-label { text-decoration: underline; 
   width: min(480px, calc(100vw - 16px));
   max-height: min(70svh, 640px); overflow: auto;
   border: 1px solid var(--border-strong); border-radius: var(--radius);
-  background: var(--bg-elev); box-shadow: 0 8px 24px #0008;
+  background: var(--bg-elev); box-shadow: 0 8px 24px var(--shadow);
   font-size: var(--text-md);
 }
 .global-search-option {

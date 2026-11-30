@@ -5,66 +5,26 @@ use orbit_common::fs::selector::{
 };
 use orbit_types::task::{
     CONTEXT_FILES_PRUNED_EVENT, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,
-    ReadinessGapCode, Task, TaskHistoryEntry, task_readiness,
+    ReadinessGapCode, Task, TaskHistoryEntry, TaskPilotState, TaskStatus, task_readiness,
 };
 use orbit_types::workspace::WorkspacePaths;
 use std::path::{Path, PathBuf};
 
+use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
 use crate::OrbitRuntime;
 use crate::paths::find_linked_worktree_root;
 
-pub(crate) fn context_workspace_root(repo_root: &Path, workspace_path: Option<&str>) -> PathBuf {
-    workspace_path
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo_root.to_path_buf())
-}
+pub(crate) use crate::runtime::base::path::declared_context::canonicalize_context_files_for_read;
 
 /// History event written when pruned declarations are restored from
 /// [`CONTEXT_FILES_PRUNED_EVENT`] evidence.
 pub(super) const CONTEXT_FILES_RESTORED_EVENT: &str = "context_files_restored";
 
-/// Build the history entry recording an explicit, evidence-backed restoration.
-pub(super) fn context_files_restored_history_entry(
-    actor: &str,
-    restored: &[String],
-) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: actor.to_string(),
-        event: CONTEXT_FILES_RESTORED_EVENT.to_string(),
-        note: Some(format!(
-            "restored: {} (recorded by an earlier `{CONTEXT_FILES_PRUNED_EVENT}` entry)",
-            restored.join(", ")
-        )),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-    }
-}
-
-/// Canonicalize context selectors for a task write, leaving selectors that do
-/// not exist yet in place.
-///
-/// The core write path stays permissive on purpose: task-pilot apply,
-/// automation seeding, and runtime host updates legitimately record targets the
-/// task is about to create, and no read path drops a declaration for a missing
-/// target ([ORB-12490]). Operator surfaces guard typos separately through
-/// [`OrbitRuntime::add_task_screened`] and its update counterparts.
-pub(crate) fn normalize_context_files_for_write(
-    candidates: Vec<String>,
-    workspace_root: &Path,
-) -> Result<Vec<String>, OrbitError> {
-    candidates
-        .into_iter()
-        .map(|entry| {
-            canonical_selector_in_workspace(entry.as_str(), workspace_root)
-                .map_err(|error| OrbitError::InvalidInput(error.to_string()))
-        })
-        .collect()
-}
+/// Appended to a missing-target rejection so the caller learns the escape
+/// instead of retrying blind. Every operator surface spells it as
+/// `allow_missing_context`; the CLI flag is `--allow-missing-context`.
+const MISSING_CONTEXT_ESCAPE_HINT: &str = "If this task will create it, pass \
+     `allow_missing_context: true` (`--allow-missing-context` on the CLI)";
 
 /// What an operator surface's selector screening established for one task
 /// write, carried into the write so it commits with the scope it describes.
@@ -101,6 +61,7 @@ impl OrbitRuntime {
             &task.id,
             &task.context_files,
             task.updated_at,
+            task.context_creation_sealed_at,
             history
                 .iter()
                 .map(|entry| (entry.event.as_str(), entry.note.as_deref())),
@@ -311,15 +272,119 @@ impl OrbitRuntime {
 
         let caller_worktree = std::env::current_dir()
             .ok()
-            .and_then(|cwd| find_linked_worktree_root(&cwd, &canonical_repo_root))
+            .and_then(|cwd| find_linked_worktree_root(self.env(), &cwd, &canonical_repo_root))
             .and_then(|worktree| worktree.canonicalize().ok())
             .filter(|worktree| worktree.is_dir());
 
         Ok(ContextSelectorRoots {
             workspace: canonical_repo_root,
             caller_worktree,
+            base_commit: self.fetched_base_commit(),
         })
     }
+}
+
+/// The checkouts an operator-supplied context selector may resolve against.
+struct ContextSelectorRoots {
+    /// Workspace root inside the registered checkout.
+    workspace: PathBuf,
+    /// The linked worktree the call runs in, when the caller is in one and
+    /// that directory exists there. A managed job run executes in such a
+    /// worktree, so a file it just created exists only here until the work merges.
+    caller_worktree: Option<PathBuf>,
+    /// The commit `origin/<base>` last fetched to: the tree a new run starts
+    /// from. The owner checkout may lag it, so it answers before a selector is
+    /// reported missing. `None` when the tracking ref does not exist.
+    base_commit: Option<String>,
+}
+
+impl ContextSelectorRoots {
+    /// What the fetched base tip holds at `canonical`'s anchor, read from the
+    /// object store without touching any checkout.
+    fn base_entry_kind(&self, canonical: &str) -> Option<TreeEntryKind> {
+        let revision = self.base_commit.as_deref()?;
+        let anchor = anchor_path(canonical).ok()?;
+        tree_entry_kind_at(&self.workspace, revision, &anchor)
+    }
+}
+
+/// Why an operator-supplied selector was refused.
+enum SelectorRejection {
+    /// Well-formed and inside the workspace, but no anchor exists at the
+    /// target yet. The only class the owning worker's relaxation accepts;
+    /// `canonical` is the form the write would store.
+    Missing {
+        canonical: String,
+        error: Box<OrbitError>,
+    },
+    /// Existing anchor with a different kind, potentially stale relative to the base.
+    WrongKind {
+        canonical: String,
+        error: Box<OrbitError>,
+    },
+    /// Malformed, unsupported kind or outside the workspace: never relaxed.
+    Invalid(OrbitError),
+}
+
+impl SelectorRejection {
+    fn into_error(self) -> OrbitError {
+        match self {
+            Self::Missing { error, .. } => *error,
+            Self::WrongKind { error, .. } => *error,
+            Self::Invalid(error) => error,
+        }
+    }
+}
+
+pub(crate) fn context_workspace_root(repo_root: &Path, workspace_path: Option<&str>) -> PathBuf {
+    workspace_path
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root.to_path_buf())
+}
+
+/// Build the history entry recording an explicit, evidence-backed restoration.
+pub(super) fn context_files_restored_history_entry(
+    actor: &str,
+    restored: &[String],
+) -> TaskHistoryEntry {
+    TaskHistoryEntry {
+        at: Utc::now(),
+        by: actor.to_string(),
+        event: CONTEXT_FILES_RESTORED_EVENT.to_string(),
+        note: Some(format!(
+            "restored: {} (recorded by an earlier `{CONTEXT_FILES_PRUNED_EVENT}` entry)",
+            restored.join(", ")
+        )),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    }
+}
+
+/// Canonicalize context selectors for a task write, leaving selectors that do
+/// not exist yet in place.
+///
+/// The core write path stays permissive on purpose: task-pilot apply,
+/// automation seeding, and runtime host updates legitimately record targets the
+/// task is about to create, and no read path drops a declaration for a missing
+/// target ([ORB-12490]). Operator surfaces guard typos separately through
+/// [`OrbitRuntime::add_task_screened`] and its update counterparts.
+pub(crate) fn normalize_context_files_for_write(
+    candidates: Vec<String>,
+    workspace_root: &Path,
+) -> Result<Vec<String>, OrbitError> {
+    candidates
+        .into_iter()
+        .map(|entry| {
+            canonical_selector_in_workspace(entry.as_str(), workspace_root)
+                .map_err(|error| OrbitError::InvalidInput(error.to_string()))
+        })
+        .collect()
 }
 
 /// True when this runtime opened an explicit data directory with no checkout
@@ -343,16 +408,6 @@ fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
-/// The checkouts an operator-supplied context selector may resolve against.
-struct ContextSelectorRoots {
-    /// Workspace root inside the registered checkout.
-    workspace: PathBuf,
-    /// The linked worktree the call runs in, when the caller is in one and
-    /// that directory exists there. A managed job run executes in such a
-    /// worktree, so a file it just created exists only here until the work merges.
-    caller_worktree: Option<PathBuf>,
-}
-
 /// Check only canonical file selectors, against the same checkouts used for
 /// selector resolution. Canonicalization has already enforced containment.
 fn missing_file_has_parent(selector: &str, roots: &ContextSelectorRoots) -> bool {
@@ -365,29 +420,7 @@ fn missing_file_has_parent(selector: &str, roots: &ContextSelectorRoots) -> bool
     std::iter::once(roots.workspace.as_path())
         .chain(roots.caller_worktree.as_deref())
         .any(|root| root.join(parent).is_dir())
-}
-
-/// Why an operator-supplied selector was refused.
-enum SelectorRejection {
-    /// Well-formed and inside the workspace, but no anchor exists at the
-    /// target yet. The only class the owning worker's relaxation accepts;
-    /// `canonical` is the form the write would store.
-    Missing {
-        canonical: String,
-        error: Box<OrbitError>,
-    },
-    /// Malformed, unsupported kind, outside the workspace, or the wrong
-    /// target kind: never relaxed.
-    Invalid(OrbitError),
-}
-
-impl SelectorRejection {
-    fn into_error(self) -> OrbitError {
-        match self {
-            Self::Missing { error, .. } => *error,
-            Self::Invalid(error) => error,
-        }
-    }
+        || roots.base_entry_kind(&format!("dir:{}", parent.display())) == Some(TreeEntryKind::Dir)
 }
 
 /// Check one operator-supplied selector against the checkouts this call may
@@ -400,7 +433,9 @@ impl SelectorRejection {
 /// and declaring it must not require turning the guard off for the whole call.
 /// A worktree that finds the anchor with the wrong kind outranks a registered
 /// checkout that merely lacks it, so the relaxation cannot wave through a
-/// selector the caller's own checkout contradicts.
+/// selector the caller's own checkout contradicts. The fetched base tip answers
+/// last for missing or wrong-kind anchors: the owner checkout may lag
+/// `origin/<base>`, where a path can exist or have a different kind.
 fn ensure_selector_resolves(
     entry: &str,
     roots: &ContextSelectorRoots,
@@ -416,19 +451,50 @@ fn ensure_selector_resolves(
         return Err(SelectorRejection::Invalid(unsupported_selector_kind(entry)));
     }
 
-    match resolve_selector_in(entry, trimmed, &roots.workspace) {
+    let checkouts = match resolve_selector_in(entry, trimmed, &roots.workspace) {
         Ok(()) => Ok(()),
         Err(registered_failure) => match roots.caller_worktree.as_deref() {
             Some(worktree) => {
                 resolve_selector_in(entry, trimmed, worktree).map_err(|worktree_failure| {
                     match worktree_failure {
-                        SelectorRejection::Invalid(_) => worktree_failure,
+                        SelectorRejection::Invalid(_) | SelectorRejection::WrongKind { .. } => {
+                            worktree_failure
+                        }
                         SelectorRejection::Missing { .. } => registered_failure,
                     }
                 })
             }
             None => Err(registered_failure),
         },
+    };
+    match checkouts {
+        Err(SelectorRejection::Missing { canonical, error }) => {
+            let expected = if canonical.starts_with("dir:") {
+                TreeEntryKind::Dir
+            } else {
+                TreeEntryKind::File
+            };
+            match roots.base_entry_kind(&canonical) {
+                Some(kind) if kind == expected => Ok(()),
+                Some(_) => Err(SelectorRejection::Invalid(OrbitError::InvalidInput(
+                    format!("selector `{entry}` does not match the target's file/directory kind"),
+                ))),
+                None => Err(SelectorRejection::Missing { canonical, error }),
+            }
+        }
+        Err(SelectorRejection::WrongKind { canonical, error }) => {
+            let expected = if canonical.starts_with("dir:") {
+                TreeEntryKind::Dir
+            } else {
+                TreeEntryKind::File
+            };
+            if roots.base_entry_kind(&canonical) == Some(expected) {
+                Ok(())
+            } else {
+                Err(SelectorRejection::WrongKind { canonical, error })
+            }
+        }
+        other => other,
     }
 }
 
@@ -474,27 +540,22 @@ fn resolve_selector_in(
     };
 
     if !matches_target_kind {
-        return Err(SelectorRejection::Invalid(OrbitError::InvalidInput(
-            format!("selector `{entry}` does not match the target's file/directory kind"),
-        )));
+        return Err(SelectorRejection::WrongKind {
+            canonical,
+            error: Box::new(OrbitError::InvalidInput(format!(
+                "selector `{entry}` does not match the target's file/directory kind"
+            ))),
+        });
     }
 
     Ok(())
 }
-
-/// Appended to a missing-target rejection so the caller learns the escape
-/// instead of retrying blind. Every operator surface spells it as
-/// `allow_missing_context`; the CLI flag is `--allow-missing-context`.
-const MISSING_CONTEXT_ESCAPE_HINT: &str = "If this task will create it, pass \
-     `allow_missing_context: true` (`--allow-missing-context` on the CLI)";
 
 fn unsupported_selector_kind(entry: &str) -> OrbitError {
     OrbitError::InvalidInput(format!(
         "selector `{entry}` must use file:, dir:, or symbol:"
     ))
 }
-
-pub(crate) use crate::runtime::task::canonicalize_context_files_for_read;
 
 /// Compute advisory warnings for a screened task add from the raw
 /// `context_files` values the caller supplied and the created task. Warnings
@@ -530,12 +591,13 @@ pub(super) fn compute_task_add_warnings(context_files: &[String], task: &Task) -
 /// warned like any other task. A backlog task's gap is advisory, and its
 /// backlog footprint warning already says so, so it gets no second warning.
 fn missing_context_blocks_readiness(task: &Task) -> bool {
-    task_readiness(task).is_some_and(|readiness| {
-        readiness
-            .gaps
-            .iter()
-            .any(|gap| gap.code == ReadinessGapCode::MissingContextFiles && gap.is_blocking())
-    })
+    task.status == TaskStatus::Proposed
+        && task_readiness(task, TaskPilotState::Enabled).is_some_and(|readiness| {
+            readiness
+                .gaps
+                .iter()
+                .any(|gap| gap.code == ReadinessGapCode::MissingContextFiles && gap.is_blocking())
+        })
 }
 
 /// Returns true for entries that match the over-inclusion patterns (repo-root

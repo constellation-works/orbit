@@ -66,7 +66,9 @@ pub use crate::builtin::github::task_prs::{
     merged_pull_requests as merged_pull_requests_request,
     open_pull_requests as open_pull_requests_request,
     pull_request_blockers as pull_request_blockers_request,
-    rerun_failed_jobs as rerun_failed_jobs_request, view_pull_request as view_pull_request_request,
+    rerun_failed_jobs as rerun_failed_jobs_request, review_delivery as review_delivery_request,
+    review_delivery_head_activity as review_delivery_head_activity_request,
+    view_pull_request as view_pull_request_request,
 };
 /// A `gh` read's result check that keeps GitHub's authenticated rate limit
 /// typed, so a caller's policy can wait for its reset.

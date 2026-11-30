@@ -2,10 +2,11 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use serde_json::{Value, json};
 use std::fs;
 use std::process::Output;
 
-use serde_json::{Value, json};
+use crate::task_workspace::{TaskSeed, TestWorkspace};
 
 fn task_cli_roundtrips_filters_and_replaces_tags() {
     let workspace = workspace();
@@ -586,8 +587,6 @@ fn assert_orbit_search_titles(output: &Output, expected: &[&str]) {
 
     assert_eq!(titles, expected);
 }
-
-use crate::task_workspace::{TaskSeed, TestWorkspace};
 
 fn workspace() -> TestWorkspace {
     let mut template = TaskSeed::new("");

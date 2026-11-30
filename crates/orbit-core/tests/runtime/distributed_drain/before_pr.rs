@@ -15,13 +15,13 @@ use crate::admission_test_support::{
     admission_request, admission_review_contract, admission_ship_contract,
 };
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
-use orbit_store::TaskCommitBoundary;
-use orbit_store::contracts::{
+use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest,
     AdmissionReviewContract, AdmissionRunContext, AdmissionShipContract, ClaimEvidence,
     ExecutionLocation, HandoffReviewObservation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_store::{AdmissionCall, TaskCommitBoundary};
 use orbit_types::identity::lower_hex;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::AutoTaskDefinition;
@@ -74,9 +74,12 @@ fn an_accepted_before_pr_handoff_covers_its_landing() {
     assert_eq!(
         reviewed
             .owner
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_certificate(&reviewed.owner.workspace_id().unwrap(), "follower-attempt")
+            .read()
+            .and_then(|snapshot| snapshot
+                .review()
+                .certificate(&reviewed.owner.workspace_id().unwrap(), "follower-attempt"))
             .unwrap(),
         Some(reviewed.certificate.clone()),
         "the owner's review store holds the follower's certificate"
@@ -167,8 +170,10 @@ impl ReviewedHandoff {
                 }),
             )
             .expect("consumer");
-        owner.auto_task_toggle(CONSUMER, true).unwrap();
-        let definition = owner.auto_task_show(CONSUMER).unwrap().unwrap();
+        orbit_core::app::auto_task::auto_task_toggle(&owner, CONSUMER, true).unwrap();
+        let definition = orbit_core::app::auto_task::auto_task_show(&owner, CONSUMER)
+            .unwrap()
+            .unwrap();
         publish_origin(&repo);
         evaluate_landing(&owner, &definition);
 
@@ -216,20 +221,22 @@ impl ReviewedHandoff {
             )
         };
         let AdmissionLookup::Found { receipt, .. } = boundary
-            .admit_task(
-                &AdmissionIdentity::trusted_remote(ExecutionLocation {
+            .admit_task(AdmissionCall {
+                identity: &AdmissionIdentity::trusted_remote(ExecutionLocation {
                     machine_id: FOLLOWER.into(),
                     machine_name: None,
                 }),
-                &request,
-                &AdmissionOrdering::default(),
-                "test",
-                &repo,
-                &repo.join(".orbit"),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &|_, _, _| Ok(None),
-            )
+                request: &request,
+                ordering: &AdmissionOrdering::default(),
+                owner_version: "test",
+                repo_root: &repo,
+                orbit_dir: &repo.join(".orbit"),
+                admission_holds: &BTreeMap::new(),
+                held: &BTreeMap::new(),
+                validation_hold: &|_, _, _| Ok(None),
+                effective_task: None,
+                guidance_capture: None,
+            })
             .expect("admit")
         else {
             panic!("no receipt");
@@ -466,9 +473,14 @@ impl ReviewedHandoff {
             known_red: vec![],
             light_delivery: Vec::new(),
         };
-        owner
-            .accept_task_handoff(&worker, "handoff", handoff, observation)
-            .expect("reviewed handoff accepted");
+        orbit_core::app::review::accept_task_handoff(
+            &owner,
+            &worker,
+            "handoff",
+            handoff,
+            observation,
+        )
+        .expect("reviewed handoff accepted");
         assert_eq!(
             owner.get_task(&task_id).unwrap().status.to_string(),
             "review"

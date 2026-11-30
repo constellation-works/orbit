@@ -1,8 +1,9 @@
 ---
 title: "Remote Access — Overview"
 owner: codex
-last_updated: 2026-11-07
-last_validated: 2026-11-05
+created_date: 2026-07-02
+updated_date: 2026-11-07
+last_validated: 2026-11-30
 status: Implemented
 stage: shipped
 next: "—"

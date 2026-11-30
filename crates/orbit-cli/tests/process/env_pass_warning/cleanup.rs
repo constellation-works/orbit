@@ -1,12 +1,11 @@
 //! A fixture owns all runs in its private registry, including submissions whose
 //! CLI output cannot be parsed. Run finalization precedes actual worker exit.
 
-use std::time::{Duration, Instant};
-
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
 use orbit_types::workflow::JobRunState;
 use rusqlite::{Connection, OpenFlags};
+use std::time::{Duration, Instant};
 
 use super::Fixture;
 

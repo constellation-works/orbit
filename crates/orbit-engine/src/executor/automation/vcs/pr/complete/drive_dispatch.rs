@@ -1,26 +1,23 @@
 //! Dispatch sub-phases of the PR completion poll: blocked, conflict,
 //! mergeable and pending states.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
 use serde_json::json;
-
-use crate::context::RuntimeHost;
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
-
 use super::super::super::checks::CheckReadGap;
 use super::super::super::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
-use super::super::super::push::push_batch_changes;
-use super::super::answers::{PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before};
 use super::super::auto_fix::{
     self, BlockedStopReason, BlockedVerdict, CheckRepair, base_tip_checks, blocked_verdict,
     hold_auto_fix_stop, record_landed_repair, record_published_repair, repair_failed_checks,
     reserve_base_refresh, stopped,
 };
 use super::super::delivery::{PrMergeState, classify_pr_state};
+use super::base_refresh::{
+    BaseRefresh, RefreshContext, merge_refreshed_candidate, publish_refreshed_candidate,
+};
 use super::conflict::{
     admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
     is_blocked_merge_state, re_review_on_conflict, rebase_conflicting_pr_branch,
@@ -28,14 +25,24 @@ use super::conflict::{
 };
 use super::drive::{DeliveredMerge, Delivery};
 use super::drive_phases::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
+use super::merge_quota::merge_request_failure;
 use super::mutation::{observation_failure, request_merge, resolved_capabilities};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_condition_sha};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::vcs::pr::answers::{
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
+};
 
-impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
+impl<H: ?Sized> PollDriver<'_, H> {
     pub(super) fn dispatch_state(
         &mut self,
         observed: ObservedPoll,
-    ) -> Result<DispatchFlow, OrbitError> {
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
         let ObservedPoll {
             status,
             state,
@@ -109,6 +116,9 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
 
     /// Shared landing evidence and truthful attribution for normal and reconciled reads.
     fn delivered_merge(&self, status: &PullRequestStatus) -> Result<Delivery, OrbitError> {
+        if self.exact_review_required {
+            ensure_pr_head_is_reviewed(status, self.pr_number, self.reviewed_head_sha.as_deref())?;
+        }
         let evidence = self.pin.ensure_delivered(status, self.pr_number)?;
         let landed_commit = status.exact_merge_commit.as_deref();
         let managed_merge = self
@@ -141,7 +151,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         &self,
         previous: &PullRequestStatus,
         diagnostic: &str,
-    ) -> Result<DispatchFlow, OrbitError> {
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: HostEnvironment,
+    {
         self.read_reconciled_merge(previous)
             .and_then(|delivery| {
                 delivery.ok_or_else(|| {
@@ -161,7 +174,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         &mut self,
         previous: &PullRequestStatus,
         diagnostic: &str,
-    ) -> Result<DispatchFlow, OrbitError> {
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: HostEnvironment,
+    {
         let polling = (|| {
             for reads in 1..=BASE_MODIFIED_MERGE_ATTEMPTS {
                 if let Some(delivery) = self.read_reconciled_merge(previous)? {
@@ -194,7 +210,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
     fn read_reconciled_merge(
         &self,
         previous: &PullRequestStatus,
-    ) -> Result<Option<Delivery>, OrbitError> {
+    ) -> Result<Option<Delivery>, OrbitError>
+    where
+        H: HostEnvironment,
+    {
         let repository = self
             .merge_capabilities
             .as_ref()
@@ -255,7 +274,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         status: PullRequestStatus,
         reason: super::super::merge_state::PrMergeBlock,
         pending_required: bool,
-    ) -> Result<DispatchFlow, OrbitError> {
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
@@ -266,7 +288,7 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         let Some(auto_fix) = auto_fix.filter(|_| is_blocked_merge_state(&status)) else {
             let diagnosis = self
                 .pin
-                .base_advance_note(input, workspace_path)
+                .base_advance_note(&self.host.process_env(), input, workspace_path)
                 .unwrap_or_default();
             let message = format!(
                 "pr_complete: pull request #{pr_number} cannot be merged ({reason}); \
@@ -353,49 +375,90 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                         &evidence,
                     )?;
                     record_landed_repair(host, auto_fix, pr_number, &evidence)?;
-                    let mut refresh_input = input.clone();
-                    refresh_input["published_head_sha"] = json!(from);
-                    // Pin the diagnosed landed base; a second base advance
-                    // must be diagnosed on a later bounded attempt.
-                    refresh_input["landed_repair_base_sha"] = evidence["landed_base"].clone();
-                    // Keep PR identity checking against the named base.
-                    let rebased = rebase_conflicting_pr_branch(
-                        host,
-                        &refresh_input,
+                    let expected_base = evidence["landed_base"].as_str().ok_or_else(|| {
+                        stopped(pr_number, "the base refresh lacks its diagnosed base head")
+                    })?;
+                    let base_branch = evidence["base_branch"]
+                        .as_str()
+                        .unwrap_or(&candidate.base_branch);
+                    let workspace = Path::new(workspace_path);
+                    let env = host.process_env();
+                    let base_ref =
+                        crate::executor::automation::vcs::git::resolve_worktree_start_point(
+                            &env,
+                            workspace,
+                            base_branch,
+                            crate::executor::automation::vcs::git::base_sync_mode_from_input(
+                                input,
+                            )?,
+                        )?;
+                    let observed_base = crate::executor::automation::vcs::git::git_output(
+                        &env,
+                        workspace,
+                        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+                    )?;
+                    if observed_base != expected_base {
+                        return Err(stopped(
+                            pr_number,
+                            "the base advanced after the diagnosed green checks; retry on its current head",
+                        ));
+                    }
+                    let refresh = RefreshContext {
                         workspace_path,
                         pr_number,
-                        &status,
-                    )?;
+                        source_branch: &candidate.source_branch,
+                        base_branch,
+                        base_ref: &base_ref,
+                        previous_head: from,
+                        base_head: expected_base,
+                    };
+                    let to = match merge_refreshed_candidate(host, &env, input, &refresh)? {
+                        BaseRefresh::Validated(head) => head,
+                        BaseRefresh::Conflicting => return self.dispatch_conflict(status),
+                        BaseRefresh::AlreadyUpToDate => {
+                            return match repair_failed_checks(
+                                host,
+                                auto_fix,
+                                workspace_path,
+                                pr_number,
+                                &status,
+                                &failed,
+                                observation_budget,
+                            ) {
+                                CheckRepair::Ended(error) => Err(error),
+                                CheckRepair::ReadDeferred(deferred) => {
+                                    self.repoll_after_throttled_read(auto_fix, &deferred)?;
+                                    Ok(DispatchFlow::ContinuePoll)
+                                }
+                            };
+                        }
+                    };
                     if self.reviewed_head_sha.is_some() {
+                        self.landed_refresh_attempted = true;
                         return Ok(DispatchFlow::Deliver(Box::new(
                             Delivery::RebasedForReview {
-                                rebased,
+                                rebased: refresh.review_checkpoint(&to),
                                 reason: "auto_fix_landed_check_repair",
                             },
                         )));
                     }
-                    push_batch_changes(
+                    publish_refreshed_candidate(
                         host,
-                        &json!({
-                            "job_run_id":input["job_run_id"], "completed_task_ids":input["completed_task_ids"],
-                            "workspace_path":workspace_path, "branch":rebased["head"],
-                            "rewrite_performed":rebased["rewritten"], "rewrite_head_before":rebased["head_sha_before"],
-                            "expected_remote_sha":rebased["remote_sha_before"],
-                            "lease_remote_sha":rebased["remote_sha_before"],
-                        }),
+                        &env,
+                        input,
+                        &refresh,
+                        &to,
+                        observation_budget,
                     )?;
-                    let to = rebased["head_sha"]
-                        .as_str()
-                        .ok_or_else(|| stopped(pr_number, "missing refreshed head"))?;
                     record_published_repair(
                         host,
                         auto_fix,
                         pr_number,
                         from,
-                        to,
+                        &to,
                         PrAutoFixBlocker::FailedChecks,
                     )?;
-                    self.pin.adopt_refreshed_candidate(Some(to));
+                    self.pin.adopt_refreshed_candidate(Some(&to));
                     self.landed_refresh_attempted = true;
                     return Ok(DispatchFlow::ContinuePoll);
                 } else {
@@ -430,7 +493,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         Ok(DispatchFlow::WaitPoll(None))
     }
 
-    fn dispatch_conflict(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError> {
+    fn dispatch_conflict(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
@@ -506,17 +572,18 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         Ok(DispatchFlow::ContinuePoll)
     }
 
-    fn dispatch_mergeable(
-        &mut self,
-        status: PullRequestStatus,
-    ) -> Result<DispatchFlow, OrbitError> {
+    fn dispatch_mergeable(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
         let pr_number = self.pr_number;
         let observation_budget = self.observation_budget;
-        let mutated = self.mutated;
-        let observed = |error| observation_failure(host, input, mutated, observation_budget, error);
+        let merge_mutated = self.merge_mutated();
+        let observed =
+            |error| observation_failure(host, input, merge_mutated, observation_budget, error);
         // [ORB-23445] Evaluate the actual candidate before any merge
         // request: it may be an adopted/published repair or refreshed
         // head the pre-drive check never saw.
@@ -537,7 +604,7 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
             )
             .map_err(observed)?;
             let condition = merge_condition_sha(
-                if self.base_adopted {
+                if self.base_adopted && !self.exact_review_required {
                     None
                 } else {
                     self.reviewed_head_sha.as_deref()
@@ -554,17 +621,28 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                 condition,
             )
             .map_err(|error| {
-                OrbitError::Execution(format!(
-                    "pr_complete: could not request {} merge on pull request \
-                             #{pr_number}: {error}; the task stays in review",
-                    capabilities.strategy.as_str()
-                ))
+                merge_request_failure(
+                    error,
+                    format!(
+                        "pr_complete: could not request {} merge on pull request #{pr_number}",
+                        capabilities.strategy.as_str()
+                    ),
+                )
             })? {
                 ReviewedMergeOutcome::InProgress { diagnostic } => {
                     return self.poll_in_progress_merge(&status, &diagnostic);
                 }
                 ReviewedMergeOutcome::Ambiguous { diagnostic } => {
                     return self.reconcile_ambiguous_merge(&status, &diagnostic);
+                }
+                ReviewedMergeOutcome::Conflict { diagnostic } => {
+                    let refused_head = condition.map(ToOwned::to_owned);
+                    return self.recover_merge_conflict(
+                        status,
+                        refused_head.as_deref(),
+                        capabilities.strategy.as_str(),
+                        &diagnostic,
+                    );
                 }
                 ReviewedMergeOutcome::Accepted { landed_commit } => {
                     self.requested_landed_commit = landed_commit;
@@ -604,14 +682,88 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         Ok(DispatchFlow::WaitPoll(None))
     }
 
-    fn dispatch_pending(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError> {
+    /// [F2026-11-440] The SHA-conditioned merge was refused because the head
+    /// conflicts with a base that advanced after the mergeable read. One
+    /// read within the completion deadline must show the same open pull
+    /// request and head, now reporting a conflict, before the ordinary
+    /// conflict path decides ownership, review staleness, auto-fix admission
+    /// and rebase. Any other answer keeps the merge failure, and this path
+    /// never asks for another merge.
+    fn recover_merge_conflict(
+        &mut self,
+        previous: PullRequestStatus,
+        refused_head: Option<&str>,
+        strategy: &str,
+        diagnostic: &str,
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
+        let pr_number = self.pr_number;
+        let refused = |observed: String| {
+            OrbitError::Execution(format!(
+                "pr_complete: could not request {strategy} merge on pull request #{pr_number}: \
+                 {diagnostic}; the follow-up read {observed}, so conflict recovery does not \
+                 run; the task stays in review"
+            ))
+        };
+        let fresh = read_pr_status_before(
+            self.host,
+            Path::new(self.workspace_path),
+            pr_number,
+            self.completion_deadline_ms,
+        )
+        .map_err(|error| refused(format!("failed ({error})")))?;
+        if fresh.number_selector != previous.number_selector
+            || fresh.url != previous.url
+            || fresh.head_branch != previous.head_branch
+            || fresh.base_branch != previous.base_branch
+        {
+            return Err(refused(
+                "named a different pull request, head branch or base branch".into(),
+            ));
+        }
+        let head = fresh.head_sha.as_deref();
+        if head.is_none() || head != previous.head_sha.as_deref() || head != refused_head {
+            return Err(refused(format!(
+                "reported head {} rather than the refused head {}",
+                head.unwrap_or("<none>"),
+                refused_head.unwrap_or("<none>")
+            )));
+        }
+        if fresh.state.as_deref() != Some("OPEN")
+            || !matches!(classify_pr_state(&fresh), PrMergeState::Conflict)
+        {
+            return Err(refused(format!(
+                "reported state {} with merge state {} rather than an open conflict",
+                fresh.state.as_deref().unwrap_or("<none>"),
+                fresh.merge_state_status.as_deref().unwrap_or("<none>")
+            )));
+        }
+        // The polled conflict path settles an inherited or no-edit-rerun
+        // failure before admitting an auto-fix rebase; one read cannot.
+        if self.auto_fix.is_some() && !super::super::super::checks::failed_checks(&fresh).is_empty()
+        {
+            return Err(refused(
+                "also reported failed checks the conflict repair cannot settle from one read"
+                    .into(),
+            ));
+        }
+        self.dispatch_conflict(fresh)
+    }
+
+    fn dispatch_pending(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
         let pr_number = self.pr_number;
         let observation_budget = self.observation_budget;
-        let mutated = self.mutated;
-        let observed = |error| observation_failure(host, input, mutated, observation_budget, error);
+        let merge_mutated = self.merge_mutated();
+        let observed =
+            |error| observation_failure(host, input, merge_mutated, observation_budget, error);
         // Auto-merge cannot retain a head condition. A reviewed head
         // or a published candidate waits for the synchronous mutation
         // once checks settle, including on queue-only branches where
@@ -659,11 +811,13 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                     None,
                 )
                 .map_err(|error| {
-                    OrbitError::Execution(format!(
-                        "pr_complete: could not enable auto-merge using {} on pull request \
-                                 #{pr_number}: {error}; the task stays in review",
-                        capabilities.strategy.as_str()
-                    ))
+                    merge_request_failure(
+                        error,
+                        format!(
+                            "pr_complete: could not enable auto-merge using {} on pull request #{pr_number}",
+                            capabilities.strategy.as_str()
+                        ),
+                    )
                 })?;
                 self.auto_merge_requested = true;
             }

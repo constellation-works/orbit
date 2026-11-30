@@ -5,19 +5,30 @@
 //!
 //! An evaluation that cannot complete (a cross-read ID that no longer exists,
 //! a board count that could not be read) is `unknown`, never `false`
-//! (`docs/design/condition-triggers/1_scope.md` §2).
-
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+//! (`docs/design/condition-triggers/2_design.md` §2).
 
 use cel::common::ast::Expr;
 use cel::objects::Key;
 use cel::{Context, IdedExpr, Value};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use super::ast::{children, conjuncts, flatten, path_of};
 use super::check::CheckedExpression;
+use super::cost::{self, MAX_EVALUATION_COST};
+
+/// The definition's own accepted-result history, as `self` reads it.
+const SELF_LAST_SUCCEEDED: &str = "self.last_succeeded_at";
+
+/// Why a board aggregate left `None` could not be read. The concrete store
+/// error stays on the gatherer's unavailable notes; this is the evaluator's
+/// reason, shared by conditions, guards, explain and job waits.
+const UNREAD_BOARD_AGGREGATE: &str = "could not be read";
+
+/// The variables an expression may read from outside a comprehension.
+const ROOTS: &[&str] = &["task", "tasks", "auto_tasks", "board", "self", "now"];
 
 /// A condition-created task's provenance, read as `task.origin`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,201 +396,6 @@ impl ConditionEvaluator {
     }
 }
 
-/// The definition's own accepted-result history, as `self` reads it.
-const SELF_LAST_SUCCEEDED: &str = "self.last_succeeded_at";
-
-/// Why a board aggregate left `None` could not be read. The concrete store
-/// error stays on the gatherer's unavailable notes; this is the evaluator's
-/// reason, shared by conditions, guards, explain and job waits.
-const UNREAD_BOARD_AGGREGATE: &str = "could not be read";
-
-/// Board aggregates a `None` count leaves unread. The field stays out of the
-/// bound map, and the path is unavailable so `has()` is unknown rather than
-/// false. Optional self, job and step fields are not aggregates: a missing
-/// one is absence, and `has()` of it is false.
-fn unread_board_aggregates(board: &BoardFacts) -> Vec<(String, String)> {
-    [
-        ("board.eligible", board.eligible.is_none()),
-        ("board.backlog", board.backlog.is_none()),
-        ("board.in_progress", board.in_progress.is_none()),
-        ("board.blocked", board.blocked.is_none()),
-        ("board.review", board.review.is_none()),
-        ("board.open_runs", board.open_runs.is_none()),
-        ("board.drain_running", board.drain_running.is_none()),
-    ]
-    .into_iter()
-    .filter(|(_, unread)| *unread)
-    .map(|(path, _)| (path.to_string(), UNREAD_BOARD_AGGREGATE.to_string()))
-    .collect()
-}
-
-/// The read path of one named auto-task's history, as [`path_of`] spells it.
-fn auto_task_history_path(name: &str) -> String {
-    format!("auto_tasks['{name}']")
-}
-
-/// The unavailable path a read falls under, with why: the path itself or
-/// anything below it, bare or under `has()`.
-fn unavailable_read<'u>(
-    read: &str,
-    unavailable: &'u [(String, String)],
-) -> Option<(&'u str, &'u str)> {
-    let path = read
-        .strip_prefix("has(")
-        .and_then(|inner| inner.strip_suffix(')'))
-        .unwrap_or(read);
-    unavailable.iter().find_map(|(root, why)| {
-        let below = path
-            .strip_prefix(root.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']));
-        below.then_some((root.as_str(), why.as_str()))
-    })
-}
-
-fn resolve(expr: &IdedExpr, context: &Context<'_, '_>, unavailable: &[(String, String)]) -> Truth {
-    if !unavailable.is_empty() {
-        let mut reads = Vec::new();
-        collect_reads(expr, &mut Vec::new(), &mut reads);
-        if let Some((root, why)) = reads
-            .iter()
-            .find_map(|(path, _)| unavailable_read(path, unavailable))
-        {
-            return Truth::Unknown(format!("{root} is unavailable: {why}"));
-        }
-    }
-    match Value::resolve(expr, context) {
-        Ok(Value::Bool(true)) => Truth::True,
-        Ok(Value::Bool(false)) => Truth::False,
-        Ok(other) => Truth::Unknown(format!("evaluated to {}", json_value(&other))),
-        Err(error) => Truth::Unknown(unknown_reason(&error)),
-    }
-}
-
-fn unknown_reason(error: &cel::ExecutionError) -> String {
-    match error {
-        cel::ExecutionError::NoSuchKey(key) => format!("'{key}' is absent or unavailable"),
-        other => other.to_string(),
-    }
-}
-
-fn clause_node(
-    expr: &IdedExpr,
-    context: &Context<'_, '_>,
-    text: &SourceText,
-    unavailable: &[(String, String)],
-) -> ClauseNode {
-    let truth = resolve(expr, context, unavailable);
-    let chain = ["_&&_", "_||_"].into_iter().find(|operator| {
-        matches!(&expr.expr, Expr::Call(call)
-                if call.target.is_none() && call.func_name == *operator)
-    });
-    let (operator, children, operands) = match chain {
-        Some(operator) => (
-            Some(if operator == "_&&_" { "and" } else { "or" }),
-            flatten(expr, operator)
-                .into_iter()
-                .map(|operand| clause_node(operand, context, text, unavailable))
-                .collect(),
-            Vec::new(),
-        ),
-        None => (None, Vec::new(), operands(expr, context, unavailable)),
-    };
-    ClauseNode {
-        text: text.of(expr),
-        operator,
-        value: truth.label(),
-        reason: truth.reason(),
-        operands,
-        children,
-    }
-}
-
-/// The variables an expression may read from outside a comprehension.
-const ROOTS: &[&str] = &["task", "tasks", "auto_tasks", "board", "self", "now"];
-
-/// The maximal reads in a leaf clause, each with its value.
-fn operands(
-    expr: &IdedExpr,
-    context: &Context<'_, '_>,
-    unavailable: &[(String, String)],
-) -> Vec<OperandValue> {
-    let mut reads = Vec::new();
-    collect_reads(expr, &mut Vec::new(), &mut reads);
-    let mut seen = Vec::<String>::new();
-    reads
-        .into_iter()
-        .filter_map(|(path, read)| {
-            if seen.contains(&path) {
-                return None;
-            }
-            seen.push(path.clone());
-            if let Some((_, why)) = unavailable_read(&path, unavailable) {
-                return Some(OperandValue {
-                    path,
-                    value: serde_json::Value::Null,
-                    unavailable: Some(why.to_string()),
-                });
-            }
-            let (value, unavailable) = match Value::resolve(read, context) {
-                Ok(value) => (json_value(&value), None),
-                Err(cel::ExecutionError::NoSuchKey(_)) => {
-                    (serde_json::Value::Null, Some("absent".to_string()))
-                }
-                Err(error) => (serde_json::Value::Null, Some(unknown_reason(&error))),
-            };
-            Some(OperandValue {
-                path,
-                value,
-                unavailable,
-            })
-        })
-        .collect()
-}
-
-fn collect_reads<'e>(
-    expr: &'e IdedExpr,
-    locals: &mut Vec<String>,
-    reads: &mut Vec<(String, &'e IdedExpr)>,
-) {
-    if let Expr::Select(select) = &expr.expr
-        && select.test
-    {
-        // `has(p.f)` reads whether `p.f` is present.
-        if let Some(operand) = path_of(&select.operand)
-            && is_root_read(&operand, locals)
-        {
-            reads.push((format!("has({operand}.{})", select.field), expr));
-            return;
-        }
-    }
-    if let Some(path) = path_of(expr)
-        && is_root_read(&path, locals)
-    {
-        reads.push((path, expr));
-        return;
-    }
-    if let Expr::Comprehension(comprehension) = &expr.expr {
-        collect_reads(&comprehension.iter_range, locals, reads);
-        collect_reads(&comprehension.accu_init, locals, reads);
-        let depth = locals.len();
-        locals.push(comprehension.iter_var.clone());
-        locals.push(comprehension.accu_var.clone());
-        collect_reads(&comprehension.loop_cond, locals, reads);
-        collect_reads(&comprehension.loop_step, locals, reads);
-        collect_reads(&comprehension.result, locals, reads);
-        locals.truncate(depth);
-        return;
-    }
-    for child in children(expr) {
-        collect_reads(child, locals, reads);
-    }
-}
-
-fn is_root_read(path: &str, locals: &[String]) -> bool {
-    let root = path.split(['.', '[']).next().unwrap_or_default();
-    ROOTS.contains(&root) && !locals.iter().any(|local| local == root)
-}
-
 struct SourceText {
     chars: Vec<char>,
     info: Arc<cel::common::ast::SourceInfo>,
@@ -676,6 +492,196 @@ impl SourceText {
         let written: String = self.chars.get(start..start + length)?.iter().collect();
         (written == field).then(|| start + length - 1)
     }
+}
+
+/// Board aggregates a `None` count leaves unread. The field stays out of the
+/// bound map, and the path is unavailable so `has()` is unknown rather than
+/// false. Optional self, job and step fields are not aggregates: a missing
+/// one is absence, and `has()` of it is false.
+fn unread_board_aggregates(board: &BoardFacts) -> Vec<(String, String)> {
+    [
+        ("board.eligible", board.eligible.is_none()),
+        ("board.backlog", board.backlog.is_none()),
+        ("board.in_progress", board.in_progress.is_none()),
+        ("board.blocked", board.blocked.is_none()),
+        ("board.review", board.review.is_none()),
+        ("board.open_runs", board.open_runs.is_none()),
+        ("board.drain_running", board.drain_running.is_none()),
+    ]
+    .into_iter()
+    .filter(|(_, unread)| *unread)
+    .map(|(path, _)| (path.to_string(), UNREAD_BOARD_AGGREGATE.to_string()))
+    .collect()
+}
+
+/// The read path of one named auto-task's history, as [`path_of`] spells it.
+fn auto_task_history_path(name: &str) -> String {
+    format!("auto_tasks['{name}']")
+}
+
+/// The unavailable path a read falls under, with why: the path itself or
+/// anything below it, bare or under `has()`.
+fn unavailable_read<'u>(
+    read: &str,
+    unavailable: &'u [(String, String)],
+) -> Option<(&'u str, &'u str)> {
+    let path = read
+        .strip_prefix("has(")
+        .and_then(|inner| inner.strip_suffix(')'))
+        .unwrap_or(read);
+    unavailable.iter().find_map(|(root, why)| {
+        let below = path
+            .strip_prefix(root.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']));
+        below.then_some((root.as_str(), why.as_str()))
+    })
+}
+
+fn resolve(expr: &IdedExpr, context: &Context<'_, '_>, unavailable: &[(String, String)]) -> Truth {
+    if !unavailable.is_empty() {
+        let mut reads = Vec::new();
+        collect_reads(expr, &mut Vec::new(), &mut reads);
+        if let Some((root, why)) = reads
+            .iter()
+            .find_map(|(path, _)| unavailable_read(path, unavailable))
+        {
+            return Truth::Unknown(format!("{root} is unavailable: {why}"));
+        }
+    }
+    let cost = cost::estimate(expr, context);
+    if cost > MAX_EVALUATION_COST {
+        return Truth::Unknown(format!(
+            "evaluation cost {cost} exceeds the limit of {MAX_EVALUATION_COST}"
+        ));
+    }
+    match Value::resolve(expr, context) {
+        Ok(Value::Bool(true)) => Truth::True,
+        Ok(Value::Bool(false)) => Truth::False,
+        Ok(other) => Truth::Unknown(format!("evaluated to {}", json_value(&other))),
+        Err(error) => Truth::Unknown(unknown_reason(&error)),
+    }
+}
+
+fn unknown_reason(error: &cel::ExecutionError) -> String {
+    match error {
+        cel::ExecutionError::NoSuchKey(key) => format!("'{key}' is absent or unavailable"),
+        other => other.to_string(),
+    }
+}
+
+fn clause_node(
+    expr: &IdedExpr,
+    context: &Context<'_, '_>,
+    text: &SourceText,
+    unavailable: &[(String, String)],
+) -> ClauseNode {
+    let truth = resolve(expr, context, unavailable);
+    let chain = ["_&&_", "_||_"].into_iter().find(|operator| {
+        matches!(&expr.expr, Expr::Call(call)
+                if call.target.is_none() && call.func_name == *operator)
+    });
+    let (operator, children, operands) = match chain {
+        Some(operator) => (
+            Some(if operator == "_&&_" { "and" } else { "or" }),
+            flatten(expr, operator)
+                .into_iter()
+                .map(|operand| clause_node(operand, context, text, unavailable))
+                .collect(),
+            Vec::new(),
+        ),
+        None => (None, Vec::new(), operands(expr, context, unavailable)),
+    };
+    ClauseNode {
+        text: text.of(expr),
+        operator,
+        value: truth.label(),
+        reason: truth.reason(),
+        operands,
+        children,
+    }
+}
+
+/// The maximal reads in a leaf clause, each with its value.
+fn operands(
+    expr: &IdedExpr,
+    context: &Context<'_, '_>,
+    unavailable: &[(String, String)],
+) -> Vec<OperandValue> {
+    let mut reads = Vec::new();
+    collect_reads(expr, &mut Vec::new(), &mut reads);
+    let mut seen = Vec::<String>::new();
+    reads
+        .into_iter()
+        .filter_map(|(path, read)| {
+            if seen.contains(&path) {
+                return None;
+            }
+            seen.push(path.clone());
+            if let Some((_, why)) = unavailable_read(&path, unavailable) {
+                return Some(OperandValue {
+                    path,
+                    value: serde_json::Value::Null,
+                    unavailable: Some(why.to_string()),
+                });
+            }
+            let (value, unavailable) = match Value::resolve(read, context) {
+                Ok(value) => (json_value(&value), None),
+                Err(cel::ExecutionError::NoSuchKey(_)) => {
+                    (serde_json::Value::Null, Some("absent".to_string()))
+                }
+                Err(error) => (serde_json::Value::Null, Some(unknown_reason(&error))),
+            };
+            Some(OperandValue {
+                path,
+                value,
+                unavailable,
+            })
+        })
+        .collect()
+}
+
+fn collect_reads<'e>(
+    expr: &'e IdedExpr,
+    locals: &mut Vec<String>,
+    reads: &mut Vec<(String, &'e IdedExpr)>,
+) {
+    if let Expr::Select(select) = &expr.expr
+        && select.test
+    {
+        // `has(p.f)` reads whether `p.f` is present.
+        if let Some(operand) = path_of(&select.operand)
+            && is_root_read(&operand, locals)
+        {
+            reads.push((format!("has({operand}.{})", select.field), expr));
+            return;
+        }
+    }
+    if let Some(path) = path_of(expr)
+        && is_root_read(&path, locals)
+    {
+        reads.push((path, expr));
+        return;
+    }
+    if let Expr::Comprehension(comprehension) = &expr.expr {
+        collect_reads(&comprehension.iter_range, locals, reads);
+        collect_reads(&comprehension.accu_init, locals, reads);
+        let depth = locals.len();
+        locals.push(comprehension.iter_var.clone());
+        locals.push(comprehension.accu_var.clone());
+        collect_reads(&comprehension.loop_cond, locals, reads);
+        collect_reads(&comprehension.loop_step, locals, reads);
+        collect_reads(&comprehension.result, locals, reads);
+        locals.truncate(depth);
+        return;
+    }
+    for child in children(expr) {
+        collect_reads(child, locals, reads);
+    }
+}
+
+fn is_root_read(path: &str, locals: &[String]) -> bool {
+    let root = path.split(['.', '[']).next().unwrap_or_default();
+    ROOTS.contains(&root) && !locals.iter().any(|local| local == root)
 }
 
 /// Brackets opened and not closed in `text`, outside string literals.

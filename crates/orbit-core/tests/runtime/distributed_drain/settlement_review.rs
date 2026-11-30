@@ -1,7 +1,7 @@
 //! Refused settlements cannot create ledgers or replace operator reset history.
 
 use super::*;
-use orbit_store::contracts::{ClaimAttribution, ClaimedReviewCarry, ReviewResetRequest};
+use orbit_store::contract::{ClaimAttribution, ClaimedReviewCarry, ReviewResetRequest};
 use orbit_types::workflow::{ReviewBudget, ReviewLedger};
 
 fn session(machine: &str) -> ToolSessionContext {
@@ -45,28 +45,36 @@ fn mutation(fail: bool, evidence: ClaimEvidence) -> ClaimMutation {
 fn reset(pair: &Pair, ledger: &ReviewLedger) -> ReviewLedger {
     pair.wire
         .owner
-        .review_store()
+        .sqlite_store()
         .unwrap()
-        .review_reset(
-            &pair.wire.owner.workspace_id().unwrap(),
-            &ReviewResetRequest {
-                lineage_key: &ledger.lineage_key,
-                task_id: &ledger.task_ids[0],
-                reason: "operator authorized another attempt",
-                actor: "operator",
-                budget: None,
-                now: Utc::now(),
-            },
-        )
+        .write(|tx| {
+            orbit_core::test_support::review_ledger::review_reset(
+                tx,
+                &pair.wire.owner.workspace_id().unwrap(),
+                &ReviewResetRequest {
+                    lineage_key: &ledger.lineage_key,
+                    task_id: &ledger.task_ids[0],
+                    reason: "operator authorized another attempt",
+                    actor: "operator",
+                    budget: None,
+                    now: Utc::now(),
+                },
+            )
+        })
         .unwrap()
 }
 
 fn read(pair: &Pair, key: &str) -> Option<ReviewLedger> {
     pair.wire
         .owner
-        .review_store()
+        .sqlite_store()
         .unwrap()
-        .review_ledger(&pair.wire.owner.workspace_id().unwrap(), key)
+        .read()
+        .and_then(|snapshot| {
+            snapshot
+                .review()
+                .ledger(&pair.wire.owner.workspace_id().unwrap(), key)
+        })
         .unwrap()
 }
 
@@ -83,34 +91,38 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             let ledger = &original.claimed_review.as_ref().unwrap().ledgers[0];
             pair.wire
                 .owner
-                .review_store()
+                .sqlite_store()
                 .unwrap()
-                .review_import_claimed_ledger(&pair.wire.owner.workspace_id().unwrap(), ledger)
+                .write(|tx| {
+                    orbit_core::test_support::review_ledger::import_claimed_ledger(
+                        tx,
+                        &pair.wire.owner.workspace_id().unwrap(),
+                        ledger,
+                    )
+                })
                 .unwrap();
             let before = reset(&pair, ledger);
             if refusal == "replay" {
-                pair.wire
-                    .owner
-                    .serve_claim_settle(
-                        &session(FOLLOWER),
-                        &claim.claim_id,
-                        Some(&leaf),
-                        mutation(fail, original.clone()),
-                        ClaimAttribution::default(),
-                    )
-                    .unwrap();
+                orbit_core::unit::distributed::serve_claim_settle(
+                    &pair.wire.owner,
+                    &session(FOLLOWER),
+                    &claim.claim_id,
+                    Some(&leaf),
+                    mutation(fail, original.clone()),
+                    ClaimAttribution::default(),
+                )
+                .unwrap();
             } else if refusal == "revoked" {
-                pair.wire
-                    .owner
-                    .recover_claim_as_operator(
-                        &claim.claim_id,
-                        "running",
-                        orbit_types::task::TaskStatus::Backlog,
-                        "operator",
-                        "operator revoked attempt",
-                        ("operator-recover", "operator-recover"),
-                    )
-                    .unwrap();
+                orbit_core::app::review::recover_claim_as_operator(
+                    &pair.wire.owner,
+                    &claim.claim_id,
+                    "running",
+                    orbit_types::task::TaskStatus::Backlog,
+                    "operator",
+                    "operator revoked attempt",
+                    ("operator-recover", "operator-recover"),
+                )
+                .unwrap();
             }
             let mut incoming = original.clone();
             let carry = incoming.claimed_review.as_mut().unwrap();
@@ -121,21 +133,19 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             carry.ledgers = vec![missing.clone(), replacement];
             let claims_before = pair.owner_claims();
             let task_before = pair.owner_task(&claim.task_id);
-            let error = pair
-                .wire
-                .owner
-                .serve_claim_settle(
-                    &session(if refusal == "machine" {
-                        "hm_other"
-                    } else {
-                        FOLLOWER
-                    }),
-                    &claim.claim_id,
-                    Some(if refusal == "run" { "wrong-run" } else { &leaf }),
-                    mutation(fail, incoming),
-                    ClaimAttribution::default(),
-                )
-                .expect_err("unauthorized or changed settlement must be refused");
+            let error = orbit_core::unit::distributed::serve_claim_settle(
+                &pair.wire.owner,
+                &session(if refusal == "machine" {
+                    "hm_other"
+                } else {
+                    FOLLOWER
+                }),
+                &claim.claim_id,
+                Some(if refusal == "run" { "wrong-run" } else { &leaf }),
+                mutation(fail, incoming),
+                ClaimAttribution::default(),
+            )
+            .expect_err("unauthorized or changed settlement must be refused");
             if refusal == "replay" {
                 assert!(
                     matches!(&error, OrbitError::InvalidInput(s) if s == "mutation_mismatch"),
@@ -185,16 +195,15 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
                 _ => carry.executor_machine_id = "hm_other".into(),
             }
             carry.ledgers.push(unrelated.clone());
-            pair.wire
-                .owner
-                .serve_claim_settle(
-                    &session(FOLLOWER),
-                    &claim.claim_id,
-                    Some(&leaf),
-                    mutation(fail, incoming),
-                    ClaimAttribution::default(),
-                )
-                .expect_err("a foreign carry must be refused before any mutation");
+            orbit_core::unit::distributed::serve_claim_settle(
+                &pair.wire.owner,
+                &session(FOLLOWER),
+                &claim.claim_id,
+                Some(&leaf),
+                mutation(fail, incoming),
+                ClaimAttribution::default(),
+            )
+            .expect_err("a foreign carry must be refused before any mutation");
             assert_eq!(read(&pair, &ledger.lineage_key), None);
             assert_eq!(read(&pair, &unrelated.lineage_key), None);
             assert_eq!(pair.owner_task(&claim.task_id), task_before);

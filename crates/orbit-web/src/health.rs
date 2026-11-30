@@ -12,17 +12,16 @@
 //! the detailed form. Checks probe only workspaces the server actually has
 //! open (see `DashboardState::open_runtimes`).
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_cmd::DoctorCommands;
-use orbit_core::OrbitRuntime;
+use orbit_core::Core;
+use orbit_core::app::doctor;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::log_format::resolve_log_path;
 use crate::state::DashboardState;
@@ -68,7 +67,7 @@ pub(crate) async fn healthz(
     if query.detailed != Some(true) {
         return (StatusCode::OK, "ok").into_response();
     }
-    let log_path = resolve_log_path(None).map_err(|error| error.to_string());
+    let log_path = resolve_log_path(None, state.env()).map_err(|error| error.to_string());
     detailed_response(&state, log_path).await
 }
 
@@ -117,13 +116,16 @@ async fn detailed_response(state: &DashboardState, log_path: Result<PathBuf, Str
 }
 
 /// Store SQLite accepts writes: `BEGIN IMMEDIATE` + rollback, no mutation.
-async fn store_writable_check(workspace: String, runtime: Arc<OrbitRuntime>) -> CheckOutcome {
-    let outcome = run_blocking_check(move || {
-        runtime
-            .health_check_store_writable()
-            .map_err(|error| error.to_string())
-    })
-    .await;
+async fn store_writable_check(workspace: String, runtime: Arc<Core>) -> CheckOutcome {
+    let outcome =
+        run_blocking_check(
+            move || match doctor::exec(&runtime, doctor::Command::StoreWritable) {
+                Ok(doctor::Outcome::StoreWritable(detail)) => Ok(detail),
+                Ok(_) => Err("store write probe answered another outcome".to_string()),
+                Err(error) => Err(error.to_string()),
+            },
+        )
+        .await;
     match outcome {
         Ok(detail) => CheckOutcome {
             name: "sqlite_writable",

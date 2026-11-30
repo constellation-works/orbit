@@ -1,7 +1,8 @@
 ---
 title: Auto-tasks — Vision
 owner: claude
-last_updated: 2026-10-29
+created_date: 2026-07-12
+updated_date: 2026-10-29
 last_validated: 2026-11-03
 status: Accepted
 feature: auto-tasks
@@ -9,7 +10,7 @@ doc_role: vision
 type: design
 summary: Forward-looking directions for the auto-task primitive — cross-workspace scope, richer templates, and dispatch coupling.
 tags: [auto-tasks]
-paths: ["crates/orbit-core/src/application/auto_tasks/**"]
+paths: ["crates/orbit-core/src/app/auto_task/**"]
 related_features: [auto-tasks, routines]
 related_artifacts: [ORB-10149, ORB-11315, ORB-12237]
 ---

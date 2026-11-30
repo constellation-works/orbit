@@ -12,11 +12,10 @@
 
 use orbit_types::workflow::{AutoTaskReceipt, AutoTaskStepRecord, AutoTaskStepStatus, ParkedWait};
 
+use super::*;
 use crate::context::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest,
 };
-
-use super::*;
 
 /// Run one pass of an `auto-task:` step. A settled step returns its outcome;
 /// an unsettled one returns [`DispatchError::AutoTaskParked`].
@@ -277,7 +276,6 @@ fn checkpoint(
 fn settled_outcome(step: &JobV2Step, record: &AutoTaskStepRecord) -> StepOutcome {
     let success = record.status == AutoTaskStepStatus::Done;
     StepOutcome {
-        failure_code: None,
         success,
         output: serde_json::json!({
             "auto_task": record.auto_task,
@@ -298,6 +296,7 @@ fn settled_outcome(step: &JobV2Step, record: &AutoTaskStepRecord) -> StepOutcome
                     .unwrap_or("no accepted completion")
             )
         }),
+        failure_code: None,
     }
 }
 

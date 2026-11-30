@@ -1,18 +1,17 @@
-use std::fs;
-
-use orbit_types::task::TASK_ARTIFACTS_DIR_NAME;
-use tempfile::TempDir;
-
-use super::support;
 use orbit_store::compose::workspace_task_backends;
-use orbit_store::contracts::TaskArtifactUpdateParams;
+use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
-use orbit_store::workflow::task::{
+use orbit_store::migrate::task::{
     ExportSelection, ImportConflictPolicy, export_tasks, import_tasks,
 };
+use orbit_types::task::TASK_ARTIFACTS_DIR_NAME;
 use orbit_types::task::{TaskArtifact, TaskStatus};
+use std::fs;
+use tempfile::TempDir;
+
+use super::support;
 
 /// An archive is untrusted input. A blob that is a link to a host file whose
 /// bytes match the manifest must not be dereferenced and copied into the store.
@@ -41,6 +40,7 @@ fn import_refuses_an_archive_entry_that_is_a_symlink() {
         .upsert_task_artifacts(
             &id,
             TaskArtifactUpdateParams {
+                write_provenance: None,
                 origin: None,
                 actor: "codex".into(),
                 owner_run_id: None,

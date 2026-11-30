@@ -11,9 +11,8 @@
 //! numeric sequence. They stay readable, and [`run_id_role`] reports `None`
 //! for them rather than claiming a role their suffix never encoded.
 
-use std::fmt;
-
 use chrono::{DateTime, Utc};
+use std::fmt;
 
 /// Prefix shared by every job run id.
 const RUN_ID_PREFIX: &str = "jrun-";

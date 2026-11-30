@@ -1,7 +1,6 @@
+use orbit_types::workflow::JobV2;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-use orbit_types::workflow::JobV2;
 
 use super::super::asset_loader::load_job_asset;
 use super::CatalogError;

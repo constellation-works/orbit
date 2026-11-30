@@ -1,20 +1,42 @@
 //! `GET /api/tasks/all`: tasks merged across every registered workspace.
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
-
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::OrbitRuntime;
-use orbit_core::application::task::{TaskCandidateKey, TaskCandidateKeys, TaskListFilter};
+use orbit_core::Core;
+use orbit_core::app::task;
+use orbit_core::app::workspace::{
+    self, AggregateTaskPage, AggregateTaskPages, AggregateTaskRequest, AggregateTaskRow,
+    AggregateTaskSection, AggregateWorkspace, AggregateWorkspaceSource, Command, Outcome,
+    UnavailableWorkspace,
+};
+use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use super::super::pagination::TaskPageQuery;
-use super::super::{bad_request, blocking, server_error};
 use super::fan_out::fan_out;
 use super::list::{abbreviate_home, entry_is_owned};
-use crate::projections::{TaskListProjection, cached_riskiness_model};
-use crate::state::{DashboardState, Pinned, WsEntry};
+use crate::api::pagination::TaskPageQuery;
+use crate::api::{bad_request, blocking, server_error};
+use crate::projections::cached_riskiness_model;
+use crate::state::{DashboardState, Pinned, Ws, WsCore, WsEntry};
+
+/// One workspace an aggregate page opened: its app entry, and the runtime its
+/// row projections still read.
+struct Source {
+    core: Arc<Core>,
+    ws: Ws,
+}
+
+/// Shared rendering state for one `/api/tasks/all` response.
+struct RenderContext<'a> {
+    state: &'a DashboardState,
+    scope: &'a str,
+    entries: &'a [&'a WsEntry],
+    opened: &'a [Result<Source, String>],
+    home: Option<PathBuf>,
+}
 
 /// `GET /api/tasks/all` — dashboard tasks aggregated across active workspaces.
 ///
@@ -55,27 +77,16 @@ pub(in crate::api) async fn list_all_tasks(
         let mut query = query;
         query
             .bind_cursor(&scope)
-            .map_err(orbit_core::OrbitError::InvalidInput)?;
+            .map_err(orbit_common::OrbitError::InvalidInput)?;
         let entries = aggregate_task_entries(&pinned, &query);
         let resume_index = aggregate_resume_index(&entries, &query)?;
-        if query.groups_by_status() {
-            return Ok(all_task_sections_json(
-                &state,
-                &pinned,
-                &query,
-                &scope,
-                &entries,
-                resume_index,
-            ));
-        }
-        let selections = select_workspace_task_pages(&pinned, &entries, &[&query], resume_index);
-        Ok(all_tasks_json(
+        Ok(aggregate_tasks_json(
             &state,
+            &pinned,
             &query,
             &scope,
             &entries,
             resume_index,
-            selections.into_iter().next().unwrap_or_default(),
         ))
     })
     .await
@@ -84,6 +95,56 @@ pub(in crate::api) async fn list_all_tasks(
         Ok(Err(error)) => server_error(error),
         Err(response) => *response,
     }
+}
+
+fn aggregate_tasks_json(
+    state: &DashboardState,
+    pinned: &Pinned,
+    query: &TaskPageQuery,
+    scope: &str,
+    entries: &[&WsEntry],
+    resume_index: usize,
+) -> Result<Value, orbit_common::OrbitError> {
+    let home = orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
+    if query.groups_by_status() {
+        let section_queries = query.status_section_queries();
+        if section_queries.is_empty() {
+            return Ok(json!({
+                "group": "status",
+                "sections": [],
+                "total": 0,
+                "limit": query.limit(),
+                "unavailable": [],
+            }));
+        }
+        let opened = open_workspaces(pinned, entries);
+        let sections = section_queries
+            .iter()
+            .map(|(_, section_query)| section_spec(section_query))
+            .collect();
+        let pages = fetch_aggregate_pages(entries, &opened, sections, resume_index)?;
+        let context = RenderContext {
+            state,
+            scope,
+            entries,
+            opened: &opened,
+            home,
+        };
+        return render_grouped_pages(&context, query, section_queries, pages);
+    }
+    let opened = open_workspaces(pinned, entries);
+    let pages = fetch_aggregate_pages(entries, &opened, vec![section_spec(query)], resume_index)?;
+    let page = pages.sections.into_iter().next().ok_or_else(|| {
+        orbit_common::OrbitError::Execution("aggregate task list answered no page".to_string())
+    })?;
+    let context = RenderContext {
+        state,
+        scope,
+        entries,
+        opened: &opened,
+        home,
+    };
+    render_task_page(&context, query, page)
 }
 
 /// The workspaces `/api/tasks/all` reads, in `/api/workspaces` order.
@@ -103,12 +164,12 @@ fn aggregate_task_entries<'a>(pinned: &'a Pinned, query: &TaskPageQuery) -> Vec<
 fn aggregate_resume_index(
     entries: &[&WsEntry],
     query: &TaskPageQuery,
-) -> Result<usize, orbit_core::OrbitError> {
+) -> Result<usize, orbit_common::OrbitError> {
     let Some(cursor) = query.cursor() else {
         return Ok(0);
     };
     let workspace_id = cursor.workspace_id.as_deref().ok_or_else(|| {
-        orbit_core::OrbitError::InvalidInput(
+        orbit_common::OrbitError::InvalidInput(
             "task cursor predates workspace-ordered pages; reload the list".to_string(),
         )
     })?;
@@ -116,7 +177,7 @@ fn aggregate_resume_index(
         .iter()
         .position(|entry| entry.id == workspace_id)
         .ok_or_else(|| {
-            orbit_core::OrbitError::InvalidInput(
+            orbit_common::OrbitError::InvalidInput(
                 "task cursor names a workspace outside this listing".to_string(),
             )
         })
@@ -133,26 +194,113 @@ fn aggregate_task_scope(pinned: &Pinned) -> String {
     format!("aggregate:{}", workspace_ids.join(","))
 }
 
-/// The `group=status` answer for `/api/tasks/all`: one aggregate page per
-/// status, with the sources any section could not read named once.
-fn all_task_sections_json(
-    state: &DashboardState,
-    pinned: &Pinned,
-    query: &TaskPageQuery,
-    scope: &str,
+fn open_workspaces(pinned: &Pinned, entries: &[&WsEntry]) -> Vec<Result<Source, String>> {
+    fan_out(entries.len(), |index| {
+        let entry = entries[index];
+        if !entry.active {
+            return Err("workspace is unavailable".to_string());
+        }
+        let runtime = pinned.runtime_for(&entry.id).map_err(|_| {
+            tracing::warn!(workspace = %entry.id, "fleet task list could not open a workspace");
+            "failed to open workspace".to_string()
+        })?;
+        Ok(Source {
+            core: WsCore::over(&runtime, pinned.session()).0,
+            ws: Ws(runtime),
+        })
+    })
+}
+
+fn section_spec(query: &TaskPageQuery) -> AggregateTaskSection {
+    AggregateTaskSection {
+        filter: query.filter(),
+        limit: query.limit(),
+        pilot_warnings: query.pilot_warnings(),
+    }
+}
+
+/// Run the one aggregate workspace app operation for this request, or return
+/// empty pages naming every unavailable workspace when no workspace opened.
+fn fetch_aggregate_pages(
     entries: &[&WsEntry],
+    opened: &[Result<Source, String>],
+    sections: Vec<AggregateTaskSection>,
     resume_index: usize,
-) -> Result<Value, orbit_core::OrbitError> {
-    let section_queries = query.status_section_queries();
-    let queries: Vec<_> = section_queries.iter().map(|(_, query)| query).collect();
-    let selections = select_workspace_task_pages(pinned, entries, &queries, resume_index);
-    let mut sections = Vec::new();
+) -> Result<AggregateTaskPages, orbit_common::OrbitError> {
+    let Some((bound_index, bound_core)) = opened.iter().enumerate().find_map(|(index, slot)| {
+        slot.as_ref()
+            .ok()
+            .map(|source| (index, source.core.as_ref()))
+    }) else {
+        return Ok(unavailable_pages(opened, sections.len()));
+    };
+    let workspaces = entries
+        .iter()
+        .zip(opened)
+        .enumerate()
+        .map(|(index, (entry, slot))| AggregateWorkspace {
+            id: entry.id.as_str(),
+            source: match slot {
+                Ok(_) if index == bound_index => AggregateWorkspaceSource::Bound,
+                Ok(source) => AggregateWorkspaceSource::Peer(source.core.as_ref()),
+                Err(error) => AggregateWorkspaceSource::Unavailable(error.clone()),
+            },
+        })
+        .collect();
+    workspace::exec(
+        bound_core,
+        Command::AggregateTasks(AggregateTaskRequest {
+            workspaces,
+            sections,
+            resume_index,
+        }),
+    )
+    .and_then(Outcome::into_aggregate_tasks)
+}
+
+fn unavailable_pages(
+    opened: &[Result<Source, String>],
+    section_count: usize,
+) -> AggregateTaskPages {
+    let unavailable: Vec<UnavailableWorkspace> = opened
+        .iter()
+        .enumerate()
+        .filter_map(|(workspace_index, slot)| {
+            slot.as_ref().err().map(|error| UnavailableWorkspace {
+                workspace_index,
+                error: error.clone(),
+            })
+        })
+        .collect();
+    let sections = (0..section_count)
+        .map(|_| AggregateTaskPage {
+            rows: Vec::new(),
+            total: 0,
+            candidate_count: 0,
+            next_cursor: None,
+            delivery_attention: BTreeMap::new(),
+            run_branches: BTreeMap::new(),
+            dependency_statuses: BTreeMap::new(),
+            unavailable: unavailable.clone(),
+        })
+        .collect();
+    AggregateTaskPages { sections }
+}
+
+/// Render the `group=status` answer for `/api/tasks/all`: one aggregate page
+/// per status, with the sources any section could not read named once.
+fn render_grouped_pages(
+    context: &RenderContext<'_>,
+    query: &TaskPageQuery,
+    section_queries: Vec<(TaskStatus, TaskPageQuery)>,
+    pages: AggregateTaskPages,
+) -> Result<Value, orbit_common::OrbitError> {
+    let mut sections = Vec::with_capacity(section_queries.len());
     let mut total = 0_u64;
     let mut unavailable = Vec::new();
     let mut unavailable_ids = HashSet::new();
-    for ((status, section_query), pages) in section_queries.into_iter().zip(selections) {
-        let mut section =
-            all_tasks_json(state, &section_query, scope, entries, resume_index, pages)?;
+    for ((status, section_query), page) in section_queries.into_iter().zip(pages.sections) {
+        let mut section = render_task_page(context, &section_query, page)?;
         if let Value::Object(map) = &mut section {
             if let Some(Value::Array(sources)) = map.remove("unavailable") {
                 for source in sources {
@@ -179,249 +327,43 @@ fn all_task_sections_json(
     }))
 }
 
-type WorkspaceSelection = Result<(Arc<OrbitRuntime>, TaskCandidateKeys), String>;
-
-/// Visit each workspace once, then transpose the results into section order.
-/// Within each section the workspace order and its individual errors remain
-/// independent of the order in which the workers finish.
-fn select_workspace_task_pages(
-    pinned: &Pinned,
-    entries: &[&WsEntry],
-    queries: &[&TaskPageQuery],
-    resume_index: usize,
-) -> Vec<Vec<WorkspaceSelection>> {
-    let Some(first) = queries.first() else {
-        return Vec::new();
-    };
-    let batch_indexed = queries.len() > 1 && !first.pilot_warnings();
-    let selections = fan_out(entries.len(), |index| {
-        let entry = entries[index];
-        if !entry.active {
-            return Err("workspace is unavailable".to_string());
-        }
-        let runtime = pinned.runtime_for(&entry.id).map_err(|_| {
-            tracing::warn!(workspace = %entry.id, "fleet task list could not open a workspace");
-            "failed to open workspace".to_string()
-        })?;
-        let filters: Vec<_> = queries
-            .iter()
-            .map(|query| workspace_task_filter(query, index, resume_index))
-            .collect();
-        let pages = if batch_indexed {
-            let indexed_pages = runtime.observe_task_candidate_key_pages(&filters).map_err(|error| {
-                tracing::warn!(workspace = %entry.id, %error, "fleet task list skipped a workspace");
-                error.to_string()
-            })?;
-            indexed_pages.unwrap_or_else(|| {
-                filters
-                    .into_iter()
-                    .map(|(filter, limit)| workspace_observed_task_keys(&runtime, &filter, limit))
-                    .collect()
-            })
-        } else {
-            queries
-                .iter()
-                .zip(filters)
-                .map(|(query, (filter, limit))| workspace_task_keys(&runtime, query, filter, limit))
-                .collect()
-        };
-        Ok(pages
-            .into_iter()
-            .map(|page| {
-                page.map(|page| (Arc::clone(&runtime), page))
-                    .map_err(|error| {
-                        tracing::warn!(workspace = %entry.id, %error, "fleet task list skipped a workspace");
-                        error.to_string()
-                    })
-            })
-            .collect::<Vec<_>>())
-    });
-    let mut by_section: Vec<_> = queries
-        .iter()
-        .map(|_| Vec::with_capacity(entries.len()))
-        .collect();
-    for selection in selections {
-        match selection {
-            Ok(pages) => {
-                for (section, page) in by_section.iter_mut().zip(pages) {
-                    section.push(page);
-                }
-            }
-            Err(error) => {
-                for section in &mut by_section {
-                    section.push(Err(error.clone()));
-                }
-            }
-        }
-    }
-    by_section
-}
-
-fn workspace_task_filter(
+fn render_task_page(
+    context: &RenderContext<'_>,
     query: &TaskPageQuery,
-    index: usize,
-    resume_index: usize,
-) -> (TaskListFilter, usize) {
-    match index.cmp(&resume_index) {
-        // Only the total is read from a spent workspace.
-        std::cmp::Ordering::Less => (query.filter_scanning_before(None), 1),
-        std::cmp::Ordering::Equal => (query.filter(), query.limit()),
-        std::cmp::Ordering::Greater => (query.filter_scanning_before(None), query.limit()),
-    }
-}
-
-fn all_tasks_json(
-    state: &DashboardState,
-    query: &TaskPageQuery,
-    scope: &str,
-    entries: &[&WsEntry],
-    resume_index: usize,
-    selections: Vec<WorkspaceSelection>,
-) -> Result<Value, orbit_core::OrbitError> {
-    let home = orbit_common::fs::path::home_dir().ok();
-    let mut candidates = Vec::new();
-    let mut total = 0;
-    let mut remaining = 0;
-    let mut unavailable = Vec::new();
-    let mut unavailable_ids = HashSet::new();
-    for (index, (entry, selection)) in entries.iter().zip(selections).enumerate() {
-        let (runtime, page) = match selection {
-            Ok(selection) => selection,
-            Err(error) => {
-                record_unavailable(&mut unavailable, &mut unavailable_ids, entry, &error);
-                continue;
-            }
-        };
-        total += page.total_without_cursor;
-        if index < resume_index {
-            continue;
-        }
-        remaining += page.total;
-        let mut items = page.items;
-        items.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        for task in items {
-            candidates.push((task, runtime.clone(), *entry));
-        }
-    }
-    candidates.truncate(query.limit());
+    page: AggregateTaskPage,
+) -> Result<Value, orbit_common::OrbitError> {
     let offset = query.offset();
-    let next_offset = offset.saturating_add(candidates.len());
-    let next_cursor = if remaining > candidates.len() {
-        candidates
-            .last()
-            .map(|(task, _, entry)| {
-                query.next_workspace_cursor(
-                    scope,
-                    &entry.id,
-                    task.created_at,
-                    task.id.clone(),
-                    next_offset,
-                )
-            })
-            .transpose()
-            .map_err(|error| {
-                orbit_core::OrbitError::Execution(format!("encode task cursor: {error}"))
-            })?
-    } else {
-        None
-    };
-    let mut rows = Vec::with_capacity(candidates.len());
-    for (task, runtime, entry) in candidates {
-        // Same contract as the per-workspace scan above: one unreadable row
-        // is logged and skipped rather than failing the whole fleet list.
-        match runtime.get_listed_task_row(&task.id) {
-            Ok(Some(row)) => rows.push((row, runtime, entry)),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    workspace = %entry.id,
-                    task = %task.id,
-                    %error,
-                    "fleet task list skipped an unreadable task row"
-                );
-                // The dropped row would look like a new review task when it
-                // returns, unless this read says the workspace was incomplete.
-                record_unavailable(
-                    &mut unavailable,
-                    &mut unavailable_ids,
-                    entry,
-                    &error.to_string(),
-                );
-            }
-        }
-    }
-    // All runtimes in a dashboard share one coordination registry. Read its
-    // global dependency projection once, after hydrating the page.
-    let statuses = rows
-        .first()
-        .map(|(_, runtime, _)| {
-            runtime.dependency_status_index(rows.iter().map(|(row, _, _)| &row.task))
+    let next_offset = offset.saturating_add(page.candidate_count);
+    let next_cursor = page
+        .next_cursor
+        .as_ref()
+        .map(|anchor| {
+            query.next_workspace_cursor(
+                context.scope,
+                &context.entries[anchor.workspace_index].id,
+                anchor.created_at,
+                anchor.task_id.clone(),
+                next_offset,
+            )
         })
-        .transpose()?
-        .unwrap_or_default();
-    // Each workspace's runtime carries its own crew registry; build each one
-    // once for the page rather than once per row.
-    // One batched delivery-run read per workspace for the page's rows.
-    let mut attention_by_workspace: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
-    let mut run_branches_by_workspace: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for (row, runtime, entry) in &rows {
-        let _ = row;
-        if !attention_by_workspace.contains_key(&entry.id) {
-            let workspace_rows = rows
-                .iter()
-                .filter(|(_, _, other)| other.id == entry.id)
-                .map(|(row, _, _)| row);
-            let map = runtime.delivery_attention_map(workspace_rows)?;
-            attention_by_workspace.insert(entry.id.clone(), map);
-            run_branches_by_workspace.insert(
-                entry.id.clone(),
-                runtime.local_run_branches(
-                    rows.iter()
-                        .filter(|(_, _, other)| other.id == entry.id)
-                        .map(|(row, _, _)| row),
-                ),
-            );
-        }
-    }
-    let mut projections: BTreeMap<&str, TaskListProjection> = BTreeMap::new();
-    let mut values = Vec::with_capacity(rows.len());
-    for (row, runtime, entry) in rows {
-        let projection = projections.entry(entry.id.as_str()).or_insert_with(|| {
-            TaskListProjection::new(&runtime)
-                .with_delivery_attention(
-                    attention_by_workspace
-                        .get(&entry.id)
-                        .cloned()
-                        .unwrap_or_default(),
-                )
-                .with_run_branches(
-                    run_branches_by_workspace
-                        .get(&entry.id)
-                        .cloned()
-                        .unwrap_or_default(),
-                )
-                .with_riskiness(
-                    // On the blocking pool: wait for this workspace's model
-                    // as the per-workspace list does.
-                    tokio::runtime::Handle::current()
-                        .block_on(cached_riskiness_model(state, &runtime)),
-                )
-        });
-        let mut value = projection.row_to_json(&runtime, &row, &statuses)?;
-        if let Value::Object(map) = &mut value {
-            map.insert("workspace_id".to_string(), json!(entry.id));
-            map.insert("workspace_name".to_string(), json!(entry.name));
-            map.insert(
-                "workspace_root".to_string(),
-                json!(abbreviate_home(&entry.repo_root, home.as_deref())),
-            );
-        }
-        values.push(value);
-    }
+        .transpose()
+        .map_err(|error| {
+            orbit_common::OrbitError::Execution(format!("encode task cursor: {error}"))
+        })?;
+    let total = page.total;
+    let unavailable: Vec<Value> = page
+        .unavailable
+        .iter()
+        .map(|item| {
+            let entry = context.entries[item.workspace_index];
+            json!({
+                "workspace_id": entry.id,
+                "workspace_name": entry.name,
+                "error": item.error,
+            })
+        })
+        .collect();
+    let values = project_rows(context, page)?;
     Ok(json!({
         "items": values,
         "total": total,
@@ -433,82 +375,63 @@ fn all_tasks_json(
     }))
 }
 
-/// One source `/api/tasks/all` could not read. The first recording wins so a
-/// workspace with several unreadable rows is named once.
-fn record_unavailable(
-    unavailable: &mut Vec<Value>,
-    recorded: &mut HashSet<String>,
-    entry: &WsEntry,
-    error: &str,
-) {
-    if recorded.insert(entry.id.clone()) {
-        unavailable.push(json!({
-            "workspace_id": entry.id,
-            "workspace_name": entry.name,
-            "error": error,
-        }));
+fn project_rows(
+    context: &RenderContext<'_>,
+    mut page: AggregateTaskPage,
+) -> Result<Vec<Value>, orbit_common::OrbitError> {
+    // Rows are rendered a workspace at a time, each by its own task app, and
+    // set back in page order.
+    let mut by_workspace: BTreeMap<usize, (Vec<usize>, Vec<_>)> = BTreeMap::new();
+    for (position, row) in page.rows.into_iter().enumerate() {
+        let AggregateTaskRow {
+            workspace_index,
+            row,
+        } = row;
+        let (positions, rows) = by_workspace.entry(workspace_index).or_default();
+        positions.push(position);
+        rows.push(row);
     }
-}
-
-/// One workspace's candidates for the merge, as ids and creation times. A
-/// filter the task index fully answers is selected there without reading a
-/// single envelope, so only the merged page's bundles are ever opened; the
-/// rest (title search, type, parent, external refs) select over envelopes.
-///
-/// The aggregate is observational — like `/api/job-runs/all`, a dashboard
-/// poll costs reads only — so selection observes settled envelopes without
-/// entering the task-commit boundary: it never queues behind a drain's
-/// exclusive commit sections and never triggers recovery or index repair.
-/// The `pilot_warnings` selection has no observational form and keeps the
-/// coordinated read.
-fn workspace_task_keys(
-    runtime: &OrbitRuntime,
-    query: &TaskPageQuery,
-    filter: TaskListFilter,
-    limit: usize,
-) -> Result<TaskCandidateKeys, orbit_core::OrbitError> {
-    if query.pilot_warnings() {
-        let page = runtime.query_task_rows(&orbit_core::application::task::TaskListQuery {
-            filter,
-            pilot_warnings: true,
-            limit,
-            ..Default::default()
+    let mut values = Vec::new();
+    for (workspace_index, (positions, rows)) in by_workspace {
+        let entry = context.entries[workspace_index];
+        let source = context.opened[workspace_index].as_ref().map_err(|error| {
+            orbit_common::OrbitError::Execution(format!(
+                "missing opened workspace for hydrated row: {error}"
+            ))
         })?;
-        return Ok(TaskCandidateKeys {
-            items: page
-                .items
-                .into_iter()
-                .map(|row| TaskCandidateKey {
-                    id: row.task.id,
-                    created_at: row.task.created_at,
-                })
-                .collect(),
-            total: page.total,
-            total_without_cursor: page.total_without_cursor,
-        });
+        // On the blocking pool: wait for this workspace's model as the
+        // per-workspace list does.
+        let riskiness = tokio::runtime::Handle::current()
+            .block_on(cached_riskiness_model(context.state, &source.ws.0));
+        let rendered = task::exec(
+            &source.core,
+            task::Command::Read(task::Read::Rows(Box::new(task::RowsRead {
+                rows,
+                dependency_statuses: page.dependency_statuses.clone(),
+                delivery_attention: page
+                    .delivery_attention
+                    .remove(&workspace_index)
+                    .unwrap_or_default(),
+                run_branches: page
+                    .run_branches
+                    .remove(&workspace_index)
+                    .unwrap_or_default(),
+                riskiness,
+            }))),
+        )
+        .and_then(task::Outcome::into_rows)?;
+        for (position, mut value) in positions.into_iter().zip(rendered) {
+            if let Value::Object(map) = &mut value {
+                map.insert("workspace_id".to_string(), json!(entry.id));
+                map.insert("workspace_name".to_string(), json!(entry.name));
+                map.insert(
+                    "workspace_root".to_string(),
+                    json!(abbreviate_home(&entry.repo_root, context.home.as_deref())),
+                );
+            }
+            values.push((position, value));
+        }
     }
-    if let Some(keys) = runtime.observe_task_candidate_keys(&filter, limit)? {
-        return Ok(keys);
-    }
-    workspace_observed_task_keys(runtime, &filter, limit)
-}
-
-fn workspace_observed_task_keys(
-    runtime: &OrbitRuntime,
-    filter: &TaskListFilter,
-    limit: usize,
-) -> Result<TaskCandidateKeys, orbit_core::OrbitError> {
-    let page = runtime.observe_task_candidates(filter, limit)?;
-    Ok(TaskCandidateKeys {
-        items: page
-            .items
-            .into_iter()
-            .map(|task| TaskCandidateKey {
-                id: task.id,
-                created_at: task.created_at,
-            })
-            .collect(),
-        total: page.total,
-        total_without_cursor: page.total_without_cursor,
-    })
+    values.sort_by_key(|(position, _)| *position);
+    Ok(values.into_iter().map(|(_, value)| value).collect())
 }

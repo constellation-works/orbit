@@ -80,11 +80,15 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .pair
         .wire
         .owner
-        .review_store()
+        .sqlite_store()
         .unwrap()
-        .review_import_claimed_ledger(&workspace, &ledger)
+        .write(|tx| {
+            orbit_core::test_support::review_ledger::import_claimed_ledger(tx, &workspace, &ledger)
+        })
         .unwrap();
-    let mut state = owner.pair.follower.read_run_state(&first).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&owner.pair.follower, &first)
+        .unwrap()
+        .unwrap();
     state.pipeline["worktree"] = worktree.clone();
     state.pipeline["commit"] = json!({"commit_sha": kept});
     state.final_recovery = Some(FinalRecoveryCheckpoint {
@@ -109,7 +113,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    owner.pair.follower.write_run_state(&first, &state).unwrap();
+    orbit_core::app::run::write_run_state(&owner.pair.follower, &first, &state).unwrap();
     owner.pair.leaf_fails_with(
         &first,
         "review_budget_exhausted: review_minutes_exhausted for this claim's lineage",
@@ -217,8 +221,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         ),
     ];
     for (case, worker) in refusals {
-        let refused = worker
-            .execute_pipeline_run_worker(&next)
+        let refused = orbit_core::app::run::execute_pipeline_run_worker(&worker, &next)
             .expect_err(&format!("{case} must be refused"));
         assert!(
             matches!(refused, OrbitError::PolicyDenied(_)),
@@ -226,10 +229,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         );
         assert_eq!(owner.pair.run_state(&next), JobRunState::Pending, "{case}");
         assert!(
-            owner
-                .pair
-                .follower
-                .read_run_state(&next)
+            orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
                 .unwrap()
                 .is_none_or(|state| state
                     .step_states
@@ -242,12 +242,12 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The implementer is the one scripted step: it leaves the applied
     // candidate as it found it.
     implementer_succeeds(&owner.pair);
-    owner
-        .bound(&next)
-        .execute_pipeline_run_worker(&next)
+    orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
-    let state = owner.pair.follower.read_run_state(&next).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&owner.pair.follower, &next)
+        .unwrap()
+        .unwrap();
     let resumed = &state.pipeline["resume_candidate"];
     assert_eq!(resumed["source_sha"], kept.as_str(), "{resumed}");
     assert_eq!(resumed["source_run_id"], first.as_str(), "{resumed}");

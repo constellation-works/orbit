@@ -1,11 +1,10 @@
 //! Releasing a pin while an updater probes who holds the generation.
 
+use fs2::FileExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
-
-use fs2::FileExt;
 
 use super::super::super::identity::{Access, CompatibilityIdentity, LedgerCompatibility};
 use super::super::super::paths::ADMISSION_LOCK;
@@ -86,7 +85,7 @@ fn an_update_waits_for_a_participant_paused_mid_release() {
     let (outcome_tx, outcome_rx) = mpsc::channel();
     let updater_root = root.clone();
     let updater = std::thread::spawn(move || {
-        let outcome = GenerationUpdate::acquire(&updater_root).map(drop);
+        let outcome = GenerationUpdate::acquire(&crate::Env::capture(), &updater_root).map(drop);
         outcome_tx.send(outcome).expect("report the update");
     });
     await_updater_admission(&root);

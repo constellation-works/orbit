@@ -1,8 +1,7 @@
-//! SIGINT and SIGTERM future shared by the dashboard server and the lease listener.
+//! SIGINT and SIGTERM future the dashboard server awaits to begin graceful shutdown.
 
+use orbit_common::OrbitError;
 use std::future::Future;
-
-use orbit_core::OrbitError;
 
 /// Prepare shutdown notification, installing Unix handlers before returning.
 pub(crate) fn shutdown_signal() -> Result<impl Future<Output = ()> + Send, OrbitError> {

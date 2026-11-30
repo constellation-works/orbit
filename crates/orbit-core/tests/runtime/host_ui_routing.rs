@@ -7,14 +7,15 @@
 
 use std::path::Path;
 
+use orbit_common::OrbitError;
+use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};
-use orbit_core::{
-    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus,
-};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{HostOs, browser_kit_wait};
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -45,7 +46,7 @@ pub(crate) fn write_kit(home: &Path, verified: bool) {
     let shell = root.join(format!("browsers/chromium_headless_shell-{REVISION}"));
     std::fs::create_dir_all(&shell).unwrap();
     std::fs::write(shell.join("INSTALLATION_COMPLETE"), "").unwrap();
-    std::fs::write(shell.join("chrome-headless-shell"), "fixture").unwrap();
+    write_headless_shell(&shell.join("chrome-headless-shell"));
     std::fs::write(root.join("env.sh"), "# fixture\n").unwrap();
     if verified {
         std::fs::write(
@@ -62,6 +63,22 @@ pub(crate) fn write_kit(home: &Path, verified: bool) {
         .unwrap();
     }
 }
+
+/// A stand-in headless shell as the installer leaves it: a regular file a
+/// worker can launch.
+fn write_headless_shell(path: &Path) {
+    std::fs::write(path, "fixture").unwrap();
+    set_mode(path, 0o755);
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: u32) {}
 
 /// A workspace runtime admitting tasks as a host running `os` would, reading
 /// its browser kit from `<root>/kit-home`, which starts empty.
@@ -102,7 +119,7 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -137,7 +154,7 @@ fn exclusion(output: &Value, task: &str) -> Option<(String, String)> {
 }
 
 fn running_drain(runtime: &OrbitRuntime) -> String {
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -150,20 +167,21 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
             None,
         )
         .expect("run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("run state");
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .expect("running");
     run.run_id
 }
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -173,8 +191,9 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 /// A host whose kit is absent, or present but never verified, withholds a
@@ -206,7 +225,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     );
 
     let drain = running_drain(&linux);
-    let wave = linux
+    let wave = orbit_core::test_support::EngineHost::new(&linux)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -216,8 +235,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([topical.id]), "{wave}");
     // `orbit run show` and the dashboard Drain card read the drain's last pass.
-    let pass = linux
-        .read_run_state(&drain)
+    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -231,7 +249,9 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     assert_eq!(waiting.reason.as_deref(), Some("browser_kit_missing"));
     assert_eq!(waiting.detail.as_deref(), Some(wait.as_str()));
 
-    let readiness = linux.workspace_auto_readiness(&[], None, 50, &[]).unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&linux, &[], None, 50, &[])
+            .unwrap();
     let entry = readiness["tasks"]
         .as_array()
         .unwrap()
@@ -273,7 +293,32 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         exclusion(&backlog(&linux), &ui.id).map(|(reason, _)| reason),
         Some("browser_kit_missing".to_string())
     );
-    std::fs::write(executable, "fixture").unwrap();
+    write_headless_shell(&executable);
+    assert_eq!(
+        orbit_core::bootstrap::browser_kit::worker_env_for_home(&kit_home).len(),
+        orbit_core::bootstrap::browser_kit::WORKER_ENV_NAMES.len(),
+        "a verified, executable kit is exported to workers"
+    );
+
+    // A shell that lost its execute bits after the recorded verify is no
+    // longer a kit workers can launch: routing and worker exports drop it.
+    #[cfg(unix)]
+    {
+        set_mode(&executable, 0o644);
+        assert_eq!(
+            exclusion(&backlog(&linux), &ui.id).map(|(reason, _)| reason),
+            Some("browser_kit_missing".to_string())
+        );
+        assert!(
+            matches!(ship(&linux, &ui.id), OrbitError::PolicyDenied(_)),
+            "a non-executable kit refuses the ui task's ship"
+        );
+        assert!(
+            orbit_core::bootstrap::browser_kit::worker_env_for_home(&kit_home).is_empty(),
+            "a non-executable kit exports nothing to workers"
+        );
+        set_mode(&executable, 0o755);
+    }
     let next = backlog(&linux);
     assert_eq!(admitted(&next), vec![ui.id.clone(), topical.id], "{next}");
     assert!(linux.browser_kit_backlog_waits().unwrap().is_empty());

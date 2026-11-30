@@ -1,20 +1,103 @@
 //! Age-based `.orbit/tmp` pruning by the worktree GC job, through the real
 //! CLI with disposable workspace state.
 
+#[cfg(target_os = "linux")]
+mod held {
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    struct Process(Child);
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn an_entry_a_live_process_has_open_or_uses_as_its_cwd_is_skipped_and_reported() {
+        let fixture = Fixture::new();
+        let tmp = fixture.tmp();
+        fs::create_dir_all(tmp.join("held-cwd")).unwrap();
+        fs::create_dir_all(tmp.join("held-open")).unwrap();
+        fs::write(tmp.join("held-open/data"), b"data").unwrap();
+        fs::write(tmp.join("idle"), b"idle").unwrap();
+
+        let in_cwd = Process(
+            Command::new("sleep")
+                .arg("300")
+                .current_dir(tmp.join("held-cwd"))
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        // `exec` replaces the shell, so fd 3 belongs to `sleep` itself.
+        let with_open_file = Process(
+            Command::new("sh")
+                .current_dir(&fixture.work)
+                .args(["-c", "exec sleep 300 3< .orbit/tmp/held-open/data"])
+                .stdin(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let fd = PathBuf::from(format!("/proc/{}/fd/3", with_open_file.0.id()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while fs::read_link(&fd).is_err() {
+            assert!(Instant::now() < deadline, "the shell never opened the file");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        for name in [
+            "held-cwd/",
+            "held-open/data",
+            "held-open",
+            "held-cwd",
+            "idle",
+        ] {
+            let path = tmp.join(name);
+            if path.exists() {
+                age(&path, 48);
+            }
+        }
+
+        let reap = fixture.gc(&[]);
+        let scratch = &reap["scratch"];
+        assert_eq!(scratch["entries_removed"], 1, "{reap}");
+        assert_eq!(scratch["entries_skipped"], 2, "{reap}");
+        assert_eq!(entry(scratch, &tmp, "idle")["action"], "removed");
+        for name in ["held-cwd", "held-open"] {
+            let skipped = entry(scratch, &tmp, name);
+            assert_eq!(skipped["action"], "skipped", "{name}");
+            assert!(
+                skipped["reason"].as_str().unwrap().contains("live process"),
+                "{name}: {skipped}"
+            );
+            assert!(tmp.join(name).exists(), "{name} was removed while held");
+        }
+
+        drop((in_cwd, with_open_file));
+        let after = fixture.gc(&[]);
+        assert_eq!(after["scratch"]["entries_removed"], 2, "{after}");
+        assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
+    }
+}
+
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::test_support::fixture_engine::HostEnvironment;
+use orbit_types::workflow::PipelineState;
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
 use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use orbit_core::OrbitRuntime;
-use orbit_engine::RuntimeHost;
-use orbit_types::workflow::PipelineState;
-use rusqlite::{Connection, params};
-use serde_json::{Value, json};
 
 use crate::fixture_crew;
 
@@ -114,9 +197,7 @@ impl Fixture {
         ).unwrap();
         let mut state = PipelineState::new("jrun-scratch-retrying".into(), "fixture".into(), input);
         state.record_pipeline_output("saved", json!({"artifact": self.tmp().join("from-state")}));
-        runtime
-            .write_run_state("jrun-scratch-retrying", &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&runtime, "jrun-scratch-retrying", &state).unwrap();
     }
 
     /// Run the shipped worktree GC job and return the reap step's output.
@@ -139,25 +220,25 @@ impl Fixture {
         if inputs.is_empty() {
             return run["pipeline"]["reap"].clone();
         }
-        let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
-            orbit_core::runtime::OrbitRuntimeRoots {
+        let runtime =
+            orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
                 global_root: self.home.join(".orbit"),
                 shared_root: self.work.join(".orbit"),
                 local_root: self.work.join(".orbit"),
-            },
+            })
+            .map(orbit_core::composition::Opening::into_runtime)
+            .expect("registered scratch GC runtime");
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &runtime,
+            &[run["run_id"]
+                .as_str()
+                .expect("submitted GC run")
+                .to_string()],
+            30,
+            1,
+            None,
         )
-        .expect("registered scratch GC runtime");
-        let waited = runtime
-            .wait_pipeline_runs(
-                &[run["run_id"]
-                    .as_str()
-                    .expect("submitted GC run")
-                    .to_string()],
-                30,
-                1,
-                None,
-            )
-            .expect("wait for the actual submitted scratch GC job");
+        .expect("wait for the actual submitted scratch GC job");
         let entry = waited
             .results
             .into_iter()
@@ -165,7 +246,7 @@ impl Fixture {
             .expect("scratch GC wait entry");
         assert_eq!(
             entry.status,
-            orbit_core::PipelineWaitStatus::Success,
+            orbit_core::app::run::PipelineWaitStatus::Success,
             "scratch GC job failed: {entry:?}"
         );
         entry.pipeline.expect("scratch GC pipeline")["reap"].clone()
@@ -380,95 +461,16 @@ fn unreadable_retrying_inventory_or_state_prevents_all_scratch_deletion() {
         assert_eq!(fixture.db().execute(sql, []).unwrap(), 1);
         // Use the public GC host boundary so corrupt inventory cannot be
         // rejected earlier by the CLI's own run submission or observation.
-        let error = RuntimeHost::gc_scratch(&runtime, 0).unwrap_err();
-        assert!(matches!(error, orbit_core::OrbitError::Store(_)), "{error}");
+        let error =
+            HostEnvironment::gc_scratch(&orbit_core::test_support::EngineHost::new(&runtime), 0)
+                .unwrap_err();
+        assert!(
+            matches!(error, orbit_common::OrbitError::Store(_)),
+            "{error}"
+        );
         for name in ["from-input", "from-state", "unrelated"] {
             assert_eq!(fs::read(fixture.tmp().join(name)).unwrap(), name.as_bytes());
         }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod held {
-    use std::process::{Child, Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    use super::*;
-
-    struct Process(Child);
-
-    impl Drop for Process {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    #[test]
-    fn an_entry_a_live_process_has_open_or_uses_as_its_cwd_is_skipped_and_reported() {
-        let fixture = Fixture::new();
-        let tmp = fixture.tmp();
-        fs::create_dir_all(tmp.join("held-cwd")).unwrap();
-        fs::create_dir_all(tmp.join("held-open")).unwrap();
-        fs::write(tmp.join("held-open/data"), b"data").unwrap();
-        fs::write(tmp.join("idle"), b"idle").unwrap();
-
-        let in_cwd = Process(
-            Command::new("sleep")
-                .arg("300")
-                .current_dir(tmp.join("held-cwd"))
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-        // `exec` replaces the shell, so fd 3 belongs to `sleep` itself.
-        let with_open_file = Process(
-            Command::new("sh")
-                .current_dir(&fixture.work)
-                .args(["-c", "exec sleep 300 3< .orbit/tmp/held-open/data"])
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
-        let fd = PathBuf::from(format!("/proc/{}/fd/3", with_open_file.0.id()));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while fs::read_link(&fd).is_err() {
-            assert!(Instant::now() < deadline, "the shell never opened the file");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-
-        for name in [
-            "held-cwd/",
-            "held-open/data",
-            "held-open",
-            "held-cwd",
-            "idle",
-        ] {
-            let path = tmp.join(name);
-            if path.exists() {
-                age(&path, 48);
-            }
-        }
-
-        let reap = fixture.gc(&[]);
-        let scratch = &reap["scratch"];
-        assert_eq!(scratch["entries_removed"], 1, "{reap}");
-        assert_eq!(scratch["entries_skipped"], 2, "{reap}");
-        assert_eq!(entry(scratch, &tmp, "idle")["action"], "removed");
-        for name in ["held-cwd", "held-open"] {
-            let skipped = entry(scratch, &tmp, name);
-            assert_eq!(skipped["action"], "skipped", "{name}");
-            assert!(
-                skipped["reason"].as_str().unwrap().contains("live process"),
-                "{name}: {skipped}"
-            );
-            assert!(tmp.join(name).exists(), "{name} was removed while held");
-        }
-
-        drop((in_cwd, with_open_file));
-        let after = fixture.gc(&[]);
-        assert_eq!(after["scratch"]["entries_removed"], 2, "{after}");
-        assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
     }
 }
 

@@ -1,7 +1,8 @@
 ---
 title: State Compatibility — Decisions
 owner: claude
-last_updated: 2026-10-26
+created_date: 2026-09-13
+updated_date: 2026-10-26
 last_validated: 2026-10-26
 status: Draft
 feature: state-compatibility
@@ -9,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Why forward compatibility is declared by the writing binary rather than inferred from a version number, why read-compatible store opens are enforced read-only by SQLite itself, when a compatibility path may be deleted, and why every SQLite schema change goes through one frozen, versioned ledger per database.
 tags: [state-compatibility, migrations, upgrades]
-paths: ["crates/orbit-store/src/contracts/compat.rs", "crates/orbit-store/src/driver/sqlite/connection.rs", "crates/orbit-store/src/workflow/layout/marker.rs", "crates/orbit-store/src/driver/sqlite/migration/**", "crates/orbit-store/src/driver/sqlite/task_registry/schema.rs"]
+paths: ["crates/orbit-common/src/storage/compatibility.rs", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-store/src/workflow/layout/marker.rs", "crates/orbit-store/src/driver/sqlite/task_index/schema/open.rs"]
 related_features: [state-compatibility]
 related_artifacts: [ORB-12434, ORB-15732, ORB-15729]
 ---
@@ -21,7 +22,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 ## Compatibility is declared by the binary that migrates, never inferred from the version number
 
 **Recorded:** 2026-09 · [ORB-12434]
-**Code anchors:** `crates/orbit-store/src/contracts/compat.rs::evaluate_newer_state`, `crates/orbit-store/src/workflow/layout/marker.rs::write_compat_record`, `crates/orbit-store/src/driver/sqlite/migration/ledger/compatibility.rs::write_compat_record`
+**Code anchors:** `crates/orbit-common/src/storage/compatibility.rs::evaluate_newer_state`, `crates/orbit-store/src/workflow/layout/marker.rs::write_compat_record`, `crates/orbit-common/src/storage/sqlite/ledger/compatibility.rs::write_compat_record`
 
 ### Context
 
@@ -76,7 +77,7 @@ when in doubt.
 ## A read-compatible store open is pinned read-only in SQLite, not by convention
 
 **Recorded:** 2026-09 · [ORB-12434]
-**Code anchors:** `crates/orbit-store/src/driver/sqlite/connection.rs::Store::open`, `crates/orbit-store/src/driver/sqlite/connection.rs::Store::refuse_forward_compatible_write`
+**Code anchors:** `crates/orbit-store/src/driver/sqlite/host/connection.rs::Store::open`, `crates/orbit-store/src/driver/sqlite/host/connection.rs::Store::refuse_forward_compatible_write`
 
 ### Context
 
@@ -166,7 +167,7 @@ applies this rule.
 ## One versioned ledger per SQLite database, with frozen migration bodies
 
 **Recorded:** 2026-10-12 · [ORB-15729]
-**Code anchors:** `crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs::MIGRATIONS`, `crates/orbit-store/src/driver/sqlite/migration/baseline.rs::apply_baseline_schema`, `crates/orbit-store/src/driver/sqlite/migration/audit_events.rs::ensure_audit_events_schema_v15`, `crates/orbit-store/src/driver/sqlite/task_registry/ledger.rs::MIGRATIONS`, `crates/orbit-store/src/driver/sqlite/task_registry/baseline.rs::apply_registry_baseline`, `crates/orbit-store/src/driver/sqlite/migration/feature.rs::FeatureMigration`
+**Code anchors:** `crates/orbit-store/src/driver/sqlite/host/schema/mod.rs::MIGRATIONS`, `crates/orbit-store/src/driver/sqlite/host/schema/baseline.rs::apply_baseline_schema`, `crates/orbit-store/src/driver/sqlite/host/schema/audit_events.rs::ensure_audit_events_schema_v15`, `crates/orbit-store/src/driver/sqlite/task_index/schema/mod.rs::MIGRATIONS`, `crates/orbit-store/src/driver/sqlite/task_index/schema/baseline.rs::apply_registry_baseline`, `crates/orbit-store/src/driver/sqlite/host/schema/feature_schema_meta.rs::FeatureMigration`
 
 ### Context
 
@@ -217,8 +218,8 @@ The alternatives considered:
 
 ### Decision
 
-There is one schema-evolution mechanism: the store ledger engine in
-`migration/ledger/mod.rs`. It is an append-only registry of
+There is one schema-evolution mechanism. The ledger engine now lives in
+`crates/orbit-common/src/storage/sqlite/ledger/`. It runs an append-only registry of
 `Migration { version, name, compat, apply }` entries. Each entry commits in one
 `BEGIN IMMEDIATE` transaction with its `schema_meta` ledger row and its
 `migration.compat` record. The rules, for any Orbit SQLite database whose
@@ -345,7 +346,7 @@ would refuse or misread:
   schema; the envelope stamps are one. The recovery authority's
   `authority.db` (`orbit-core`) holds authority and now uses the shared engine
   through `orbit-store::maintenance::migration`, with its own additive v1
-  ledger in `runtime/recovery_authority/schema.rs`. The frozen baseline
+  ledger in `driver/sqlite/authority/schema/mod.rs`. The frozen baseline
   creates all five shipped tables, including the former first-use worker
   bindings, without reshaping any pre-ledger table. Its `schema_meta` ledger
   and `migration.compat` record stay in the protected file; root validation,

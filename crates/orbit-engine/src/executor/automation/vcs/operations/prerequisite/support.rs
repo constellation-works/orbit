@@ -1,7 +1,6 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::path::Path;
 
 use super::super::super::completion_deadline::Deadline;
 
@@ -9,11 +8,13 @@ pub(in super::super) fn unreadable(reason: &str) -> OrbitError {
     OrbitError::workflow_evidence_unavailable(reason)
 }
 pub(in super::super) fn api(
+    process_env: &orbit_common::Env,
     deadline: Deadline,
     workspace: &Path,
     endpoint: &str,
 ) -> Result<Value, OrbitError> {
     let response = deadline.execute(
+        process_env,
         "gh",
         vec!["api".into(), endpoint.into()],
         workspace,

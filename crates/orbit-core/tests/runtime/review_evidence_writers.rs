@@ -3,7 +3,7 @@
 //! never reaches the reviewer as satisfied, never settles a review, and never
 //! releases an evidence hold; an operator's result and log still do.
 
-use orbit_core::TaskStatus;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     EvidenceHostOs, JobRunState, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
     ReviewCertificate, ReviewEvidenceHold, ReviewEvidenceKind, ValidationOutcome,
@@ -165,7 +165,9 @@ fn agent_written_evidence_neither_reaches_the_reviewer_nor_settles_nor_releases_
     );
     let hold: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);
     assert_eq!(
-        fixture.runtime.show_job_run(&hold.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+            .unwrap()
+            .state,
         JobRunState::Held
     );
     assert_eq!(last_event(&fixture), "review_awaiting_evidence");
@@ -195,10 +197,13 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
     use std::collections::BTreeSet;
 
     let fixture = Fixture::new();
-    let runtime = fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"));
+    let runtime =
+        fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            ));
     let source = fixture.repo.join(".orbit/tmp/operator-looking.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, b"{\"output\":\"agent supplied\"}").unwrap();
@@ -257,8 +262,8 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
         }
     }
     for actor in [
-        orbit_core::ActorIdentity::unknown(),
-        orbit_core::ActorIdentity::agent("human:operator"),
+        orbit_core::runtime::context::ActorIdentity::unknown(),
+        orbit_core::runtime::context::ActorIdentity::agent("human:operator"),
     ] {
         runtime.clone().with_actor(actor).execute_tool_command_with_session_context(
             "orbit.task.artifact",
@@ -587,9 +592,9 @@ fn settle_deferred_bubblewrap_candidate(
     let mut validation = vec![
         json!({"id": "V1", "command": "fixture check", "outcome": "passed", "role": "required"}),
         json!({"id": "V2", "command": broad, "outcome": "passed", "role": "required",
-        "deferred": [format!(
-            "DEFERRED: bubblewrap unavailable: {UNREACHED_TEST}: \
-            bwrap: No permissions to create a new namespace"
+        "deferred": [orbit_exec::bwrap_deferral_notice(
+            UNREACHED_TEST,
+            "bwrap: No permissions to create a new namespace",
         )]}),
     ];
     let mut external = Vec::new();
@@ -619,7 +624,7 @@ fn settle_deferred_bubblewrap_candidate(
 }
 
 /// [ORB-25096] An accepted review whose only open evidence is a Bubblewrap
-/// test that self-deferred on a host refusing user namespaces, for a
+/// test that self-deferred because the agent lane cannot nest Bubblewrap, for a
 /// candidate that changes only test sources neither naming that test nor
 /// touching a sandbox, settles passed instead of holding for host evidence
 /// the host can never produce. Whether or not the reviewer named the narrow
@@ -701,9 +706,9 @@ fn a_reached_bubblewrap_deferral_still_holds_for_host_evidence() {
             )],
         ),
         (
-            "a sandbox test fixture",
+            "a test fixture that mentions bwrap only in its content",
             &[(
-                "crates/orbit-cli/tests/support/broker.rs",
+                "crates/orbit-cli/tests/tool/broker_fixture.rs",
                 "// bwrap fixture\n",
             )],
         ),

@@ -184,5 +184,5 @@ use export and import: see
 | The first publish finds unrelated history on its branch. | Stop. Orbit won't adopt a branch it didn't create for this workspace. Bind an unused branch. |
 | `status` reports a moved branch or an authority conflict. | Stop publishing and find the other writer or the stale binding. |
 
-The [task publication runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/task-publication.md)
+The [task publication runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-19-task-publication.md)
 covers rebinding and attachment limits.

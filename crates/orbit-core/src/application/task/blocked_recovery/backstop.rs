@@ -1,17 +1,16 @@
 //! The backstop's runtime operations: the clock tick, preparation, application and recovery checkouts.
 
-use std::path::PathBuf;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, run_git, run_git_within};
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     FAULT_JUDGED_BY_FIELD, FailureHandoffDecision, FinalRecoveryDecision, JobRun, JobRunState,
     JobRunTrigger, MAX_DECISION_TEXT_CHARS, RecoveryFault, TASK_PR_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use super::super::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
@@ -36,15 +35,15 @@ use crate::application::task::TaskJobPort;
 impl OrbitRuntime {
     /// Why the backstop does not run on this runtime, if it does not.
     pub fn blocked_task_recovery_disabled_reason(&self) -> Option<String> {
-        if self.worker_invocation().is_some() {
+        if self.role().is_worker() {
             return Some("a claimed worker never recovers tasks; its owner does".to_string());
         }
-        if let Some(owner) = self.coordination_write_owner() {
+        if let Some(owner) = self.role().replica_owner() {
             return Some(format!(
                 "this replica checkout does not own its task records; machine '{owner}' recovers them"
             ));
         }
-        if self.context.settings().final_recovery_crews().is_empty() {
+        if self.settings().final_recovery_crews().is_empty() {
             return Some("`workflow.purpose_crews.final_recovery` is empty".to_string());
         }
         None
@@ -91,7 +90,7 @@ impl OrbitRuntime {
         now: DateTime<Utc>,
     ) -> Result<BlockedRecoveryTick, OrbitError> {
         self.run_blocked_task_recovery_tick_with(now, &mut |input| {
-            self.submit_routine_run(
+            crate::app::port::TaskJob(self).submit_routine_run(
                 BLOCKED_TASK_RECOVERY_JOB,
                 input,
                 SYSTEM_ACTOR_LABEL,
@@ -115,7 +114,7 @@ impl OrbitRuntime {
         // The recheck needs no agent and no crew, so it runs even where the
         // backstop itself stands down for an empty pool. It stands down
         // itself off the coordination owner and in a claimed worker.
-        if self.worker_invocation().is_none() && self.coordination_write_owner().is_none() {
+        if self.stored().task().writer().is_ok() {
             match self.recheck_blocked_tasks() {
                 Ok(settled) => tick.rechecked = settled,
                 Err(error) => tracing::warn!(
@@ -234,7 +233,9 @@ impl OrbitRuntime {
         };
         let task = self.get_task(&input.task_id)?;
         let failed_run = match &episode.failed_run_id {
-            Some(run_id) if self.task_run_is_local(&task) => self.stored_job_run(run_id)?,
+            Some(run_id) if self.task_run_is_local(&task) => {
+                crate::app::port::TaskJob(self).stored_job_run(run_id)?
+            }
             _ => None,
         };
         let failed_step = failed_run.as_ref().and_then(|run| {
@@ -301,9 +302,9 @@ impl OrbitRuntime {
             }
         };
         let failed_run = match &input.failed_run_id {
-            Some(run_id) if self.task_run_is_local(&task) => {
-                self.stored_job_run(run_id).unwrap_or_default()
-            }
+            Some(run_id) if self.task_run_is_local(&task) => crate::app::port::TaskJob(self)
+                .stored_job_run(run_id)
+                .unwrap_or_default(),
             _ => None,
         };
         self.retained_candidate(&task, input.failed_run_id.as_deref(), failed_run.as_ref())
@@ -323,6 +324,7 @@ impl OrbitRuntime {
         for candidate in [format!("origin/{branch}"), branch.clone()] {
             let spec = format!("{candidate}^{{commit}}");
             let output = run_git(
+                &orbit_common::Env::capture(),
                 &self.paths().repo_root,
                 &["rev-parse", "--verify", "--quiet", &spec],
             )?;
@@ -466,7 +468,7 @@ impl OrbitRuntime {
         let Some(publisher) = publisher.filter(|id| id != recovery_run_id) else {
             return Ok(None);
         };
-        let Some(run) = self.stored_job_run(&publisher)? else {
+        let Some(run) = crate::app::port::TaskJob(self).stored_job_run(&publisher)? else {
             return Ok(task.github_pr_number().map(|number| {
                 (
                     publisher.clone(),
@@ -477,7 +479,7 @@ impl OrbitRuntime {
                 )
             }));
         };
-        let state = self.stored_run_state(&publisher)?;
+        let state = crate::app::port::TaskJob(self).stored_run_state(&publisher)?;
         let published = state.as_ref().is_some_and(|state| {
             ["push", "pr_open"].iter().any(|key| {
                 state
@@ -490,7 +492,9 @@ impl OrbitRuntime {
         if !published {
             return Ok(None);
         }
-        let detail = match self.published_requeue_identity_refusal(&task, &publisher)? {
+        let detail = match crate::app::port::TaskJob(self)
+            .published_requeue_identity_refusal(&task, &publisher)?
+        {
             Some(refusal) => format!(
                 "its source fails the owner-source identity the next run authenticates ({})",
                 refusal.code()
@@ -524,6 +528,7 @@ impl OrbitRuntime {
         }
         let target = path.to_string_lossy().to_string();
         let output = run_git_within(
+            &orbit_common::Env::capture(),
             &self.paths().repo_root,
             &["worktree", "add", "--detach", "--quiet", &target, base_sha],
             GIT_CHECKOUT_TIMEOUT,
@@ -558,6 +563,7 @@ impl OrbitRuntime {
         }
         let target = path.to_string_lossy().to_string();
         let output = run_git_within(
+            &orbit_common::Env::capture(),
             &self.paths().repo_root,
             &["worktree", "remove", "--force", &target],
             GIT_CHECKOUT_TIMEOUT,
@@ -570,7 +576,11 @@ impl OrbitRuntime {
         std::fs::remove_dir_all(&path).map_err(|error| {
             OrbitError::Execution(format!("remove recovery checkout {target}: {error}"))
         })?;
-        let _ = run_git(&self.paths().repo_root, &["worktree", "prune"]);
+        let _ = run_git(
+            &orbit_common::Env::capture(),
+            &self.paths().repo_root,
+            &["worktree", "prune"],
+        );
         Ok(())
     }
 

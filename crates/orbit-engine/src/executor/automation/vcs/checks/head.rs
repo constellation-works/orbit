@@ -1,25 +1,22 @@
 //! Head-check evidence for an auto-fix watcher, base inheritance and an unmoved red base.
 
-use std::path::Path;
-
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_types::workflow::{CiRerunRoot, PrAutoFixFailedCheck};
 use serde_json::Value;
-
-use crate::context::RuntimeHost;
+use std::path::Path;
 
 use super::super::super::ci::log_signature::error_signature;
 use super::super::operations::{CiCommitJobEvidence, CiJobConclusion};
 use super::super::pr_answers::RequiredChecks;
-
 use super::annotations::source_annotations;
 use super::base_update::contains;
 use super::jobs::{
-    answers, commit_jobs, excerpt, exclusive_awaited_stop, failed_step, infrastructure_evidence,
-    job_label, same_job, unsuccessful,
+    answers, commit_jobs, dependency_only_log, excerpt, exclusive_awaited_stop, failed_step,
+    infrastructure_evidence, job_label, same_job, unsuccessful,
 };
 use super::log::job_log;
 use super::recovery::{CheckFailureClass, FailedJob};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
 /// watcher, read with the same job and log answers the landing uses.
@@ -66,13 +63,81 @@ pub(in crate::executor::automation::vcs) enum CheckReadGap {
     Unavailable(String),
     Deferred(Box<DeferredLogRead>),
 }
+
 impl From<String> for CheckReadGap {
     fn from(reason: String) -> Self {
         Self::Unavailable(reason)
     }
 }
 
-pub(super) fn prerequisite_log<H: RuntimeHost + ?Sized>(
+/// The jobs on one commit, or why they could not be read; read once per
+/// landing attempt.
+type CommitJobs = Option<Result<Vec<CiCommitJobEvidence>, String>>;
+
+/// An inherited failure, and whether the moved base tip passes the same job.
+struct Inheritance {
+    why: String,
+    /// True when the moved tip's same job succeeded. A failed tip read does
+    /// not set this and does not turn a base-signature match inconclusive:
+    /// the first update still happens, and the failure is not treated as
+    /// surviving onto a passing tip.
+    tip_passes: bool,
+}
+
+/// One read of a pull request head's failed checks for a repair: the
+/// owner tasks, the PR and its head, the failed and required checks, and
+/// `dependency_context`, the head branch and accepted base a dependency
+/// proof binds to.
+pub(in crate::executor::automation::vcs) struct HeadCheckRead<'a> {
+    pub(in crate::executor::automation::vcs) workspace: &'a Path,
+    pub(in crate::executor::automation::vcs) tasks: &'a [String],
+    pub(in crate::executor::automation::vcs) pr: &'a str,
+    pub(in crate::executor::automation::vcs) head: &'a str,
+    pub(in crate::executor::automation::vcs) base_branch: Option<&'a str>,
+    pub(in crate::executor::automation::vcs) failed: &'a [(Option<String>, String)],
+    pub(in crate::executor::automation::vcs) required: &'a RequiredChecks,
+    pub(in crate::executor::automation::vcs) allow_suspect_repair: bool,
+    pub(in crate::executor::automation::vcs) deadline_ms: Option<u64>,
+    pub(in crate::executor::automation::vcs) dependency_context: Option<(&'a str, &'a str)>,
+}
+
+/// The pull request, head and branches a dependency proof is bound to.
+struct DependencyProofScope<'a> {
+    workspace: &'a Path,
+    pr: &'a str,
+    head: &'a str,
+    head_branch: &'a str,
+    base_branch: &'a str,
+    accepted_base: &'a str,
+}
+
+/// The commits one landing attempt classifies failed jobs against: the
+/// pull request head, the candidate's base and its branch, the moved base
+/// tip if any, and the base and tip jobs, each read once per attempt.
+pub(in crate::executor::automation::vcs) struct BaseComparison<'a, H: ?Sized> {
+    pub(in crate::executor::automation::vcs) host: &'a H,
+    pub(in crate::executor::automation::vcs) workspace: &'a Path,
+    pub(in crate::executor::automation::vcs) head: &'a str,
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) base_branch: &'a str,
+    pub(in crate::executor::automation::vcs) moved_tip: Option<&'a str>,
+    pub(in crate::executor::automation::vcs) deadline_ms: Option<u64>,
+    pub(in crate::executor::automation::vcs) base_jobs: CommitJobs,
+    pub(in crate::executor::automation::vcs) tip_jobs: CommitJobs,
+}
+
+impl DeferredLogRead {
+    pub(super) fn error(&self) -> OrbitError {
+        OrbitError::PrivateVcs(Box::new(orbit_common::PrivateVcsFailure {
+            operation: super::super::operations::CI_JOB_LOG.into(),
+            class: orbit_common::PrivateVcsFailureClass::Other,
+            message: self.reason.clone(),
+            read_throttle: Some(self.throttle.clone()),
+        }))
+    }
+}
+
+pub(super) fn prerequisite_log<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     watched_head: &str,
@@ -101,17 +166,6 @@ pub(super) fn prerequisite_log<H: RuntimeHost + ?Sized>(
     })
 }
 
-impl DeferredLogRead {
-    pub(super) fn error(&self) -> OrbitError {
-        OrbitError::PrivateVcs(Box::new(orbit_common::PrivateVcsFailure {
-            operation: super::super::operations::CI_JOB_LOG.into(),
-            class: orbit_common::PrivateVcsFailureClass::Other,
-            message: self.reason.clone(),
-            read_throttle: Some(self.throttle.clone()),
-        }))
-    }
-}
-
 /// Read the failed jobs behind `failed` on `head`, the exact commit the
 /// rollup reported, so the evidence a repair receives is bound to it.
 ///
@@ -125,23 +179,24 @@ impl DeferredLogRead {
 /// admission; its caller separately preserves the known-red-base hold. A log read the
 /// provider throttled is [`HeadCheckEvidence::ReadDeferred`]; `deadline_ms`,
 /// when set, bounds the log read by the completion's absolute deadline.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "head evidence reads jobs, failed checks and the suspect-repair flag as separate landing inputs"
-)]
-pub(in crate::executor::automation::vcs) fn head_check_evidence<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn head_check_evidence<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
-    pr: &str,
-    head: &str,
-    base_branch: Option<&str>,
-    failed: &[(Option<String>, String)],
-    required: &RequiredChecks,
-    allow_suspect_repair: bool,
-    deadline_ms: Option<u64>,
-    dependency_context: Option<(&str, &str)>,
+    read: HeadCheckRead<'_>,
 ) -> HeadCheckEvidence {
+    let HeadCheckRead {
+        workspace,
+        tasks,
+        pr,
+        head,
+        base_branch,
+        failed,
+        required,
+        allow_suspect_repair,
+        deadline_ms,
+        dependency_context,
+    } = read;
     let jobs = match commit_jobs(host, workspace, head) {
         Ok(jobs) => jobs,
         Err(error) => {
@@ -153,9 +208,11 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<H: RuntimeHost +
     // [ORB-23813] Every failed job stopped in a declared dependency-handoff
     // step: CI could not hand a job its dependency's output. That is no
     // failure a code repair clears, readable log or not.
-    if let Some((_, roots)) =
-        super::rerun::handoff_step_set(&host.pr_config().ci_handoff_steps, &jobs, failed)
-    {
+    if let Some((_, roots)) = super::rerun::handoff_step_set(
+        &host.run_settings().pr_config.ci_handoff_steps,
+        &jobs,
+        failed,
+    ) {
         let stopped = roots
             .iter()
             .map(|root| format!("'{}' ({})", root.check, root.signature))
@@ -260,9 +317,11 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<H: RuntimeHost +
                 tasks,
                 head,
                 base_branch,
-                job,
-                &log,
-                &signature.text,
+                super::suspect::LoggedFailure {
+                    job,
+                    log: &log,
+                    signature: &signature.text,
+                },
                 pr.parse::<u64>().ok(),
             ) {
                 Ok(Some(reason)) => {
@@ -273,32 +332,43 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<H: RuntimeHost +
                 Ok(None) => {}
             }
         }
-        let dependency = dependency_context.and_then(|(branch, accepted)| {
+        let dependency = log.contains("orbit-dependency-evidence:").then(|| {
+            let ((branch, accepted), base) = dependency_context
+                .zip(base_branch)
+                .ok_or("the PR and base context needed for dependency proof is unavailable")?;
             dependency_repair_excerpt(
                 host,
-                workspace,
-                pr,
-                head,
-                branch,
-                base_branch?,
-                accepted,
+                DependencyProofScope {
+                    workspace,
+                    pr,
+                    head,
+                    head_branch: branch,
+                    base_branch: base,
+                    accepted_base: accepted,
+                },
                 &jobs,
                 job,
-                &log,
                 deadline_ms,
             )
         });
+        let (log_excerpt, dependency_note) = match dependency {
+            Some(Ok(leaf)) => (leaf, String::new()),
+            Some(Err(reason)) if dependency_only_log(&log) => (
+                excerpt(&log),
+                format!("; dependency evidence unavailable because {reason}"),
+            ),
+            _ => (excerpt(&log), String::new()),
+        };
         failures.push(PrAutoFixFailedCheck {
             check: job_label(job),
             step: failed_step(job).to_string(),
             signature: signature.text.clone(),
         });
         details.push(format!(
-            "'{}' failed in step `{}` on head {head} (run {run_id}, job {job_id}) with signature `{}`; log excerpt:\n{}",
+            "'{}' failed in step `{}` on head {head} (run {run_id}, job {job_id}) with signature `{}`{dependency_note}; log excerpt:\n{log_excerpt}",
             job_label(job),
             failed_step(job),
             signature.text,
-            dependency.unwrap_or_else(|| excerpt(&log))
         ));
     }
     if !waits.is_empty() {
@@ -318,40 +388,44 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<H: RuntimeHost +
 }
 
 /// Authenticate a waiter's record using the same complete-set proof as reruns.
-/// This is a read-only proof: no rerun is reserved or dispatched.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "bind the read to the same PR, job and deadline"
-)]
-fn dependency_repair_excerpt<H: RuntimeHost + ?Sized>(
+/// This is a read-only proof: no rerun is reserved or dispatched. Report
+/// bounded reasons and use only provider job identities in those reasons.
+fn dependency_repair_excerpt<H: HostEnvironment + ?Sized>(
     host: &H,
-    workspace: &Path,
-    pr: &str,
-    head: &str,
-    branch: &str,
-    base: &str,
-    accepted: &str,
+    scope: DependencyProofScope<'_>,
     jobs: &[CiCommitJobEvidence],
     waiter: &CiCommitJobEvidence,
-    log: &str,
     deadline_ms: Option<u64>,
-) -> Option<String> {
-    if !log.contains("orbit-dependency-evidence:") {
-        return None;
-    }
-    let run = waiter.run_id.number()?;
-    let waiter_id = waiter.job_id.number()?;
+) -> Result<String, String> {
+    let DependencyProofScope {
+        workspace,
+        pr,
+        head,
+        head_branch,
+        base_branch,
+        accepted_base,
+    } = scope;
+    const PROOF_UNAVAILABLE: &str = "the complete-set proof is unavailable";
+    let run = waiter.run_id.number().ok_or(PROOF_UNAVAILABLE)?;
+    let waiter_id = waiter.job_id.number().ok_or(PROOF_UNAVAILABLE)?;
     let mut roots = Vec::new();
     for job in jobs.iter().filter(|job| {
         job.run_id.number() == Some(run)
             && job.job_id.number() != Some(waiter_id)
             && matches!(job.conclusion.value(), Some(CiJobConclusion::Failure))
     }) {
-        let id = job.job_id.number()?;
-        let text = job_log(host, workspace, run, id, job, deadline_ms).ok()?;
+        let id = job
+            .job_id
+            .number()
+            .ok_or("a failed job in the run has no provider job ID")?;
+        let text = job_log(host, workspace, run, id, job, deadline_ms).map_err(|_| {
+            format!("Orbit could not read the log for failed job {id} in run {run}")
+        })?;
         let signature = error_signature(&text, failed_step(job));
         if signature.step_fallback {
-            return None;
+            return Err(format!(
+                "the log for failed job {id} in run {run} has no emitted diagnostic"
+            ));
         }
         roots.push(CiRerunRoot {
             job_id: id,
@@ -361,52 +435,65 @@ fn dependency_repair_excerpt<H: RuntimeHost + ?Sized>(
         });
     }
     if roots.is_empty() {
-        return None;
+        return Err("the run listed no other failed jobs to authenticate".into());
     }
-    let deadline = deadline_ms.or_else(|| {
-        super::super::completion_deadline::now_ms()
-            .ok()?
-            .checked_add(15_000)
-    })?;
+    let deadline = deadline_ms
+        .or_else(|| {
+            super::super::completion_deadline::now_ms()
+                .ok()?
+                .checked_add(15_000)
+        })
+        .ok_or("the dependency proof deadline is unavailable")?;
     let request = super::rerun::RerunPlanRequest {
         workspace,
         pr: pr.to_string(),
         head,
-        head_branch: branch,
-        base_branch: base,
-        accepted_base: accepted,
+        head_branch,
+        base_branch,
+        accepted_base,
         run_id: run,
         roots: &roots,
         deadline_ms: deadline,
     };
     let answer = host
         .run_private_vcs_operation(super::super::operations::CI_RERUN_PLAN, request.to_input())
-        .ok()?;
+        .map_err(|_| PROOF_UNAVAILABLE)?;
     let plan = &answer["plan"];
-    let records = plan["authentication"]["dependencies"].as_array()?;
+    let records = plan["authentication"]["dependencies"]
+        .as_array()
+        .ok_or(PROOF_UNAVAILABLE)?;
     let record = records
         .iter()
-        .find(|record| record["job_id"].as_u64() == Some(waiter_id))?;
-    let ids = record["dependency_ids"].as_array()?;
-    if ids.is_empty() {
-        return None;
-    }
-    let logs = plan["authentication"]["logs"].as_array()?;
-    let failed = plan["failed_jobs"].as_array()?;
+        .find(|record| record["job_id"].as_u64() == Some(waiter_id))
+        .ok_or(PROOF_UNAVAILABLE)?;
+    let ids = record["dependency_ids"]
+        .as_array()
+        .ok_or(PROOF_UNAVAILABLE)?;
+    let logs = plan["authentication"]["logs"]
+        .as_array()
+        .ok_or(PROOF_UNAVAILABLE)?;
+    let failed = plan["failed_jobs"].as_array().ok_or(PROOF_UNAVAILABLE)?;
     let mut result = String::new();
     // Share the same 2 KiB budget as a single failed-job excerpt.
-    let per_job = 2048usize.checked_div(ids.len())?;
+    let per_job = 2048usize.checked_div(ids.len()).ok_or(PROOF_UNAVAILABLE)?;
     for id in ids {
-        let id = id.as_u64()?;
-        let job = failed.iter().find(|job| job["id"].as_u64() == Some(id))?;
-        let log = logs.iter().find(|log| log["job_id"].as_u64() == Some(id))?["log"].as_str()?;
+        let id = id.as_u64().ok_or(PROOF_UNAVAILABLE)?;
+        let job = failed
+            .iter()
+            .find(|job| job["id"].as_u64() == Some(id))
+            .ok_or(PROOF_UNAVAILABLE)?;
+        let log = logs
+            .iter()
+            .find(|log| log["job_id"].as_u64() == Some(id))
+            .and_then(|log| log["log"].as_str())
+            .ok_or(PROOF_UNAVAILABLE)?;
         let label = format!(
             "{} / {} (run {run}, job {id}):\n",
-            waiter.workflow.text()?,
-            job["name"].as_str()?
+            waiter.workflow.text().ok_or(PROOF_UNAVAILABLE)?,
+            job["name"].as_str().ok_or(PROOF_UNAVAILABLE)?
         );
         if label.len() >= per_job {
-            return None;
+            return Err("the authenticated dependency labels exceed the excerpt limit".into());
         }
         let mut part = format!("{label}{}\n", excerpt(log));
         if part.len() > per_job {
@@ -418,41 +505,27 @@ fn dependency_repair_excerpt<H: RuntimeHost + ?Sized>(
         }
         result.push_str(&part);
     }
-    Some(result)
-}
-
-/// The jobs on one commit, or why they could not be read; read once per
-/// landing attempt.
-type CommitJobs = Option<Result<Vec<CiCommitJobEvidence>, String>>;
-
-/// An inherited failure, and whether the moved base tip passes the same job.
-struct Inheritance {
-    why: String,
-    /// True when the moved tip's same job succeeded. A failed tip read does
-    /// not set this and does not turn a base-signature match inconclusive:
-    /// the first update still happens, and the failure is not treated as
-    /// surviving onto a passing tip.
-    tip_passes: bool,
+    Ok(result)
 }
 
 /// The class of one failed job whose log was already read.
 ///
 /// Landing and auto-fix both call this. The signature comparison is
 /// [`inherited`]; nothing here re-implements it.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn classify_logged_job<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace: &Path,
+pub(super) fn classify_logged_job<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+    comparison: &mut BaseComparison<'_, H>,
     job: &CiCommitJobEvidence,
     log: &str,
-    head: &str,
-    base: &str,
-    base_branch: &str,
-    moved_tip: Option<&str>,
-    base_jobs: &mut CommitJobs,
-    tip_jobs: &mut CommitJobs,
-    deadline_ms: Option<u64>,
 ) -> Result<(CheckFailureClass, String, bool, String), Box<DeferredLogRead>> {
+    let BaseComparison {
+        host,
+        workspace,
+        head,
+        base,
+        base_branch,
+        moved_tip,
+        ..
+    } = *comparison;
     let signature = error_signature(log, failed_step(job));
     if let Some(evidence) = infrastructure_evidence(host, log) {
         return Ok((
@@ -470,19 +543,7 @@ pub(super) fn classify_logged_job<H: RuntimeHost + ?Sized>(
             signature.text,
         ));
     }
-    Ok(match inherited(
-        host,
-        workspace,
-        job,
-        log,
-        &signature.text,
-        head,
-        base,
-        moved_tip,
-        base_jobs,
-        tip_jobs,
-        deadline_ms,
-    ) {
+    Ok(match inherited(comparison, job, log, &signature.text) {
         Err(CheckReadGap::Deferred(deferred)) => return Err(deferred),
         Err(CheckReadGap::Unavailable(gap)) => (CheckFailureClass::Inconclusive, gap, false, signature.text),
         Ok(Some(found)) => (
@@ -492,12 +553,14 @@ pub(super) fn classify_logged_job<H: RuntimeHost + ?Sized>(
             signature.text,
         ),
         Ok(None) => match super::suspect::stale_untouched_failure(
-            host,
-            workspace,
-            head,
-            base,
-            moved_tip.unwrap_or(base),
-            base_branch,
+            super::suspect::BaseRecheck {
+                host,
+                workspace,
+                head,
+                base,
+                tip: moved_tip.unwrap_or(base),
+                base_branch,
+            },
             job,
             log,
         ) {
@@ -545,24 +608,22 @@ pub(super) fn classify_logged_job<H: RuntimeHost + ?Sized>(
 /// this one. `Err` is evidence this read could not establish: a head job
 /// whose identity or log could not be read, or a classification left
 /// inconclusive, such as an unreadable base job or log.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the red-base decision compares head, base and tip commits against the failed jobs in one read"
-)]
-pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace: &Path,
-    head: &str,
-    base: &str,
-    tip: &str,
-    base_branch: &str,
+pub(in crate::executor::automation::vcs) fn unmoved_red_base<
+    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    mut comparison: BaseComparison<'_, H>,
     failed: &[(Option<String>, String)],
-    deadline_ms: Option<u64>,
 ) -> Result<Option<String>, CheckReadGap> {
+    let BaseComparison {
+        host,
+        workspace,
+        head,
+        base,
+        moved_tip,
+        deadline_ms,
+        ..
+    } = comparison;
     let head_jobs = commit_jobs(host, workspace, head).map_err(|error| error.to_string())?;
-    let moved_tip = (tip != base).then_some(tip);
-    let mut base_jobs = None;
-    let mut tip_jobs = None;
     let mut reasons = Vec::new();
     let mut inconclusive = None;
     let mut candidate_owned = false;
@@ -578,20 +639,8 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: RuntimeHost + ?S
         };
         let label = job_label(job);
         let log = prerequisite_log(host, workspace, head, job, run_id, job_id, deadline_ms)?;
-        let (class, why, _, _) = classify_logged_job(
-            host,
-            workspace,
-            job,
-            &log,
-            head,
-            base,
-            base_branch,
-            moved_tip,
-            &mut base_jobs,
-            &mut tip_jobs,
-            deadline_ms,
-        )
-        .map_err(CheckReadGap::Deferred)?;
+        let (class, why, _, _) =
+            classify_logged_job(&mut comparison, job, &log).map_err(CheckReadGap::Deferred)?;
         match class {
             CheckFailureClass::Inherited => reasons.push(why),
             CheckFailureClass::BaseSuspect | CheckFailureClass::Flaky => return Ok(None),
@@ -599,9 +648,14 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: RuntimeHost + ?S
             // the hold. A diagnostic-only aggregate must not cancel its
             // leaf's suspicion while dependency evidence is unproven.
             CheckFailureClass::Candidate => {
-                candidate_owned |=
-                    super::suspect::cites_changed_candidate(workspace, head, base, &log)
-                        .map_err(|error| error.to_string())?;
+                candidate_owned |= super::suspect::cites_changed_candidate(
+                    &host.process_env(),
+                    workspace,
+                    head,
+                    base,
+                    &log,
+                )
+                .map_err(|error| error.to_string())?;
             }
             CheckFailureClass::Inconclusive => {
                 inconclusive.get_or_insert(format!("'{label}' is inconclusive: {why}"));
@@ -622,11 +676,12 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: RuntimeHost + ?S
     // cannot prove whether the base fixed every failed check: repairing now
     // would spend an attempt on a failure the new base may already clear.
     // The landing's own branch update does not use this hold.
-    if let Some(tip) = moved_tip.filter(|tip| !contains(workspace, tip, head)) {
-        tip_jobs.get_or_insert_with(|| {
+    if let Some(tip) = moved_tip.filter(|tip| !contains(&host.process_env(), workspace, tip, head))
+    {
+        comparison.tip_jobs.get_or_insert_with(|| {
             commit_jobs(host, workspace, tip).map_err(|error| error.to_string())
         });
-        return Ok(unproven_tip(&head_jobs, failed, &tip_jobs).map(|unproven| {
+        return Ok(unproven_tip(&head_jobs, failed, &comparison.tip_jobs).map(|unproven| {
             format!(
                 "base_red: {} and the base branch moved to {tip}, {unproven}, so no repair agent \
                  runs on this poll",
@@ -688,20 +743,23 @@ fn job_concluded(job: &CiCommitJobEvidence) -> bool {
 /// the same signature fails on the base commit, or the base branch moved and
 /// the same job passes there. `Ok(None)` is an answer read in full; `Err`
 /// names the evidence that could not be read.
-#[allow(clippy::too_many_arguments)]
-fn inherited<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace: &Path,
+fn inherited<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+    comparison: &mut BaseComparison<'_, H>,
     job: &CiCommitJobEvidence,
     log: &str,
     signature: &str,
-    head: &str,
-    base: &str,
-    moved_tip: Option<&str>,
-    base_jobs: &mut CommitJobs,
-    tip_jobs: &mut CommitJobs,
-    deadline_ms: Option<u64>,
 ) -> Result<Option<Inheritance>, CheckReadGap> {
+    let BaseComparison {
+        host,
+        workspace,
+        head,
+        base,
+        moved_tip,
+        deadline_ms,
+        ref mut base_jobs,
+        ref mut tip_jobs,
+        ..
+    } = *comparison;
     let base_jobs = base_jobs
         .get_or_insert_with(|| commit_jobs(host, workspace, base).map_err(|e| e.to_string()))
         .as_ref()
@@ -754,7 +812,8 @@ fn inherited<H: RuntimeHost + ?Sized>(
     // authorize one unchanged-head rerun. A moved-tip pass must not become an
     // inherited branch update for an untouched failure; a same-signature tip
     // failure remains inherited below.
-    let untouched = super::suspect::is_untouched_failure(workspace, head, base, log)?;
+    let untouched =
+        super::suspect::is_untouched_failure(&host.process_env(), workspace, head, base, log)?;
     if tip_jobs.iter().any(|candidate| {
         same_job(candidate, job) && candidate.conclusion.value() == Some(&CiJobConclusion::Success)
     }) {
@@ -772,7 +831,7 @@ fn inherited<H: RuntimeHost + ?Sized>(
             .filter(|candidate| same_job(candidate, job) && unsuccessful(candidate))
         {
             let fresh = super::suspect::started_after_completion(job, candidate)
-                || contains(workspace, tip, head);
+                || contains(&host.process_env(), workspace, tip, head);
             if !fresh {
                 continue;
             }
@@ -821,7 +880,7 @@ pub(super) fn onto_passing_tip(jobs: &[FailedJob]) -> bool {
 
 /// Whether `tip` reports `job` succeeded. A failed read is not a pass, and
 /// it is cached so a later job sees the same answer.
-fn same_job_passes<H: RuntimeHost + ?Sized>(
+fn same_job_passes<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     job: &CiCommitJobEvidence,

@@ -1,7 +1,9 @@
 //! Admission receipt maintenance through the owner's public runtime API.
 
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
-use orbit_store::contracts::{ClaimEvidence, ClaimInvocation, ClaimMutation};
+use orbit_core::unit::landing;
+use orbit_engine::ReviewGate;
+use orbit_store::contract::{ClaimEvidence, ClaimInvocation, ClaimMutation};
 
 use super::*;
 
@@ -47,8 +49,8 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
             "orbit.task.pull",
             json!({
                 "request_id": "kept-pr-retention", "caller_version": probe["binary_version"],
-                "caller_schema": orbit_store::contracts::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
-                "caller_fingerprint": orbit_store::contracts::distributed_drain_protocol_fingerprint(),
+                "caller_schema": orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
+                "caller_fingerprint": orbit_store::contract::distributed_drain_protocol_fingerprint(),
                 "review_gate": true, "ship": probe["ship"],
                 "run_context": {"run_id": "retention-drain", "job_name": "workspace_pull_pipeline"}
             }),
@@ -85,14 +87,14 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         )
         .unwrap();
     assert_eq!(pair.owner_status(task), "blocked");
-    assert!(owner.accepted_task_handoff(claim_id).is_err());
+    assert!(orbit_core::app::review::accepted_task_handoff(owner, claim_id).is_err());
     assert!(owner.get_task(task).unwrap().external_refs.is_empty());
     assert_eq!(
         pair.owner_claim(claim_id)["preserved_candidate"]["candidate"]["pull_request"],
         "42"
     );
 
-    let compacted = owner.compact_admission_receipts().unwrap();
+    let compacted = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
     *forge.0.lock().unwrap() = Some(MergedPullRequest {
         pull: ForgePullRequest {
             number: 42,
@@ -131,8 +133,8 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     let request = |id: &str| {
         json!({
             "request_id": id, "caller_version": probe["binary_version"],
-            "caller_schema": orbit_store::contracts::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
-            "caller_fingerprint": orbit_store::contracts::distributed_drain_protocol_fingerprint(),
+            "caller_schema": orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
+            "caller_fingerprint": orbit_store::contract::distributed_drain_protocol_fingerprint(),
             "review_gate": true, "ship": probe["ship"],
             "run_context": {"run_id": "retention-drain", "job_name": "workspace_pull_pipeline"}
         })
@@ -146,10 +148,10 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     let idle = pull(idle_request.clone()).unwrap();
     assert!(idle["receipt"]["claim"].is_null());
 
-    let before = owner.inspect_admission_receipt_storage().unwrap();
+    let before = orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap();
     assert_eq!(before.full_receipts.count, 3);
     assert_eq!(before.tombstones.count, 0);
-    let first = owner.compact_admission_receipts().unwrap();
+    let first = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
     assert_eq!(first.compacted_receipts, 1, "only idle is eligible");
     assert_eq!(first.storage.full_receipts.count, 2);
     assert_eq!(first.storage.tombstones.count, 1);
@@ -171,13 +173,12 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
             }),
         )
         .unwrap();
-    let mutations = owner
-        .inspect_admission_receipt_storage()
+    let mutations = orbit_core::unit::distributed::inspect_admission_receipt_storage(owner)
         .unwrap()
         .claim_mutation_receipts;
     assert_eq!(mutations.count, 1);
     assert!(mutations.logical_payload_bytes > 0);
-    let second = owner.compact_admission_receipts().unwrap();
+    let second = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
     assert_eq!(second.compacted_receipts, 1);
     assert_eq!(second.storage.full_receipts.count, 1);
     assert_eq!(second.storage.tombstones.count, 2);
@@ -206,7 +207,7 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
                 "orbit.drain.receipt.lookup",
                 json!({
                     "request_id": original["request_id"],
-                    "lookup_schema": orbit_store::contracts::ADMISSION_RECEIPT_LOOKUP_SCHEMA,
+                    "lookup_schema": orbit_store::contract::ADMISSION_RECEIPT_LOOKUP_SCHEMA,
                 }),
             )
             .unwrap();
@@ -220,14 +221,13 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     );
     assert_eq!(pull(live_request).unwrap(), live);
     assert_eq!(
-        owner
-            .compact_admission_receipts()
+        orbit_core::unit::distributed::compact_admission_receipts(owner)
             .unwrap()
             .compacted_receipts,
         0
     );
     assert_eq!(
-        owner.inspect_admission_receipt_storage().unwrap(),
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap(),
         second.storage
     );
 }
@@ -250,30 +250,33 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
     assert_eq!(landed["evidence"]["delivery"], "no_diff", "{landed}");
     fixture.assert_status("done");
     let owner = &fixture.pair.wire.owner;
-    let compacted = owner.compact_admission_receipts().unwrap();
+    let compacted = orbit_core::unit::distributed::compact_admission_receipts(owner).unwrap();
     assert_eq!(compacted.compacted_receipts, 1);
     assert_eq!(compacted.storage.full_receipts.count, 0);
     assert_eq!(compacted.storage.tombstones.count, 1);
     let history = owner.get_task_history(&fixture.task).unwrap();
-    let attempts = owner.landing_attempts().unwrap();
+    let attempts = landing::landing_attempts(owner).unwrap();
     let update = orbit_engine::HandoffLandingUpdate {
         handoff_id: fixture.accepted(&handoff).handoff_id,
         step: orbit_engine::HandoffLandingStep::Complete,
         observed: Some(handoff.candidate.clone()),
         evidence: landed["evidence"].to_string(),
     };
-    RuntimeHost::record_handoff_landing(owner, &update)
+    ReviewGate::record_handoff_landing(&orbit_core::test_support::EngineHost::new(owner), &update)
         .expect("recorded Complete replays without the compacted admission receipt");
     let mut changed = update;
     changed.evidence = json!({"delivery": "changed"}).to_string();
-    let error = RuntimeHost::record_handoff_landing(owner, &changed)
-        .expect_err("changed completion input must not reuse the receipt");
+    let error = ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &changed,
+    )
+    .expect_err("changed completion input must not reuse the receipt");
     assert!(error.to_string().contains("mutation_mismatch"), "{error}");
     fixture.assert_status("done");
     assert_eq!(owner.get_task_history(&fixture.task).unwrap(), history);
-    assert_eq!(owner.landing_attempts().unwrap(), attempts);
+    assert_eq!(landing::landing_attempts(owner).unwrap(), attempts);
     assert_eq!(
-        owner.inspect_admission_receipt_storage().unwrap(),
+        orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap(),
         compacted.storage
     );
 }

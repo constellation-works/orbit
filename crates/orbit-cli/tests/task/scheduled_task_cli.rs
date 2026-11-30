@@ -1,8 +1,10 @@
 //! `orbit task add|update --not-before` through the real binary: a local
-//! time is converted with the host zone (`TZ` here) and echoed in UTC and
-//! local, a malformed time is refused naming it, `--clear-not-before`
-//! clears it, and `orbit run ship` refuses the scheduled task with
-//! `task_scheduled`.
+//! `YYYY-MM-DDTHH:MM` input is interpreted in the host zone (`TZ` here), while
+//! add/update confirm with one short UTC stamp; JSON retains the RFC 3339 UTC
+//! value. A malformed time is refused naming it, `--clear-not-before`
+//! clears it, and an explicit CLI `orbit run ship` overrides the schedule
+//! (unlike tool-level ship, which refuses with `task_scheduled`) before
+//! reaching the missing-forge-remote error.
 
 use serde_json::Value;
 
@@ -83,8 +85,7 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
     assert!(added.status.success(), "{added:?}");
     let id = String::from_utf8_lossy(&added.stdout).trim().to_string();
     assert!(
-        String::from_utf8_lossy(&added.stderr)
-            .contains("Not before: 2099-01-01T09:00:00Z (local 2099-01-01 18:00:00 +09:00)"),
+        String::from_utf8_lossy(&added.stderr).contains("Not before: 2099-01-01 09:00"),
         "{added:?}"
     );
     let shown = json(&fixture, &["task", "show", &id, "--json"]);
@@ -123,8 +124,7 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
         &["task", "update", &id, "--not-before", "2099-02-01T09:30"],
     );
     assert!(
-        String::from_utf8_lossy(&updated.stdout)
-            .contains("Not before: 2099-02-01T00:30:00Z (local 2099-02-01 09:30:00 +09:00)"),
+        String::from_utf8_lossy(&updated.stdout).contains("Not before: 2099-02-01 00:30"),
         "{updated:?}"
     );
     let cleared = json(

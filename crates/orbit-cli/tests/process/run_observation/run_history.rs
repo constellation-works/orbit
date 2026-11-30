@@ -1,11 +1,12 @@
 //! History filters reach SQL before the page cap; task identity and timing
 //! are visible through the built CLI without scraping persisted input.
-use super::*;
 use chrono::{Duration, Utc};
-use orbit_core::application::job::job_run_to_json;
+use orbit_core::app::run::job_run_to_json;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::workflow::{ChildDispatch, DrainWorkerLimit, JobRunTrigger, PipelineState};
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn malformed_duration_since_errors_show_accepted_format_without_mutating_runs() {
@@ -204,7 +205,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
                 step: Some("implement_one".into()),
                 code: Some("provider_limit".into()),
             });
-            runtime.write_run_state(id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
         }
     }
     for (index, body_kind) in ["step_started", "step_finished"].into_iter().enumerate() {
@@ -263,7 +264,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
         .unwrap();
     let mut state = PipelineState::new(ROOT.into(), "task_pr_pipeline".into(), json!({}));
     state.record_failure_activity("failure_handoff".into(), "implement_one".into(), json!({}));
-    runtime.write_run_state(ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert_eq!(
         root_only["failures"][0]["step"], "implement_one",
@@ -273,7 +274,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
 
     // Without root step evidence, an echo still supplies the real step.
     state.failure_activity_checkpoint = None;
-    runtime.write_run_state(ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
     assert_step("implement_one");
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert!(root_only["failures"][0]["step"].is_null(), "{root_only}");
@@ -389,6 +390,12 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         assert_eq!(history(&filters), [expected], "{filters:?}");
     }
     assert_eq!(history(&["--state", "held"]), ["jrun-history-held"]);
+    for since in ["7d", "2000-01-01T00:00:00", "2000-01-01T00:00:00Z"] {
+        assert_eq!(history(&["--since", since]), ["jrun-history-unrelated"]);
+    }
+    for since in ["2999-01-01T00:00:00", "2999-01-01T00:00:00Z"] {
+        assert!(history(&["--since", since]).is_empty());
+    }
     let future = (now + Duration::hours(1)).to_rfc3339();
     assert!(history(&["--since", &future]).is_empty());
     let filtered = fixture.json(&[
@@ -411,6 +418,9 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
     for filters in [
         vec!["--state", "unknown"],
         vec!["--state", "failed,"],
+        // The CLI keeps its concrete-only vocabulary: no state groups.
+        vec!["--state", "terminal"],
+        vec!["--state", "active"],
         vec!["--since", "never"],
         vec!["--limit", "0"],
     ] {
@@ -420,6 +430,30 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
             .args(filters)
             .assert()
             .failure();
+    }
+    for states in ["bogus", "failed,bogus"] {
+        let output = fixture
+            .orbit()
+            .args(["run", "history", "--no-reconcile", "--state", states])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("invalid value 'bogus'"), "{stderr}");
+        for accepted in [
+            "pending",
+            "running",
+            "success",
+            "failed",
+            "timeout",
+            "skipped",
+            "retrying",
+            "cancelled",
+            "interrupted",
+            "held",
+        ] {
+            assert!(stderr.contains(accepted), "missing {accepted}: {stderr}");
+        }
     }
     let output = fixture
         .orbit()
@@ -956,7 +990,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         )
         .unwrap();
     }
-    let drain = runtime.show_job_run("jrun-history-drain").unwrap();
+    let drain = orbit_core::app::run::show_job_run(&runtime, "jrun-history-drain").unwrap();
     let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({}));
     state.record_child_dispatch(ChildDispatch::submitted(
         "jrun-history-leaf".into(),
@@ -976,7 +1010,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         reason: None,
         updated_at: Utc::now(),
     });
-    runtime.write_run_state(&drain.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
     let expected = job_run_to_json(&drain, Some(&state));
 
     let history = fixture.json(&["run", "history", "--no-reconcile", "--json"]);

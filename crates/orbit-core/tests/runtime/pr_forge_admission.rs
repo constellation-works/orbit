@@ -5,14 +5,16 @@
 
 use std::path::{Path, PathBuf};
 
-use orbit_core::application::job::JobRunListParams;
+use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_core::{
-    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, TaskComplexity, TaskStatus,
-};
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -100,8 +102,9 @@ fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
 /// An explicit PR ship of `task`. The fixture deploys no job asset, so a
 /// task admission lets through fails next, on the missing asset.
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Pr,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -111,12 +114,13 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -130,9 +134,9 @@ fn excluded<'a>(output: &'a Value, field: &str, task: &str) -> Option<&'a Value>
 }
 
 fn readiness_entry(runtime: &OrbitRuntime, task: &str) -> Value {
-    let readiness = runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
+            .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -173,7 +177,7 @@ fn a_pr_workspace_without_a_forge_remote_refuses_untagged_work_before_any_run() 
         matches!(admitted, OrbitError::NotFound { .. }),
         "a tagged task passes admission and reaches the job load: {admitted:?}"
     );
-    let runs = runtime.list_job_runs(JobRunListParams::default()).unwrap();
+    let runs = orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap();
     assert!(runs.is_empty(), "no run may exist: {runs:#?}");
     let worktrees = git(&fixture.repo, &["worktree", "list", "--porcelain"]);
     assert_eq!(
@@ -250,7 +254,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
         ],
     );
     let tasks = [first, second];
-    let refused = runtime
+    let refused = orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -263,7 +267,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
         "{refused}"
     );
     assert!(refused.to_string().contains("local"), "{refused}");
-    let local = runtime
+    let local = orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -287,8 +291,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
         assert!(task.job_run_id.is_none());
     }
     assert!(
-        runtime
-            .list_job_runs(JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
             .unwrap()
             .is_empty()
     );
@@ -358,7 +361,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         ],
     );
     std::fs::write(retained.join("candidate.txt"), "retained candidate").unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -379,8 +382,10 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     jobs.write_run_state(&parent.run_id, &checkpoint).unwrap();
     let saved_checkpoint =
         serde_json::to_value(jobs.read_run_state(&parent.run_id).unwrap()).unwrap();
-    let saved_runs =
-        serde_json::to_value(runtime.list_job_runs(JobRunListParams::default()).unwrap()).unwrap();
+    let saved_runs = serde_json::to_value(
+        orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap(),
+    )
+    .unwrap();
 
     let yaml = std::fs::read_to_string(
         runtime
@@ -400,8 +405,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "task_local_pipeline",
         copy.to_str().unwrap(),
     ] {
-        let error = runtime
-            .submit_job_run(job, input.clone(), Some("test"))
+        let error = orbit_core::app::run::submit_job_run(runtime, job, input.clone(), Some("test"))
             .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
@@ -420,7 +424,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         seed(runtime, "selected first", &["delivery:renamed_pr"]),
         seed(runtime, "selected second", &["delivery:renamed_pr"]),
     ];
-    let selected_error = runtime
+    let selected_error = orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -438,7 +442,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         seed(runtime, "local first", &[LOCAL_TAG]),
         seed(runtime, "local second", &[LOCAL_TAG]),
     ];
-    let local_error = runtime
+    let local_error = orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "resolve_delivery_job",
             &json!({}),
@@ -468,9 +472,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
             yaml.replace(&format!("name: {leaf}"), "name: renamed_leaf"),
         )
         .unwrap();
-        let error = runtime
-            .submit_job_run(local_copy.to_str().unwrap(), input.clone(), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            local_copy.to_str().unwrap(),
+            input.clone(),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -480,9 +488,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         defaulted["spec"]["default_input"]["task_ids"] = json!(ids);
         let default_copy = fixture._root.path().join("defaulted-leaf.yaml");
         std::fs::write(&default_copy, serde_yaml::to_string(&defaulted).unwrap()).unwrap();
-        let error = runtime
-            .submit_job_run(default_copy.to_str().unwrap(), json!({}), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            default_copy.to_str().unwrap(),
+            json!({}),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -501,9 +513,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         *commit = json!({"id": "commit_wrapper", "parallel": {"join": {"mode": "all"}, "branches": [commit.clone()]}});
         let inline_copy = fixture._root.path().join("inline-leaf.yaml");
         std::fs::write(&inline_copy, serde_yaml::to_string(&inline).unwrap()).unwrap();
-        let error = runtime
-            .submit_job_run(inline_copy.to_str().unwrap(), input.clone(), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            inline_copy.to_str().unwrap(),
+            input.clone(),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -524,15 +540,15 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "default_input": {"results": [{"status": "failed"}]}
     }));
         std::fs::write(&inline_copy, serde_yaml::to_string(&inline).unwrap()).unwrap();
-        let foreground = runtime
-            .run_job_v2_from_yaml(&inline_copy, input.clone())
-            .unwrap_err();
+        let foreground =
+            orbit_core::app::run::run_job_v2_from_yaml(runtime, &inline_copy, input.clone())
+                .unwrap_err();
         assert!(
             foreground.to_string().contains("exactly one distinct task"),
             "{foreground}"
         );
 
-        let child = runtime.run_deterministic(
+        let child = orbit_core::test_support::EngineHost::new(runtime).run_deterministic(
         "invoke_and_wait", &json!({}),
         &json!({"job_name": leaf, "run_input": input, "run_id": parent.run_id, "step_id": "deliver", "timeout_seconds": 1}),
         ToolContext {
@@ -548,7 +564,10 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         );
     }
     assert_eq!(
-        serde_json::to_value(runtime.list_job_runs(JobRunListParams::default()).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap()
+        )
+        .unwrap(),
         saved_runs
     );
     assert_eq!(
@@ -582,8 +601,9 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
 
     // Ship selects several tasks for separate singleton leaves; its coordinator
     // remains admissible and does not bind either task during submission.
-    let ship_error = runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+    let ship_error = orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Pr,
             base_branch: Some("main"),
             task_ids: &ids,
@@ -593,8 +613,9 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .unwrap_err();
+        },
+    )
+    .unwrap_err();
     assert!(
         ship_error.to_string().contains("spawn pipeline worker"),
         "{ship_error}"
@@ -609,9 +630,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "schemaVersion": 2, "kind": "Job", "metadata": {"name": "array_job"},
         "spec": {"state": "enabled", "steps": [{"id": "check", "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}}]}
     })).unwrap()).unwrap();
-    let unrelated_error = runtime
-        .submit_job_run(unrelated.to_str().unwrap(), input.clone(), None)
-        .unwrap_err();
+    let unrelated_error = orbit_core::app::run::submit_job_run(
+        runtime,
+        unrelated.to_str().unwrap(),
+        input.clone(),
+        None,
+    )
+    .unwrap_err();
     assert!(
         unrelated_error
             .to_string()
@@ -634,13 +659,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         ("task_local_pipeline", json!([ids[0], ids[0]])),
         ("task_auto_pipeline", json!(ids)),
     ] {
-        let error = runtime
-            .submit_job_run(
-                job,
-                json!({"task_ids": tasks, "mode": "pr", "completion": "review", "auto_fix": false}),
-                None,
-            )
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            job,
+            json!({"task_ids": tasks, "mode": "pr", "completion": "review", "auto_fix": false}),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("spawn pipeline worker"),
             "{job}: {error}"
@@ -671,7 +696,7 @@ fn supported_local_contracts_commit_candidates() {
         } else {
             vec![seed(runtime, "first", &[]), seed(runtime, "second", &[])]
         };
-        let run = runtime
+        let run = orbit_core::test_support::EngineHost::new(runtime)
             .insert_job_run(
                 "local_commit_control",
                 1,
@@ -722,7 +747,7 @@ fn supported_local_contracts_commit_candidates() {
         }
         if scope == "all" {
             let output = orbit_engine::execute_deterministic_action(
-                runtime,
+                &orbit_core::test_support::EngineHost::new(runtime),
                 "git_commit",
                 &json!({}),
                 &input,
@@ -742,9 +767,12 @@ fn supported_local_contracts_commit_candidates() {
                 "spec": {"state": "enabled", "task_delivery": {"modes": ["local"]},
                     "steps": [{"id": "commit", "spec": {"type": "deterministic", "action": "git_commit", "config": {}}, "default_input": input}]}
             })).unwrap()).unwrap();
-            let result = runtime
-                .run_job_v2_from_yaml(&path, json!({"task_ids": ids}))
-                .unwrap();
+            let result = orbit_core::app::run::run_job_v2_from_yaml(
+                runtime,
+                &path,
+                json!({"task_ids": ids}),
+            )
+            .unwrap();
             assert!(result.success, "{:?}", result);
         }
         assert_eq!(git(&fixture.repo, &["status", "--porcelain=v1"]), "");
@@ -776,7 +804,7 @@ fn supported_local_contracts_commit_candidates() {
         if scope == "per_task" {
             let before = git(&fixture.repo, &["rev-parse", "HEAD"]);
             let error = orbit_engine::execute_deterministic_action(
-                runtime,
+                &orbit_core::test_support::EngineHost::new(runtime),
                 "git_commit",
                 &json!({}),
                 &json!({

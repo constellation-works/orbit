@@ -2,8 +2,8 @@
 type: design
 summary: "Spec: Task Bundle V2"
 tags: ["task-artifacts"]
-last_validated: 2026-11-02
-last_updated: 2026-11-02
+last_validated: 2026-11-29
+last_updated: 2026-11-29
 ---
 
 # Spec: Task Bundle V2
@@ -147,6 +147,9 @@ Convenience reads:
 - `from_status`: optional status.
 - `to_status`: optional status.
 - `operation_id`: optional idempotency key of the atomic task mutation (task-pilot apply) that wrote the event; that mutation replays when a same-type event carries the key.
+- `decision`: optional typed decision the transition applied, such as a recovery verdict.
+- `surface`: optional operator write surface, `cli`, `mcp` or `web` [ORB-26919].
+- `caller`: optional caller label recorded with `surface` [ORB-26919].
 
 Writers must not rewrite prior event lines except during explicit cutover or repair commands. Appends must write one JSON object plus newline, flush and sync the file before success, and preserve a valid prefix if the process crashes. Readers must tolerate a final unterminated or invalid JSON line as tail corruption; repair may truncate only that final corrupt tail.
 
@@ -212,6 +215,7 @@ Relations are directed entries stored in the task envelope. The initial relation
 - `related_to`: source task is associated with target task without stronger semantics.
 - `produces`: source task created a task, friction, or ADR artifact.
 - `resolves`: source task closed or superseded a task, friction, or ADR artifact.
+- `covered_by`: an operator-named task or GitHub PR covers this task's failure (see [Operator coverage relations](#operator-coverage-relations)).
 
 Writers must validate the relation type set, reject self-edges, reject duplicate `(type, target)` entries on one source task, and reject cycles for hierarchy and blocking relation families. Relation types are source-implied: create-subtask writes only `child_of -> parent` on the child, and create-dependent-task writes only `blocked_by -> dependency` on the blocked task. Inverse lookup is generated from indexes, not stored as peer records.
 
@@ -264,6 +268,11 @@ that carries the link (that job was removed in [ORB-22844]; older links keep it)
 as `medium` with source `default`, and is written back that way. Binaries
 before this field refuse a payload that carries it (the payload is
 `deny_unknown_fields`), so hosts sharing a store upgrade together.
+
+`sites` optionally names where the defect lives: canonical `symbol:` or `file:`
+selectors of the wrong code, or a `dir:` selector when no narrower site can be
+named, at most `MAX_REGRESSION_SITES`. It is always recorded when given
+[ORB-19276] and is absent on links filed without it.
 
 The payload is additive. An entry written without it, including every link
 stored before the field existed, reads back with no `regression` key, which is
@@ -397,6 +406,8 @@ files:
 Artifact paths must be relative, UTF-8, slash-separated, canonical paths and must not contain `.`, `..`, or leading `./` components. Writers that ingest hand-authored manifests should normalize leading `./` before validation. `sha256` must be a 64-character lowercase hex SHA-256 digest; writer code should format digest bytes with lowercase hex (`{:x}`), not uppercase.
 
 An optional `writer` records the trusted class of the latest put: `system` for Orbit's own deterministic machinery, `operator` for a human operator surface with no agent identity outside a managed run. Orbit stamps it from the write path; tool input cannot set it, and it is absent for agent tool calls, claimed-worker evidence and entries written before it existed. Review evidence counts only from accepted classes ([review gate design §4](../../review-gate/2_design.md)).
+
+An optional `origin` records the authenticated or trusted put-time execution location. It is never inferred from an actor label and is absent on entries written without it.
 
 `path` is the logical artifact name; readers must open the separate `blob` path from the manifest. Existing manifests may use `files/<path>`. Replacement writes use immutable, content-addressed files under `artifacts/files/`, then atomically publish the complete updated manifest. A failure before manifest publication leaves the previous artifact set and hashes intact. Unreferenced blobs from interrupted or superseded writes may remain and are ignored by readers.
 
@@ -540,11 +551,14 @@ describes open, landed, unavailable and abandoned cover handling.
 ## Task References
 
 - [ORB-10332] — Retire review-thread task surfaces and leave their legacy sidecars inert.
+- [ORB-22844] — Removed the job that produced earlier regression links.
 - [ORB-10343] — Bound failure-history notes while retaining a command to retrieve the full durable error.
 - [ORB-11205] — Bound task-list hydration and eliminate repeated dashboard bundle reads.
 - [ORB-11349] — Coordinate full-bundle readers with concurrent lifecycle writers through the per-task lock.
 - [ORB-14181] — Report canonical dangling relations and bound failed task-index repair attempts.
 - [ORB-22425] — A freshness probe waits for a mismatching bundle's writer before it falls back to a workspace scan and rebuild.
 - [ORB-15856] — Validate child-of index freshness against canonical parent-target sets.
+- [ORB-26919] — Attributed operator task writes by surface and caller on event rows.
+- [ORB-19276] — Made `regression.sites` always recorded when given.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

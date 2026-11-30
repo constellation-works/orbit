@@ -5,25 +5,26 @@
 //! handed to the run's broker, or refused, exactly as `orbit tool run` hands
 //! or refuses them; every other call reaches the wrapped host unchanged.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
-use orbit_core::adapter::command::{
-    ClaimedOwnerRoute, ToolEntryPoint, bridge_claimed_owner_call,
+use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile};
+use orbit_core::app::tool::{
+    ClaimedOwnerCall, ClaimedOwnerRoute, GlobalToolCall, ToolEntryPoint, bridge_claimed_owner_call,
     execute_global_in_process_tool_dispatch,
 };
-use orbit_core::application::task::{TaskListResultPolicy, TaskListResultProfile};
 use orbit_mcp::McpHost;
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_family_operation_call};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Wraps a worker's MCP host with the claimed-owner route.
 pub(super) struct ClaimedOwnerBridge {
     pub(super) inner: Arc<dyn McpHost>,
     pub(super) global_root: PathBuf,
     pub(super) process_machine_id: String,
+    /// The startup environment the server was composed with.
+    pub(super) env: orbit_common::Env,
 }
 
 impl McpHost for ClaimedOwnerBridge {
@@ -62,14 +63,17 @@ impl McpHost for ClaimedOwnerBridge {
         TaskListResultPolicy::for_call(name, &input, TaskListResultProfile::Default)
             .apply_compact_hint(&mut forwarded_input);
         if let Some(route) = bridge_claimed_owner_call(
+            &self.env,
             &self.global_root,
-            session_context.worker_invocation.as_ref(),
-            Some(&self.process_machine_id),
-            name,
-            &forwarded_input,
-            &cwd,
-            &cwd,
-            ToolEntryPoint::Mcp,
+            ClaimedOwnerCall {
+                binding: session_context.worker_invocation.as_ref(),
+                process_machine_id: Some(&self.process_machine_id),
+                name,
+                input: &forwarded_input,
+                cwd: &cwd,
+                workspace_root: &cwd,
+                entry_point: ToolEntryPoint::Mcp,
+            },
         ) {
             return match route {
                 // The owner's answer bypasses the wrapped host, so it gets
@@ -92,11 +96,15 @@ impl McpHost for ClaimedOwnerBridge {
                     // as the CLI's refusal does [ORB-23280].
                     let (operation, input) = tool_family_operation_call(name, input);
                     execute_global_in_process_tool_dispatch(
-                        &self.global_root,
-                        &operation,
-                        input,
-                        ToolEntryPoint::Mcp,
-                        session_context,
+                        &self.env,
+                        GlobalToolCall {
+                            opener: orbit_core::app::workspace::store_opener(),
+                            global_root: &self.global_root,
+                            name: &operation,
+                            input,
+                            entry_point: ToolEntryPoint::Mcp,
+                            session_context,
+                        },
                         move |_| Err(error),
                     )
                     .map(|outcome| outcome.value)

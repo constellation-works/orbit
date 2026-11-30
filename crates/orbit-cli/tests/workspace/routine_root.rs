@@ -1,13 +1,13 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use chrono::{DateTime, Utc};
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {
@@ -83,6 +83,10 @@ impl Fixture {
         }
     }
 }
+
+/// The UTC reads taken just before and after one human-output run. The CLI
+/// formats with its own clock somewhere inside this window.
+type ClockWindow = (DateTime<Utc>, DateTime<Utc>);
 
 #[test]
 fn removed_checkout_validation_preserves_each_command_persistence_policy() {
@@ -175,8 +179,10 @@ fn routine_list_preserves_unchanged_registry_modification_time() {
     assert_home_empty(&fixture.home);
 }
 
-/// NEXT DUE is computed in the host zone while a fire is recorded in UTC; the
-/// table reads both in the host zone [ORB-14709].
+/// NEXT DUE and LAST FIRE read in the CLI's short UTC form whatever the host
+/// zone, so one row never mixes zones [ORB-14709]. `routine show` of the same
+/// routine reads its due, fire, pause and breaker instants the same way
+/// [ORB-30444].
 fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
@@ -210,11 +216,30 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         .expect("record a UTC fire");
     drop(database);
 
-    // A zone without daylight saving, so one offset names the whole row.
-    let text = run_text_with_env(
+    // The cron projects in the host zone, so the structured samples take the
+    // text run's zone and compare the same occurrence.
+    let list_before = run_json_with_env(
         &fixture.repo,
         &fixture.home,
-        &args,
+        &[args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    // A zone without daylight saving, so one offset names the whole row.
+    let (text, text_clock) = timed(|| {
+        run_text_with_env(
+            &fixture.repo,
+            &fixture.home,
+            &args,
+            None,
+            &[("TZ", "Asia/Kolkata")],
+        )
+    });
+    // The same list command after the human run brackets its due value.
+    let list_after = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[args.as_slice(), &["--format", "json"]].concat(),
         None,
         &[("TZ", "Asia/Kolkata")],
     );
@@ -222,23 +247,170 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         .lines()
         .find(|line| line.contains(&scheduled))
         .unwrap_or_else(|| panic!("a row for {scheduled}:\n{text}"));
-    let instants = regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d")
-        .expect("instant pattern")
-        .find_iter(row)
-        .map(|found| found.as_str())
-        .collect::<Vec<_>>();
+    let last_fire = short_utc_forms("2026-01-15T08:00:00+00:00", text_clock);
+    assert!(
+        !regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
+            .expect("instant pattern")
+            .is_match(row),
+        "no full RFC 3339 instant in the human row:\n{row}"
+    );
+    let next_due = row.split('\t').nth(5).unwrap_or_default();
+    assert!(
+        regex::Regex::new(r"^(\d{4}-)?(\d\d-\d\d )?\d\d:\d\d$")
+            .expect("short time pattern")
+            .is_match(next_due),
+        "NEXT DUE reads in short UTC:\n{row}"
+    );
+    assert_short_utc_due(
+        next_due,
+        &listed_next_due(&list_before, &scheduled),
+        &listed_next_due(&list_after, &scheduled),
+        text_clock,
+        "NEXT DUE",
+    );
+    assert!(
+        last_fire
+            .iter()
+            .any(|short| row.contains(&format!("succeeded @ {short}"))),
+        "the UTC fire reads in short UTC whatever the host zone ({last_fire:?}):\n{row}"
+    );
+
+    // Each human due value must match a structured sample from the same
+    // command, taken just before or after the human run. Separate subprocesses
+    // can straddle a cron cutover, so either side passes, while a wall-clock
+    // render in another zone matches neither. The fire, pause and breaker event
+    // are fixed fixture instants; the token slot is not a time.
+    let database =
+        rusqlite::Connection::open(fixture.root.join("orbit.db")).expect("host database");
+    database
+        .execute(
+            "INSERT INTO routine_breaker_events (routine_name, event, actor, detail, run_id, at) \
+             VALUES (?1, 'tripped', 'sweep', 'timeout', 'jrun-zone-fixture', '2026-01-15T08:00:00+00:00')",
+            [&scheduled],
+        )
+        .expect("record a breaker event");
+    database
+        .execute(
+            "INSERT INTO routine_fires (routine_name, slot, attempt, state, run_id, source_workspace, created_at, updated_at) \
+             VALUES (?1, 'manual-token', 1, 'succeeded', 'jrun-token-fixture', 'routine-root', \
+                     '2026-01-15T08:02:00+00:00', '2026-01-15T08:02:00+00:00')",
+            [&scheduled],
+        )
+        .expect("record a fire with a non-time slot");
+    drop(database);
+    run_success(
+        &fixture.repo,
+        &fixture.home,
+        &["--root", &root_arg, "routine", "pause", &scheduled],
+        None,
+    );
+
+    let show_args = [
+        "--root",
+        root_arg.as_str(),
+        "routine",
+        "show",
+        scheduled.as_str(),
+    ];
+    let detail_json_before = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[show_args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    let (detail, detail_clock) = timed(|| {
+        run_text_with_env(
+            &fixture.repo,
+            &fixture.home,
+            &show_args,
+            None,
+            &[("TZ", "Asia/Kolkata")],
+        )
+    });
+    // Keep the same non-UTC host zone for both output formats.
+    let detail_json = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[show_args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    let detail_next_due_json = detail_json["next_due"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a full next_due instant in the detail JSON: {detail_json}"));
+    let paused_at = detail_json["paused_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a full paused_at instant in the detail JSON: {detail_json}"));
+    // The breaker event and the fire slot name the same fixed instant.
+    let fixture_fire_short = short_utc_forms("2026-01-15T08:00:00+00:00", detail_clock);
+    let detail_next_due = detail
+        .lines()
+        .find_map(|line| line.strip_prefix("Next due: "))
+        .unwrap_or_else(|| panic!("detail's Next due line:\n{detail}"));
+    assert!(
+        regex::Regex::new(r"^(\d{4}-)?(\d\d-\d\d )?\d\d:\d\d$")
+            .expect("short time pattern")
+            .is_match(detail_next_due),
+        "detail's Next due reads in short UTC:\n{detail}"
+    );
+    assert_short_utc_due(
+        detail_next_due,
+        detail_json_before["next_due"].as_str().unwrap_or_else(|| {
+            panic!("a full next_due instant in the earlier detail JSON: {detail_json_before}")
+        }),
+        detail_next_due_json,
+        detail_clock,
+        "detail's Next due",
+    );
+    assert!(
+        short_utc_forms(paused_at, detail_clock)
+            .iter()
+            .any(|short| detail.contains(&format!("Paused: yes (since {short})"))),
+        "the pause reads in short UTC:\n{detail}"
+    );
+    assert!(
+        fixture_fire_short
+            .iter()
+            .any(|short| detail.contains(&format!(
+                "  [tripped] {short} by sweep (timeout) run jrun-zone-fixture"
+            ))),
+        "the breaker event reads in short UTC:\n{detail}"
+    );
+    assert!(
+        fixture_fire_short
+            .iter()
+            .any(|short| detail.contains(&format!(
+                "[succeeded] slot {short} attempt 1 run jrun-zone-fixture"
+            ))),
+        "the UTC fire reads in short UTC in the detail:\n{detail}"
+    );
+    assert!(
+        detail.contains("[succeeded] slot manual-token attempt 1 run jrun-token-fixture"),
+        "a non-time slot prints as recorded:\n{detail}"
+    );
+    assert!(
+        regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+            .expect("full instant pattern")
+            .is_match(detail_next_due_json),
+        "structured next_due keeps the full instant: {detail_next_due_json}"
+    );
     assert_eq!(
-        instants.len(),
-        2,
-        "NEXT DUE and LAST FIRE are both set:\n{row}"
+        detail_json["breaker_events"][0]["at"], "2026-01-15T08:00:00+00:00",
+        "structured breaker event keeps the full instant"
+    );
+    let json_fires = detail_json["recent_fires"]
+        .as_array()
+        .expect("recent fires in the detail JSON");
+    assert!(
+        json_fires
+            .iter()
+            .any(|fire| fire["slot"] == "2026-01-15T08:00:00+00:00"),
+        "structured recent fire keeps the full slot instant: {detail_json}"
     );
     assert!(
-        instants.iter().all(|instant| instant.ends_with("+05:30")),
-        "both instants read in the host zone:\n{row}"
-    );
-    assert!(
-        row.contains("succeeded @ 2026-01-15T13:30:00+05:30"),
-        "the UTC fire reads as the same instant in the host zone:\n{row}"
+        json_fires.iter().any(|fire| fire["slot"] == "manual-token"),
+        "structured recent fire keeps the non-time slot as recorded: {detail_json}"
     );
     assert_home_empty(&fixture.home);
 }
@@ -682,6 +854,94 @@ fn routine_toggle_edits_and_audits_only_the_invoking_workspace() {
     );
 }
 
+/// Disabling the last enabled preparation routine prints what changes for
+/// admission and enabling one ends the off state; any other routine prints
+/// neither.
+#[test]
+fn routine_toggle_names_the_task_pilot_switch() {
+    if crate::isolated_test::run_in_child(
+        "routine_root::routine_toggle_names_the_task_pilot_switch",
+    ) {
+        return;
+    }
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("pilot-switch");
+    fs::create_dir_all(&home).expect("create isolated home");
+    fs::create_dir_all(&repo).expect("create repo");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# pilot switch\n")
+        .build();
+    run_success(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "pilot-switch-host",
+            "--task-prefix",
+            "PS",
+        ],
+        None,
+    );
+    run_success(
+        &repo,
+        &home,
+        &["workspace", "init", "--name", "pilot-switch"],
+        None,
+    );
+    let other = "other-routine";
+    fs::write(
+        repo.join(format!(".orbit/routines/{other}.yaml")),
+        format!(
+            "schemaVersion: 1\nname: {other}\nenabled: false\ntrigger:\n  \
+             cron: \"17 5 * * 1\"\n  missed_run: skip\ntarget: job:store_gc_pipeline\n"
+        ),
+    )
+    .expect("write another routine");
+    let toggle = |verb: &str, name: &str| -> String {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        let stdout = command
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["routine", verb, name])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8_lossy(&stdout).into_owned()
+    };
+    let pilot = "task-pilot-pilot-switch";
+    let off = "Task pilot is off";
+    let on = "Task pilot is on";
+
+    for verb in ["enable", "disable"] {
+        let text = toggle(verb, other);
+        assert!(!text.contains(off) && !text.contains(on), "{text}");
+    }
+    let disabled = toggle("disable", pilot);
+    assert!(disabled.contains(off), "{disabled}");
+    assert!(disabled.contains("without file locks"), "{disabled}");
+    // Already off: nothing changed, so nothing to announce.
+    let again = toggle("disable", pilot);
+    assert!(!again.contains(off) && !again.contains(on), "{again}");
+    let enabled = toggle("enable", pilot);
+    assert!(enabled.contains(on), "{enabled}");
+    assert!(
+        enabled.contains("footprint and complexity rules"),
+        "{enabled}"
+    );
+    let again = toggle("enable", pilot);
+    assert!(!again.contains(off) && !again.contains(on), "{again}");
+}
+
 fn workspace_id(repo: &Path) -> String {
     let config: serde_yaml::Value = serde_yaml::from_slice(
         &fs::read(repo.join(".orbit/config.yaml")).expect("read workspace config"),
@@ -715,6 +975,16 @@ fn run_success(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>
 }
 
 fn run_json(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>) -> Value {
+    run_json_with_env(cwd, home, args, orbit_root, &[])
+}
+
+fn run_json_with_env(
+    cwd: &Path,
+    home: &Path,
+    args: &[&str],
+    orbit_root: Option<&Path>,
+    envs: &[(&str, &str)],
+) -> Value {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
         command.env_remove(name);
@@ -722,7 +992,8 @@ fn run_json(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>) -
     command
         .current_dir(cwd)
         .env("HOME", home)
-        .env("USERPROFILE", home);
+        .env("USERPROFILE", home)
+        .envs(envs.iter().copied());
     if let Some(root) = orbit_root {
         command.env("ORBIT_ROOT", root);
     }
@@ -783,6 +1054,93 @@ fn run_text_with_env(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
+}
+
+/// The structured `next_due` of the named routine in a `routine list` document.
+fn listed_next_due(list: &Value, name: &str) -> String {
+    list["routines"]
+        .as_array()
+        .and_then(|routines| routines.iter().find(|routine| routine["name"] == name))
+        .and_then(|routine| routine["next_due"].as_str())
+        .unwrap_or_else(|| panic!("a next_due for {name} in the list JSON: {list}"))
+        .to_string()
+}
+
+/// Runs `run` between two UTC clock reads, so its output's clock is bracketed.
+fn timed<T>(run: impl FnOnce() -> T) -> (T, ClockWindow) {
+    let start = Utc::now();
+    let value = run();
+    (value, (start, Utc::now()))
+}
+
+/// The short UTC forms `instant` can print when the CLI reads its clock inside
+/// `clock`. The form depends only on the UTC date of that read, and a run lasts
+/// far less than a day, so the two ends bound every form it can print.
+fn short_utc_forms(instant: &str, clock: ClockWindow) -> Vec<String> {
+    [clock.0, clock.1]
+        .into_iter()
+        .map(|now| crate::short_time::short_utc_str_at(instant, now))
+        .collect()
+}
+
+fn short_utc_due_forms(dues: [&str; 2], clock: ClockWindow) -> Vec<String> {
+    dues.into_iter()
+        .flat_map(|due| short_utc_forms(due, clock))
+        .collect()
+}
+
+/// `human` must be the short UTC form of one of the two structured due values
+/// (`before`, `after`) that its own command reported around the human run.
+/// A wall-clock render in another zone has the same shape but matches neither.
+fn assert_short_utc_due(human: &str, before: &str, after: &str, clock: ClockWindow, surface: &str) {
+    let expected = short_utc_due_forms([before, after], clock);
+    assert!(
+        expected.iter().any(|short| short == human),
+        "{surface} must be the short UTC of the due instant its command reported just before \
+         or just after the human run ({expected:?}), not {human:?}"
+    );
+}
+
+fn instant(raw: &str) -> DateTime<Utc> {
+    crate::short_time::parse_rfc3339(raw).expect("fixed RFC 3339 instant")
+}
+
+/// The short UTC form stays valid on both sides of a UTC midnight and of a UTC
+/// new year. The instants are fixed, so this never waits on the wall clock.
+#[test]
+fn short_utc_due_forms_cover_a_utc_midnight_and_a_new_year() {
+    let due = "2026-11-30T00:35:00+00:00";
+    let midnight = (
+        instant("2026-11-29T23:59:59+00:00"),
+        instant("2026-11-30T00:00:01+00:00"),
+    );
+    let forms = short_utc_forms(due, midnight);
+    assert_eq!(forms, ["11-30 00:35", "00:35"]);
+    assert_short_utc_due("11-30 00:35", due, due, midnight, "before UTC midnight");
+    assert_short_utc_due("00:35", due, due, midnight, "after UTC midnight");
+    // The same instant on the +05:30 wall clock is 06:05: never a UTC form.
+    assert!(
+        !forms.iter().any(|short| short == "06:05"),
+        "a wall-clock render in another zone must match neither form"
+    );
+
+    let due = "2027-01-01T00:35:00+00:00";
+    let new_year = (
+        instant("2026-12-31T23:59:59+00:00"),
+        instant("2027-01-01T00:00:01+00:00"),
+    );
+    assert_eq!(
+        short_utc_forms(due, new_year),
+        ["2027-01-01 00:35", "00:35"]
+    );
+    assert_short_utc_due(
+        "2027-01-01 00:35",
+        due,
+        due,
+        new_year,
+        "before the UTC new year",
+    );
+    assert_short_utc_due("00:35", due, due, new_year, "after the UTC new year");
 }
 
 fn managed_registry_root(args: &[&str], orbit_root: Option<&Path>) -> Option<PathBuf> {

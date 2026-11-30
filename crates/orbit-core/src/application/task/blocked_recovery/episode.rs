@@ -3,7 +3,8 @@
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_engine::{WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT};
 use orbit_types::task::{
-    ArtifactManifestFileV2, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+    ArtifactManifestFileV2, DECISION_REQUESTED_EVENT, DECISION_WITHDRAWN_EVENT, Task, TaskComment,
+    TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::RecoveryFault;
 
@@ -96,7 +97,7 @@ impl BlockEpisode {
                     None,
                     Some(&task.execution_summary),
                 ));
-        let operator_prerequisite = orbit_store::contracts::ClaimFailedNote::parse(&note)
+        let operator_prerequisite = orbit_store::contract::ClaimFailedNote::parse(&note)
             .and_then(|note| note.failure_class)
             .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
         // [ORB-23967] A run held on owner sign-off blocks under its
@@ -218,6 +219,16 @@ pub enum EpisodeDisposition {
     TooOld,
 }
 
+/// A write to a task after its block that Orbit's automation did not make,
+/// or cannot be shown to have made.
+pub(super) enum LaterTouch {
+    /// Someone outside Orbit's automation commented, changed a field or the
+    /// status, or attached an artifact.
+    Human { by: String },
+    /// The task changed with no recorded actor.
+    Unexplained { changed_at: DateTime<Utc> },
+}
+
 /// Classify `episode` from the task's last write (`updated_at`) and the
 /// attributed writes recorded for it: history, comments and artifacts.
 pub fn episode_disposition(
@@ -244,16 +255,6 @@ pub fn episode_disposition(
     EpisodeDisposition::Eligible
 }
 
-/// A write to a task after its block that Orbit's automation did not make,
-/// or cannot be shown to have made.
-pub(super) enum LaterTouch {
-    /// Someone outside Orbit's automation commented, changed a field or the
-    /// status, or attached an artifact.
-    Human { by: String },
-    /// The task changed with no recorded actor.
-    Unexplained { changed_at: DateTime<Utc> },
-}
-
 /// Whether anyone but Orbit's automation touched the task after `since`:
 /// the human-intervention rule the backstop and the blocked-task triage
 /// share. `updated_at` is the task's last write.
@@ -267,6 +268,14 @@ pub(super) fn later_touch(
     let later_actor = history
         .iter()
         .filter(|entry| entry.at > since)
+        // A plugin can surface or withdraw a question about the episode
+        // without taking over recovery from the operator.
+        .filter(|entry| {
+            !matches!(
+                entry.event.as_str(),
+                DECISION_REQUESTED_EVENT | DECISION_WITHDRAWN_EVENT
+            ) || !entry.by.starts_with("plugin:")
+        })
         .map(|entry| entry.by.as_str())
         .chain(
             comments

@@ -1,10 +1,3 @@
-use orbit_engine::RuntimeHost;
-use orbit_types::task::TaskStatus;
-use orbit_types::tool::ToolSessionContext;
-use serde_json::json;
-
-use crate::admission_audit::tool_support::{create_task, test_runtime};
-
 /// End-to-end coverage for the artifact read surface: attach through the
 /// canonical put tool, list compact metadata, then retrieve the payload.
 mod artifact_get {
@@ -14,7 +7,7 @@ mod artifact_get {
     use serde_json::{Value, json};
 
     use crate::admission_audit::tool_support::{create_task, run_tool_as_operator, test_runtime};
-    use orbit_core::OrbitRuntime;
+    use orbit_core::runtime::OrbitRuntime;
 
     fn attach(runtime: &OrbitRuntime, task_id: &str, path: &str, content: Vec<u8>) {
         let source = runtime.paths().repo_root.join(format!(
@@ -119,6 +112,14 @@ mod artifact_get {
     }
 }
 
+use orbit_engine::HostEnvironment;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskStatus;
+use orbit_types::tool::ToolSessionContext;
+use serde_json::json;
+
+use crate::admission_audit::tool_support::{create_task, test_runtime};
+
 fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution() {
     use orbit_tools::ToolContext;
     use orbit_types::tool::{McpCapability, McpTransport};
@@ -146,7 +147,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_name: Some("untrusted-caller-host".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -172,7 +173,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_id: Some("untrusted-caller-box".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -199,7 +200,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_name: Some("remote-spoke-host".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -384,7 +385,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
 }
 
 fn seed_open_delivery_batch_attempt(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     machine_id: &str,
     task_id: &str,
 ) -> orbit_types::workflow::automation::BatchAttempt {
@@ -468,11 +469,15 @@ fn seed_open_delivery_batch_attempt(
     admitted.pending_commits = vec!["c1".into()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = runtime.automation_store().expect("automation store");
-    assert!(store.automation_initialize(&baseline).expect("init state"));
+    let store = runtime.sqlite_store().expect("automation store");
     assert!(
         store
-            .automation_commit(&baseline, &admitted, None)
+            .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
+            .expect("init state")
+    );
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &baseline, &admitted, None))
             .expect("admit attempt")
     );
     attempt
@@ -501,8 +506,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
     let attempt = seed_open_delivery_batch_attempt(&runtime, machine_id, &task.id);
 
-    let own_run = RuntimeHost::insert_job_run(
-        &runtime,
+    let own_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "task_local_pipeline",
         1,
         chrono::Utc::now(),
@@ -510,8 +515,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         None,
     )
     .expect("insert own run");
-    let other_run = RuntimeHost::insert_job_run(
-        &runtime,
+    let other_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "task_local_pipeline",
         1,
         chrono::Utc::now(),
@@ -519,8 +524,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         None,
     )
     .expect("insert other run");
-    RuntimeHost::apply_task_automation_update(
-        &runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
         TaskAutomationUpdate {
             job_run_id: Some(own_run.run_id.clone()),
@@ -571,7 +576,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
 
     // 2. A different Orbit run is also refused.
-    let other_err = runtime
+    let other_err = orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             put_input.clone(),
@@ -606,7 +611,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
 
     // 3. The task's own Orbit run succeeds and records the evidence authority.
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             put_input,
@@ -758,6 +763,177 @@ fn missing_file_context_records_creation_intent() {
     add("file:absent/new.rs", true).expect("explicit override still accepts missing parents");
 }
 
+// Filing-time selector checks screen the registered checkout first, then a
+// recognized caller worktree when needed. If local checks leave an anchor
+// missing or wrong-kind, the fetched `origin/<base>` tree resolves it when it
+// contains the expected kind. The owner checkout can lag that fetched base
+// tip, and the check never fetches or moves either checkout.
+fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
+    use crate::admission_audit::tool_support::run_tool_as_operator;
+    let (_root, runtime, repo_root) = test_runtime();
+    let repo = git2::Repository::init(&repo_root).expect("init repo");
+    let signature = git2::Signature::now("Orbit Test", "orbit@example.com").expect("signature");
+    let commit = |files: &[&str], update_ref: &str, parents: &[&git2::Commit<'_>]| {
+        let mut index = repo.index().expect("index");
+        for file in files {
+            index.add_path(std::path::Path::new(file)).expect("stage");
+        }
+        index.write().expect("write index");
+        let tree = repo
+            .find_tree(index.write_tree().expect("write tree"))
+            .expect("tree");
+        let message = "fixture";
+        repo.commit(
+            Some(update_ref),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            parents,
+        )
+        .expect("commit")
+    };
+    let write = |path: &str| {
+        let full = repo_root.join(path);
+        std::fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+        std::fs::write(full, b"// fixture\n").expect("write");
+    };
+    write("src/main.rs");
+    write("becomes_file/child.rs");
+    write("becomes_dir");
+    let old = commit(
+        &["src/main.rs", "becomes_file/child.rs", "becomes_dir"],
+        "refs/heads/main",
+        &[],
+    );
+    repo.set_head("refs/heads/main").expect("head");
+    let old_commit = repo.find_commit(old).expect("old commit");
+    std::fs::remove_dir_all(repo_root.join("becomes_file")).expect("remove old directory");
+    std::fs::remove_file(repo_root.join("becomes_dir")).expect("remove old file");
+    let mut index = repo.index().expect("index");
+    index
+        .remove_path(std::path::Path::new("becomes_file/child.rs"))
+        .expect("remove old child");
+    index
+        .remove_path(std::path::Path::new("becomes_dir"))
+        .expect("remove old file");
+    index.write().expect("write index");
+    write("becomes_file");
+    write("becomes_dir/child.rs");
+    write("crates/new/lib.rs");
+    let base = commit(
+        &[
+            "src/main.rs",
+            "crates/new/lib.rs",
+            "becomes_file",
+            "becomes_dir/child.rs",
+        ],
+        "refs/remotes/origin/main",
+        &[&old_commit],
+    );
+    std::fs::remove_dir_all(repo_root.join("crates")).expect("rewind the checkout");
+    std::fs::remove_file(repo_root.join("becomes_file")).expect("rewind file");
+    std::fs::remove_dir_all(repo_root.join("becomes_dir")).expect("rewind directory");
+    write("becomes_file/child.rs");
+    write("becomes_dir");
+    repo.reset(old_commit.as_object(), git2::ResetType::Mixed, None)
+        .expect("rewind index");
+    write("src/unpushed.rs");
+
+    let file = |selector: &str, allow: bool| {
+        run_tool_as_operator(
+            &runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Base selector", "description": "Edit a file",
+                "complexity": "low", "context_files": [selector],
+                "workspace": repo_root.to_string_lossy(), "allow_missing_context": allow
+            }),
+        )
+    };
+    for selector in [
+        "file:crates/new/lib.rs",
+        "dir:crates/new",
+        "file:src/unpushed.rs",
+        "file:becomes_file",
+        "dir:becomes_dir",
+    ] {
+        let task = file(selector, false).unwrap_or_else(|e| panic!("`{selector}`: {e}"));
+        assert_eq!(task["context_files"], json!([selector]));
+        let id = task["id"].as_str().expect("task id");
+        let history = runtime.get_task_history(id).expect("history");
+        assert!(
+            history
+                .iter()
+                .all(|h| h.event != "context_creation_authorized"),
+            "an existing target must not mint a creation grant: {selector}"
+        );
+    }
+    let task = file("file:src/main.rs", false).expect("add");
+    for selector in ["file:becomes_file", "dir:becomes_dir", "dir:crates/new"] {
+        run_tool_as_operator(
+            &runtime,
+            "orbit.task.update",
+            json!({"id": task["id"], "context_files": [selector]}),
+        )
+        .expect("update accepts a base selector");
+    }
+
+    for selector in ["file:crates/old/gone.rs", "dir:crates/old"] {
+        let error = file(selector, false)
+            .expect_err("missing everywhere")
+            .to_string();
+        assert!(
+            error.contains("does not resolve to an existing in-workspace target")
+                && error.contains("allow_missing_context"),
+            "{error}"
+        );
+    }
+    for selector in [
+        "file:crates",
+        "dir:crates/new/lib.rs",
+        "dir:becomes_file/child.rs",
+    ] {
+        for allow in [false, true] {
+            let error = file(selector, allow)
+                .expect_err("wrong kind on add")
+                .to_string();
+            assert!(error.contains("file/directory kind"), "{error}");
+            let error = run_tool_as_operator(
+                &runtime,
+                "orbit.task.update",
+                json!({
+                    "id": task["id"], "context_files": [selector],
+                    "allow_missing_context": allow
+                }),
+            )
+            .expect_err("wrong kind on update")
+            .to_string();
+            assert!(error.contains("file/directory kind"), "{error}");
+        }
+    }
+    let id = task["id"].as_str().expect("task id");
+    assert!(
+        runtime
+            .get_task_history(id)
+            .expect("history")
+            .iter()
+            .all(|h| { h.event != "context_creation_authorized" })
+    );
+    assert_eq!(
+        runtime.get_task(id).expect("task").context_files,
+        ["dir:crates/new"]
+    );
+
+    assert_eq!(repo.head().expect("head").target(), Some(old));
+    assert_eq!(
+        repo.refname_to_id("refs/remotes/origin/main").expect("ref"),
+        base
+    );
+    assert!(!repo_root.join("crates").exists());
+    assert!(!repo_root.join(".git/FETCH_HEAD").exists());
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution_scenarios,
@@ -765,5 +941,6 @@ crate::scenario_table!(
     artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error,
     delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run,
     moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns,
-    missing_file_context_records_creation_intent
+    missing_file_context_records_creation_intent,
+    selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags
 );

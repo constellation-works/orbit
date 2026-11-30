@@ -14,13 +14,12 @@
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
 use crate::bound_server::{Announcement, BoundServer};
@@ -151,7 +150,8 @@ fn workspace_list_from_unregistered_cwd_joins_foreign_generation_without_writes(
     let root = host.home.join(".orbit");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&root, &digest).expect("record foreign digest");
+    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+        .expect("record foreign digest");
     let _generation = GenerationGuard::join(
         &root,
         &Participant {
@@ -405,7 +405,8 @@ fn task_list_from_unregistered_cwd_does_not_return_unbound_tasks() {
     fs::create_dir(&cwd).expect("unregistered cwd");
     let identity = orbit_core::composition::compiled_compatibility();
     let digest = "a".repeat(64);
-    let _record = GenerationGuard::acquire(&root, &digest).expect("record foreign digest");
+    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+        .expect("record foreign digest");
     let _generation = GenerationGuard::join(
         &root,
         &Participant {

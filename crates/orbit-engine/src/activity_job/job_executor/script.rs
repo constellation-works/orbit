@@ -1,7 +1,7 @@
 //! One attempt of a `target: script:<name>` step (script steps §4–§5).
 //!
 //! The host checks the grant, snapshots the script and runs it under the
-//! script profile ([`RuntimeHost::run_script_step`]). This side decides
+//! script profile ([`crate::Dispatch::run_script_step`]). This side decides
 //! what the answer means for the step and records it: valid stdout JSON is
 //! the step's output; invalid output fails without retry; a nonzero exit,
 //! a signal, a timeout or a scratch breach is `Ok(success = false)` with
@@ -27,7 +27,7 @@ const FAILURE_LOG_TAIL_BYTES: usize = 4 * 1024;
 pub(super) fn run_script_target(
     step: &JobV2Step,
     target: &TargetRef,
-    ctx: &ExecCtx<'_>,
+    ctx: &ExecCtx<'_, impl Dispatch + ?Sized>,
 ) -> Result<StepOutcome, DispatchError> {
     let script = target
         .target
@@ -76,7 +76,7 @@ fn settle_script_run(
     step: &JobV2Step,
     script: &str,
     ran: ScriptStepRan,
-    ctx: &ExecCtx<'_>,
+    ctx: &ExecCtx<'_, impl ?Sized>,
 ) -> Result<StepOutcome, DispatchError> {
     let ScriptStepRan {
         end,
@@ -125,20 +125,20 @@ fn settle_script_run(
                     emit_script_execution(ctx, &step.id, record);
                     record_pipeline_with_files(ctx, &step.id, output.clone(), &set);
                     Ok(StepOutcome {
-                        failure_code: None,
                         success: true,
                         output,
                         message: None,
+                        failure_code: None,
                     })
                 }
                 ScriptStepOutputs::None => {
                     emit_script_execution(ctx, &step.id, record);
                     record_pipeline(ctx, &step.id, output.clone());
                     Ok(StepOutcome {
-                        failure_code: None,
                         success: true,
                         output,
                         message: None,
+                        failure_code: None,
                     })
                 }
             },
@@ -186,10 +186,10 @@ fn settle_script_run(
     });
     record_pipeline(ctx, &step.id, output.clone());
     Ok(StepOutcome {
-        failure_code: None,
         success: false,
         output,
         message: Some(message),
+        failure_code: None,
     })
 }
 
@@ -209,7 +209,11 @@ fn log_tail(log: &[u8]) -> String {
     tail[cut..].to_string()
 }
 
-fn emit_script_execution(ctx: &ExecCtx<'_>, step_id: &str, record: ScriptExecutionRecord) {
+fn emit_script_execution(
+    ctx: &ExecCtx<'_, impl ?Sized>,
+    step_id: &str,
+    record: ScriptExecutionRecord,
+) {
     emit_job_event_lossy(
         &ctx.audit,
         ctx.task_id(),

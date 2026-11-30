@@ -1,6 +1,5 @@
-use std::sync::PoisonError;
-
 use orbit_common::process::supervisor::{OutputSink, SinkVerdict};
+use std::sync::PoisonError;
 
 use super::capture::SharedOutputCapture;
 

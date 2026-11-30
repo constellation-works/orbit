@@ -7,12 +7,11 @@
 //! resolves for the step's `fs_profile` in the checkout, and records the exit
 //! status and output.
 
-use std::path::Path;
-
 use orbit_exec::spawn_owned_supervised_cancellable;
 use orbit_types::workflow::{DeferralProbe, NamespaceProbe};
+use std::path::Path;
 
-use crate::context::RuntimeHost;
+use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
 
 /// Wall clock for one probe. Both probes exit at once when the kernel
@@ -20,8 +19,10 @@ use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_option
 const PROBE_TIMEOUT_MS: u64 = 10_000;
 
 /// Run `probe` in the implementer's lane for a host that explicitly supports
-/// [`RuntimeHost::run_deferral_probe`].
-pub fn run_deferral_probe<H: RuntimeHost + ?Sized>(
+/// [`crate::Dispatch::run_deferral_probe`].
+pub fn run_deferral_probe<
+    H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     probe: &DeferralProbe,
     provider: Option<&str>,
@@ -37,7 +38,7 @@ pub fn run_deferral_probe<H: RuntimeHost + ?Sized>(
     }
 }
 
-fn spawn_probe<H: RuntimeHost + ?Sized>(
+fn spawn_probe<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     probe: &DeferralProbe,
     provider: Option<&str>,
@@ -60,7 +61,9 @@ fn spawn_probe<H: RuntimeHost + ?Sized>(
         .iter()
         .map(|arg| (*arg).to_string())
         .collect::<Vec<_>>();
+    let process_env = host.process_env();
     let spawned = spawn_child_with_optional_sandbox(
+        &process_env,
         program,
         &args,
         &host.agent_subprocess_environment(&[]),
@@ -70,6 +73,7 @@ fn spawn_probe<H: RuntimeHost + ?Sized>(
     )
     .map_err(|error| error.message)?;
     let outcome = spawn_owned_supervised_cancellable(
+        &process_env,
         || Ok(spawned.child),
         Some(PROBE_TIMEOUT_MS),
         Some(Vec::new()),

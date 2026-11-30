@@ -1,13 +1,12 @@
 use clap::{Args, Subcommand};
-use orbit_core::OrbitRuntime;
-
-use crate::command::{CommandOut, Execute};
+use orbit_core::Core;
 
 use super::export::AuditExportArgs;
 use super::list::AuditListArgs;
 use super::prune::AuditPruneArgs;
 use super::show::AuditShowArgs;
 use super::stats::AuditStatsArgs;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(about = "Query the audit event log")]
@@ -16,9 +15,9 @@ pub struct AuditCommand {
     pub command: AuditSubcommand,
 }
 
-impl Execute for AuditCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        self.command.execute(runtime)
+impl ExecuteCore for AuditCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        self.command.execute(core)
     }
 }
 
@@ -36,14 +35,14 @@ pub enum AuditSubcommand {
     Stats(AuditStatsArgs),
 }
 
-impl Execute for AuditSubcommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl ExecuteCore for AuditSubcommand {
+    fn execute(self, core: &Core) -> CommandOut {
         match self {
-            AuditSubcommand::List(args) => args.execute(runtime),
-            AuditSubcommand::Show(args) => args.execute(runtime),
-            AuditSubcommand::Prune(args) => args.execute(runtime),
-            AuditSubcommand::Export(args) => args.execute(runtime),
-            AuditSubcommand::Stats(args) => args.execute(runtime),
+            AuditSubcommand::List(args) => args.execute(core),
+            AuditSubcommand::Show(args) => args.execute(core),
+            AuditSubcommand::Prune(args) => args.execute(core),
+            AuditSubcommand::Export(args) => args.execute(core),
+            AuditSubcommand::Stats(args) => args.execute(core),
         }
     }
 }

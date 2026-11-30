@@ -5,16 +5,20 @@
 //! owed claim for any other criterion is refused.
 
 use chrono::Utc;
+use orbit_common::OrbitError;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
     TaskUpdateParams,
 };
-use orbit_core::{OrbitError, Task, TaskComplexity, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskActivityUpdate, TaskAutomationUpdate};
+use orbit_engine::HostEnvironment;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskActivityUpdate;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest,
 };
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{JobRunState, OwedCriterion};
 use serde_json::{Value, json};
@@ -47,6 +51,16 @@ fn backlog_task(workspace: &Workspace) -> Task {
 /// Apply one assessment carrying `post_deploy` through the routine
 /// prepare/apply actions.
 fn apply(workspace: &Workspace, task: &Task, post_deploy: Value) -> Value {
+    apply_with_warnings(workspace, task, post_deploy, json!([]))
+}
+
+/// [`apply`] with the agent's own `utility_warnings`.
+fn apply_with_warnings(
+    workspace: &Workspace,
+    task: &Task,
+    post_deploy: Value,
+    utility_warnings: Value,
+) -> Value {
     let prepared = workspace.prepare(&[&task.id]);
     workspace.action(
         "apply_task_pilot_results",
@@ -60,7 +74,8 @@ fn apply(workspace: &Workspace, task: &Task, post_deploy: Value) -> Value {
                 "assessment_rationale": "README.md contains the affected material.",
                 "validation_approach": "Exercise delivery settlement.",
                 "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
-                "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+                "adr_conflicts": [], "utility_warnings": utility_warnings,
+                "surface_warnings": [],
                 "duplicate_of": null, "already_landed": null,
                 "post_deploy": post_deploy,
             }]}],
@@ -87,8 +102,7 @@ fn owed(criterion: usize, host: &str) -> OwedCriterion {
 
 fn in_review(workspace: &Workspace, task: &Task) {
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -102,7 +116,7 @@ fn in_review(workspace: &Workspace, task: &Task) {
 
 fn complete(workspace: &Workspace, task: &Task) -> Value {
     orbit_engine::execute_deterministic_action(
-        &workspace.runtime,
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         "task_complete",
         &json!({}),
         &json!({"run_id": RUN, "task_id": task.id}),
@@ -168,6 +182,217 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
     }
 }
 
+fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
+    let workspace = Workspace::new();
+    let task = workspace
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Dashboard routing".into(),
+            description: "Repair the README fixture.".into(),
+            acceptance_criteria: vec![
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with a second ",
+                    "registered host confirms routing."
+                )
+                .into(),
+                "Before delivery, manual dashboard QA with another host confirms routing.".into(),
+            ],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let typed = json!([{
+        "criterion": 1, "host": HOST, "command": COMMAND,
+        "evidence": "Only the deployed dashboard on the host can route to a second host.",
+    }]);
+    // The pilot prompt's multi-host rule can make the agent hold both criteria.
+    let agent_warnings = json!([
+        {
+            "text": concat!(
+                "Criterion 1 requires manual QA with a second registered host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            // The host's `2` is no criterion number, so this still names only criterion 1.
+            "text": concat!(
+                "Criterion 1 requires manual QA on dk-server-2 with a second registered host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            "text": concat!(
+                "Criterion 2 requires manual QA with another host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+    ]);
+    let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+    assert_eq!(
+        audit["post_deploy"]["requirements"],
+        json!([{"criterion": 1, "host": HOST, "command": COMMAND}]),
+        "{audit}"
+    );
+    let warnings = audit["assessment"]["utility_warnings"].to_string();
+    assert!(
+        !warnings.contains("Criterion 1 "),
+        "the typed post-deploy criterion must add no admission warning: {audit}"
+    );
+    assert!(
+        warnings.contains("Criterion 2 requires manual QA"),
+        "the pre-delivery multi-host criterion must still hold: {audit}"
+    );
+}
+
+fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
+    let workspace = Workspace::new();
+    let task = workspace
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Dashboard host routing".into(),
+            description: "Repair the README fixture.".into(),
+            acceptance_criteria: vec![
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with a second ",
+                    "registered host confirms routing."
+                )
+                .into(),
+                // Not literal manual QA, so attach cannot recreate its warning.
+                "Before delivery, select a real remote host in the picker and confirm routing."
+                    .into(),
+            ],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let typed = json!([{
+        "criterion": 1, "host": HOST, "command": COMMAND,
+        "evidence": "Only the deployed dashboard on the host can route to a second host.",
+    }]);
+    // Warnings naming the post-deploy criterion and the pre-delivery one must
+    // keep holding, even though the first number alone names only criterion 1.
+    let agent_warnings = json!([
+        {
+            "text": concat!(
+                "Criterion 1 and criterion 2 require multi-host QA that this lane ",
+                "cannot perform."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            "text": "Criterion 1 and 2 need a real remote host, which the lane cannot supply.",
+            "holds_promotion": true,
+        },
+    ]);
+    let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+    let warnings = audit["assessment"]["utility_warnings"].to_string();
+    assert!(
+        warnings.contains("Criterion 1 and criterion 2 require multi-host QA"),
+        "a warning naming a pre-delivery criterion must keep holding: {audit}"
+    );
+    assert!(
+        warnings.contains("Criterion 1 and 2 need a real remote host"),
+        "a bare-number warning naming a pre-delivery criterion must keep holding: {audit}"
+    );
+}
+
+fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delivery_criterion() {
+    let workspace = Workspace::new();
+    let task = workspace
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Dashboard host routing".into(),
+            description: "Repair the README fixture.".into(),
+            acceptance_criteria: vec![
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with a second ",
+                    "registered host confirms routing."
+                )
+                .into(),
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with another ",
+                    "host confirms export."
+                )
+                .into(),
+                // Not literal manual QA, so attach cannot recreate its warning.
+                "Before delivery, select a real remote host in the picker and confirm routing."
+                    .into(),
+            ],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let typed = json!([
+        {
+            "criterion": 1, "host": HOST, "command": COMMAND,
+            "evidence": "Only the deployed dashboard on the host can route to a second host.",
+        },
+        {
+            "criterion": 2, "host": HOST, "command": COMMAND,
+            "evidence": "Only the deployed dashboard on the host can export to another host.",
+        },
+    ]);
+    // The Oxford-comma list names criteria 1, 2, and 3: criteria 1 and 2 are
+    // post-deploy, but criterion 3 is pre-delivery, so the warning must keep
+    // holding. A comma list naming only the post-deploy criteria must clear,
+    // and the host's `2` names no criterion.
+    let agent_warnings = json!([
+        {
+            "text": concat!(
+                "Criteria 1, 2, and 3 require multi-host QA that this lane ",
+                "cannot perform."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            "text": "Criteria 1, 2 need multi-host QA that this lane cannot perform.",
+            "holds_promotion": true,
+        },
+        {
+            "text": concat!(
+                "Criteria 1, 2, and 3 need a real remote host on dk-server-2, ",
+                "which the lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+    ]);
+    let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+    let warnings = audit["assessment"]["utility_warnings"].to_string();
+    assert!(
+        warnings.contains("Criteria 1, 2, and 3 require multi-host QA"),
+        "an Oxford-comma warning naming a pre-delivery criterion must keep holding: {audit}"
+    );
+    assert!(
+        warnings.contains("Criteria 1, 2, and 3 need a real remote host on dk-server-2"),
+        "a host digit outside the criterion list names no criterion: {audit}"
+    );
+    assert!(
+        !warnings.contains("Criteria 1, 2 need multi-host QA"),
+        "a warning naming only post-deploy criteria must clear: {audit}"
+    );
+}
+
 fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it() {
     let workspace = Workspace::new();
     let task = backlog_task(&workspace);
@@ -178,12 +403,23 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     // Only the criterion the pilot typed, on its host, may be owed. Every
     // other unmet criterion still fails the implementer's step.
     for refused in [vec![owed(1, HOST)], vec![owed(2, "another-host")]] {
-        let error = RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, RUN, &refused)
-            .unwrap_err();
+        let error = HostEnvironment::admit_owed_criteria(
+            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+            &task.id,
+            RUN,
+            &refused,
+        )
+        .unwrap_err();
         assert!(matches!(error, OrbitError::PolicyDenied(_)), "{error}");
     }
     assert!(show(&workspace, &task).get("owed_criteria").is_none());
-    RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, RUN, &[owed(2, HOST)]).unwrap();
+    HostEnvironment::admit_owed_criteria(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        RUN,
+        &[owed(2, HOST)],
+    )
+    .unwrap();
 
     let refused = workspace
         .runtime
@@ -269,8 +505,8 @@ fn a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation() {
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     in_review(&workspace, &task);
-    RuntimeHost::admit_owed_criteria(
-        &workspace.runtime,
+    HostEnvironment::admit_owed_criteria(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         "jrun-previous-delivery",
         &[owed(2, HOST)],
@@ -327,8 +563,8 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
         .with_note(Some(note.into()))
     })
     .collect();
-    RuntimeHost::apply_task_automation_update(
-        &workspace.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
         TaskAutomationUpdate {
             append_history: history,
@@ -379,8 +615,12 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
         .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
-        .expect("an operator measurement owed after deploy must not hold candidate admission");
+    RunLifecycle::admit_task_for_workflow(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        "worktree_setup",
+    )
+    .expect("an operator measurement owed after deploy must not hold candidate admission");
     let backlog = workspace.action("list_backlog_tasks", json!({"task_ids": [task.id]}));
     assert!(
         backlog["task_ids"]
@@ -410,9 +650,12 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
         .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let error =
-        RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
-            .expect_err("an ordinary operator requirement must still hold candidate admission");
+    let error = RunLifecycle::admit_task_for_workflow(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        "worktree_setup",
+    )
+    .expect_err("an ordinary operator requirement must still hold candidate admission");
     assert!(
         error
             .to_string()
@@ -475,8 +718,13 @@ fn stopped_delivery_owing_measurement(workspace: &Workspace) -> Task {
             Some("gpt-6.1-sol".into()),
         )
         .unwrap();
-    RuntimeHost::admit_owed_criteria(&workspace.runtime, &task.id, &run.run_id, &[owed(2, HOST)])
-        .unwrap();
+    HostEnvironment::admit_owed_criteria(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        &run.run_id,
+        &[owed(2, HOST)],
+    )
+    .unwrap();
     task
 }
 
@@ -537,8 +785,8 @@ fn attempt_completion(
                 )
                 .map(|_| ())
         }
-        CompletionBoundary::Activity => RuntimeHost::update_task_from_activity(
-            runtime,
+        CompletionBoundary::Activity => RunLifecycle::update_task_from_activity(
+            &orbit_core::test_support::EngineHost::new(runtime),
             &task.id,
             TaskActivityUpdate {
                 status: TaskStatus::Done,
@@ -552,8 +800,8 @@ fn attempt_completion(
             },
         )
         .map(|_| ()),
-        CompletionBoundary::Automation => RuntimeHost::apply_task_automation_update(
-            runtime,
+        CompletionBoundary::Automation => RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(runtime),
             &task.id,
             TaskAutomationUpdate {
                 status: Some(TaskStatus::Done),
@@ -761,6 +1009,9 @@ crate::scenario_table!(
 crate::scenario_table!(
     a_post_deploy_finding_is_recorded_without_holding_admission_scenarios,
     a_post_deploy_finding_is_recorded_without_holding_admission,
+    a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning,
+    a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion,
+    a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delivery_criterion,
     an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it,
     a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation,
     post_deploy_operator_measurements_do_not_hold_candidate_admission,

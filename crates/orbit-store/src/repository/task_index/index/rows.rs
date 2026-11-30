@@ -1,0 +1,506 @@
+//! Task index rows: replacement from bundle envelopes and the status,
+//! complexity and version projections read from them.
+
+use chrono::{DateTime, Utc};
+use orbit_common::storage::sqlite::sqlite_store_error;
+use orbit_common::{NotFoundKind, OrbitError};
+use orbit_types::task::{
+    TaskEnvelopeV2, TaskStatus, TaskType, complexity_bucket, complexity_bucket_ord,
+    normalize_task_tags,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::partition_id::validate_partition_id;
+use super::super::queries::{TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace};
+use super::super::relations::validate_replacement_relations;
+use super::super::store::TaskRegistryStore;
+use crate::contract::{
+    TaskCompletionByComplexity, TaskDefectFiling, TaskIndexFilter, TaskTerminalTransition,
+};
+
+impl TaskRegistryStore {
+    pub fn replace_task_index(
+        &self,
+        partition_id: &str,
+        envelope: &TaskEnvelopeV2,
+    ) -> Result<(), OrbitError> {
+        self.replace_task_indexes(partition_id, std::slice::from_ref(envelope))
+    }
+
+    /// Replace the index rows for exactly `envelopes` in one transaction,
+    /// leaving every other task's rows in the workspace untouched.
+    ///
+    /// The partial counterpart of
+    /// [`replace_workspace_task_indexes`](Self::replace_workspace_task_indexes):
+    /// a repair pass that could only read some of a workspace's bundles has to
+    /// reindex the healthy ones without dropping rows it cannot rebuild.
+    /// Relations are validated against the batch as a unit, so members may
+    /// reference each other in any order.
+    pub fn replace_task_indexes(
+        &self,
+        partition_id: &str,
+        envelopes: &[TaskEnvelopeV2],
+    ) -> Result<(), OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        if envelopes.is_empty() {
+            return Ok(());
+        }
+        for envelope in envelopes {
+            envelope.validate()?;
+        }
+
+        self.db.write(|tx| {
+            for envelope in envelopes {
+                let binding = task_bundle_by_id(tx, &envelope.id)?.ok_or_else(|| {
+                    OrbitError::not_found(NotFoundKind::Task, envelope.id.clone())
+                })?;
+                if binding.partition_id != partition_id {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "task '{}' is registered to workspace '{}', not '{}'",
+                        envelope.id, binding.partition_id, partition_id
+                    )));
+                }
+            }
+
+            validate_replacement_relations(tx, &partition_id, envelopes)?;
+
+            for envelope in envelopes {
+                tx.execute(
+                    "DELETE FROM task_bundle_tags WHERE task_id = ?1",
+                    [&envelope.id],
+                )
+                .map_err(sqlite_store_error)?;
+                tx.execute(
+                    "DELETE FROM task_bundle_relations WHERE source_task_id = ?1",
+                    [&envelope.id],
+                )
+                .map_err(sqlite_store_error)?;
+            }
+
+            {
+                let mut writer = TaskIndexWriter::prepare(tx)?;
+                for envelope in envelopes {
+                    writer.write(&partition_id, envelope)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn replace_workspace_task_indexes(
+        &self,
+        partition_id: &str,
+        envelopes: &[TaskEnvelopeV2],
+    ) -> Result<(), OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        for envelope in envelopes {
+            envelope.validate()?;
+        }
+
+        self.db.write(|tx| {
+            let registered = task_ids_for_workspace(tx, &partition_id)?;
+            let requested = envelopes
+                .iter()
+                .map(|envelope| envelope.id.clone())
+                .collect::<BTreeSet<_>>();
+            if registered != requested {
+                return Err(OrbitError::Store(format!(
+                    "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
+                    partition_id, registered, requested
+                )));
+            }
+
+            validate_replacement_relations(tx, &partition_id, envelopes)?;
+
+            tx.execute(
+                "DELETE FROM task_bundle_tags WHERE workspace_id = ?1",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+            tx.execute(
+                "DELETE FROM task_bundle_relations WHERE workspace_id = ?1",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+            tx.execute(
+                "DELETE FROM task_bundle_index WHERE workspace_id = ?1",
+                [&partition_id],
+            )
+            .map_err(sqlite_store_error)?;
+
+            {
+                let mut writer = TaskIndexWriter::prepare(tx)?;
+                for envelope in envelopes {
+                    writer.write(&partition_id, envelope)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn indexed_task_versions_for_workspace(
+        &self,
+        partition_id: &str,
+    ) -> Result<BTreeMap<String, String>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT task_id, updated_at FROM task_bundle_index
+                 WHERE workspace_id = ?1
+                 ORDER BY task_id ASC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([partition_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<BTreeMap<_, _>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
+    /// Status projection for every task in the coordination registry. Task
+    /// lists remain workspace-scoped; dependency readiness is global because
+    /// ORB task IDs are globally unique.
+    pub fn global_task_status_index(&self) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached("SELECT task_id, status FROM task_bundle_index ORDER BY task_id ASC")
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(sqlite_store_error)?;
+        let mut statuses = BTreeMap::new();
+        for row in rows {
+            let (task_id, raw_status) = row.map_err(sqlite_store_error)?;
+            let status = raw_status.parse::<TaskStatus>().map_err(|e| {
+                OrbitError::Store(format!(
+                    "invalid indexed status '{raw_status}' for task '{task_id}': {e}"
+                ))
+            })?;
+            statuses.insert(task_id, status);
+        }
+        Ok(statuses)
+    }
+
+    /// Which of `task_ids` carry `tag`, in any workspace on the host. Task IDs
+    /// are globally unique, so the lookup needs no partition.
+    ///
+    /// Reads every task carrying `tag` with one index range per workspace
+    /// (stepping workspaces through `idx_task_bundle_tags_workspace_tag`) and
+    /// keeps those in `task_ids`. Every resource-profile cache hit asks this
+    /// for all of the host's template tasks, so one statement step per id
+    /// would grow with retained history.
+    pub fn task_ids_with_tag(
+        &self,
+        tag: &str,
+        task_ids: &BTreeSet<String>,
+    ) -> Result<BTreeSet<String>, OrbitError> {
+        if task_ids.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "WITH RECURSIVE workspaces(id) AS (
+                    SELECT MIN(workspace_id) FROM task_bundle_tags
+                    UNION ALL
+                    SELECT (SELECT MIN(workspace_id) FROM task_bundle_tags
+                            WHERE workspace_id > workspaces.id)
+                    FROM workspaces WHERE workspaces.id IS NOT NULL
+                 )
+                 SELECT tags.task_id FROM workspaces
+                 JOIN task_bundle_tags tags
+                   ON tags.workspace_id = workspaces.id AND tags.tag = ?1",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(rusqlite::params![tag], |row| row.get::<_, String>(0))
+            .map_err(sqlite_store_error)?;
+        let mut tagged = BTreeSet::new();
+        for row in rows {
+            let task_id = row.map_err(sqlite_store_error)?;
+            if task_ids.contains(&task_id) {
+                tagged.insert(task_id);
+            }
+        }
+        Ok(tagged)
+    }
+
+    /// True when this workspace still has index rows whose `complexity` column
+    /// was added by migration and has not been written yet (`NULL`).
+    pub fn workspace_index_has_null_complexity(
+        &self,
+        partition_id: &str,
+    ) -> Result<bool, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let exists: i64 = conn
+            .prepare_cached(
+                "SELECT EXISTS(
+                    SELECT 1 FROM task_bundle_index
+                    WHERE workspace_id = ?1 AND complexity IS NULL
+                 )",
+            )
+            .map_err(sqlite_store_error)?
+            .query_row([partition_id], |row| row.get(0))
+            .map_err(sqlite_store_error)?;
+        Ok(exists != 0)
+    }
+
+    /// Indexed `bug` tasks created at or after `since` (all of them for
+    /// `None`), oldest first, with their tags and the indexed type of each
+    /// `regression_from` target.
+    pub fn defect_filings(
+        &self,
+        partition_id: &str,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<TaskDefectFiling>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let mut bugs = conn
+            .prepare_cached(
+                "SELECT task_id, created_at FROM task_bundle_index
+                 WHERE workspace_id = ?1 AND task_type = 'bug'
+                 ORDER BY created_at ASC, task_id ASC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = bugs
+            .query_map([&partition_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(sqlite_store_error)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (task_id, raw_created_at) = row.map_err(sqlite_store_error)?;
+            let filed_at = DateTime::parse_from_rfc3339(&raw_created_at)
+                .map_err(|e| {
+                    OrbitError::Store(format!(
+                        "invalid indexed created_at '{raw_created_at}' for task '{task_id}': {e}"
+                    ))
+                })?
+                .with_timezone(&Utc);
+            if since.is_some_and(|since| filed_at < since) {
+                continue;
+            }
+            out.push(TaskDefectFiling {
+                task_id,
+                filed_at,
+                tags: Vec::new(),
+                regression_from_types: Vec::new(),
+            });
+        }
+        let mut tags = conn
+            .prepare_cached("SELECT tag FROM task_bundle_tags WHERE task_id = ?1 ORDER BY tag")
+            .map_err(sqlite_store_error)?;
+        let mut causes = conn
+            .prepare_cached(
+                "SELECT target.task_type FROM task_bundle_relations relation
+                 LEFT JOIN task_bundle_index target
+                   ON target.task_id = relation.target_task_id
+                  AND target.workspace_id = relation.workspace_id
+                 WHERE relation.source_task_id = ?1
+                   AND relation.relation_type = 'regression_from'
+                 ORDER BY relation.target_task_id",
+            )
+            .map_err(sqlite_store_error)?;
+        for filing in &mut out {
+            filing.tags = tags
+                .query_map([&filing.task_id], |row| row.get::<_, String>(0))
+                .map_err(sqlite_store_error)?
+                .collect::<Result<_, _>>()
+                .map_err(sqlite_store_error)?;
+            let raw_types: Vec<Option<String>> = causes
+                .query_map([&filing.task_id], |row| row.get::<_, Option<String>>(0))
+                .map_err(sqlite_store_error)?
+                .collect::<Result<_, _>>()
+                .map_err(sqlite_store_error)?;
+            filing.regression_from_types = raw_types
+                .into_iter()
+                .map(|raw| raw.and_then(|raw| raw.parse::<TaskType>().ok()))
+                .collect();
+        }
+        Ok(out)
+    }
+
+    /// Status counts grouped by complexity bucket. `NULL`, empty, and
+    /// `unassessed` index values all become the named `unset` bucket — see
+    /// [`complexity_bucket`].
+    pub fn completion_by_complexity(
+        &self,
+        partition_id: &str,
+    ) -> Result<Vec<TaskCompletionByComplexity>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT complexity, status, COUNT(*)
+                 FROM task_bundle_index
+                 WHERE workspace_id = ?1
+                 GROUP BY complexity, status",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([&partition_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(sqlite_store_error)?;
+
+        let mut by_bucket: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
+        for row in rows {
+            let (raw_complexity, status, count) = row.map_err(sqlite_store_error)?;
+            let bucket = complexity_bucket(raw_complexity.as_deref()).to_string();
+            *by_bucket
+                .entry(bucket)
+                .or_default()
+                .entry(status)
+                .or_insert(0) += count;
+        }
+
+        let mut out: Vec<TaskCompletionByComplexity> = by_bucket
+            .into_iter()
+            .map(|(complexity, by_status)| {
+                let total = by_status.values().sum();
+                TaskCompletionByComplexity {
+                    complexity,
+                    total,
+                    by_status,
+                }
+            })
+            .collect();
+        out.sort_by(|left, right| {
+            complexity_bucket_ord(&left.complexity).cmp(&complexity_bucket_ord(&right.complexity))
+        });
+        Ok(out)
+    }
+
+    /// Every terminal row in the workspace whose `updated_at` is at or after
+    /// `since` (all of them for `None`), oldest first. `terminal_month` narrows
+    /// the read through its index; the exact bound is applied after parsing.
+    pub fn terminal_transitions(
+        &self,
+        partition_id: &str,
+        since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<TaskTerminalTransition>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let first_month = since
+            .map(|since| since.format("%Y-%m").to_string())
+            .unwrap_or_default();
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT i.task_id, i.status, i.complexity, i.updated_at, i.created_at,
+                        (SELECT group_concat(t.tag, char(31)) FROM task_bundle_tags t
+                         WHERE t.task_id = i.task_id)
+                 FROM task_bundle_index i
+                 WHERE i.workspace_id = ?1
+                   AND i.terminal_month IS NOT NULL
+                   AND i.terminal_month >= ?2",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([&partition_id, &first_month], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                ))
+            })
+            .map_err(sqlite_store_error)?;
+        let parse_at = |task_id: &str, column: &str, raw: &str| {
+            DateTime::parse_from_rfc3339(raw)
+                .map(|at| at.with_timezone(&Utc))
+                .map_err(|e| {
+                    OrbitError::Store(format!(
+                        "invalid indexed {column} '{raw}' for task '{task_id}': {e}"
+                    ))
+                })
+        };
+        let mut out = Vec::new();
+        for row in rows {
+            let (task_id, raw_status, raw_complexity, raw_updated_at, raw_created_at, raw_tags) =
+                row.map_err(sqlite_store_error)?;
+            let at = parse_at(&task_id, "updated_at", &raw_updated_at)?;
+            if since.is_some_and(|since| at < since) {
+                continue;
+            }
+            let created_at = parse_at(&task_id, "created_at", &raw_created_at)?;
+            let mut tags: Vec<String> = raw_tags
+                .as_deref()
+                .map(|raw| raw.split('\u{1f}').map(str::to_string).collect())
+                .unwrap_or_default();
+            tags.sort();
+            let status = raw_status.parse::<TaskStatus>().map_err(|e| {
+                OrbitError::Store(format!(
+                    "invalid indexed status '{raw_status}' for task '{task_id}': {e}"
+                ))
+            })?;
+            out.push(TaskTerminalTransition {
+                task_id,
+                status,
+                complexity: complexity_bucket(raw_complexity.as_deref()).to_string(),
+                at,
+                created_at: Some(created_at),
+                tags,
+            });
+        }
+        out.sort_by_key(|transition| transition.at);
+        Ok(out)
+    }
+
+    /// `task_id →` complexity bucket for every indexed task in the workspace.
+    /// Buckets match [`Self::completion_by_complexity`], so an `unassessed`
+    /// task reports `unset` here too.
+    pub fn complexity_by_task_id(
+        &self,
+        partition_id: &str,
+    ) -> Result<BTreeMap<String, String>, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let conn = self.read()?;
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT task_id, complexity FROM task_bundle_index
+                 WHERE workspace_id = ?1
+                 ORDER BY task_id ASC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([partition_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .map_err(sqlite_store_error)?;
+        let mut map = BTreeMap::new();
+        for row in rows {
+            let (task_id, raw) = row.map_err(sqlite_store_error)?;
+            map.insert(task_id, complexity_bucket(raw.as_deref()).to_string());
+        }
+        Ok(map)
+    }
+
+    /// Every id `filter` selects, newest first; see
+    /// [`indexed_task_selection`](Self::indexed_task_selection) for the
+    /// bounded, counted form listing uses.
+    pub fn indexed_task_ids_filtered(
+        &self,
+        partition_id: &str,
+        filter: &TaskIndexFilter,
+    ) -> Result<Vec<String>, OrbitError> {
+        let filter = TaskIndexFilter {
+            tags: normalize_task_tags(filter.tags.clone()),
+            any_tags: normalize_task_tags(filter.any_tags.clone()),
+            ..filter.clone()
+        };
+        self.indexed_task_selection(partition_id, &filter, false, None)
+            .map(|selection| selection.rows.into_iter().map(|row| row.task_id).collect())
+    }
+}

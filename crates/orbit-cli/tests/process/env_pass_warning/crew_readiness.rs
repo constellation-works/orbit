@@ -161,7 +161,7 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
     use serde_json::json;
 
     let fixture = Fixture::new();
-    let runtime = orbit_core::OrbitRuntime::from_roots(
+    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
         &fixture.home.join(".orbit"),
         &fixture.repo.join(".orbit"),
     )
@@ -186,7 +186,7 @@ fn sustained_pool_warning_reaches_run_show_and_readiness_text() {
             reason: format!("crew `sol-credits` env source {CREW_SOURCE}"),
         },
     );
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     for args in [

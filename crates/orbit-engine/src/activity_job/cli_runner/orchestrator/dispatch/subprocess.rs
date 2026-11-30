@@ -1,18 +1,12 @@
-use std::cell::{Cell, RefCell};
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_common::process::build_budget::{BuildBudgetWaits, read_waits};
 use orbit_common::process::identity::process_start_identity_token;
 use orbit_common::process::stopped_descendants::{StoppedDescendant, stopped_descendant_threshold};
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
 use serde_json::Value;
-
-use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
-use crate::activity_job::cli_runner::supervisor::CapturedOutput;
-use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
-use crate::activity_job::workspace::WorktreeBoundaryGuard;
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::super::super::dispatcher::DispatchError;
 use super::super::super::envelope::task_id_from_input;
@@ -30,13 +24,20 @@ use super::super::evidence::emit_build_waits;
 use super::super::grok_usage::GrokUsageRequest;
 use super::super::limit::UsageWindowContext;
 use super::CliDispatchContext;
+use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
+use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
+use crate::activity_job::workspace::WorktreeBoundaryGuard;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// How often a running provider's stdout is sampled for progress. Bounds the
 /// staleness of `last_activity_at` and the progress rows one invocation writes.
 const PROVIDER_PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 
-pub(super) struct CliProviderInvocation<'a> {
-    pub(super) context: CliDispatchContext<'a>,
+pub(super) struct CliProviderInvocation<'a, H: ?Sized> {
+    pub(super) context: CliDispatchContext<'a, H>,
     pub(super) provider: &'a String,
     pub(super) provider_enum: Provider,
     pub(super) resolved_program: &'a str,
@@ -68,9 +69,17 @@ pub(super) struct ProviderProcessExit {
     pub(super) linux_post_run_guard: Option<orbit_exec::LinuxBwrapPostRunGuard>,
 }
 
-pub(super) fn invoke_cli_provider(
-    invocation: CliProviderInvocation<'_>,
-) -> Result<ProviderProcessExit, DispatchError> {
+pub(super) fn invoke_cli_provider<H>(
+    invocation: CliProviderInvocation<'_, H>,
+) -> Result<ProviderProcessExit, DispatchError>
+where
+    H: HostEnvironment
+        + Recovery
+        + ReviewGate
+        + RunLifecycle
+        + RuntimeHostProcessEnvironment
+        + ?Sized,
+{
     let CliProviderInvocation {
         context,
         provider,
@@ -190,7 +199,9 @@ pub(super) fn invoke_cli_provider(
     // mounts cannot cover while compiling those mounts; take that snapshot off
     // the spawned child rather than walking the worktree a second time.
     let mut linux_post_run_guard = None;
+    let process_env = host.process_env();
     let spawn_result = spawn_for_supervision(
+        &process_env,
         resolved_program,
         subprocess_args,
         child_env,
@@ -215,33 +226,36 @@ pub(super) fn invoke_cli_provider(
         }
         plugin_broker.bind_sandbox(spawned.child.pid());
         linux_post_run_guard = spawned.take_linux_post_run_guard();
-        spawn_with_timeout(SpawnWithTimeoutRequest {
-            program: resolved_program,
-            args: subprocess_args,
-            stdin_bytes,
-            env: child_env,
-            cwd: subprocess_cwd.as_deref(),
-            timeout: wall_clock_timeout,
-            sandbox,
-            trace: SpawnTraceContext {
-                provider,
-                job_run_id: run_id,
-                task_id: task_id_from_input(input),
-                cwd: subprocess_cwd_string.as_deref(),
+        spawn_with_timeout(
+            &process_env,
+            SpawnWithTimeoutRequest {
+                program: resolved_program,
+                args: subprocess_args,
+                stdin_bytes,
+                env: child_env,
+                cwd: subprocess_cwd.as_deref(),
+                timeout: wall_clock_timeout,
+                sandbox,
+                trace: SpawnTraceContext {
+                    provider,
+                    job_run_id: run_id,
+                    task_id: task_id_from_input(input),
+                    cwd: subprocess_cwd_string.as_deref(),
+                },
+                output_capture_limit: None,
+                on_spawn: Some(&on_spawn),
+                on_progress: Some(ProgressReporter {
+                    interval: PROVIDER_PROGRESS_INTERVAL,
+                    report: &report_progress,
+                }),
+                stopped_descendants: Some(StoppedDescendantReporter {
+                    threshold: stopped_descendant_threshold(&process_env),
+                    report: &report_stopped,
+                }),
+                spawned_child: Some(spawned),
+                stall_window,
             },
-            output_capture_limit: None,
-            on_spawn: Some(&on_spawn),
-            on_progress: Some(ProgressReporter {
-                interval: PROVIDER_PROGRESS_INTERVAL,
-                report: &report_progress,
-            }),
-            stopped_descendants: Some(StoppedDescendantReporter {
-                threshold: stopped_descendant_threshold(),
-                report: &report_stopped,
-            }),
-            spawned_child: Some(spawned),
-            stall_window,
-        })
+        )
     });
     // The provider has exited, timed out, or failed to start: nothing in its
     // sandbox may reach the broker any longer.

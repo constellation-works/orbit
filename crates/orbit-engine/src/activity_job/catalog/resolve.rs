@@ -1,8 +1,7 @@
-use std::path::PathBuf;
-
 #[cfg(doc)]
 use orbit_types::workflow::activity_job::ActivityV2;
 use orbit_types::workflow::{JobV2, JobV2Step, JobV2StepBody, LoopBlock, TargetRef, TargetStep};
+use std::path::PathBuf;
 
 use super::{
     ACTIVITY_REF_PREFIX, AUTO_TASK_REF_PREFIX, ResolveError, SCRIPT_REF_PREFIX, V2ActivityCatalog,

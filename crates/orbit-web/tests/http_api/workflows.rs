@@ -1,16 +1,20 @@
-use super::support::{Fixture, Server, error_code, isolated, json_ok};
 use chrono::Utc;
-use orbit_core::JobRunState::{Cancelled, Failed, Pending, Running, Success};
-use orbit_core::TaskPriority::{High, Low, Medium};
-use orbit_core::TaskStatus::{Backlog, InProgress, Proposed};
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{JobRun, JobRunState, Task, TaskComplexity, TaskPriority, TaskStatus};
+use orbit_core::runtime::JobRuns;
+use orbit_core::test_support::fixture_store;
+use orbit_types::task::TaskPriority::{High, Low, Medium};
+use orbit_types::task::TaskStatus::{Backlog, InProgress, Proposed};
+use orbit_types::task::{Task, TaskComplexity, TaskPriority, TaskStatus};
+use orbit_types::workflow::JobRunState::{Cancelled, Failed, Pending, Running, Success};
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, ChildDispatch, PipelineState,
 };
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+use super::support::{Fixture, Server, error_code, isolated, json_ok};
 macro_rules! wf_test {
     ($name:ident, $body:block) => {
         #[test]
@@ -51,6 +55,16 @@ macro_rules! ecode {
     };
 }
 const WS: &str = "ws_http_fixture";
+// Not `ORBIT_`-prefixed: those names are never reported unset.
+const UNSET_PASS: &str = "FIXTURE_HTTP_NOTICE_TOKEN";
+
+const REVIEW_CREW: &str = "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
+     [workflow]\ndefault_crew = \"reviewers\"\n\n[operation]\nreview_crew = \"reviewers\"\n";
+
+const TWO_CREWS: &str = "[crews.alpha]\nmodel = \"alpha-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
+     [crews.beta]\nmodel = \"beta-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
+     [workflow]\ndefault_crew = \"alpha\"\n";
+
 fn auto_uri() -> String {
     format!("/api/workflows/auto?workspace={WS}")
 }
@@ -117,10 +131,9 @@ wf_test!(
         resume.retry_source_run_id = Some(source.run_id.clone());
         fixture.save_run(&resume);
         let server = fixture.server(false);
-        let before = fixture
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let before =
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                .unwrap();
         // Repeated clicks must continue naming the incumbent, without another receipt.
         for _ in 0..2 {
             let payload = ecode!(server.send( "POST", &ship_uri(), json!({"task_ids":[task.id],"mode":"local"}), ) => 409, "ship_run_in_flight");
@@ -128,10 +141,9 @@ wf_test!(
             let payload = ecode!(server.send( "POST", &format!( "/api/job-runs/{}/resume?workspace=ws_http_fixture", source.run_id ), json!({}), ) => 409, "resume_run_in_flight");
             check!(payload, "/run_id": resume.run_id, "/source_run_id": source.run_id);
         }
-        let after = fixture
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let after =
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                .unwrap();
         eq!(after => before, "refused ship/resume clicks must not persist or change any run");
     }
 );
@@ -150,7 +162,7 @@ wf_test!(
             [(
                 "claim-in-flight".into(),
                 in_flight_task.id.clone(),
-                orbit_store::contracts::ExecutionClaimPhase::Running,
+                fixture_store::contract::ExecutionClaimPhase::Running,
             )],
         );
         let server = fixture.server(false);
@@ -165,7 +177,7 @@ wf_test!(
             [(
                 "claim-held-alone".into(),
                 held_task.id.clone(),
-                orbit_store::contracts::ExecutionClaimPhase::Running,
+                fixture_store::contract::ExecutionClaimPhase::Running,
             )],
         );
         let refused = server.send(
@@ -212,10 +224,8 @@ wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
         json!({"reason":"first click"}),
     );
     check!(first, "/outcome": "stopped", "/coordinators/0/run_id": coordinator.run_id);
-    eq!(first["coordinators"][0] => json!({ "run_id": coordinator.run_id, "job_id": "workspace_auto_pipeline", "outcome": "stopped", "remaining_children": [{ "run_id": child.run_id, "job_name": "task_auto_pipeline", "phase": first["coordinators"][0]["remaining_children"][0]["phase"], "child_status": first["coordinators"][0]["remaining_children"][0]["child_status"], }], "forced_runs": [], }), "the dashboard returns the stop projection CLI and MCP return: {first}");
-    let stopped = fixture
-        .runtime
-        .read_run_state(&coordinator.run_id)
+    eq!(first["coordinators"][0] => json!({ "run_id": coordinator.run_id, "job_id": "workspace_auto_pipeline", "outcome": "stopped", "remaining_children": [{ "run_id": child.run_id, "job_name": "task_auto_pipeline", "phase": "submitted", "child_status": "running", }], "forced_runs": [], }), "the dashboard returns the stop projection CLI and MCP return: {first}");
+    let stopped = orbit_core::app::run::read_run_state(&fixture.runtime, &coordinator.run_id)
         .unwrap()
         .unwrap();
     assert!(stopped.admissions_stopped());
@@ -225,6 +235,7 @@ wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
         json!({"reason":"second click"}),
     );
     check!(repeated, "/outcome": "unchanged", "/coordinators/0/outcome": "unchanged");
+    eq!(repeated["coordinators"][0]["remaining_children"] => json!([{ "run_id": child.run_id, "job_name": "task_auto_pipeline", "phase": "submitted", "child_status": "running" }]), "a repeated stop reports the same live child: {repeated}");
     eq!(repeated["coordinators"][0]["remaining_children"] => first["coordinators"][0]["remaining_children"]);
     eq!(saved_state(&fixture, &coordinator.run_id).unwrap() => stopped, "a repeated stop preserves the first stop's evidence");
     for run in [&coordinator, &child] {
@@ -384,13 +395,13 @@ fn cfg_global(fixture: &Fixture, content: &str) {
     std::fs::write(fixture.global.join("config.toml"), content).unwrap();
 }
 fn save_state(fixture: &Fixture, run_id: &str, state: &PipelineState) {
-    fixture.runtime.write_run_state(run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, state).unwrap();
 }
 fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
-    fixture.runtime.read_run_state(run_id).unwrap()
+    orbit_core::app::run::read_run_state(&fixture.runtime, run_id).unwrap()
 }
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
-    fixture.runtime.show_job_run(run_id).unwrap()
+    orbit_core::app::run::show_job_run(&fixture.runtime, run_id).unwrap()
 }
 fn fixture_task(
     fixture: &Fixture,
@@ -427,10 +438,7 @@ fn run_ids(fixture: &Fixture) -> BTreeSet<String> {
         .collect()
 }
 fn listed_runs(fixture: &Fixture) -> Vec<JobRun> {
-    fixture
-        .runtime
-        .list_job_runs(JobRunListParams::default())
-        .unwrap()
+    orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default()).unwrap()
 }
 wf_test!(
     malformed_bodies_do_not_select_defaults_and_auto_requires_workspace,
@@ -558,29 +566,29 @@ fn run_state(fixture: &Fixture, run_id: &str) -> JobRunState {
 wf_test!(
     queued_only_cancel_refuses_a_window_that_started_after_the_card_rendered,
     {
-        use orbit_store::compose::workspace_job_run_store;
-        use orbit_store::contracts::AuditEventFilter;
+        use orbit_core::test_support::fixture_store::contract::AuditEventFilter;
         use orbit_types::workflow::JobRunStartOutcome;
         let fixture = Fixture::new();
         let server = fixture.server(true);
-        let jobs = workspace_job_run_store(
+        let jobs = JobRuns::shared(
             fixture.runtime.sqlite_store().unwrap(),
             fixture.runtime.workspace_id().unwrap(),
         );
         let cancel_path = |run_id: &str| format!("/api/runs/{run_id}/cancel?workspace={WS}");
         let cancel_audits = |run_id: &str| {
-            fixture
-                .runtime
-                .list_audit_events_filtered(&AuditEventFilter {
+            orbit_core::app::audit::list_audit_events_filtered(
+                &fixture.runtime,
+                &AuditEventFilter {
                     job_run_id: Some(run_id.to_string()),
                     limit: 50,
                     ..AuditEventFilter::default()
-                })
-                .unwrap()
-                .into_iter()
-                .filter_map(|event| event.tool_name)
-                .filter(|tool| tool.starts_with("pipeline.run.cancel"))
-                .collect::<Vec<_>>()
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| event.tool_name)
+            .filter(|tool| tool.starts_with("pipeline.run.cancel"))
+            .collect::<Vec<_>>()
         };
         // Rendered queued, then started by the worker's start arbiter before the Cancel arrived.
         let mut owner = std::process::Command::new("sleep")
@@ -721,12 +729,35 @@ wf_test!(
         ecode!(operator.send( "POST", &format!("/api/runs/{}/replay", source.run_id), json!({}), ) => 400, "workspace_required");
         let denial = ecode!(agent.send("POST", &path, json!({})) => 403, "authorization_denied");
         assert_eq!(denial["operation"], "job.run");
+        // The session is refused before the run id is read or the workspace
+        // that holds the run is discovered, with the same body.
+        for early in [
+            format!("/api/runs/not.a.run/replay?workspace={WS}"),
+            format!("/api/runs/{}/replay?workspace=ws_missing", source.run_id),
+        ] {
+            assert_eq!(
+                ecode!(agent.send("POST", &early, json!({})) => 403, "authorization_denied"),
+                denial,
+                "{early}"
+            );
+        }
+        assert_eq!(
+            operator
+                .send(
+                    "POST",
+                    &format!("/api/runs/not.a.run/replay?workspace={WS}"),
+                    json!({})
+                )
+                .status(),
+            400,
+            "an admitted replay then reads its run id"
+        );
         perr!(operator.send("POST", &path, json!({"claim_token": 1})) => "invalid type");
         let grant = fixture
             .runtime
             .sqlite_store()
             .unwrap()
-            .acquire_workspace_claim(&orbit_store::contracts::WorkspaceClaimAcquireParams {
+            .acquire_workspace_claim(&fixture_store::contract::WorkspaceClaimAcquireParams {
                 workspace_orbit_dir: fixture
                     .runtime
                     .paths()
@@ -774,11 +805,13 @@ wf_test!(failed_pull_protocol_is_visible_after_terminalization, {
         .runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_step_for_workspace(
-            &fixture.runtime.workspace_id().unwrap(),
-            &run.run_id,
-            &run.steps[0],
-        )
+        .write(|tx| {
+            tx.job_run().put_step(
+                &fixture.runtime.workspace_id().unwrap(),
+                &run.run_id,
+                &run.steps[0],
+            )
+        })
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
     state.pull_drain.drain_last_pass = Some(orbit_types::workflow::DrainAdmissionPass {
@@ -831,6 +864,26 @@ wf_test!(
             }
             assert_no_new_runs(&fixture, &before, "a rejected body persists no run");
         }
+        // A start that asks for several authorities is refused for the first.
+        for (body, first) in [
+            (
+                json!({
+                    "for_duration": "1m",
+                    "complete": true,
+                    "approve_proposed": true,
+                    "auto_fix": true,
+                }),
+                "auto_drain.complete",
+            ),
+            (
+                json!({"for_duration":"1m","approve_proposed":true,"auto_fix":true}),
+                "auto_drain.approve_proposed",
+            ),
+        ] {
+            let denied = ecode!(agent.send("POST", &uri, body) => 403, "authorization_denied");
+            assert_eq!(denied["operation"], first);
+        }
+        assert_no_new_runs(&fixture, &before, "a denied start persists no run");
         for wrong in [
             json!(false),
             json!(true),
@@ -1013,11 +1066,11 @@ fn readiness_task(
 // Return `task` to the backlog under a red-base hold, the status change and history note a delivery that met a red base leaves.
 fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
     let runtime = &fixture.runtime;
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    fixture_store::compose::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),
@@ -1027,7 +1080,7 @@ fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
     .history
     .update_task_history(
         task,
-        orbit_store::contracts::TaskHistoryUpdateParams {
+        fixture_store::contract::TaskHistoryUpdateParams {
             actor: "system".into(),
             status: Some(Backlog),
             status_event: Some(BASELINE_RED_HOLD_EVENT.into()),
@@ -1128,6 +1181,56 @@ wf_test!(auto_readiness_explains_the_tasks_it_names, {
         assert_eq!(response.status().as_u16(), 400, "{bad}");
     }
 });
+
+// Keep the dashboard's shortened no-drain detail tied to the Rust-generated
+// admission wording: otherwise an edit to either copy silently restores the
+// repeated hold clause in the task detail.
+wf_test!(
+    auto_readiness_no_drain_detail_stays_in_sync_with_dashboard,
+    {
+        let fixture = Fixture::new();
+        let file = "no-drain.rs";
+        std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+        let task = fixture
+            .runtime
+            .add_task(TaskAddParams {
+                title: "no-drain wording fixture".into(),
+                description: "A no-drain task with a recorded hold.".into(),
+                acceptance_criteria: vec!["The hold appears once in detail.".into()],
+                plan: "Fixture plan.".into(),
+                context_files: vec![format!("file:{file}")],
+                priority: Medium,
+                complexity: TaskComplexity::Medium,
+                status: Some(InProgress),
+                tags: vec!["no-drain".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let hold = BaselineRedHold {
+            base_ref: "origin/agent-main".into(),
+            base_sha: "1a2b3c4d5e6f".into(),
+            command: "make ci-test-affected".into(),
+            run_id: "jrun-red".into(),
+            selection: None,
+            failures: Default::default(),
+        };
+        hold_for_red_base(&fixture, &task.id, &hold);
+
+        let server = fixture.server(false);
+        let payload = ok_get(&server, &format!("{}&task={}", readiness_uri(), task.id));
+        let entry = readiness_entry(&payload, &task);
+        let detail = entry["detail"].as_str().expect("no-drain readiness detail");
+        let (_, admission) = detail
+            .split_once("): ")
+            .expect("no-drain readiness detail has a hold clause and admission instruction");
+        const DASHBOARD_TASK_READINESS: &str =
+            include_str!("../../assets/dashboard/js/task-readiness.js");
+        assert!(
+            DASHBOARD_TASK_READINESS.contains(admission),
+            "dashboard copy must match the Rust-generated no-drain instruction; server detail: {detail}"
+        );
+    }
+);
 // Readiness applies the live drain's own `--allow-crew` set: a task it excludes reads `crew_not_allowed` with its crew and the permitted set, and the tasks the drain would admit stay eligible.
 wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
     let fixture = Fixture::new();
@@ -1226,8 +1329,6 @@ fn fail_login_profiles(home: &std::path::Path) {
     std::fs::create_dir_all(home.join(".config/fish")).unwrap();
     std::fs::write(home.join(".config/fish/config.fish"), profile).unwrap();
 }
-// Not `ORBIT_`-prefixed: those names are never reported unset.
-const UNSET_PASS: &str = "FIXTURE_HTTP_NOTICE_TOKEN";
 // A fixture whose operator passes a variable the server does not hold, configured by `extra`, with both delivery workflows deployed.
 fn notice_fixture(extra: &str) -> Fixture {
     let fixture = Fixture::new();
@@ -1310,7 +1411,19 @@ wf_test!(auto_start_and_ship_report_the_submission_notices, {
     assert!(warnings[2].contains(UNSET_PASS), "{started}");
     chk!(started["resource_throttle"]["resources"] .as_array() .is_some_and(|resources| !resources.is_empty()) => "{started}");
     let notes = note_lines(&started);
-    chk!(notes.iter().any(|note| note.contains("workflow.required_validation_commands")) && notes.len() == 1 + usize::from(cfg!(target_os = "macos")) => "the drain notes the empty required-validation key, and a macOS host adds its worker-containment note: {started}");
+    let macos = usize::from(cfg!(target_os = "macos"));
+    let validation_note = notes
+        .iter()
+        .any(|note| note.contains("workflow.required_validation_commands"));
+    let pilot_note = notes
+        .iter()
+        .any(|note| note.starts_with("Task pilot is off: "));
+    // The drain notes the empty required-validation key and that the task
+    // pilot is off; a macOS host adds its worker-containment note.
+    assert!(
+        validation_note && pilot_note && notes.len() == 2 + macos,
+        "{started}"
+    );
     assert!(started.get("validation_env_warning").is_none(), "{started}");
     let shipped = ok_post(
         &server,
@@ -1346,7 +1459,22 @@ wf_test!(auto_start_and_ship_report_the_validation_environment, {
         chk!(warning.contains("could not resolve the login-shell environment") => "{path}: {receipt}");
         chk!(warning_lines(&receipt).iter().any(|line| line == warning) => "{path}: {receipt}");
         let notes = note_lines(&receipt);
-        chk!(notes.iter().all(|note| !note.contains("workflow.required_validation_commands")) && notes.len() == usize::from(cfg!(target_os = "macos")) => "{path}: configured required validation needs no note, and a macOS host adds only its worker-containment note: {receipt}");
+        // Configured required validation needs no note, a drain notes that
+        // the task pilot is off, and a macOS host adds only its
+        // worker-containment note.
+        let pilot_off = usize::from(path == "auto");
+        let macos = usize::from(cfg!(target_os = "macos"));
+        let no_validation_note = notes
+            .iter()
+            .all(|note| !note.contains("workflow.required_validation_commands"));
+        let pilot_notes = notes
+            .iter()
+            .filter(|note| note.starts_with("Task pilot is off: "))
+            .count();
+        assert!(
+            no_validation_note && pilot_notes == pilot_off && notes.len() == pilot_off + macos,
+            "{path}: {receipt}"
+        );
     }
 });
 fn run_input(fixture: &Fixture, started: &Value) -> Value {
@@ -1354,8 +1482,6 @@ fn run_input(fixture: &Fixture, started: &Value) -> Value {
         .input
         .expect("persisted run input")
 }
-const REVIEW_CREW: &str = "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
-     [workflow]\ndefault_crew = \"reviewers\"\n\n[operation]\nreview_crew = \"reviewers\"\n";
 // A dashboard drain start can add a review layer for that run, and its receipt names the captured layer; ship refuses a layer local-only delivery cannot run, and a value outside the two layers is a parse error.
 wf_test!(
     auto_start_and_ship_accept_a_strengthen_only_review_option,
@@ -1385,9 +1511,6 @@ wf_test!(
         perr!(server.send( "POST", &auto_uri(), json!({"for_duration":"1m","review":"after-landing"}), ) => "unknown variant");
     }
 );
-const TWO_CREWS: &str = "[crews.alpha]\nmodel = \"alpha-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
-     [crews.beta]\nmodel = \"beta-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
-     [workflow]\ndefault_crew = \"alpha\"\n";
 // The 4xx error text a refused start answers with.
 fn refusal(response: reqwest::blocking::Response) -> (u16, String) {
     let status = status_of(&response);
@@ -1470,7 +1593,7 @@ wf_test!(pull_starts_refuse_what_the_cli_refuses, {
         &uri,
         json!({"for_duration":"1m","pull":selector,"review":"before-pr"}),
     ));
-    eq!(review => orbit_core::application::review::pull_review_request_refusal());
+    eq!(review => orbit_core::app::review::pull_review_request_refusal());
     let (_, host) = refusal(server.send(
         "POST",
         &uri,

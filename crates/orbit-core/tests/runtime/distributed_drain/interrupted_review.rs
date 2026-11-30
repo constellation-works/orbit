@@ -11,7 +11,7 @@
 //! the implementer the findings, continuing an earlier pull request on its
 //! branch rather than opening a second.
 
-use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_types::workflow::{REVIEW_ADMISSION_KEY, ReviewAdmission, ReviewVerdict};
 
 use super::candidate_carry::{
@@ -36,19 +36,23 @@ fn reviewing(pair: &Pair, leaf: &str, repo: &Path, branch: &str, head: &str, bas
         "prepare_branch": {"head": branch, "head_sha": head, "base": "main", "base_sha": base},
         "sync_base": {"head": branch, "head_sha": head, "base": "main", "base_sha": base},
     });
-    let mut state = pair.follower.read_run_state(leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+        .unwrap()
+        .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
-    pair.follower.write_run_state(leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
     steps
 }
 
 /// Record step `step`'s output on `leaf`'s run state.
 fn record_step(pair: &Pair, leaf: &str, step: &str, output: &Value) {
-    let mut state = pair.follower.read_run_state(leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+        .unwrap()
+        .unwrap();
     state.pipeline[step] = output.clone();
-    pair.follower.write_run_state(leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
 }
 
 /// The reviewer's work so far, left uncommitted in `repo`.
@@ -98,17 +102,16 @@ fn a_cancelled_review_keeps_its_repair_and_findings_for_the_next_claim() {
     let pair = &reviewed.pair;
     reviewer_edits(&repo);
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options_and_policy(
-            &leaf,
-            "operator",
-            "cli",
-            Some("host maintenance"),
-            false,
-            false,
-        )
-        .expect("cancel the leaf");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        false,
+        false,
+    )
+    .expect("cancel the leaf");
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled, "{cancel:?}");
     assert!(worker.stopped(), "the leaf's worker is stopped");
 
@@ -302,10 +305,15 @@ fn a_forced_drain_cancel_keeps_a_landing_reviewers_repair_on_the_published_candi
     );
     assert!(drain_worker.stopped());
 
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), true)
-        .expect("forced drain cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        true,
+    )
+    .expect("forced drain cancel");
     assert_eq!(cancel.forced_runs, vec![leaf.clone()], "{cancel:?}");
     assert!(worker.stopped());
 

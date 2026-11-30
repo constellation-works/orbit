@@ -4,12 +4,11 @@
 //! [`crate::application::task_bundle::migration`]; only the seeding that
 //! runs before or at runtime open stays here.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::maintenance::task_registry::{
     AllocatorSeedOutcome, TaskRegistryStore, task_registry_path,
 };
+use std::path::Path;
 
 /// Seed the task-id allocator so the next allocated id is `start`. Used by
 /// `orbit workspace init --task-id-start N` before a runtime exists. When a

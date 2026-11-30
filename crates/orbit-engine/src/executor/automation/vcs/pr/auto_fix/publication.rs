@@ -1,10 +1,7 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
-use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts};
+use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_base_update_reservations};
 use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::candidate_validate::candidate_validate;
@@ -15,6 +12,10 @@ use super::super::super::git::{
 use super::super::super::push::push_batch_changes;
 use super::super::delivery::DeliveryPin;
 use super::{admission, ledger, verdict};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::pr) enum LocalRepair {
@@ -37,7 +38,7 @@ pub(in crate::executor::automation::vcs::pr) enum LocalRepair {
 /// what it does not pin. The repair passes the workspace's required
 /// validation before it moves anything, and the push is a fast-forward of
 /// the exact published head.
-pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H>(
     host: &H,
     input: &Value,
     auto_fix: &admission::AutoFix,
@@ -45,7 +46,10 @@ pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H: RuntimeH
     pr_number: &str,
     pin: &DeliveryPin,
     reviewed: bool,
-) -> Result<LocalRepair, OrbitError> {
+) -> Result<LocalRepair, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
     let (Some(authorized), Some(head)) = (pin.candidate_sha(), input_string_field(input, "head"))
     else {
         return Ok(LocalRepair::None);
@@ -62,15 +66,43 @@ pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H: RuntimeH
     if !holds_repair {
         return Ok(LocalRepair::None);
     }
-    let local = commit_sha(workspace, "HEAD")?;
-    let branch = git_output(workspace, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok();
+    let env = host.process_env();
+    let local = commit_sha(&env, workspace, "HEAD")?;
+    let branch = git_output(
+        &env,
+        workspace,
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+    )
+    .ok();
     if local == authorized
         || branch.as_deref() != Some(head.as_str())
-        || !crate::executor::automation::vcs::git::is_ancestor(workspace, authorized, &local)?
+        || !crate::executor::automation::vcs::git::is_ancestor(&env, workspace, authorized, &local)?
     {
         return Ok(LocalRepair::None);
     }
-    let remote = remote_branch_sha(workspace, &head)?;
+    // A reserved base merge is prepared by completion against its diagnosed
+    // base. Ordinary source-repair admission cannot publish that local merge
+    // after completion stopped before validation or publication.
+    let reservations = pr_base_update_reservations(&history).map_err(OrbitError::Execution)?;
+    if let Some(refresh) = reservations.iter().find(|row| {
+        row.pr_number == pr_number
+            && row.head_branch == head
+            && row.head_sha == authorized
+            && row.evidence["cause"] == "auto_fix_landed"
+    }) {
+        let parents = git_output(
+            &env,
+            workspace,
+            &["rev-list", "--parents", "-n", "1", &local],
+        )?;
+        if parents
+            .split_whitespace()
+            .eq([local.as_str(), authorized, refresh.base_sha.as_str()])
+        {
+            return Ok(LocalRepair::None);
+        }
+    }
+    let remote = remote_branch_sha(&env, workspace, &head)?;
     if remote.as_deref() != Some(authorized) {
         return Err(verdict::stopped(
             pr_number,
@@ -87,8 +119,8 @@ pub(in crate::executor::automation::vcs::pr) fn publish_local_repair<H: RuntimeH
         )
     })?;
     let base_ref =
-        resolve_worktree_start_point(workspace, &base, base_sync_mode_from_input(input)?)?;
-    let base_sha = git_output(workspace, &["merge-base", authorized, &base_ref])?;
+        resolve_worktree_start_point(&env, workspace, &base, base_sync_mode_from_input(input)?)?;
+    let base_sha = git_output(&env, workspace, &["merge-base", authorized, &base_ref])?;
     candidate_validate(
         host,
         &json!({

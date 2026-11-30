@@ -1,12 +1,10 @@
 use clap::Args;
-use orbit_core::OrbitRuntime;
-use orbit_core::adapter::command::{
-    PluginPermissionChange, PluginUpgradeOptions, PluginUpgradeResult,
-};
-
-use crate::command::{CommandOut, Execute, Payload};
+use orbit_core::Core;
+use orbit_core::app::plugin::{Command, Outcome, exec};
+use orbit_core::app::plugin::{PluginPermissionChange, PluginUpgradeOptions, PluginUpgradeResult};
 
 use super::support::{plugin_record, show_build_plan};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginUpgradeArgs {
@@ -36,18 +34,24 @@ pub struct PluginUpgradeArgs {
     pub allow_build: bool,
 }
 
-impl Execute for PluginUpgradeArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let result = runtime.upgrade_plugin(
-            &self.name,
-            self.source.as_deref(),
-            &PluginUpgradeOptions {
-                digest: self.digest,
-                grants: self.grants,
-                allow_build: self.allow_build,
-                show_build_plan: Some(show_build_plan),
+impl ExecuteCore for PluginUpgradeArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Outcome::Upgraded(result) = exec(
+            core,
+            Command::Upgrade {
+                name: self.name,
+                source: self.source,
+                options: PluginUpgradeOptions {
+                    digest: self.digest,
+                    grants: self.grants,
+                    allow_build: self.allow_build,
+                    show_build_plan: Some(show_build_plan),
+                },
             },
-        )?;
+        )?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
         let text = upgrade_text(&result);
         let mut doc = plugin_record(&result.summary);
         doc["permission_changes"] = serde_json::Value::Array(

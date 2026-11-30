@@ -2,9 +2,8 @@
 //! An executor `host_os` narrows that parse; omitting it leaves the tag
 //! wording unchanged.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_types::task::{ExecutorOsLimit, HostOs, TaskOsRequirement, validate_os_tags};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn tags(values: &[&str]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()

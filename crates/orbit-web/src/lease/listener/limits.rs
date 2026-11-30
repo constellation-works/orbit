@@ -1,11 +1,10 @@
 //! Listener-only configuration and response-lifetime permits.
 
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
 use axum::body::{Body, Bytes};
 use axum::response::Response;
 use hyper::body::Frame;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 /// The former `lease.listener.limits.address_per_minute` default, fixed
 /// when the key was removed [ORB-22808].
@@ -92,18 +91,6 @@ impl Default for LeaseListenerLimits {
     }
 }
 
-pub(super) fn retain_response_allowance<G: Send + 'static>(
-    response: Response,
-    guard: G,
-) -> Response {
-    response.map(|body| {
-        Body::new(AllowanceBody {
-            body,
-            guard: Some(guard),
-        })
-    })
-}
-
 struct AllowanceBody<G> {
     body: Body,
     guard: Option<G>,
@@ -134,4 +121,16 @@ impl<G: Send + 'static> hyper::body::Body for AllowanceBody<G> {
     fn size_hint(&self) -> hyper::body::SizeHint {
         self.body.size_hint()
     }
+}
+
+pub(crate) fn retain_response_allowance<G: Send + 'static>(
+    response: Response,
+    guard: G,
+) -> Response {
+    response.map(|body| {
+        Body::new(AllowanceBody {
+            body,
+            guard: Some(guard),
+        })
+    })
 }

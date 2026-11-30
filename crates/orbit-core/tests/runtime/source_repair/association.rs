@@ -36,7 +36,7 @@ fn historical_refs_preserve_identity(action: &str) {
     } else {
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = f.runtime.show_job_run_observed(id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
         assert_eq!(
             run.retry_source_run_id.as_deref(),
             Some(f.source.run_id.as_str())

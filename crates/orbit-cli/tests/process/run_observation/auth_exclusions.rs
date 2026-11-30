@@ -1,6 +1,7 @@
 //! Doctor and run show project a persisted auth incident without probing it.
-use super::*;
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};
+
+use super::*;
 
 #[test]
 fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe() {
@@ -42,7 +43,7 @@ fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe()
         default_crew: Some("opus".into()),
         excluded: vec![],
     });
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
     let expected_fields = [
         "claude",
         "fixture-mac",
@@ -84,8 +85,7 @@ fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe()
         );
     }
     assert!(
-        runtime
-            .read_run_state(drain)
+        orbit_core::app::run::read_run_state(&runtime, drain)
             .unwrap()
             .unwrap()
             .pull_drain

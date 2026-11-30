@@ -1,9 +1,10 @@
 //! The conflict footprint is checked in the insertion transaction even when
 //! the successful grant would hold no files.
 
-use super::*;
-use orbit_store::contracts::TaskReservationReserveParams;
+use orbit_store::contract::TaskReservationReserveParams;
 use orbit_types::task::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
+
+use super::*;
 
 #[test]
 fn empty_file_grant_waits_for_a_competing_reservation_transaction() {

@@ -1,7 +1,8 @@
 ---
 title: Path Leases — Design
 owner: claude
-last_updated: 2026-11-20
+created_date: 2026-10-25
+updated_date: 2026-11-27
 last_validated: 2026-11-06
 status: Draft
 feature: path-leases
@@ -9,7 +10,7 @@ doc_role: design
 type: design
 summary: "Proposed mechanics for path leases: lease rows on the owner's reservation store and lock index, advisory and hard modes, a priority queue, TTL plus heartbeat and release on landing, durable notices read by poll or SSE, MCP/CLI/REST surfaces, and a lease-only token listener, run as its own OS user with credential code in an orbit-auth crate, so several people and their agents coordinate on one owner."
 tags: [path-leases, locks, admission, reservations, notifications, authentication]
-paths: ["crates/orbit-runtime/src/task/locks/**", "crates/orbit-store/src/driver/sqlite/task_reservation_store/**", "crates/orbit-web/src/api/**", "crates/orbit-mcp/**", "crates/orbit-auth/**"]
+paths: ["crates/orbit-runtime/src/stored/locks/**", "crates/orbit-store/src/repository/task_reservation/**", "crates/orbit-web/src/api/**", "crates/orbit-mcp/**", "crates/orbit-auth/**"]
 related_features: [conflict-budget, distributed-drain, remote-access, federated-mcp]
 related_artifacts: []
 ---
@@ -22,7 +23,7 @@ runtime operations, CLI, MCP and loopback REST surfaces (see §6; the CLI and MC
 including poll and SSE replay on Orbit Web and the lease listener, owner-clock lifetime
 handling, the phase-4 hard-lease queue with aging and expansion, and the dashboard Leases view
 are implemented; preemption remains later work. §1 is what exists today and what the proposal reuses. It leaves the pricing of shared paths to
-[conflict-budget](../conflict-budget/1_scope.md), and open directions to
+[conflict-budget](../conflict-budget/1_overview.md), and open directions to
 [3_vision.md](./3_vision.md).
 
 ## 1. What exists today
@@ -30,19 +31,19 @@ are implemented; preemption remains later work. §1 is what exists today and wha
 - **Task reservations.** `orbit.task.locks.reserve` reserves either a task's surface or a list of
   file selectors, with `ttl_seconds` (default 1,800, at most 86,400), and
   `orbit.task.locks.release` releases one by its `reservation-<id>`
-  ([commands.rs](../../../crates/orbit-runtime/src/task/locks/commands.rs)). A refused reserve is
+  ([command.rs](../../../crates/orbit-runtime/src/stored/locks/command.rs)). A refused reserve is
   written to the denial log that `orbit codebase` and the pilot scorecard read; 832 such denials
   were recorded on ws_orbit between 2026-10-11 and 2026-10-25, some naming a `reservation` rather
   than a task as the holder.
 - **Task context locks.** An `in-progress` or `review` task holds its declared context unless it
   is tagged `no-diff-expected` (`holds_context_lock` in
-  [index.rs](../../../crates/orbit-runtime/src/task/locks/index.rs)). Admission for local waves and
+  [index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs)). Admission for local waves and
   owner pull reads the same index.
 - **Path policy.** `workflow.unlocked_context_paths` takes no lock and `workflow.generated_paths`
-  regenerates a conflicting file at landing ([CONFIG.md](../../CONFIG.md)). The conflict budget
+  regenerates a conflicting file at landing ([configuration reference](../../config/README.md)). The conflict budget
   proposes `workflow.exclusive_context_paths` and per-path holder caps.
 - **Landed paths.** Codebase facts record the paths each landed task changed
-  ([scan.rs](../../../crates/orbit-core/src/application/codebase/facts/scan.rs)).
+  ([scan.rs](../../../crates/orbit-core/src/app/codebase/fact/scan.rs)).
 - **Transports.** Federated MCP reaches the owner over SSH stdio; Orbit Web is loopback-only,
   reached remotely through `orbit web connect`, and has no application authentication
   ([remote-access](../remote-access/1_overview.md#security-boundary)). Log tails already stream
@@ -100,9 +101,9 @@ The migration is additive. A binary without it reads every lease row, advisory o
 exclusive file reservation and refuses overlapping reserves (checked against 0.33.0, the
 previous release), and the rows it writes read here as hard task reservations.
 
-**Runtime operations.** `crates/orbit-runtime/src/task/locks/lease/` holds one function per
+**Runtime operations.** `crates/orbit-runtime/src/stored/locks/lease/` holds one function per
 verb: `request` in `lease/request.rs`, and `renew`, `release`, `show`, `list`, `check` and
-`notices` in `lease/operations.rs`, each refused naming `lease.enabled` while it is false, and
+`notices` in `lease/operation.rs`, each refused naming `lease.enabled` while it is false, and
 `lease/queue.rs` holds `expand` and the grant pass.
 `request` applies §3: advisory is granted and names the holders it overlaps; hard drops
 `unlocked_context_paths` from the stored surface and, when what is left overlaps a task context
@@ -390,7 +391,7 @@ claim that agents cannot mint tokens. Fail closed. Leave `lease.listener.bind` a
 the listener user. Ordinary password-protected `sudo` is that narrower case, not a sufficient
 deployment. The disposable-guest recipe for a warmed timestamp and for the denial under
 `timestamp_timeout=0` is
-[path-leases-listener-sudo.md](../../dev/qa/path-leases-listener-sudo.md). It does not change
+[path-leases-listener-sudo.md](../../agents/records/qa/path-leases-listener-sudo.md). It does not change
 a live owner's sudoers.
 
 - **The user.** A system user with no login shell and its own Orbit home (for example
@@ -624,7 +625,7 @@ only reader of forwarding headers; malformed chains use the TCP peer for rejecti
 per 300 seconds; IPv6 /64; 60 token reads and 20 token writes/minute; 2 streams and 8 in-flight
 requests/token; 64 connections; 16 in-flight requests globally; 65536 body bytes; 5 seconds
 for headers/TLS handshake and 10 seconds for the handler/body read; 4096 tracked keys including
-two reserved overflow identities. Configured ranges and settings are in [CONFIG](../../CONFIG.md#path-leases).
+two reserved overflow identities. Configured ranges and settings are in [configuration reference](../../config/03-workflow.md#path-leases).
 Live budgets are never evicted at capacity; new addresses and new tokens share distinct
 conservative overflow keys. Idle keys are reclaimed during periodic maintenance.
 

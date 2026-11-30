@@ -1,30 +1,45 @@
 //! Bounded dependency-only evidence from a trusted source checkout.
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::ci::log_signature::{LineKind, classify_log_lines, log_payload};
 use super::super::completion_deadline::Deadline;
 use super::{
     input::{number, same, text},
     prerequisite::{Snapshot, api, unreadable},
 };
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "authentication binds the deadline, snapshot, failed jobs and workflow source to one log"
-)]
+/// The run a dependency record is authenticated against: its deadline,
+/// trusted checkout, pull request snapshot, failed jobs and accepted base.
+pub(super) struct DependencyRun<'a> {
+    pub(super) process_env: &'a orbit_common::Env,
+    pub(super) deadline: Deadline,
+    pub(super) workspace: &'a Path,
+    pub(super) snapshot: &'a Snapshot,
+    pub(super) run: &'a Value,
+    pub(super) failed: &'a [Value],
+    pub(super) accepted: &'a str,
+}
+
+/// Authentication binds the run, the failed job and its workflow source to
+/// one log.
 pub(super) fn authenticate_dependency_record(
-    deadline: Deadline,
-    workspace: &Path,
-    snapshot: &Snapshot,
-    run: &Value,
+    dependency_run: DependencyRun<'_>,
     job: &Value,
-    failed: &[Value],
-    accepted: &str,
     workflow_path: &str,
     source: &str,
     log: &str,
 ) -> Result<Value, OrbitError> {
+    let DependencyRun {
+        process_env,
+        deadline,
+        workspace,
+        snapshot,
+        run,
+        failed,
+        accepted,
+    } = dependency_run;
     let records = classify_log_lines(log)
         .into_iter()
         .filter(|(kind, _)| {
@@ -247,6 +262,7 @@ pub(super) fn authenticate_dependency_record(
         unreadable,
     )?;
     deadline.execute(
+        process_env,
         "git",
         vec![
             "merge-base".into(),
@@ -258,6 +274,7 @@ pub(super) fn authenticate_dependency_record(
         "trusted producer base ancestry",
     )?;
     let execution_commit = api(
+        process_env,
         deadline,
         workspace,
         &format!("repos/{{owner}}/{{repo}}/git/commits/{execution}"),
@@ -293,6 +310,7 @@ pub(super) fn authenticate_dependency_record(
         execution,
     ] {
         let contents = api(
+            process_env,
             deadline,
             workspace,
             &format!("repos/{{owner}}/{{repo}}/contents/{helper}?ref={revision}"),
@@ -305,11 +323,13 @@ pub(super) fn authenticate_dependency_record(
         }
         helper_blob = Some(blob.to_string());
         let workflow_contents = api(
+            process_env,
             deadline,
             workspace,
             &format!("repos/{{owner}}/{{repo}}/contents/{workflow_path}?ref={revision}"),
         )?;
         let original = api(
+            process_env,
             deadline,
             workspace,
             &format!("repos/{{owner}}/{{repo}}/contents/{workflow_path}?ref={accepted}"),
@@ -335,6 +355,7 @@ pub(super) fn authenticate_dependency_record(
     }
     let helper_source = deadline
         .execute(
+            process_env,
             "git",
             vec!["show".into(), format!("{accepted}:{helper}")],
             workspace,
@@ -343,6 +364,7 @@ pub(super) fn authenticate_dependency_record(
         .stdout;
     let local_blob = deadline
         .execute(
+            process_env,
             "git",
             vec!["rev-parse".into(), format!("{accepted}:{helper}")],
             workspace,

@@ -1,5 +1,5 @@
-//! Human decision requests: the workspace's open-request list and the
-//! operator's answer action.
+//! Human decision requests: the workspace's request list, one request's
+//! read, and the operator's answer action.
 //!
 //! Listing mirrors `orbit.decision` action `list`; answering goes through the same
 //! core apply step as `orbit decision answer`
@@ -8,11 +8,14 @@
 //! reading `answered`. A stale answer is refused by core and changes
 //! nothing.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::{DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT};
-use orbit_core::OrbitError;
-use orbit_core::application::task::DecisionListProfile;
+use orbit_common::OrbitError;
+use orbit_common::governance::authorization::{
+    DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
+};
+use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::task::{DashboardAction, DecisionListQuery, Outcome};
 use orbit_types::task::DecisionGate;
 use serde::Deserialize;
 use serde_json::json;
@@ -20,21 +23,8 @@ use serde_json::json;
 use super::routines::{authorization_denied, authorized_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
-use crate::state::{DashboardState, Ws};
-
-/// Query string for `GET /api/decisions`.
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct DecisionListQuery {
-    /// Only requests waiting on this gate.
-    #[serde(default)]
-    gate: Option<String>,
-    /// Only requests on this task.
-    #[serde(default)]
-    task_id: Option<String>,
-    /// Include answered, superseded and expired requests.
-    #[serde(default)]
-    include_closed: bool,
-}
+use crate::state::run_read;
+use crate::state::{DashboardState, Ws, WsCore};
 
 /// Body of `POST /api/decisions/:id/answer`.
 #[derive(Debug, Default, Deserialize)]
@@ -50,22 +40,117 @@ pub(super) struct DecisionAnswerBody {
     author: Option<String>,
 }
 
-/// `GET /api/decisions` — decision requests across the workspace.
-pub(super) async fn list_decisions(
-    Ws(runtime): Ws,
-    Query(query): Query<DecisionListQuery>,
-) -> Response {
-    let gate = query.gate;
-    let task_id = query.task_id;
-    let include_closed = query.include_closed;
+/// Parse the query string of `GET /api/decisions`.
+///
+/// `state` and `gate` repeat or comma-separate, and a blank entry is
+/// refused so an empty filter cannot widen the list. `task_id`, `topic`,
+/// `q`, `projection`, `limit`, `offset` and `include_closed` take one
+/// value: a blank or a repeat is refused, so a blank `task_id` is not read
+/// as the whole workspace and a blank `include_closed` is not false.
+/// Other keys, such as `workspace`, are ignored. Named values are checked
+/// in core.
+fn decision_list_query(raw: Option<&str>) -> Result<DecisionListQuery, String> {
+    let mut query = DecisionListQuery::default();
+    let mut seen_task_id = false;
+    let mut seen_topic = false;
+    let mut seen_q = false;
+    let mut seen_projection = false;
+    let mut seen_limit = false;
+    let mut seen_offset = false;
+    let mut seen_include_closed = false;
+    for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
+        match key.as_ref() {
+            "state" => query.states.extend(list_entries("state", &value)?),
+            "gate" => query.gates.extend(list_entries("gate", &value)?),
+            "task_id" => query.task_id = Some(scalar_text(&mut seen_task_id, "task_id", &value)?),
+            "topic" => query.topic = Some(scalar_text(&mut seen_topic, "topic", &value)?),
+            "q" => query.q = Some(scalar_text(&mut seen_q, "q", &value)?),
+            "projection" => {
+                query.projection = Some(scalar_text(&mut seen_projection, "projection", &value)?)
+            }
+            "limit" => query.limit = Some(scalar_count(&mut seen_limit, "limit", &value)?),
+            "offset" => query.offset = Some(scalar_count(&mut seen_offset, "offset", &value)?),
+            "include_closed" => {
+                query.include_closed = include_closed_value(&mut seen_include_closed, &value)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(query)
+}
+
+/// One scalar query key. A second occurrence is refused.
+fn claim_scalar(seen: &mut bool, key: &str) -> Result<(), String> {
+    if *seen {
+        return Err(format!("{key} must appear once"));
+    }
+    *seen = true;
+    Ok(())
+}
+
+/// A trimmed scalar. Blank is refused, not treated as absent.
+fn scalar_text(seen: &mut bool, key: &str, value: &str) -> Result<String, String> {
+    claim_scalar(seen, key)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{key} must not be empty"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn scalar_count(seen: &mut bool, key: &str, value: &str) -> Result<usize, String> {
+    claim_scalar(seen, key)?;
+    value
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("{key} must be a non-negative integer"))
+}
+
+fn include_closed_value(seen: &mut bool, value: &str) -> Result<bool, String> {
+    claim_scalar(seen, "include_closed")?;
+    match value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("include_closed must be true or false".to_string()),
+    }
+}
+
+/// Comma-separated entries. An empty token is refused rather than dropped.
+fn list_entries(key: &str, value: &str) -> Result<Vec<String>, String> {
+    let entries = value
+        .split(',')
+        .map(str::trim)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if entries.iter().any(String::is_empty) {
+        return Err(format!("{key} must not be empty"));
+    }
+    Ok(entries)
+}
+
+/// `GET /api/decisions` — decision requests across the workspace, with the
+/// filters, paging and projection of `orbit.decision` action `list`.
+pub(super) async fn list_decisions(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
+    let query = match decision_list_query(raw.as_deref()) {
+        Ok(query) => query,
+        Err(message) => return bad_request(message),
+    };
     match blocking("decision list", move || {
-        runtime.list_decision_requests_projected(
-            gate.as_deref(),
-            task_id.as_deref(),
-            None,
-            include_closed,
-            DecisionListProfile::Dashboard,
-        )
+        run_read(&runtime, RunCommand::decision_requests(query))
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// `GET /api/decisions/{id}` — one request as `orbit.decision` action `show`
+/// serves it: the record, its effective state and its resolution. Read-only;
+/// an unknown id is a 404.
+pub(super) async fn show_decision(Ws(runtime): Ws, Path(id): Path<String>) -> Response {
+    match blocking("decision show", move || {
+        run_read(&runtime, RunCommand::decision_request_shown(&id))
     })
     .await
     {
@@ -77,9 +162,12 @@ pub(super) async fn list_decisions(
 /// `POST /api/decisions/:id/answer` — apply one allowed answer as the
 /// human operator. A `script_grant` answer writes a script grant and a
 /// `resident_authority` answer widens a resident, so each takes the same
-/// operator session as the Scripts or Residents view's own action.
+/// operator session as the Scripts or Residents view's own action. A
+/// `plugin_request` answer runs the plugin's apply tool at operator ceiling,
+/// so it takes the operator session a plugin page action does.
 pub(super) async fn answer_decision(
     State(state): State<DashboardState>,
+    headers: axum::http::HeaderMap,
     Ws(runtime): Ws,
     Path(id): Path<String>,
     Json(body): Json<DecisionAnswerBody>,
@@ -91,21 +179,24 @@ pub(super) async fn answer_decision(
     let author = human_comment_author(body.author.as_deref());
     let reader = std::sync::Arc::clone(&runtime);
     let lookup = id.clone();
-    let gate = match blocking("decision lookup", move || {
-        Ok(reader
-            .get_decision_request(&lookup)?
-            .map(|request| request.gate))
+    let (gate, existing_task_id) = match blocking("decision lookup", move || {
+        Ok(run_read(&reader, RunCommand::decision_request(&lookup))?
+            .map(|request| (Some(request.gate), Some(request.task_id)))
+            .unwrap_or((None, None)))
     })
     .await
     {
-        Ok(gate) => gate,
+        Ok(found) => found,
         Err(response) => return *response,
     };
     // An answer that writes authority takes the operator session of the
-    // view that grants it: a script grant, or a resident's widening.
+    // view that grants it: a script grant, or a resident's widening. A
+    // plugin request's answer runs a plugin tool with the operator's
+    // authority, like a plugin page action.
     let governed = match gate {
         Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
         Some(DecisionGate::ResidentAuthority) => Some(&DASHBOARD_RESIDENT_WRITE),
+        Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
         _ => None,
     };
     if let Some(governed) = governed
@@ -113,14 +204,27 @@ pub(super) async fn answer_decision(
     {
         return authorization_denied(denial);
     }
+    let mut meta = super::tasks::WebTaskMutationMeta::new(
+        &state,
+        &headers,
+        "decision_answer",
+        existing_task_id,
+        json!({ "decision_id": id, "answer": answer }),
+    );
+    meta.role = Some(author.clone());
+    let WsCore(core) = WsCore::over(&runtime, state.session());
     match blocking("decision answer", move || {
-        runtime.answer_decision_request_as_human(
-            &id,
-            &answer,
-            note,
-            author,
-            Some("dashboard".to_string()),
+        super::tasks::run_audited_web_task_mutation(
+            &core,
+            meta,
+            DashboardAction::AnswerDecision {
+                id,
+                answer,
+                note,
+                author,
+            },
         )
+        .and_then(Outcome::into_decision_request)
     })
     .await
     {

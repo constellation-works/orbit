@@ -1,10 +1,11 @@
 //! Monotonic bounded observation; no observation certifies examination.
 
-use crate::{AutomationError, DeferredReason};
 use orbit_types::workflow::automation::{
     AutomationState, CoverageClass, ExcludedDelivery, SourcePage,
 };
 use std::collections::HashSet;
+
+use crate::{AutomationError, DeferredReason};
 
 pub(super) fn apply(
     state: &AutomationState,

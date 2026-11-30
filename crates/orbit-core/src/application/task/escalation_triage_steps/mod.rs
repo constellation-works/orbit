@@ -3,7 +3,7 @@
 //! `escalation_triage_pipeline`.
 //!
 //! A `proposed` task whose latest applied task-pilot assessment holds
-//! promotion on warning findings ([`super::pilot::held_pilot_warnings`], the predicate
+//! promotion on warning findings ([`crate::app::task::pilot::held_pilot_warnings`], the predicate
 //! every promotion authority shares) waits for an operator to submit triage.
 //! The dashboard's Triage action submits this lane on demand; the same
 //! submission is available as `orbit job run escalation_triage_pipeline`.
@@ -35,10 +35,16 @@
 mod prepare;
 mod proof;
 
-pub(crate) use prepare::prepare;
-pub(crate) use proof::TriageInspectionProof;
+mod candidacy;
+mod recording;
 
 use orbit_types::task::DecisionOptionInput;
+
+use crate::app::task::pilot::HeldPilotWarnings;
+
+pub(crate) use candidacy::{PilotWarningCandidacy, pilot_warning_candidacy, triaged_at};
+pub(crate) use prepare::prepare;
+pub(crate) use proof::TriageInspectionProof;
 
 /// History event that marks one pilot assessment's warning hold triaged.
 pub const PILOT_WARNING_TRIAGED_EVENT: &str = "pilot_warning_triaged";
@@ -75,9 +81,3 @@ pub struct PilotWarningTriageRequest {
     /// Who asked, named in the comment.
     pub requested_by: String,
 }
-
-mod candidacy;
-mod recording;
-pub(crate) use candidacy::{PilotWarningCandidacy, pilot_warning_candidacy, triaged_at};
-
-use super::pilot::HeldPilotWarnings;

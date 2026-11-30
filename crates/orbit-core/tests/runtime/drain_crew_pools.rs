@@ -7,18 +7,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::{DrainAdmissionsStopRequest, OrbitRuntime, Task, TaskComplexity, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_types::task::Task;
+use orbit_types::task::TaskComplexity;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const LEAF_JOB: &str = "task_auto_pipeline";
 
 struct LocalDrainFixture {
-    _root: TempDir,
+    // Shared with the worker guard, which keeps it if a worker outlives teardown.
+    _root: Arc<TempDir>,
     repo: PathBuf,
     workspace: PathBuf,
     runtime: OrbitRuntime,
@@ -67,7 +74,7 @@ impl LocalDrainFixture {
             .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
             .with_automation_machine_identity(Some("fixture-machine".into()));
         Self {
-            _root: root,
+            _root: Arc::new(root),
             repo,
             workspace,
             runtime,
@@ -113,12 +120,14 @@ impl LocalDrainFixture {
     }
 
     fn leaf_for(&self, drain: &str, task: &Task) -> Option<JobRun> {
-        let state = self.runtime.read_run_state(drain).unwrap()?;
+        let state = orbit_core::app::run::read_run_state(&self.runtime, drain).unwrap()?;
         state
             .child_dispatches
             .into_iter()
             .filter(|child| child.job_name == LEAF_JOB)
-            .filter_map(|child| self.runtime.show_job_run(&child.child_run_id).ok())
+            .filter_map(|child| {
+                orbit_core::app::run::show_job_run(&self.runtime, &child.child_run_id).ok()
+            })
             .find(|run| {
                 run.input.as_ref().is_some_and(|input| {
                     input["task_ids"]
@@ -144,7 +153,7 @@ impl LocalDrainFixture {
     }
 
     fn settle_leaf(&self, leaf_run_id: &str, task: &Task) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -153,7 +162,7 @@ impl LocalDrainFixture {
                 },
             )
             .unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         );
@@ -191,31 +200,33 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     let release = Path::new(fixture._root.path()).join("release-workers");
     let mut owned_workers =
         crate::worker_fixture::install_owned_workers(&release, fixture.repo.clone());
+    owned_workers.retain_workspace(fixture._root.clone());
 
     let task_a = fixture.backlog_task("pool-initial", TaskComplexity::Medium);
 
-    let drain = fixture
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-                "poll_sleep_seconds": 0,
-                "idle_sleep_seconds": 1,
-                "low_complexity_crews": ["sonnet"],
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &fixture.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+            "poll_sleep_seconds": 0,
+            "idle_sleep_seconds": 1,
+            "low_complexity_crews": ["sonnet"],
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let executor = {
         let runtime = fixture.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
 
     let leaf_a = fixture.wait_for_leaf(&drain, &task_a);
@@ -283,22 +294,21 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     );
 
     fixture.settle_leaf(&leaf_c.run_id, &task_c);
-    fixture
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &fixture.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        fixture
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

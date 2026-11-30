@@ -27,7 +27,10 @@
 - `not_before: "<RFC 3339 instant>"` — the earliest time a dispatcher may
   start the task, stored in UTC and shown only when set. Give an instant with
   an offset (`2026-11-06T09:00:00Z`); the CLI's `--not-before` also takes a
-  local `YYYY-MM-DDTHH:MM` in the host's zone and echoes UTC and local time.
+  local `YYYY-MM-DDTHH:MM`, interpreted in the host's zone. Human confirmation
+  uses a short UTC stamp: `HH:MM` for the current UTC date, `MM-DD HH:MM` for
+  another date in the current UTC year, and `YYYY-MM-DD HH:MM` for a date in
+  another UTC year. Structured task output keeps the RFC 3339 UTC value.
   A malformed time is refused naming it.
   - On `orbit.task.update` an empty
     string (CLI `--clear-not-before`) clears it; `null` leaves it unchanged, as

@@ -124,7 +124,8 @@ export function getWorkspace() {
 // registered name, or null for the serving host. It is seeded from `?host=`
 // (host-switch.js resolves a remembered choice and the serving host's own
 // name), and every API path below is rewritten for it except the host-file
-// routes, which always answer for the serving host.
+// routes, which always answer for the serving host, and paths already
+// addressed to a host: `/api/on/<host>/…` and `/api/on-id/<machine_id>/…`.
 let currentHost = params.get("host") || null;
 let servingHost = null;
 let registeredHosts = [];
@@ -268,12 +269,19 @@ export function requestHostSwitch(name, options = {}) {
   else setHost(name);
 }
 
+// A path already addressed to a host, by registered name (`/api/on/<host>/`)
+// or by machine ID (`/api/on-id/<machine_id>/`). Both prefixes are forwards
+// the serving host answers, so neither is nested under another host.
+function isHostAddressedPath(path) {
+  return path.startsWith("/api/on/") || path.startsWith("/api/on-id/");
+}
+
 // The host-file routes, `/api/hosts` and `/api/hosts/<host>/connection`,
 // always describe the serving host's own host file, and the forward refuses
 // them. Paths already addressed to a host are left as they are.
 function hostPath(path, host) {
   if (!host || typeof path !== "string" || !path.startsWith("/api/")) return path;
-  if (path.startsWith("/api/on/") || /^\/api\/hosts(?:[/?]|$)/.test(path)) return path;
+  if (isHostAddressedPath(path) || /^\/api\/hosts(?:[/?]|$)/.test(path)) return path;
   return `/api/on/${encodeURIComponent(host)}/${path.slice("/api/".length)}`;
 }
 
@@ -514,10 +522,13 @@ let addressScope = addressScopeKey();
 
 // Mirror host + workspace + window into the query string without a navigation.
 // Hash routes still own view/filter history; this keeps reload-safe scope.
+// With the serving host selected, an address that already carries `host` keeps
+// the empty marker, so a reload does not fall back to a remembered remote. A
+// bare address has no `host` and still takes the remembered choice.
 export function persistScopeToUrl() {
   const url = new URL(window.location.href);
   if (currentHost) url.searchParams.set("host", currentHost);
-  else url.searchParams.delete("host");
+  else if (url.searchParams.has("host")) url.searchParams.set("host", "");
   url.searchParams.delete("workspaces");
   if (!currentWorkspace) for (const id of selectedWorkspaces) url.searchParams.append("workspaces", id);
   if (currentWorkspace) url.searchParams.set("workspace", currentWorkspace);
@@ -849,22 +860,33 @@ function workspacePath(path, workspace) {
   return `${path}${sep}workspace=${encodeURIComponent(workspace)}`;
 }
 
-// The host a run link names when none is given: the selected host, or the
-// serving host by name. Naming the serving host too keeps a link from opening
-// on a host this browser remembers.
+// The host a run link names when none is given: the selected host, an explicit
+// serving-host marker, or the serving host by name. The marker remains
+// available when a failed host listing clears `servingHost`, so a remembered
+// remote cannot capture the link.
 function selectedRunHost() {
-  return currentHost || (servingHost ? servingHost.name : null);
+  if (currentHost) return currentHost;
+  const query = new URLSearchParams(window.location.search);
+  if (query.has("host") && query.get("host") === "") return "";
+  return servingHost ? servingHost.name : "";
 }
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
-// `all` token for the aggregate view) and the time window.
-function scopedHref(hash, { host, workspace }) {
+// `all` token for the aggregate view) and the time window. A null host leaves
+// the address bare; the empty string writes the explicit empty marker that
+// `initHostSwitcher` reads as the serving host, so the link holds when the
+// host's name changes or its listing fails and a remembered remote cannot
+// capture it.
+function scopedHref(hash, { host, workspace, runState, historyWorkspace, windowOverride }) {
   const query = new URLSearchParams();
-  if (host) query.set("host", host);
+  if (host === "") query.set("host", "");
+  else if (host) query.set("host", host);
   if (workspace) query.set("workspace", workspace);
-  else if (isAggregateView() || isAggregateLinked()) query.set("workspace", ALL_WORKSPACES_TOKEN);
-  if (!workspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
-  query.set("window", currentWindow);
+  else if (!historyWorkspace && (isAggregateView() || isAggregateLinked())) query.set("workspace", ALL_WORKSPACES_TOKEN);
+  if (!workspace && !historyWorkspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
+  query.set("window", windowOverride || currentWindow);
+  if (historyWorkspace) query.set("history_workspace", historyWorkspace);
+  if (runState) query.set("run_state", runState);
   const search = query.toString();
   return `${search ? `?${search}` : ""}${hash}`;
 }
@@ -875,12 +897,29 @@ export function scopedHashHref(hash) {
   return scopedHref(hash, { host: selectedRunHost(), workspace: currentWorkspace });
 }
 
+/// A host row's address scope: its name, or the empty serving-host marker for
+/// the serving host, whose mutable name is not an address.
+export function hostScope(row) {
+  return row?.local ? "" : row?.name || null;
+}
+
 /// The dashboard address of run `runId`, on `host` in `workspace`. Every run
 /// link is built here: the query names the host, the workspace (the reserved
 /// `all` token for the aggregate view) and the time window, so a link opened in
 /// a new tab, copied or reloaded shows the same run in the same scope.
 export function runHref(runId, { host = selectedRunHost(), workspace = currentWorkspace } = {}) {
+  const historyWorkspace = new URLSearchParams(window.location.search).get("history_workspace");
+  if (historyWorkspace && workspace === historyWorkspace) {
+    return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, historyWorkspace });
+  }
   return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
+}
+
+/// The dashboard address of Jobs › History on `host` in `workspace`, scoped like
+/// `runHref`. History opens on Running unless `runState` names another filter
+/// (`all` lists ended runs too).
+export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace, runState, historyWorkspace, windowOverride } = {}) {
+  return scopedHref("#jobs/history", { host, workspace, runState, historyWorkspace, windowOverride });
 }
 
 /// The dashboard address that selects task `taskId` on the Tasks tab,
@@ -970,6 +1009,10 @@ export function bindRunLink(link, runId, { host = selectedRunHost(), workspace =
     event.stopPropagation();
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (workspace && workspace === new URLSearchParams(window.location.search).get("history_workspace")) {
+      window.location.href = link.href;
+      return;
+    }
     if (host !== selectedRunHost() || (workspace && workspace !== currentWorkspace)) {
       pushScopedHash(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
       return;
@@ -1090,6 +1133,15 @@ export function setBadgeDescription(node, text) {
   else host.removeAttribute("aria-description");
 }
 
+// The phone bar has room for the figure. Keep its full wording in the
+// accessible name and on the labelled rail.
+export function setRailCountText(node, full, compact) {
+  node.replaceChildren(
+    el("span", { class: "rail-count-full", text: full }),
+    el("span", { class: "rail-count-compact", text: compact, "aria-hidden": "true" }),
+  );
+}
+
 // A focusable "i" that shows an explanation on hover or keyboard focus, so a
 // fact reads as a short value and its caveat is one gesture away. The text
 // stays in the DOM (visually hidden until shown), so a screen reader reads it
@@ -1117,7 +1169,7 @@ function placePinnedInfoHint(hint) {
   if (!pinnedHintFollowsScroll) {
     pinnedHintFollowsScroll = true;
     document.addEventListener("scroll", () => {
-      const open = document.querySelector(".info-hint-pinned:hover, .info-hint-pinned:focus");
+      const open = document.querySelector(".info-hint-pinned:hover, .info-hint-pinned:focus-within");
       if (open) placePinnedInfoHint(open);
     }, { capture: true, passive: true });
   }
@@ -1153,6 +1205,10 @@ export function pinnedInfoHint(text, { trigger = null, preserveAction = false } 
   hint.addEventListener("focus", place);
   hint.addEventListener("pinned-hint-refresh", place);
   if (!preserveAction) hint.addEventListener("click", (event) => {
+    if (event.target.closest(".info-hint-text")) {
+      event.stopPropagation();
+      return;
+    }
     if (hint.tagName !== "A") event.preventDefault();
     event.stopPropagation();
     hint.focus();
@@ -1161,7 +1217,7 @@ export function pinnedInfoHint(text, { trigger = null, preserveAction = false } 
   if (!preserveAction) hint.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      hint.blur();
+      document.activeElement?.blur();
     }
   });
   return hint;
@@ -1482,7 +1538,7 @@ export function requestJson(path, method, body, visit) {
     opts.body = JSON.stringify(body);
   }
   const target = visit ? visit.path(path) : withWorkspace(path);
-  const refusal = target.startsWith("/api/on/") && method !== "GET"
+  const refusal = isHostAddressedPath(target) && method !== "GET"
     ? (visit?.writeRefusal ? visit.writeRefusal() : hostWriteRefusal()) : "";
   if (refusal) {
     const error = new Error(refusal);
@@ -1529,6 +1585,9 @@ export function reviewLayerText(layer) {
   const origin = source === "run-option" ? "run option --review"
     : source === "claim" ? "the owner's claim"
     : `${source} policy`;
+  if (layer.scope === "supervisor_local") {
+    return `${layer.timing} (${origin}; owner decides per claim)`;
+  }
   return `${layer.timing} (${origin})`;
 }
 

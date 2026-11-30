@@ -1,6 +1,7 @@
 //! Follower worktree garbage collection for claimed leaves.
 
 use super::*;
+use orbit_core::app::gc::test_support as gc;
 
 /// GC must see distinct machine namespaces, including tasks this follower
 /// minted before it became a replica.
@@ -40,7 +41,7 @@ fn replica_gc(mut pair: Pair, config: &str) -> Pair {
                 owner_machine_id: Some(OWNER.into()),
                 checkout_role: None,
                 repo_root: pair.follower_repo.clone(),
-                ship_mode: orbit_core::ShipMode::Local,
+                ship_mode: orbit_core::app::run::ShipMode::Local,
                 base_branch: None,
             },
         )
@@ -119,7 +120,7 @@ fn local_done_task(pair: &Pair) -> String {
 
 fn mirror_tasks(pair: &Pair, source: &OrbitRuntime) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-    use orbit_store::workflow::task::{
+    use orbit_store::migrate::task::{
         ExportSelection, ImportConflictPolicy, export_tasks, import_tasks,
     };
 
@@ -291,9 +292,12 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let unrelated_task = local_done_task(&pair);
             let (unrelated_run, unrelated_path) = terminal_worktree(&pair, &[&unrelated_task]);
 
-            let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
+            let delivered =
+                orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone()).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                .unwrap()
+                .unwrap();
             let cleanup = &state.pipeline["worktree_cleanup"];
             assert_eq!(
                 gc_report(cleanup, &delivered.run_id, &worktree)["action"],
@@ -314,9 +318,7 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                 "delivery retains unrelated worktrees"
             );
 
-            let scheduled = runtime
-                .gc_worktrees(true, None, None, false, false)
-                .unwrap();
+            let scheduled = gc::gc_worktrees(&runtime, true, None, None, false, false).unwrap();
             for run in [&delivered.run_id, &other.run_id] {
                 assert_eq!(
                     gc_report(&scheduled, run, &worktree)["action"],
@@ -351,9 +353,13 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                         None,
                     )
                     .unwrap();
-                let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
+                let delivered =
+                    orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone())
+                        .unwrap();
                 assert!(delivered.success, "{delivered:?}");
-                let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+                let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                    .unwrap()
+                    .unwrap();
                 let report = gc_report(
                     &state.pipeline["worktree_cleanup"],
                     &delivered.run_id,
@@ -375,9 +381,12 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                     )
                     .unwrap();
             }
-            let delivered = runtime.run_job_v2_from_yaml(&job, input).unwrap();
+            let delivered =
+                orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 gc_report(
                     &state.pipeline["worktree_cleanup"],
@@ -416,9 +425,7 @@ fn an_accepted_handoff_gives_back_its_build_output_and_then_its_worktree() {
         pair.admission(&leaf).settlement,
         Some(ClaimMutation::AcceptHandoff(_))
     ));
-    let claim = pair
-        .follower
-        .pull_leaf_claim(&leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -439,10 +446,7 @@ fn an_accepted_handoff_gives_back_its_build_output_and_then_its_worktree() {
         "the checkout stays for worktree GC"
     );
 
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     let report = gc_report(&gc, &leaf, &worktree);
     assert_eq!(report["action"], "removed", "{report:#}");
     assert!(
@@ -486,7 +490,7 @@ fn a_linked_replica_reclaims_a_settled_leafs_host_validation_output() {
     assert!(settled["error"].is_null(), "{settled}");
     let (worktree, _) = leaf_worktree(&pair, &leaf);
     let built = orbit_engine::review_gate::run_required_validation(
-        &pair.follower,
+        &orbit_core::test_support::EngineHost::new(&pair.follower),
         &worktree,
         "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf 'leaf host output' > \"$BUILD_OUTPUT_DIR/debug/output\"",
     )
@@ -505,10 +509,7 @@ fn a_linked_replica_reclaims_a_settled_leafs_host_validation_output() {
     std::fs::create_dir_all(stray.join("debug")).unwrap();
     std::fs::write(stray.join("debug/output"), "unattributed").unwrap();
 
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     let reports = serde_json::to_value(&gc).unwrap()["reports"].clone();
     let at = |path: &Path| {
         reports
@@ -567,9 +568,15 @@ fn a_released_claim_keeps_its_backlogged_worktree_and_unhanded_commit() {
     let head = git(&worktree, &["rev-parse", "HEAD"]);
     assert!(git(&worktree, &["status", "--porcelain"]).is_empty());
 
-    pair.follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), true)
-        .expect("forced cancel");
+    orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        true,
+    )
+    .expect("forced cancel");
     assert!(worker.stopped());
     assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
     assert_eq!(pair.owner_status(&task), "backlog");
@@ -580,10 +587,7 @@ fn a_released_claim_keeps_its_backlogged_worktree_and_unhanded_commit() {
         Some(ClaimMutation::Release(_))
     ));
 
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     let report = gc_report(&gc, &leaf, &worktree);
     assert_eq!(
         report["action"], "skipped:task_status_ineligible",
@@ -599,10 +603,7 @@ fn a_released_claim_keeps_its_backlogged_worktree_and_unhanded_commit() {
     );
 
     *pair.wire.task_reads_fail.lock().unwrap() = Some("owner unreachable".into());
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     let report = gc_report(&gc, &leaf, &worktree);
     assert_eq!(report["action"], "skipped:owner_unreachable", "{report:#}");
     assert!(worktree.join("unfinished.rs").exists());
@@ -622,9 +623,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
     let lost = pair.pass(&drain);
     assert!(error_of(&lost).contains("dropped"), "{lost}");
     let leaf = pair.leaf_runs().pop().expect("leaf");
-    let claim = pair
-        .follower
-        .pull_leaf_claim(&leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settling");
@@ -634,10 +633,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
     let timeout = "ssh: connect to host owner port 22: Connection timed out";
     *pair.wire.task_reads_fail.lock().unwrap() = Some(timeout.into());
 
-    let unreachable = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let unreachable = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     let report = gc_report(&unreachable, &leaf, &worktree);
     assert_eq!(report["action"], "skipped:owner_unreachable", "{report:#}");
     assert!(
@@ -658,10 +654,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
         "execution_failed".into(),
         "owner task store unavailable".into(),
     ));
-    let owner_error = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let owner_error = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     let report = gc_report(&owner_error, &leaf, &worktree);
     assert_eq!(
         report["action"], "skipped:owner_lookup_failed",
@@ -675,10 +668,7 @@ fn an_unsettled_claimed_worktree_asks_its_owner_and_reports_a_transport_failure(
     );
 
     *pair.wire.task_reads_remote_error.lock().unwrap() = None;
-    let answered = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let answered = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     let report = gc_report(&answered, &leaf, &worktree);
     assert_eq!(
         report["action"], "skipped:task_status_ineligible",
@@ -701,10 +691,7 @@ fn a_replica_collects_a_local_done_task_without_asking_the_owner() {
     let (missing_leaf, missing_path) = terminal_worktree(&pair, &[&missing]);
     *pair.wire.task_reads_fail.lock().unwrap() = Some("owner unavailable".into());
 
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     assert_eq!(gc_report(&gc, &leaf, &path)["action"], "removed");
     assert!(!path.exists());
     assert_eq!(
@@ -731,10 +718,7 @@ fn replica_gc_routes_owner_ids_and_keeps_other_prefixes_independent() {
     let selector = pair.destination["selector"].as_str().unwrap();
 
     *pair.wire.task_reads_fail.lock().unwrap() = Some("owner unreachable".into());
-    let outage = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let outage = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     for (leaf, path) in [
         (&owner_leaf, &owner_path),
         (&second_owner_leaf, &second_owner_path),
@@ -768,10 +752,7 @@ fn replica_gc_routes_owner_ids_and_keeps_other_prefixes_independent() {
     ] {
         *pair.wire.task_reads_remote_error.lock().unwrap() =
             Some((code.into(), "owner refused lookup".into()));
-        let gc = pair
-            .follower
-            .gc_worktrees(true, None, None, false, false)
-            .unwrap();
+        let gc = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
         assert_eq!(gc_report(&gc, &owner_leaf, &owner_path)["action"], action);
         assert_eq!(
             gc_report(&gc, &third_leaf, &third_path)["action"],
@@ -813,10 +794,7 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
     let (unregistered_leaf, unregistered_path) = terminal_worktree(&pair, &[&unregistered]);
 
     // Before the host file registers THIRD, its ids are unroutable too.
-    let unknown = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let unknown = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     for (leaf, path) in [
         (&third_leaf, &third_path),
         (&unregistered_leaf, &unregistered_path),
@@ -834,10 +812,7 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
         .lock()
         .unwrap()
         .insert("THIRD".into(), ("hm_third".into(), third.clone()));
-    let routed = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let routed = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     assert_eq!(
         gc_report(&routed, &owner_leaf, &owner_path)["task_status"],
         "backlog"
@@ -870,10 +845,7 @@ fn replica_gc_looks_each_id_up_on_the_host_its_prefix_names() {
     // The owner's outage fails only the owner route; the third host's lookup
     // goes by id and is left alone.
     *pair.wire.task_reads_fail.lock().unwrap() = Some("owner unreachable".into());
-    let outage = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let outage = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     assert_eq!(
         gc_report(&outage, &owner_leaf, &owner_path)["action"],
         "skipped:owner_unreachable"
@@ -923,8 +895,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let claimed_leaf = pair.leaf_runs().pop().expect("leaf");
     let claimed = pair.claimed_task(&claimed_leaf);
     assert_eq!(
-        pair.follower
-            .pull_leaf_claim(&claimed_leaf)
+        orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &claimed_leaf)
             .unwrap()
             .expect("claimed leaf")
             .settlement_phase,
@@ -961,10 +932,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
     let branch = format!("orbit/{committed}");
     let (backlogged, backlog_path) = terminal_worktree(&pair, &[&backlog_task]);
 
-    let preview = pair
-        .follower
-        .gc_worktrees(false, None, None, false, false)
-        .unwrap();
+    let preview = gc::gc_worktrees(&pair.follower, false, None, None, false, false).unwrap();
     for (leaf, path, action) in [
         (&clean, &clean_path, "would_remove"),
         (&locked, &locked_path, "skipped:worktree_locked"),
@@ -982,10 +950,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
         "{preview:#?}"
     );
 
-    let swept = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let swept = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     assert_eq!(gc_report(&swept, &clean, &clean_path)["action"], "removed");
     assert!(!clean_path.exists());
     for (leaf, path) in [
@@ -1024,10 +989,7 @@ fn a_parked_tasks_failed_worktree_goes_only_when_its_commits_survive() {
         &pair.follower_repo,
         &["update-ref", "-d", &format!("refs/remotes/origin/{branch}")],
     );
-    let published = pair
-        .follower
-        .gc_worktrees(true, None, None, false, false)
-        .unwrap();
+    let published = gc::gc_worktrees(&pair.follower, true, None, None, false, false).unwrap();
     let report = gc_report(&published, &committed, &committed_path);
     assert_eq!(report["action"], "removed", "{report:#}");
     assert_eq!(
@@ -1048,10 +1010,7 @@ fn a_parked_age_is_measured_from_the_status_change() {
         terminal_worktree_at(&pair, &[&task], Utc::now() - chrono::Duration::days(30));
     park(&pair, &task);
 
-    let gc = pair
-        .follower
-        .gc_worktrees(true, None, Some(24), false, false)
-        .unwrap();
+    let gc = gc::gc_worktrees(&pair.follower, true, None, Some(24), false, false).unwrap();
     let report = gc_report(&gc, &leaf, &path);
     assert_eq!(report["action"], "skipped:parked_too_recent", "{report:#}");
     assert_eq!(report["task_status"], "someday", "{report:#}");

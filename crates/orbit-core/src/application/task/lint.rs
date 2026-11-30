@@ -1,19 +1,17 @@
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, canonicalize_existing_prefix};
 use orbit_types::task::Task;
 use serde::{Deserialize, Serialize};
-
-use crate::OrbitRuntime;
-use crate::application::task::DeclaredContextFiles;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use super::paths::{
     context_workspace_root, is_path_under_workspace, normalize_path_token, task_path_exists,
 };
-use crate::runtime::task::declared_context_files;
+use crate::OrbitRuntime;
+use crate::application::task::DeclaredContextFiles;
+use crate::runtime::base::path::declared_context::declared_context_files;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TaskLintReport {

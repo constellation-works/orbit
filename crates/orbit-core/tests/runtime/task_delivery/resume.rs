@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use chrono::Duration;
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::JobRunStepParams;
+use orbit_engine::RunLifecycle;
+use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{
     CommitObservationStatus, JobRun, JobRunState, JobTargetType, PipelineState,
 };
@@ -35,12 +35,15 @@ impl Fixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), run, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&self.runtime.workspace_id().unwrap(), run, None)
+            })
             .unwrap();
     }
 
     pub(super) fn step(&self, run: &JobRun, index: u32, id: &str) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .complete_job_run_step(
                 &run.run_id,
                 &JobRunStepParams {
@@ -92,7 +95,7 @@ impl Fixture {
                 kind,
             };
             self.runtime
-                .insert_v2_audit_event(&orbit_core::V2AuditEventInsertParams {
+                .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
                     workspace_id: self.runtime.workspace_id().unwrap(),
                     event_id: event.envelope.event_id.clone(),
                     source: "v2_envelope".into(),
@@ -146,26 +149,34 @@ impl Fixture {
         state.record_pipeline_output("locks", json!({}));
         state.record_step(1, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output("commit", output);
-        self.runtime
-            .write_run_state(&source.run_id, &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &source.run_id, &state).unwrap();
         (source, state)
     }
 
     fn resume(&self, source: &JobRun) -> JobRun {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-        let result = self
-            .runtime
-            .submit_resume_run(&source.run_id, Some("test"), None)
-            .unwrap();
-        self.runtime
-            .wait_pipeline_runs(std::slice::from_ref(&result.run_id), 10, 1, Some("test"))
-            .unwrap();
-        self.runtime.show_job_run_observed(&result.run_id).unwrap()
+        let result = orbit_core::app::run::submit_resume_run(
+            &self.runtime,
+            &source.run_id,
+            Some("test"),
+            None,
+        )
+        .unwrap();
+        orbit_core::app::run::wait_pipeline_runs(
+            &self.runtime,
+            std::slice::from_ref(&result.run_id),
+            10,
+            1,
+            Some("test"),
+        )
+        .unwrap();
+        orbit_core::app::run::show_job_run_observed(&self.runtime, &result.run_id).unwrap()
     }
 
     fn land(&self, run: &mut JobRun) {
-        let mut state = self.runtime.read_run_state(&run.run_id).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &run.run_id)
+            .unwrap()
+            .unwrap();
         // The refreshed candidate is separate from the original commit.
         state.record_pipeline_output(
             "sync_base",
@@ -177,7 +188,7 @@ impl Fixture {
         state.record_step(2, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output("complete_pr", output);
         state.compact_for_terminal(JobRunState::Success);
-        self.runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
         // Execution records use tail-local indices; logical checkpoints do not.
         self.step(run, 0, "complete_pr");
         run.state = JobRunState::Success;
@@ -189,10 +200,12 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     let fixture = Fixture::new();
     let (source, original_state) = fixture.committed_source();
     fixture.use_audit_records(&source, "commit");
-    let original = fixture
-        .runtime
-        .observe_task_delivery(&fixture.task, Some(&source.run_id))
-        .unwrap();
+    let original = orbit_core::app::run::observe_task_delivery(
+        &fixture.runtime,
+        &fixture.task,
+        Some(&source.run_id),
+    )
+    .unwrap();
     assert_eq!(
         original.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Committed
@@ -240,14 +253,13 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
         let mut replayed = original_state.clone();
         replayed.record_step(1, JobRunState::Success, Some(output.clone()), None);
         replayed.record_pipeline_output("commit", output);
-        fixture
-            .runtime
-            .write_run_state(&source.run_id, &replayed)
-            .unwrap();
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some(&source.run_id))
-            .unwrap();
+        orbit_core::app::run::write_run_state(&fixture.runtime, &source.run_id, &replayed).unwrap();
+        let observed = orbit_core::app::run::observe_task_delivery(
+            &fixture.runtime,
+            &fixture.task,
+            Some(&source.run_id),
+        )
+        .unwrap();
         if case == "host-replay" {
             assert_eq!(
                 observed.commit.status,
@@ -263,17 +275,17 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
             );
         }
     }
-    fixture
-        .runtime
-        .write_run_state(&source.run_id, &original_state)
+    orbit_core::app::run::write_run_state(&fixture.runtime, &source.run_id, &original_state)
         .unwrap();
     let mut resumed = fixture.resume(&source);
     fixture.land(&mut resumed);
     fixture.use_audit_records(&resumed, "complete_pr");
-    let explicit = fixture
-        .runtime
-        .observe_task_delivery(&fixture.task, Some(&resumed.run_id))
-        .unwrap();
+    let explicit = orbit_core::app::run::observe_task_delivery(
+        &fixture.runtime,
+        &fixture.task,
+        Some(&resumed.run_id),
+    )
+    .unwrap();
     assert_eq!(
         explicit.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Landed,
@@ -281,10 +293,7 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
     );
     assert_eq!(
         explicit,
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, None)
-            .unwrap()
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None).unwrap()
     );
     assert_eq!(explicit.commit.head_sha, Some("b".repeat(40)));
     assert_eq!(
@@ -304,18 +313,18 @@ pub(super) fn public_resume_retains_commit_producer_and_reads_current_landing() 
         resumed.run_id
     );
     assert_eq!(
-        fixture
-            .runtime
-            .read_run_state(&source.run_id)
+        orbit_core::app::run::read_run_state(&fixture.runtime, &source.run_id)
             .unwrap()
             .unwrap(),
         original_state
     );
     assert_eq!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some(&source.run_id))
-            .unwrap(),
+        orbit_core::app::run::observe_task_delivery(
+            &fixture.runtime,
+            &fixture.task,
+            Some(&source.run_id)
+        )
+        .unwrap(),
         original
     );
 }
@@ -357,9 +366,7 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
         let (mut source, mut source_state) = fixture.committed_source();
         let mut resumed = fixture.resume(&source);
         fixture.land(&mut resumed);
-        let mut current = fixture
-            .runtime
-            .read_run_state(&resumed.run_id)
+        let mut current = orbit_core::app::run::read_run_state(&fixture.runtime, &resumed.run_id)
             .unwrap()
             .unwrap();
         match case {
@@ -372,13 +379,13 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
             "foreign_workspace" => {
                 let store = fixture.runtime.sqlite_store().unwrap();
                 store
-                    .delete_job_run_for_workspace(
-                        &fixture.runtime.workspace_id().unwrap(),
-                        &source.run_id,
-                    )
+                    .write(|tx| {
+                        tx.job_run()
+                            .delete(&fixture.runtime.workspace_id().unwrap(), &source.run_id)
+                    })
                     .unwrap();
                 store
-                    .upsert_job_run_for_workspace("foreign", &source, None)
+                    .write(|tx| tx.job_run().put("foreign", &source, None))
                     .unwrap();
             }
             "cross_job" => {
@@ -515,9 +522,7 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
                     fixture.save_run(&link);
                     let mut state = source_state.clone();
                     state.run_id = link.run_id.clone();
-                    fixture
-                        .runtime
-                        .write_run_state(&link.run_id, &state)
+                    orbit_core::app::run::write_run_state(&fixture.runtime, &link.run_id, &state)
                         .unwrap();
                     previous = link.run_id;
                 }
@@ -526,20 +531,17 @@ pub(super) fn inherited_commit_refuses_invalid_parent_evidence() {
             _ => unreachable!(),
         }
         if !matches!(case, "foreign_workspace" | "missing_state") {
-            fixture
-                .runtime
-                .write_run_state(&source.run_id, &source_state)
+            orbit_core::app::run::write_run_state(&fixture.runtime, &source.run_id, &source_state)
                 .unwrap();
         }
-        fixture
-            .runtime
-            .write_run_state(&resumed.run_id, &current)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&fixture.runtime, &resumed.run_id, &current).unwrap();
         fixture.save_run(&resumed);
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some(&resumed.run_id))
-            .unwrap();
+        let observed = orbit_core::app::run::observe_task_delivery(
+            &fixture.runtime,
+            &fixture.task,
+            Some(&resumed.run_id),
+        )
+        .unwrap();
         assert_eq!(
             observed.delivery_status,
             orbit_types::workflow::RunDeliveryStatus::Unavailable,
@@ -569,10 +571,9 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     fixture.save_run(&first);
     let mut second = fixture.resume(&first);
     fixture.land(&mut second);
-    let observed = fixture
-        .runtime
-        .observe_run_delivery(&second.run_id, &fixture.task)
-        .unwrap();
+    let observed =
+        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
+            .unwrap();
     assert_eq!(
         observed.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Landed
@@ -588,10 +589,9 @@ pub(super) fn repeated_resume_authenticates_each_parent_and_requires_current_lan
     // A landing checkpoint alone, even with a successful run, cannot stand in
     // for a current successful deterministic execution record.
     fixture.step(&second, 0, "unrelated");
-    let observed = fixture
-        .runtime
-        .observe_run_delivery(&second.run_id, &fixture.task)
-        .unwrap();
+    let observed =
+        orbit_core::app::run::observe_run_delivery(&fixture.runtime, &second.run_id, &fixture.task)
+            .unwrap();
     assert_eq!(observed.commit.status, CommitObservationStatus::Committed);
     assert_eq!(
         observed.landing.status,
@@ -612,16 +612,15 @@ pub(super) fn legacy_checkpoint_and_wire_shape_remain_readable_after_resume() {
     state
         .step_outputs
         .insert(1, state.pipeline["commit"].clone());
-    fixture
-        .runtime
-        .write_run_state(&source.run_id, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &source.run_id, &state).unwrap();
     let mut resumed = fixture.resume(&source);
     fixture.land(&mut resumed);
-    let observed = fixture
-        .runtime
-        .observe_run_delivery(&resumed.run_id, &fixture.task)
-        .unwrap();
+    let observed = orbit_core::app::run::observe_run_delivery(
+        &fixture.runtime,
+        &resumed.run_id,
+        &fixture.task,
+    )
+    .unwrap();
     assert_eq!(
         observed.delivery_status,
         orbit_types::workflow::RunDeliveryStatus::Landed
@@ -695,15 +694,14 @@ pub(super) fn already_resolved_checkpoint_is_observed_as_no_change() {
         state.record_pipeline_output("locks", json!({}));
         state.record_step(1, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output("commit", output);
-        fixture
-            .runtime
-            .write_run_state(&run.run_id, &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, &state).unwrap();
 
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some(&run.run_id))
-            .unwrap();
+        let observed = orbit_core::app::run::observe_task_delivery(
+            &fixture.runtime,
+            &fixture.task,
+            Some(&run.run_id),
+        )
+        .unwrap();
         if case == "valid" {
             assert_eq!(
                 observed.commit.status,

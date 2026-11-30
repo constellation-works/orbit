@@ -10,37 +10,13 @@
 //! human's words to a resident verbatim and can never change its authority;
 //! control pauses, resumes, stops, wakes, takes over or releases it, which
 //! only ever narrows or restores firing under the existing authority.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
-operation_registry! {
-    noun: RESIDENT;
-    /// The resident mandate verbs.
-    pub enum ResidentVerb;
-    /// Resident operations in surface order.
-    pub const RESIDENT_OPERATIONS;
-    {
-        /// Widen or narrow a mandate's authority.
-        Grant => GRANT,
-        /// Relay a human's direction or answer to a resident, verbatim.
-        Relay => RELAY,
-        /// Pause, resume, stop, wake, take over or release a resident.
-        Control => CONTROL,
-        /// Append the live cycle's structured checkpoint.
-        Checkpoint => CHECKPOINT,
-        /// One mandate with its authority, grant history and state.
-        Show => SHOW,
-        /// Every mandate in the workspace.
-        List => LIST,
-        /// The four widening measures, per mandate and across mandates.
-        Metrics => METRICS,
-        /// The manager's resident state, escalations, vetoes and costly pains.
-        Digest => DIGEST,
-    }
-}
 
 /// The resident noun's shared declaration.
 pub const RESIDENT: NounSpec<ResidentVerb> = NounSpec {
@@ -61,6 +37,8 @@ pub(crate) const RIGHTS: &[EnumValue] = &[
     EnumValue::plain("plugin_upgrade"),
     EnumValue::plain("refresh"),
     EnumValue::plain("recover"),
+    EnumValue::plain("promote_held"),
+    EnumValue::plain("answer_triage"),
 ];
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
@@ -82,9 +60,9 @@ const GRANT_PARAMS: &[ParamSpec] = &[
     both(
         "add",
         ParamType::EnumList(RIGHTS),
-        "Rights to add: dispatch, promote, merge, plugin_upgrade, refresh or recover. Widening.",
+        "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover), repeatable",
+        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage), repeatable",
     ),
     both(
         "workspaces",
@@ -127,7 +105,7 @@ const GRANT: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Grant,
     cli_path: &["grant"],
     tool_name: "orbit.resident.grant",
-    tool_description: "Widen or narrow a resident mandate's authority: its rights (dispatch, promote, merge, plugin_upgrade, refresh, recover) and covered workspaces. Narrowing applies at once; widening is the human's. Rules and output: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
+    tool_description: "Change a resident mandate's rights and covered workspaces. Narrowing applies immediately. Widening requires human approval. See the Orbit skill's `references/tool-surface-registry.md` under Resident tools.",
     cli_about: "Widen or narrow a resident mandate's authority",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -143,7 +121,7 @@ const SHOW: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Show,
     cli_path: &["show"],
     tool_name: "orbit.resident.show",
-    tool_description: "Show one resident mandate: the mandate artifact (or why it is missing or invalid), the effective authority (rights and the workspaces both the authority and the mandate cover), the authority record with its grant and narrowing history, open grant requests, the latest parsed checkpoint and live cycle, the status line (the mandate's one info notice: title, body, when it was posted and lapses, and stale once it has lapsed), and the mandate's state (active, handed_off, ended or invalid). Read-only.",
+    tool_description: "Show one resident mandate, its effective authority, latest checkpoint, live cycle and state. Read-only. Returned fields: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
     cli_about: "Show a resident mandate with its authority and grant history",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -218,7 +196,7 @@ const METRICS: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Metrics,
     cli_path: &["metrics"],
     tool_name: "orbit.resident.metrics",
-    tool_description: "Report the resident widening measures over a window, derived read-only from task history, decision requests, checkpoints and audit rows: interventions, escalation load, reversals and crash-recovery cost. Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
+    tool_description: "Report resident widening measures over a window (interventions, escalation load, reversals, crash-recovery cost). Read-only. Measure definitions: the orbit skill's tool-surface-registry.md reference, section `Resident tools`.",
     cli_about: "Report resident interventions, escalation load, reversals and recovery cost",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -234,7 +212,7 @@ const CHECKPOINT: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Checkpoint,
     cli_path: &["checkpoint"],
     tool_name: "orbit.resident.checkpoint",
-    tool_description: "Append one validated resident.checkpoint v1 JSON comment to the mandate's assignment task. Requires the mandate's live, unexpired cycle and matching run_id. Malformed records, stale cycles and a second checkpoint for the same cycle are refused without writes. Returns {task_id, checkpoint}. Observed authority in the record grants no rights.",
+    tool_description: "Append one validated resident.checkpoint v1 JSON comment to the mandate's assignment task. Rules, cycle checks and output: the orbit skill's resident-cycle-escalate.md reference, section `Checkpoint`.",
     cli_about: "Append the live cycle's structured checkpoint",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -250,7 +228,7 @@ const DIGEST: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Digest,
     cli_path: &["digest"],
     tool_name: "orbit.resident.digest",
-    tool_description: "Read the manager digest in the bound workspace: resident state, latest outcome, open requests and stalled flag; open escalations oldest first; reversible decisions in the window still awaiting veto; top evolution pains by minutes plus slot minutes with occurrence, cycle and mandate counts; evolution proposals awaiting human approval; and resident metrics totals. Read-only. Defaults to 14d and the top 5 pains.",
+    tool_description: "Read the manager digest in the bound workspace (defaults: 14d, top 5 pains). Read-only. Included sections: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
     cli_about: "Show resident state, escalations, vetoes, top pains and open proposals",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -318,7 +296,7 @@ const RELAY: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Relay,
     cli_path: &["relay"],
     tool_name: "orbit.resident.relay",
-    tool_description: "Relay a human's direction or answer to a resident mandate: writes one resident.answer comment carrying `quote` verbatim with `source` provenance, records your session as relayed_by, and wakes the resident. A relay never changes authority: input naming rights, workspaces, status or other fields is refused; widen through orbit.resident.grant. Refused for an empty or over-long quote (>4000 characters) or an ended mandate. Output {task_id, comment, answer}: comment is {index, at, by} (comments carry no ids) and answer is the record as written.",
+    tool_description: "Relay a human's direction or answer verbatim to a resident mandate and wake it. Provenance, refusals and output shape: the orbit skill's manager-mandates.md reference, section `Relay directions verbatim`.",
     cli_about: "Relay a human's words to a resident, verbatim",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -375,7 +353,7 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Control,
     cli_path: &["control"],
     tool_name: "orbit.resident.control",
-    tool_description: "Control a resident mandate's firing: pause, resume, stop, wake (status_request makes the cycle checkpoint even when idle), takeover or release. Each action is a history entry with the caller and reason. Pause, stop and takeover start no new cycle; a live cycle keeps its frozen grant, checkpoints and exits at its boundary. Stop ends the mandate and moves the assignment to review once no cycle is live. Resume and release restore firing under the existing authority and never widen it. Any caller that can write the assignment may call it. Output {task_id, action, state, effective_at}.",
+    tool_description: "Control a resident mandate's firing: pause, resume, stop, wake, takeover or release. Rules, states and output: the orbit skill's manager-oversight.md reference, section `Control a resident, and take one over`.",
     cli_about: "Pause, resume, stop, wake, take over or release a resident",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -386,3 +364,29 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+operation_registry! {
+    noun: RESIDENT;
+    /// The resident mandate verbs.
+    pub enum ResidentVerb;
+    /// Resident operations in surface order.
+    pub const RESIDENT_OPERATIONS;
+    {
+        /// Widen or narrow a mandate's authority.
+        Grant => GRANT,
+        /// Relay a human's direction or answer to a resident, verbatim.
+        Relay => RELAY,
+        /// Pause, resume, stop, wake, take over or release a resident.
+        Control => CONTROL,
+        /// Append the live cycle's structured checkpoint.
+        Checkpoint => CHECKPOINT,
+        /// One mandate with its authority, grant history and state.
+        Show => SHOW,
+        /// Every mandate in the workspace.
+        List => LIST,
+        /// The four widening measures, per mandate and across mandates.
+        Metrics => METRICS,
+        /// The manager's resident state, escalations, vetoes and costly pains.
+        Digest => DIGEST,
+    }
+}

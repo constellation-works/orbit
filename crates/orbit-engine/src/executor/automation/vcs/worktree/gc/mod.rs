@@ -12,11 +12,16 @@ mod host_targets {
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
 
-    pub(super) fn run_has_host_target(_repo_root: &Path, _run: &JobRun) -> bool {
+    pub(super) fn run_has_host_target(
+        _process_env: &orbit_common::Env,
+        _repo_root: &Path,
+        _run: &JobRun,
+    ) -> bool {
         false
     }
 
     pub(super) fn collect_host_targets(
+        _process_env: &orbit_common::Env,
         _repo_root: &Path,
         _run_paths: &[(&JobRun, Vec<PathBuf>)],
         _options: &WorktreeGcOptions,
@@ -33,11 +38,12 @@ mod rescue;
 mod sweep;
 mod workers;
 
+pub use paths::run_worktree_paths;
+pub use reclaim::run_worktree_has_reclaim_output;
+pub use sweep::{WorktreeGcOptions, WorktreeGcResult, collect_worktrees};
+
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
     feature = "test-support"
 ))]
 pub use host_targets::with_host_target_removal_hook;
-pub use paths::run_worktree_paths;
-pub use reclaim::run_worktree_has_reclaim_output;
-pub use sweep::{WorktreeGcOptions, WorktreeGcResult, collect_worktrees};

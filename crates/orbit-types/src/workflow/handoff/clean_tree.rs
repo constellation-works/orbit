@@ -1,9 +1,12 @@
 //! Clean-tree evidence of a handoff: already-landed, no-diff and
 //! finding-invalid reports, the already-resolved declaration and the scope
 //! comparison that binds them to a task.
-use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+/// The implementer output field that carries an [`AlreadyResolved`].
+pub const ALREADY_RESOLVED_FIELD: &str = "already_resolved";
 
 /// Existing no-diff delivery contract shared with the local verifier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,9 +98,6 @@ pub struct AlreadyResolved {
     /// `cargo test -p <crate> --lib [<filter>]` selectors.
     pub selectors: Vec<String>,
 }
-
-/// The implementer output field that carries an [`AlreadyResolved`].
-pub const ALREADY_RESOLVED_FIELD: &str = "already_resolved";
 
 impl AlreadyResolved {
     /// Maximum host test executions one already-resolved declaration may request.

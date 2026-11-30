@@ -55,6 +55,7 @@ pub(crate) const TASK_UPDATE_STATUS_VALUES: &[EnumValue] = &[
         name: "in-progress",
         help: None,
         aliases: &["in_progress"],
+        wire_name: None,
     },
     EnumValue::plain("review"),
     EnumValue::plain("done"),
@@ -87,6 +88,20 @@ pub(super) const WRITE_PROJECTION_PARAMS: &[ParamSpec] = &[
     mcp_only("field", ParamType::String, "Single response field."),
 ];
 
+const HOLD_REASON_FLAG: ParamSpec = preserve_empty(cli_only(
+    "hold_reason",
+    ParamType::String,
+    flag_named("hold-reason", "REASON"),
+    "Reason to keep the task out of automatic drains. Use with --hold-until",
+));
+
+const HOLD_UNTIL_FLAG: ParamSpec = preserve_empty(cli_only(
+    "hold_until",
+    ParamType::String,
+    flag_named("hold-until", "CONDITION"),
+    "Condition for releasing the hold. Use with --hold-reason",
+));
+
 /// The CLI-only options, carried as one object.
 const CLI_OPTIONS_PARAM: ParamSpec = ParamSpec {
     name: TASK_CLI_OPTIONS_PARAM,
@@ -100,37 +115,6 @@ const CLI_OPTIONS_PARAM: ParamSpec = ParamSpec {
     mcp_description: None,
     cli: None,
 };
-
-const fn flag_with_delimiter(
-    long: &'static str,
-    aliases: &'static [&'static str],
-    value_name: Option<&'static str>,
-) -> CliArgKind {
-    CliArgKind::Flag {
-        long,
-        delimiter: Some(','),
-        aliases,
-        visible_aliases: &[],
-        value_name,
-        multiple: false,
-    }
-}
-
-const fn flag_named(long: &'static str, value_name: &'static str) -> CliArgKind {
-    CliArgKind::Flag {
-        long,
-        delimiter: None,
-        aliases: &[],
-        visible_aliases: &[],
-        value_name: Some(value_name),
-        multiple: false,
-    }
-}
-
-const fn path(mut param: ParamSpec) -> ParamSpec {
-    param.redact = Redaction::Path;
-    param
-}
 
 /// `not_before` on `orbit.task.add`.
 const NOT_BEFORE_MCP_HELP: &str = "Earliest start (RFC 3339).";
@@ -155,7 +139,6 @@ pub(super) const ADD: TaskOperation = TaskOperation {
     tool_description: "Create a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
     cli_about: "Create a new task",
     cli_help: CliHelp {
-        constraints: &[],
         long_about: None,
         after_help: Some(
             "Status, grant, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-*.md` references.",
@@ -167,6 +150,8 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             "acceptance_criteria",
             "dependencies",
             "tags",
+            "hold_reason",
+            "hold_until",
             "required_tools",
             "granted_tools",
             "requires_labels",
@@ -186,6 +171,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             "origin",
             "model",
         ],
+        constraints: &[],
     },
     effect: Effect::Write,
     params: &[
@@ -239,6 +225,9 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 flag_with_delimiter("tag", &[], None),
                 "Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
             ),
+            mcp_only("hold", ParamType::Object, "Set a hold and add no-drain."),
+            HOLD_REASON_FLAG,
+            HOLD_UNTIL_FLAG,
             both(
                 "required_tools",
                 ParamType::StringList,
@@ -285,7 +274,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 both(
                     "priority",
                     ParamType::Enum(TASK_PRIORITY_VALUES),
-                    "low|medium|high|critical",
+                    "Priority (default: medium).",
                     CliArgKind::flag("priority"),
                     "Priority level",
                 ),
@@ -294,7 +283,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             cli_required(both(
                 "complexity",
                 ParamType::Enum(TASK_COMPLEXITY_VALUES),
-                "low|medium|hard|xhard",
+                "Complexity.",
                 flag_named("complexity", "low|medium|hard|xhard"),
                 "Task complexity (low, medium, hard, or xhard). Required",
             )),
@@ -335,7 +324,7 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             both(
                 "origin",
                 ParamType::Enum(TASK_ORIGIN_VALUES),
-                "operator_request | orchestrator_initiative | automation",
+                "Origin.",
                 CliArgKind::flag("origin"),
                 "Provenance category, not free text: operator_request (a human asked), orchestrator_initiative (the orchestrator decided) or automation. Omitted, it stays unset",
             ),
@@ -416,7 +405,6 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     tool_description: "Update a task and return its JSON; rules are in the installed Orbit skill `references/task-fields-*.md` references.",
     cli_about: "Update task fields, or take the next approval step with `--approve` (proposed -> backlog, review -> done)",
     cli_help: CliHelp {
-        constraints: &[],
         long_about: None,
         after_help: Some(
             "Lifecycle, override, selector and scheduling rules for these flags: installed Orbit skill `references/task-fields-projections.md` (Human CLI task update).",
@@ -429,6 +417,9 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "acceptance_criteria",
             "dependencies",
             "tags",
+            "hold_reason",
+            "hold_until",
+            "release_hold",
             "granted_tools",
             "requires_labels",
             "not_before",
@@ -458,6 +449,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "allow_drop_system_tags",
             "repilot",
         ],
+        constraints: &[],
     },
     effect: Effect::Write,
     params: &[
@@ -511,6 +503,15 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "New tags.",
                 flag_with_delimiter("tag", &[], None),
                 "Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS",
+            ),
+            mcp_only("hold", ParamType::Object, "Hold; {} releases."),
+            HOLD_REASON_FLAG,
+            HOLD_UNTIL_FLAG,
+            cli_only(
+                "release_hold",
+                ParamType::Switch,
+                CliArgKind::flag("release-hold"),
+                "Release the hold and remove the no-drain tag",
             ),
             preserve_empty(both(
                 "granted_tools",
@@ -573,19 +574,19 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 ParamType::String,
                 "Status transition note.",
                 CliArgKind::flag("note"),
-                "Note recorded on the approval's status history entry (with `--approve`)",
+                "Note recorded on the status history entry (with `--status` or `--approve`)",
             )),
             both(
                 "priority",
                 ParamType::Enum(TASK_PRIORITY_VALUES),
-                "low|medium|high|critical",
+                "Priority.",
                 CliArgKind::flag("priority"),
                 "New dispatch priority",
             ),
             both(
                 "complexity",
                 ParamType::Enum(TASK_COMPLEXITY_VALUES),
-                "low|medium|hard|xhard",
+                "Complexity.",
                 CliArgKind::flag("complexity"),
                 "Task complexity",
             ),
@@ -660,7 +661,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             both(
                 "origin",
                 ParamType::Enum(TASK_ORIGIN_VALUES),
-                "operator_request | orchestrator_initiative | automation",
+                "Origin.",
                 CliArgKind::flag("origin"),
                 "Replacement provenance category, not free text: operator_request, orchestrator_initiative, automation",
             ),
@@ -736,3 +737,34 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,
 };
+
+const fn flag_with_delimiter(
+    long: &'static str,
+    aliases: &'static [&'static str],
+    value_name: Option<&'static str>,
+) -> CliArgKind {
+    CliArgKind::Flag {
+        long,
+        delimiter: Some(','),
+        aliases,
+        visible_aliases: &[],
+        value_name,
+        multiple: false,
+    }
+}
+
+const fn flag_named(long: &'static str, value_name: &'static str) -> CliArgKind {
+    CliArgKind::Flag {
+        long,
+        delimiter: None,
+        aliases: &[],
+        visible_aliases: &[],
+        value_name: Some(value_name),
+        multiple: false,
+    }
+}
+
+const fn path(mut param: ParamSpec) -> ParamSpec {
+    param.redact = Redaction::Path;
+    param
+}

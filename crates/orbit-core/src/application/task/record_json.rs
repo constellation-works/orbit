@@ -1,7 +1,5 @@
 //! The full task record JSON every read surface serves.
 
-use std::collections::BTreeMap;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     Task, TaskComment, TaskStatus, serialize_task_artifacts, task_artifact_manifest_json,
@@ -9,12 +7,94 @@ use orbit_types::task::{
     unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::application::task::TaskAutomationPort;
 use crate::application::task::{TaskExperimentPort, TaskReviewPort};
 
 impl OrbitRuntime {
+    fn with_task_show_extras(
+        &self,
+        row: &TaskRow,
+        object: Map<String, Value>,
+    ) -> Result<Map<String, Value>, OrbitError> {
+        self.with_task_show_extras_with_pilot(row, object, false)
+    }
+
+    fn with_task_show_extras_with_pilot(
+        &self,
+        row: &TaskRow,
+        mut object: Map<String, Value>,
+        observational: bool,
+    ) -> Result<Map<String, Value>, OrbitError> {
+        object.insert(
+            "experiments".into(),
+            serde_json::to_value(
+                crate::app::port::TaskExperiment(self)
+                    .task_experiment_assignment_readout(&row.task.id)?,
+            )
+            .map_err(serialize_error("experiments"))?,
+        );
+        if let Some(block) = super::blocked_recovery::block_json(row) {
+            object.insert("block".to_string(), block);
+        }
+        if let Some(next) = self.blocked_next_step(&row.task, &row.history) {
+            object.insert(
+                "next_step".to_string(),
+                serde_json::to_value(next).map_err(serialize_error("next_step"))?,
+            );
+        }
+        if let Some(record) = super::FinalRecoveryRecord::last(&row.history) {
+            object.insert("final_recovery".to_string(), final_recovery_json(&record));
+        }
+        if let Some(hold) =
+            orbit_types::workflow::current_completion_hold(row.task.status, &row.history)
+        {
+            object.insert(
+                "completion_hold".to_string(),
+                serde_json::to_value(hold).map_err(serialize_error("completion_hold"))?,
+            );
+        }
+        if let Some(owed) = super::owed_criteria_json(&row.history)? {
+            object.insert("owed_criteria".to_string(), owed);
+        }
+        if row
+            .history
+            .iter()
+            .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
+        {
+            let open = if observational {
+                task::observe_open_decisions_json_in(
+                    self,
+                    &row.task,
+                    &row.history,
+                    &row.comments,
+                    &row.artifacts,
+                )?
+            } else {
+                task::open_decisions_json_in(self, &row.task, &row.history, &row.comments)?
+            };
+            if open.as_array().is_some_and(|items| !items.is_empty()) {
+                object.insert("open_decisions".to_string(), open);
+            }
+        }
+        if let Some(notes) = crate::app::task::pilot::pilot_notes_readout(
+            self,
+            &row.task.id,
+            &row.comments,
+            observational,
+        ) {
+            object.insert("pilot_notes".into(), notes);
+        }
+        if let Some(url) = self.task_permalink_url(&row.task.id) {
+            object.insert("url".to_string(), Value::String(url));
+        }
+        Ok(object)
+    }
+
     /// `task` with its comment, history and artifact sidecars read from this
     /// runtime's stores.
     pub fn task_row_with_sidecars(&self, task: Task) -> Result<TaskRow, OrbitError> {
@@ -27,6 +107,121 @@ impl OrbitRuntime {
             history,
             artifacts,
         })
+    }
+
+    /// The dashboard's show projection observes pilot evidence from settled
+    /// bundles so a warning or admission-hold hint cannot wait on task commits.
+    pub(super) fn observe_task_show_json(
+        &self,
+        row: &TaskRow,
+        status_by_id: &BTreeMap<String, TaskStatus>,
+    ) -> Result<Map<String, Value>, OrbitError> {
+        let object = self.task_record_json_with_pilot(row, status_by_id, true)?;
+        self.with_task_show_extras_with_pilot(row, object, true)
+    }
+
+    /// The full task record with its pilot evidence read either coordinated
+    /// (`observational` false) or from settled bundles (`observational` true).
+    fn task_record_json_with_pilot(
+        &self,
+        row: &TaskRow,
+        status_by_id: &BTreeMap<String, TaskStatus>,
+        observational: bool,
+    ) -> Result<Map<String, Value>, OrbitError> {
+        let task = &row.task;
+        let mut object = task_base_json(
+            task,
+            status_by_id,
+            crate::app::port::TaskAutomation(self).task_pilot_state(),
+        );
+        if let Some(at) = orbit_types::task::task_started_at(&row.history) {
+            object.insert("started_at".into(), serde_json::json!(at));
+        }
+        if let Some(at) = task.not_before {
+            object.insert(
+                "scheduled_hold".into(),
+                serde_json::json!(
+                    task.status == TaskStatus::Backlog
+                        && at > chrono::Utc::now()
+                        && !orbit_types::task::schedule_overridden(&row.history, at)
+                ),
+            );
+        }
+        TaskOsReadout::new(self)?.insert_into(task, &mut object);
+        // Read projections must tolerate corrupt pilot receipts: the CLI contract
+        // keeps malformed task-pilot comments as ordinary text (see orbit-cli
+        // `pilot_comment_rendering`). A strict decode failure therefore means "no
+        // resolvable hold", not a failed record. Other errors still propagate.
+        let resolvable_pilot_admission_hold = if task.status.is_terminal() {
+            false
+        } else {
+            match crate::app::task::pilot::pilot_admission_hold_with_audit(
+                self,
+                task,
+                &row.comments,
+                &|| Ok(row.history.clone()),
+                &|receipt| {
+                    if observational {
+                        crate::app::task::pilot::observe_task_pilot_audit(self, &task.id, receipt)
+                    } else {
+                        crate::app::task::pilot::task_pilot_audit(self, &task.id, receipt)
+                    }
+                },
+            ) {
+                Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
+                Err(OrbitError::Execution(message))
+                    if message.starts_with("decode ")
+                        || message.contains("pilot receipt")
+                        || message.contains("pilot assessment") =>
+                {
+                    false
+                }
+                // Missing, unreadable or invalid assessment evidence cannot
+                // resolve a hold in this read projection. Admission stays strict.
+                Err(OrbitError::NotFound {
+                    kind: NotFoundKind::Artifact,
+                    ..
+                })
+                | Err(OrbitError::Io(_))
+                | Err(OrbitError::InvalidInput(_)) => false,
+                // A dangling or tampered artifact blob fails the full bundle
+                // read that resolves pilot evidence, even though the task's
+                // structural metadata (envelope, sidecars, manifest) is
+                // readable through the lightweight reads that built this row.
+                // Degrade only that payload failure; any other bundle damage
+                // keeps propagating below.
+                Err(error) if pilot_artifact_payload_corruption(&error) => false,
+                Err(error) => return Err(error),
+            }
+        };
+        object.insert(
+            "resolvable_pilot_admission_hold".into(),
+            serde_json::json!(resolvable_pilot_admission_hold),
+        );
+        let warnings = if observational {
+            crate::app::task::pilot::observe_task_pilot_warning_findings(self, task, &row.comments)
+        } else {
+            crate::app::task::pilot::task_pilot_warning_findings(self, task, &row.comments, &|id| {
+                task_is_done(self, Some(status_by_id), id)
+            })
+        };
+        object.insert("pilot_warnings".into(), serde_json::json!(warnings));
+        object.insert("comments".to_string(), comments_json(&row.comments)?);
+        object.insert(
+            "history".to_string(),
+            serde_json::to_value(&row.history).map_err(serialize_error("history"))?,
+        );
+        object.insert(
+            "artifacts".to_string(),
+            task_artifact_manifest_json(&row.artifacts),
+        );
+        if let Some(review) =
+            crate::app::port::TaskReview(self).task_review_evidence(task, &row.artifacts)?
+        {
+            object.insert("review".to_string(), review);
+        }
+        self.task_crew_read(task).insert_into(&mut object);
+        Ok(object)
     }
 }
 
@@ -42,84 +237,7 @@ pub fn task_record_json(
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
-    let task = &row.task;
-    let mut object = task_base_json(task, status_by_id);
-    if let Some(at) = orbit_types::task::task_started_at(&row.history) {
-        object.insert("started_at".into(), serde_json::json!(at));
-    }
-    if let Some(at) = task.not_before {
-        object.insert(
-            "scheduled_hold".into(),
-            serde_json::json!(
-                task.status == TaskStatus::Backlog
-                    && at > chrono::Utc::now()
-                    && !orbit_types::task::schedule_overridden(&row.history, at)
-            ),
-        );
-    }
-    TaskOsReadout::new(runtime)?.insert_into(task, &mut object);
-    // Read projections must tolerate corrupt pilot receipts: the CLI contract
-    // keeps malformed task-pilot comments as ordinary text (see orbit-cli
-    // `pilot_comment_rendering`). A strict decode failure therefore means "no
-    // resolvable hold", not a failed record. Other errors still propagate.
-    let resolvable_pilot_admission_hold = if task.status.is_terminal() {
-        false
-    } else {
-        match runtime.pilot_admission_hold_in(task, &row.comments, &|| Ok(row.history.clone())) {
-            Ok(hold) => hold.is_some_and(|hold| hold.is_resolvable()),
-            Err(OrbitError::Execution(message))
-                if message.starts_with("decode ")
-                    || message.contains("pilot receipt")
-                    || message.contains("pilot assessment") =>
-            {
-                false
-            }
-            // Missing, unreadable or invalid assessment evidence cannot
-            // resolve a hold in this read projection. Admission stays strict.
-            Err(OrbitError::NotFound {
-                kind: NotFoundKind::Artifact,
-                ..
-            })
-            | Err(OrbitError::Io(_))
-            | Err(OrbitError::InvalidInput(_)) => false,
-            // A dangling or tampered artifact blob fails the full bundle
-            // read that resolves pilot evidence, even though the task's
-            // structural metadata (envelope, sidecars, manifest) is
-            // readable through the lightweight reads that built this row.
-            // Degrade only that payload failure; any other bundle damage
-            // keeps propagating below.
-            Err(error) if pilot_artifact_payload_corruption(&error) => false,
-            Err(error) => return Err(error),
-        }
-    };
-    object.insert(
-        "resolvable_pilot_admission_hold".into(),
-        serde_json::json!(resolvable_pilot_admission_hold),
-    );
-    object.insert(
-        "pilot_warnings".into(),
-        serde_json::json!(
-            runtime.task_pilot_warning_findings(task, &row.comments, &|id: &str| task_is_done(
-                runtime,
-                Some(status_by_id),
-                id
-            ),)
-        ),
-    );
-    object.insert("comments".to_string(), comments_json(&row.comments)?);
-    object.insert(
-        "history".to_string(),
-        serde_json::to_value(&row.history).map_err(serialize_error("history"))?,
-    );
-    object.insert(
-        "artifacts".to_string(),
-        task_artifact_manifest_json(&row.artifacts),
-    );
-    if let Some(review) = runtime.task_review_evidence(task, &row.artifacts)? {
-        object.insert("review".to_string(), review);
-    }
-    runtime.task_crew_read(task).insert_into(&mut object);
-    Ok(object)
+    runtime.task_record_json_with_pilot(row, status_by_id, false)
 }
 
 /// The show record: `task_record_json` plus the operator guidance only a
@@ -140,46 +258,8 @@ pub fn task_show_json(
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
 ) -> Result<Map<String, Value>, OrbitError> {
-    let mut object = task_record_json(runtime, row, status_by_id)?;
-    object.insert(
-        "experiments".into(),
-        serde_json::to_value(runtime.task_experiment_assignment_readout(&row.task.id)?)
-            .map_err(serialize_error("experiments"))?,
-    );
-    if let Some(block) = super::blocked_recovery::block_json(row) {
-        object.insert("block".to_string(), block);
-    }
-    if let Some(next) = runtime.blocked_next_step(&row.task, &row.history) {
-        object.insert(
-            "next_step".to_string(),
-            serde_json::to_value(next).map_err(serialize_error("next_step"))?,
-        );
-    }
-    if let Some(record) = super::FinalRecoveryRecord::last(&row.history) {
-        object.insert("final_recovery".to_string(), final_recovery_json(&record));
-    }
-    if let Some(hold) =
-        orbit_types::workflow::current_completion_hold(row.task.status, &row.history)
-    {
-        object.insert(
-            "completion_hold".to_string(),
-            serde_json::to_value(hold).map_err(serialize_error("completion_hold"))?,
-        );
-    }
-    if let Some(owed) = super::owed_criteria_json(&row.history)? {
-        object.insert("owed_criteria".to_string(), owed);
-    }
-    if row
-        .history
-        .iter()
-        .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
-    {
-        let open = runtime.open_decisions_json_in(&row.task, &row.history, &row.comments)?;
-        if open.as_array().is_some_and(|items| !items.is_empty()) {
-            object.insert("open_decisions".to_string(), open);
-        }
-    }
-    Ok(object)
+    let object = task_record_json(runtime, row, status_by_id)?;
+    runtime.with_task_show_extras(row, object)
 }
 
 /// The last final-recovery decision as `task show` and the `final_recovery`
@@ -214,6 +294,11 @@ pub(crate) fn task_show_field_json_with_row(
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
 ) -> Result<Value, OrbitError> {
     match field {
+        "readiness" => Ok(orbit_types::task::task_readiness_json(
+            task,
+            crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+        )
+        .unwrap_or(Value::Null)),
         "scheduled_hold" => {
             let held = if task.status == TaskStatus::Backlog
                 && let Some(at) = task.scheduled_after(chrono::Utc::now())
@@ -245,10 +330,11 @@ pub(crate) fn task_show_field_json_with_row(
                 history
             )))
         }
-        "experiments" => {
-            serde_json::to_value(runtime.task_experiment_assignment_readout(&task.id)?)
-                .map_err(serialize_error("experiments"))
-        }
+        "experiments" => serde_json::to_value(
+            crate::app::port::TaskExperiment(runtime)
+                .task_experiment_assignment_readout(&task.id)?,
+        )
+        .map_err(serialize_error("experiments")),
         "pilot_warnings" => {
             let comments_owned;
             let comments: &[orbit_types::task::TaskComment] = match row {
@@ -258,11 +344,28 @@ pub(crate) fn task_show_field_json_with_row(
                     &comments_owned
                 }
             };
-            Ok(serde_json::json!(runtime.task_pilot_warning_findings(
-                task,
-                comments,
-                &|id: &str| task_is_done(runtime, status_by_id, id),
-            )))
+            Ok(serde_json::json!(
+                crate::app::task::pilot::task_pilot_warning_findings(
+                    runtime,
+                    task,
+                    comments,
+                    &|id: &str| task_is_done(runtime, status_by_id, id),
+                )
+            ))
+        }
+        "pilot_notes" => {
+            let comments_owned;
+            let comments: &[orbit_types::task::TaskComment] = match row {
+                Some(row) => &row.comments,
+                None => {
+                    comments_owned = runtime.get_task_comments(&task.id)?;
+                    &comments_owned
+                }
+            };
+            Ok(
+                crate::app::task::pilot::pilot_notes_readout(runtime, &task.id, comments, false)
+                    .unwrap_or(Value::Null),
+            )
         }
         "os_requirement" => Ok(TaskOsReadout::new(runtime)?.requirement(task)),
         "placement_wait" => Ok(TaskOsReadout::new(runtime)?
@@ -272,7 +375,7 @@ pub(crate) fn task_show_field_json_with_row(
         // decision evidence is unreadable (a dangling pilot artifact), which
         // a list projection must mark unknown rather than answer from the
         // sidecars alone. `task_show_json` uses the `_in` form separately.
-        "open_decisions" => runtime.open_decisions_json(&task.id),
+        "open_decisions" => task::open_decisions_json(runtime, &task.id),
         "final_recovery" => {
             let history_owned;
             let history: &[orbit_types::task::TaskHistoryEntry] = match row {

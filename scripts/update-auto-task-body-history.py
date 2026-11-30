@@ -9,6 +9,7 @@ their revisions; available revisions are recomputed to repair old fingerprints.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -19,7 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = Path("crates/orbit-core/assets/auto_tasks")
 OUTPUT = ROOT / ASSETS / "body-history.json"
 SOURCES = ROOT / "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json"
+SUBSTITUTED = SOURCES.with_name("substituted.json")
 PLACEHOLDER = "__ORBIT_BASE_BRANCH__"
+CORPUS_REFERENCE = re.compile(r"(?<![\w.-])docs/agents/corpus/([A-Za-z0-9_-]+)/")
 # A revision counts as landed only when reachable from an integration
 # branch. Task-branch commits are reachable from HEAD but, after a squash
 # merge, never become ancestors of the integration branch, so recording
@@ -63,12 +66,34 @@ def source(path, revision):
     # Missing commits in a shallow clone must not erase previously shipped bodies.
     if not commit_available(revision):
         return None
-    # A revision that deleted the asset has no body; the earlier ones do.
+    # Distinguish a deleted tree entry from a present but unreadable blob.
+    entry = subprocess.run(
+        ["git", "ls-tree", "--full-tree", revision, "--", str(path)], cwd=ROOT,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if entry.returncode:
+        raise ValueError(f"cannot inspect {path} at {revision}: {entry.stderr.strip()}")
+    if not entry.stdout:
+        return ""
     shown = subprocess.run(
         ["git", "show", f"{revision}:{path}"], cwd=ROOT, text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    return shown.stdout if shown.returncode == 0 else ""
+    if shown.returncode:
+        raise ValueError(f"cannot read {path} at {revision}: {shown.stderr.strip()}")
+    return shown.stdout
+
+
+def fixture_source(raw):
+    """Hide links to corpus directories that no longer exist in this checkout."""
+
+    def replace(match):
+        directory = ROOT / "docs/agents/corpus" / match.group(1)
+        if directory.is_dir():
+            return match.group(0)
+        return "<mapped-corpus-directory>/"
+
+    return CORPUS_REFERENCE.sub(replace, raw)
 
 
 def record(raw, revision):
@@ -145,26 +170,101 @@ def same_body(left, right):
     return all(left[key] == right[key] for key in ("digest", "settings", "comments"))
 
 
+def resolve_commit(ref):
+    """Pin a moving ref name to one immutable commit id."""
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return resolved.stdout.strip() if not resolved.returncode else None
+
+
+def load_baselines(refs):
+    """Read each integration snapshot's committed outputs; report unusable ones."""
+    paths = (OUTPUT, SOURCES, SUBSTITUTED)
+    baselines = []
+    issues = []
+    for ref in refs or ["HEAD"]:
+        # Resolve once: every blob of this baseline comes from the same commit
+        # even if the ref advances between reads.
+        pinned = resolve_commit(ref)
+        if pinned is None:
+            issues.append(f"{ref}: cannot resolve to a commit")
+            continue
+        values = []
+        for path in paths:
+            relative_path = path.relative_to(ROOT)
+            try:
+                raw = source(relative_path, pinned)
+            except ValueError as exc:
+                issues.append(f"{ref} {relative_path}: {exc}")
+                break
+            if raw is None or raw == "":
+                issues.append(f"{ref} {relative_path}: committed file is unavailable")
+                break
+            try:
+                value = json.loads(raw)
+            except json.JSONDecodeError as exc:
+                issues.append(
+                    f"{ref} {relative_path}: invalid JSON at line {exc.lineno}, "
+                    f"column {exc.colno} ({exc.msg})"
+                )
+                break
+            if not isinstance(value, dict):
+                issues.append(f"{ref} {relative_path}: expected a JSON object")
+                break
+            values.append(value)
+        else:
+            baselines.append(tuple(values))
+    return baselines, issues
+
+
+def missing_baseline_substitutions(baselines):
+    """Committed substituted revisions whose commits this checkout lacks."""
+    missing = {}
+    for _history, _sources, baseline_substituted in baselines:
+        for name, revisions in baseline_substituted.items():
+            if not isinstance(revisions, list):
+                continue
+            for revision in revisions:
+                if isinstance(revision, str) and not commit_available(revision):
+                    missing.setdefault(name, set()).add(revision)
+    return missing
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", action="store_true",
-        help="verify superseded bodies and source fixtures without writing (requires full history)",
+        help="verify superseded bodies and source fixtures without writing (uses saved fixtures for missing history)",
     )
     args = parser.parse_args()
-    if args.check and git("rev-parse", "--is-shallow-repository").strip() != "false":
-        parser.exit(1, "body history check requires full Git history; fetch with --unshallow\n")
     history = json.loads(OUTPUT.read_text()) if OUTPUT.exists() else {}
     sources = json.loads(SOURCES.read_text()) if SOURCES.exists() else {}
+    substituted = json.loads(SUBSTITUTED.read_text()) if SUBSTITUTED.exists() else {}
+    substitutions = {}
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     refs = integration_refs()
     snapshots = {}
+    # A substituted source cannot reproduce the original digest. Load committed
+    # metadata only if a missing historical revision needs that fallback.
+    baselines = None
+    baseline_issues = []
     names = set(history) | {asset.stem for asset in (ROOT / ASSETS).glob("*.yaml")}
+    required = {}
+    if args.check:
+        # The candidate's own metadata cannot show that a substituted entry was
+        # deleted. Any usable committed snapshot can: its substituted revisions
+        # that this checkout cannot reproduce must survive in the candidate.
+        baselines, baseline_issues = load_baselines(refs)
+        required = missing_baseline_substitutions(baselines)
+        names |= set(required)
     for name in sorted(names):
         path = (ASSETS / f"{name}.yaml").as_posix()
         records = []
         originals = sources.get(name, {})
         snapshots[name] = {}
+        substitutions[name] = []
         current_path = ROOT / path
         current = record(current_path.read_text(), "") if current_path.exists() else None
         # Include each side's first-parent history at a merge head. In a PR
@@ -191,6 +291,22 @@ def main():
         # unavailable revisions via their fixture, as in a shallow checkout.
         landed_bodies = [record(raw, revision) for revision in revisions
                          if (raw := source(path, revision))]
+        for revision in sorted(required.get(name, ())):
+            lost = [
+                label for label, kept in (
+                    ("history entry", any(old.get("revision") == revision
+                                          for old in history.get(name, []))),
+                    ("source fixture", revision in originals),
+                    ("substitution marker", revision in substituted.get(name, [])),
+                ) if not kept
+            ]
+            if lost:
+                raise ValueError(
+                    f"cannot verify substituted metadata for {name} at {revision}: "
+                    f"the committed baseline records it but the candidate lost its "
+                    f"{', '.join(lost)}; make historical revision {revision} "
+                    f"available and rerun --check"
+                )
         candidates = []
         for old in history.get(name, []):
             revision = old["revision"]
@@ -205,26 +321,61 @@ def main():
         candidates += revisions
         for revision in candidates:
             raw = source(path, revision)
+            fixture_fallback = raw is None
             if raw == "":
                 continue
-            if raw is None:
+            if fixture_fallback:
                 raw = originals.get(revision)
             if raw is None:
                 raise ValueError(f"missing source fixture for {name} at {revision}")
-            candidate = record(raw, revision)
+            if fixture_fallback and not SUBSTITUTED.exists() and "<mapped-corpus-directory>" in raw:
+                raise ValueError(f"missing substitution metadata for {name} at {revision}")
+            # A redacted fixture cannot reproduce the original digest. Keep
+            # its already-recorded body entry when history is unavailable.
+            candidate = next(
+                (old for old in history.get(name, [])
+                 if fixture_fallback and revision in substituted.get(name, [])
+                 and old["revision"] == revision),
+                None,
+            ) or record(raw, revision)
+            if args.check and fixture_fallback and revision in substituted.get(name, []):
+                if not any(
+                    candidate in baseline_history.get(name, [])
+                    and baseline_sources.get(name, {}).get(revision) == raw
+                    and revision in baseline_substituted.get(name, [])
+                    for baseline_history, baseline_sources, baseline_substituted in baselines
+                ):
+                    if baselines:
+                        detail = "no usable committed baseline confirms this fixture"
+                        if baseline_issues:
+                            detail += f"; unusable committed snapshots: {'; '.join(baseline_issues)}"
+                    else:
+                        detail = "no usable committed baseline (" + (
+                            "; ".join(baseline_issues)
+                            or "no committed integration snapshot is available") + ")"
+                    raise ValueError(
+                        f"cannot verify substituted metadata for {name} at {revision}: "
+                        f"{detail}; make historical revision {revision} "
+                        f"available and rerun --check"
+                    )
             # A current body needs no entry until superseded. Compare with the
-            # candidate checkout, so an uncommitted successor still requires
-            # the last landed body. Retain any current entry already recorded.
-            if (args.check and current is not None and same_body(current, candidate)
+            # candidate checkout in both modes, so an uncommitted successor
+            # still requires the last landed body. Retain any current entry
+            # already recorded.
+            if (current is not None and same_body(current, candidate)
                     and not any(same_body(old, candidate) for old in history.get(name, []))):
                 continue
             if not any(same_body(old, candidate) for old in records):
                 records.append(candidate)
-                snapshots[name][revision] = raw
+                fixture = fixture_source(raw)
+                snapshots[name][revision] = fixture
+                if (fixture_fallback and revision in substituted.get(name, [])) or fixture != raw:
+                    substitutions[name].append(revision)
         records.sort(key=lambda item: (item["digest"], item["revision"]))
         history[name] = records
     stale = []
-    for path, value in ((OUTPUT, history), (SOURCES, snapshots)):
+    substitutions = {name: sorted(revisions) for name, revisions in substitutions.items() if revisions}
+    for path, value in ((OUTPUT, history), (SOURCES, snapshots), (SUBSTITUTED, substitutions)):
         rendered = json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
         if args.check:
             if not path.exists() or path.read_text() != rendered:
@@ -233,7 +384,7 @@ def main():
             path.write_text(rendered)
     if stale:
         parser.exit(1, "auto-task body history is stale: " + ", ".join(stale)
-                    + "\nRun python3 scripts/update-auto-task-body-history.py and commit both outputs.\n")
+                    + "\nRun python3 scripts/update-auto-task-body-history.py and commit all outputs.\n")
 
 
 if __name__ == "__main__":

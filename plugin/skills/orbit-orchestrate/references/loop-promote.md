@@ -7,32 +7,30 @@ orbit run job task_pilot_pipeline
 ```
 
 Zero-input discovery finds proposed/backlog tasks with empty context in the
-selected workspace, excluding no-diff tasks and tasks already prepared by an
-active pilot. No task IDs are needed for normal preparation. Use explicit
+selected workspace, excluding no-diff tasks and tasks an active pilot already
+prepares; normal preparation needs no task IDs. Use
 `orbit run task-pilot <task-id>` only for a deliberate targeted re-audit,
-including a task that already has selectors. Do not clear valid context just
-to force automatic discovery.
+including of a task that already has selectors. Do not clear valid context to
+force automatic discovery.
 
 The pilot reads a pinned source revision; deterministic apply validates and
 persists context selectors. Read applied task IDs and partition outcomes from
-`orbit run show <run-id> --json`, then read the tasks themselves. A failed
-pilot may still have applied independent valid partitions. Do not rerun all
-of them or infer success from the agent's prose. See
-[orchestration-pilot-apply.md](orchestration-pilot-apply.md) for source
-preparation, partial apply, and checkpoint behavior.
+`orbit run show <run-id> --json`, then the tasks themselves. A failed pilot may
+still have applied independent valid partitions: do not rerun all of them or
+infer success from the agent's prose. Source preparation, partial apply and
+checkpoints: [orchestration-pilot-apply.md](orchestration-pilot-apply.md).
 
-An enabled routine may already prepare tasks. Inspect its schedule and live
+An enabled routine may already prepare tasks; inspect its schedule and live
 runs before adding another. Adjust frequency to arrival rate within existing
-authorization; avoid overlapping assessments. If you temporarily pause a
-routine, record and restore its previous state when the intervention ends.
+authorization and avoid overlapping assessments. If you pause a routine,
+record its previous state and restore it when the intervention ends.
 
 ## Promote promptly when ready
 
-Inspect applied selectors and evidence behind duplicate/already-landed
-warnings. Resolve real ambiguity in the task, not by imposing a new agent
-output schema. Once the task carries verified `context_files` (or a
-`no-diff-expected` tag) and promotion is authorized, update status to
-`backlog`:
+Inspect applied selectors and the evidence behind duplicate/already-landed
+warnings. Resolve real ambiguity in the task, not with a new agent output
+schema. Once the task carries verified `context_files` (or a
+`no-diff-expected` tag) and promotion is authorized, set status `backlog`:
 
 ```bash
 orbit tool run orbit.task.show --input '{"workspace":"<selector>","id":"<task-id>"}'
@@ -42,36 +40,38 @@ orbit tool run orbit.task.update --input '{"workspace":"<selector>","id":"<task-
 **Never file with `--status backlog`, or promote, a task whose
 `context_files` is empty while a drain is live.** File it as `proposed`, run
 the pilot (or set selectors yourself), then promote. Empty context holds no
-file lock. On 2026-10-10 three website tasks filed straight into the backlog
-of a live four-slot drain each edited the website's then-shared stylesheet
-concurrently, and two of their runs had to be cancelled.
+file lock: on 2026-10-10 three website tasks filed straight into a live
+four-slot drain's backlog each edited the then-shared stylesheet concurrently,
+and two runs had to be cancelled.
 
-A multi-slot drain
-holds such a task (`awaiting_footprint`, then `awaiting_exclusive_slot`) and
-runs it only alone, which serializes the drain behind it, unless an operator
-has tagged it `readiness-waived`; agents never add that tag. Task add and
-update warn when they leave one in the backlog.
+With an enabled preparation routine, a multi-slot drain holds such a task
+(`awaiting_footprint`, then `awaiting_exclusive_slot`) and runs it only alone,
+serializing the drain behind it, unless an operator tagged it `readiness-waived`;
+agents never add that tag. With no enabled preparation routine the footprint rule
+is waived and the task runs beside other editing work with no file lock or
+whole-tree reservation.
+Task add and update warn when they leave one in the backlog.
 
-Attribution is your session, not a `model` argument. Ordinary pilot runs prepare context;
-they do not promote. The CI sweep has a separate, explicit admission path
-that can pilot and promote its own warning-free repairs.
+Attribution is your session, not a `model` argument. Ordinary pilot runs
+prepare context but do not promote. The CI sweep has a separate, explicit
+admission path that can pilot and promote its own warning-free repairs.
 
-A real unmet dependency can remain represented on a prepared backlog task;
-readiness will hold it until satisfied. It is not a reason to erase the
-dependency or keep unrelated tasks proposed. A duplicate or already-delivered
-change should be rejected or narrowed with evidence before promotion.
+A real unmet dependency can stay on a prepared backlog task; readiness holds it
+until satisfied. It is no reason to erase the dependency or keep unrelated
+tasks proposed. Reject or narrow a duplicate or already-delivered change with
+evidence before promotion.
 
 ## Dispatch and observe
 
 Follow [authorization.md](authorization.md) for `--complete`, duration,
-concurrency, and crew filters. If a live authorized drain already owns this
-workspace, let it claim newly eligible tasks rather than also shipping them
-manually. Otherwise submit only the authorized work.
+concurrency and crew filters. If a live authorized drain already owns the
+workspace, let it claim newly eligible tasks instead of also shipping them
+manually; otherwise submit only the authorized work.
 
 Submission returns a durable run ID, not a completed delivery. Verify run
-state, task state, and PR merge independently. While a process is confirmed
-live, observe that same run with sensible backoff. An observation timeout
-is not a failed worker and is not grounds for restarting it.
+state, task state and PR merge independently. While a process is confirmed
+live, observe that run with sensible backoff. An observation timeout is not a
+failed worker and no grounds for restarting it.
 
-Feed CI/QA/operational findings through [recovery-ci-findings.md](recovery-ci-findings.md). Keep user
-updates focused on changed outcomes, actionable blockers, and decisions.
+Feed CI/QA/operational findings through [recovery-ci-findings.md](recovery-ci-findings.md).
+Keep user updates to changed outcomes, actionable blockers and decisions.

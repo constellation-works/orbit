@@ -11,16 +11,17 @@ mod observation;
 mod retry;
 mod unrepairable;
 
+use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
+
 use super::*;
 
-pub(super) use commit::commit_final_recovery_repair;
+pub(super) use commit::{FinalRecoveryRepair, commit_final_recovery_repair};
 pub(super) use failure::attempt_failure_activity;
 pub(super) use input::{
     MAX_RECOVERY_ERROR_MESSAGE_BYTES, bounded_recovery_input, bounded_recovery_text,
     redacted_recovery_diagnostic,
 };
 pub(super) use invocation::crew_overridden_recovery_spec;
-use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
 pub(super) use retry::{StepFailure, recover_or_return_original};
 pub(super) use unrepairable::{UnrepairableFailure, unrepairable_failure};
 /// The pool step-failure and PR conflict recovery draw their crew from: the

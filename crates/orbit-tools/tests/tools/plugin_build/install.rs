@@ -1,5 +1,6 @@
-use super::spec;
 use orbit_tools::plugin::{install_plugin_build_outputs, plugin_artifact_digest};
+
+use super::spec;
 
 #[cfg(unix)]
 fn build_dir_with(files: &[(&str, &[u8], u32)]) -> tempfile::TempDir {

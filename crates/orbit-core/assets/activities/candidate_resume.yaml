@@ -46,8 +46,12 @@ spec:
     `origin`: from its `durable_ref` when its leaf carried it to one, else
     from its branch. A clean merge
     is `resumed_repaired` with trigger `continuation` (`review` when the
-    before-PR review refused it): the claimed implementer always runs and
-    the leaf's own validation judges the result.
+    before-PR review refused it): the claimed implementer runs and the
+    leaf's own validation judges the result. That includes a candidate whose
+    stop came at completion (`complete_pr` or later): its implementer runs
+    too. When the leaf adopts its branch (`reused_branch`) while the pull
+    request is open at exactly its head, `pr_open` reuses that pull request.
+    Only an owner-local run resumes a completed candidate as `resumed_carried`.
     When the candidate's leaf was cancelled or interrupted inside a review
     step, `candidate` also names that review (`interrupted_review`): the
     step, the attempt, the attempt's verdict and findings, and the

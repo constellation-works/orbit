@@ -3,11 +3,6 @@
 //! the failed-authentication limit and audit rows without secrets. Each test
 //! uses its own temporary token store and touches no Orbit state.
 
-use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -18,12 +13,109 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_auth::store::LeaseTokenStore;
+use orbit_web::lease_listener::{LeaseListenerConfig, lease_listener_router};
 use serde_json::{Value, json};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use tower::ServiceExt;
 
-use orbit_web::lease_listener::{LeaseListenerConfig, lease_listener_router};
-
 const PEER: &str = "192.0.2.10:50000";
+
+#[cfg(not(target_os = "macos"))]
+const SUN_PATH_BYTES: usize = 108;
+
+const UNKNOWN_SECRET: &str =
+    "orbl_0000000000000000000000000000000000000000000000000000000000000000";
+
+/// `sun_path` size with the NUL: 104 bytes on macOS, 108 on Linux. A socket
+/// path must be shorter than this.
+#[cfg(target_os = "macos")]
+const SUN_PATH_BYTES: usize = 104;
+
+/// A scripted intake socket that owns its accept loop and every connection
+/// handler. `serve` runs once per accepted connection on its own thread.
+/// Dropping the guard stops accepting, shuts down each open connection, and
+/// joins the accept loop and its handlers, so a failed assertion or a
+/// listener that stops early cannot leave a blocked accept or handler behind.
+/// The listener's descriptor closes when the accept loop exits.
+pub(super) struct ScriptedIntake {
+    stop: Arc<AtomicBool>,
+    accept: Option<JoinHandle<()>>,
+}
+
+impl ScriptedIntake {
+    pub(super) fn bind(
+        path: &Path,
+        serve: impl Fn(&mut UnixStream) + Send + Sync + 'static,
+    ) -> Self {
+        let listener = UnixListener::bind(path).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let accept = {
+            let stop = Arc::clone(&stop);
+            thread::spawn(move || {
+                let serve = Arc::new(serve);
+                let mut open = Vec::<UnixStream>::new();
+                let mut handlers = Vec::new();
+                while !stop.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            if stream.set_nonblocking(false).is_err() {
+                                continue;
+                            }
+                            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                            if let Ok(handle) = stream.try_clone() {
+                                open.push(handle);
+                            }
+                            let serve = Arc::clone(&serve);
+                            handlers.push(thread::spawn(move || serve(&mut stream)));
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+                for stream in &open {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+                for handler in handlers {
+                    let _ = handler.join();
+                }
+            })
+        };
+        Self {
+            stop,
+            accept: Some(accept),
+        }
+    }
+}
+
+impl Drop for ScriptedIntake {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct RefusalAudit {
+    pub(super) key: String,
+    pub(super) reason: String,
+    pub(super) count: u64,
+}
+
+/// A TCP peer, its forwarding headers and the expected status.
+type ProxyCase<'a> = (&'a str, &'a [(&'a str, &'a str)], StatusCode);
 
 pub(super) fn provisioned_store(home: &Path) -> LeaseTokenStore {
     std::fs::create_dir_all(home).unwrap();
@@ -65,13 +157,6 @@ pub(super) fn mint(
     )
 }
 
-/// `sun_path` size with the NUL: 104 bytes on macOS, 108 on Linux. A socket
-/// path must be shorter than this.
-#[cfg(target_os = "macos")]
-const SUN_PATH_BYTES: usize = 104;
-#[cfg(not(target_os = "macos"))]
-const SUN_PATH_BYTES: usize = 108;
-
 /// An intake socket path that fits `sun_path`, and the directory that holds
 /// it, which the caller keeps alive. A managed run's TMPDIR can be too long for
 /// that, so the socket takes the first of the process temp dir, `/dev/shm`
@@ -95,6 +180,25 @@ pub(super) fn short_intake_socket() -> (tempfile::TempDir, PathBuf) {
         }
     }
     panic!("no directory short enough for an intake socket path");
+}
+
+/// Reads one length-prefixed JSON frame; `None` on EOF, a read error or a
+/// malformed frame, so a handler can stop when the listener goes away.
+pub(super) fn read_frame(stream: &mut UnixStream) -> Option<Value> {
+    let mut header = [0; 4];
+    stream.read_exact(&mut header).ok()?;
+    let mut bytes = vec![0; u32::from_be_bytes(header) as usize];
+    stream.read_exact(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Writes one length-prefixed JSON frame; `false` when the peer has closed.
+pub(super) fn write_frame(stream: &mut UnixStream, value: &Value) -> bool {
+    let bytes = serde_json::to_vec(value).unwrap();
+    stream
+        .write_all(&(bytes.len() as u32).to_be_bytes())
+        .and_then(|()| stream.write_all(&bytes))
+        .is_ok()
 }
 
 pub(super) fn config(
@@ -145,13 +249,6 @@ pub(super) async fn send(
     (status, headers, value)
 }
 
-#[derive(Debug)]
-pub(super) struct RefusalAudit {
-    pub(super) key: String,
-    pub(super) reason: String,
-    pub(super) count: u64,
-}
-
 pub(super) fn audit_rows(home: &Path) -> Vec<RefusalAudit> {
     let connection = rusqlite::Connection::open(home.join("lease-tokens.db")).unwrap();
     let mut statement = connection.prepare(
@@ -173,9 +270,6 @@ pub(super) fn audit_rows(home: &Path) -> Vec<RefusalAudit> {
 pub(super) fn bearer(secret: &str) -> String {
     format!("Bearer {secret}")
 }
-
-const UNKNOWN_SECRET: &str =
-    "orbl_0000000000000000000000000000000000000000000000000000000000000000";
 
 #[tokio::test]
 async fn health_and_unknown_routes_cannot_bypass_address_limits() {
@@ -433,9 +527,6 @@ async fn a_token_sent_in_the_query_or_path_never_reaches_an_audit_row() {
         "a token sent by a client reached the token store"
     );
 }
-
-/// A TCP peer, its forwarding headers and the expected status.
-type ProxyCase<'a> = (&'a str, &'a [(&'a str, &'a str)], StatusCode);
 
 /// The client address decides audit rows and rate limits, so a client must
 /// not be able to choose it (design §7.3 "Client address").

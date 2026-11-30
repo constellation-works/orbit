@@ -1,0 +1,361 @@
+use orbit_common::OrbitError;
+use orbit_config::UsagePressurePolicy;
+use orbit_types::identity::Crew;
+use orbit_types::task::TaskComplexity;
+use orbit_types::workflow::ActivityCrewPoolMember;
+use orbit_types::workflow::activity_job::Provider;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+use super::pool::{COMPLEXITIES, CapturedCrewPools, POOLS_KEY};
+use crate::OrbitRuntime;
+use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
+use crate::application::task::UsagePressure;
+use crate::application::task::provider_limit::UsagePressureRead;
+use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
+use crate::runtime::run_input::singular_task_id_from_input;
+
+/// Tickets per unit of configured weight in a weighted draw, so a
+/// weight-1 member at the `1/8` floor keeps 125 tickets [ORB-17770].
+const PRESSURE_TICKET_SCALE: f64 = 1000.0;
+
+/// One weighted member: its configured weight and its crew's pressure.
+struct WeightedMember {
+    weight: u32,
+    pressure: UsagePressure,
+}
+
+/// What one weighting did to a draw's members, by crew name: each member's
+/// configured weight and its crew's usage pressure [ORB-17770].
+pub(crate) struct DrawWeighting {
+    members: BTreeMap<String, WeightedMember>,
+}
+
+impl DrawWeighting {
+    /// Whether usage pressure weighed this draw: always, as a weighting
+    /// exists only when pressure applies.
+    pub(crate) fn pressured(&self) -> bool {
+        !self.members.is_empty()
+    }
+
+    /// `crew`'s pressure in this draw.
+    pub(crate) fn pressure(&self, crew: &str) -> Option<&UsagePressure> {
+        self.members.get(crew).map(|member| &member.pressure)
+    }
+
+    /// The `eligible_pool` entry of a weighted member: its configured
+    /// `weight`, raw `pressure` and the `effective_weight` it drew on.
+    pub(crate) fn member(&self, candidate: &CrewCandidate) -> Value {
+        json!(self.pool_member(candidate))
+    }
+
+    fn pool_member(&self, candidate: &CrewCandidate) -> ActivityCrewPoolMember {
+        let member = self.members.get(&candidate.crew.name);
+        ActivityCrewPoolMember {
+            name: candidate.crew.name.clone(),
+            weight: member.map_or(candidate.weight, |member| member.weight),
+            pressure: member.map(|member| member.pressure.pressure),
+            effective_weight: Some(f64::from(candidate.weight) / PRESSURE_TICKET_SCALE),
+        }
+    }
+}
+
+/// Draw after the caller's existing membership filters, using the same
+/// weighting seam as task draws, with usage pressure only. Static mode consumes the same tickets
+/// over the same weights; explicit choices pass a singleton pool.
+pub(crate) fn draw_crew_pool(
+    rt: &OrbitRuntime,
+    mut candidates: Vec<CrewCandidate>,
+    source: &str,
+    random: &mut impl FnMut() -> Result<u64, OrbitError>,
+) -> Result<CrewPoolDraw, OrbitError> {
+    let weighting = weighted_candidates(
+        &mut candidates,
+        None,
+        &rt.provider_limit_policy().usage_pressure,
+        || rt.usage_pressure_read(chrono::Utc::now()),
+    );
+    let selected = weighted_draw(&candidates, source, random)?;
+    let crew = selected.crew.clone();
+    let auto_effort = selected.auto_effort.clone();
+    Ok(CrewPoolDraw {
+        crew,
+        source: if weighting.as_ref().is_some_and(DrawWeighting::pressured) {
+            format!("{source}; usage pressure")
+        } else {
+            source.to_string()
+        },
+        eligible_pool: candidates
+            .iter()
+            .map(|candidate| {
+                weighting.as_ref().map_or_else(
+                    || ActivityCrewPoolMember {
+                        name: candidate.crew.name.clone(),
+                        weight: candidate.weight,
+                        pressure: None,
+                        effective_weight: None,
+                    },
+                    |weighting| weighting.pool_member(candidate),
+                )
+            })
+            .collect(),
+        auto_effort,
+    })
+}
+
+/// Whether `crew` can run a pinned-source inspection activity: its
+/// provider has a CLI runtime and its executor declares
+/// `inspection_args`, the arguments that turn on its native file-read
+/// and shell tools. Nothing here names a provider; the declaration lives
+/// in executor configuration. A crew that cannot is passed over before
+/// dispatch rather than launched to fail its observed-revision proof.
+pub(crate) fn can_inspect(rt: &OrbitRuntime, crew: &Crew) -> Result<bool, OrbitError> {
+    let provider = crew.assignment.provider.as_str();
+    if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
+        return Ok(false);
+    }
+    let installed = rt.get_executor_def(provider)?;
+    Ok(
+        crate::application::executor::declared_inspection_args(installed.as_ref(), provider)
+            .is_some(),
+    )
+}
+
+/// `candidates` split into the crews that can inspect and the rest.
+pub(super) fn partition_inspecting(
+    rt: &OrbitRuntime,
+    candidates: Vec<CrewCandidate>,
+) -> Result<(Vec<CrewCandidate>, Vec<CrewCandidate>), OrbitError> {
+    let mut capable = Vec::new();
+    let mut unable = Vec::new();
+    for candidate in candidates {
+        if can_inspect(rt, &candidate.crew)? {
+            capable.push(candidate);
+        } else {
+            unable.push(candidate);
+        }
+    }
+    Ok((capable, unable))
+}
+
+pub(super) fn pools_from_input(input: &Value) -> Result<CapturedCrewPools, OrbitError> {
+    input
+        .get(POOLS_KEY)
+        .map(|value| {
+            serde_json::from_value(value.clone())
+                .map_err(|error| OrbitError::InvalidInput(format!("invalid {POOLS_KEY}: {error}")))
+        })
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+pub(super) fn auto_task_id(input: &Value) -> Option<&str> {
+    singular_task_id_from_input(input)
+}
+
+/// The configuration key of the complexity pool for `complexity`, as an
+/// activity's `crew_config_key` names it [ORB-15663].
+pub(crate) fn complexity_crews_key(complexity: TaskComplexity) -> String {
+    format!("workflow.{complexity}_complexity_crews")
+}
+
+/// The complexity whose pool `key` names, or `None` for any other key.
+pub(crate) fn complexity_of_crews_key(key: &str) -> Option<TaskComplexity> {
+    COMPLEXITIES
+        .into_iter()
+        .find(|complexity| complexity_crews_key(*complexity) == key)
+}
+
+pub(super) fn sole_candidate(crew: Crew) -> CrewCandidate {
+    CrewCandidate {
+        crew,
+        weight: 1,
+        auto_effort: None,
+    }
+}
+
+/// The members this run may actually draw, renormalised over the allowlist.
+///
+/// A parked crew (weight `0`) holds no ticket, so it neither wins a draw nor
+/// rescues a pool the allowlist has otherwise emptied.
+pub(super) fn permitted_candidates(
+    candidates: Vec<CrewCandidate>,
+    source: &str,
+    allowlist: Option<&CrewAllowlist>,
+) -> Result<Vec<CrewCandidate>, OrbitError> {
+    if let [only] = candidates.as_slice()
+        && only.weight > 0
+    {
+        enforce_crew_allowlist(allowlist, &only.crew, source)?;
+        return Ok(candidates);
+    }
+    let has_positive_weight = candidates.iter().any(|candidate| candidate.weight > 0);
+    let names = candidates
+        .iter()
+        .map(|candidate| candidate.crew.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let permitted = candidates
+        .into_iter()
+        .filter(|candidate| {
+            candidate.weight > 0 && allowlist.is_none_or(|list| list.permits(&candidate.crew))
+        })
+        .collect::<Vec<_>>();
+    if permitted.is_empty() {
+        let reason = if has_positive_weight {
+            "has no member permitted by this run's crew allowlist"
+        } else {
+            "has no member with a weight above 0"
+        };
+        return Err(OrbitError::InvalidInput(format!(
+            "crew pool from {source} [{names}] {reason}"
+        )));
+    }
+    Ok(permitted)
+}
+
+/// The one weighting seam of crew pool draws: scale `candidates`' tickets
+/// to `weight × pressure_factor`, ×1000 and rounded to whole tickets, where
+/// the factor is `clamp(pressure^strength, 1/cap, cap)` from the crews'
+/// weekly usage [ORB-17770]. Apply it to a pool after hold and limit
+/// narrowing; membership is unchanged. Task admission applies its allowlist
+/// afterward; other draws keep their existing membership filters first. A
+/// weight of 0 stays 0 and a positive weight keeps at least one ticket.
+/// An exhausted member leaves the draw only while another member that
+/// `allowlist` permits still has quota, so a crew this run may not draw never
+/// stands in as the alternative that empties the pool. `None` leaves the draw
+/// as it was: pressure does not apply or there is no
+/// choice to weigh.
+pub(crate) fn weighted_candidates(
+    candidates: &mut [CrewCandidate],
+    allowlist: Option<&CrewAllowlist>,
+    pressure_policy: &UsagePressurePolicy,
+    pressure_read: impl FnOnce() -> UsagePressureRead,
+) -> Option<DrawWeighting> {
+    if candidates.len() < 2 || !pressure_policy.applies() {
+        return None;
+    }
+    let pressure = pressure_read();
+    // An exhausted account is left out of the draw while another drawable
+    // member (positive weight, permitted by the allowlist) has quota, rather
+    // than kept at the floor ticket.
+    let exhausted = candidates
+        .iter()
+        .map(|candidate| candidate.weight > 0 && pressure.crew_exhausted(&candidate.crew))
+        .collect::<Vec<_>>();
+    let leave_out = exhausted.iter().any(|exhausted| *exhausted)
+        && candidates
+            .iter()
+            .zip(&exhausted)
+            .any(|(candidate, exhausted)| {
+                candidate.weight > 0
+                    && !exhausted
+                    && allowlist.is_none_or(|list| list.permits(&candidate.crew))
+            });
+    let mut members = BTreeMap::new();
+    for (candidate, exhausted) in candidates.iter_mut().zip(exhausted) {
+        let crew_pressure = pressure.crew(&candidate.crew);
+        let configured = candidate.weight;
+        if leave_out && exhausted {
+            candidate.weight = 0;
+        } else if configured > 0 {
+            let multiplier = pressure_policy.multiplier(crew_pressure.pressure);
+            let tickets = (f64::from(configured) * multiplier * PRESSURE_TICKET_SCALE)
+                .round()
+                .clamp(1.0, f64::from(u32::MAX));
+            // In range by the clamp above.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                candidate.weight = tickets as u32;
+            }
+        }
+        members.insert(
+            candidate.crew.name.clone(),
+            WeightedMember {
+                weight: configured,
+                pressure: crew_pressure,
+            },
+        );
+    }
+    Some(DrawWeighting { members })
+}
+
+/// Draw one ticket in `[0, total_weight)` and walk the cumulative weights.
+/// An all-bare pool weighs one ticket per member, so it draws exactly as the
+/// uniform selector it replaces did, on the same ticket.
+pub(crate) fn weighted_draw<'a>(
+    candidates: &'a [CrewCandidate],
+    source: &str,
+    random: &mut impl FnMut() -> Result<u64, OrbitError>,
+) -> Result<&'a CrewCandidate, OrbitError> {
+    if let [only] = candidates {
+        return if only.weight > 0 {
+            Ok(only)
+        } else {
+            Err(OrbitError::InvalidInput(format!(
+                "crew pool from {source} has no member with a weight above 0"
+            )))
+        };
+    }
+    let total = candidates
+        .iter()
+        .map(|candidate| u64::from(candidate.weight))
+        .sum();
+    let ticket = random_ticket(total, source, random)?;
+    let mut cumulative = 0;
+    for candidate in candidates {
+        cumulative += u64::from(candidate.weight);
+        if ticket < cumulative {
+            return Ok(candidate);
+        }
+    }
+    // `permitted_candidates` keeps only positive weights, so the walk always
+    // lands inside the pool; report the impossible rather than fall through to
+    // an arbitrary member.
+    Err(OrbitError::Execution(format!(
+        "crew pool from {source} drew ticket {ticket} outside its {total} weighted tickets"
+    )))
+}
+
+fn random_ticket(
+    bound: u64,
+    source: &str,
+    random: &mut impl FnMut() -> Result<u64, OrbitError>,
+) -> Result<u64, OrbitError> {
+    if bound == 0 {
+        return Err(OrbitError::InvalidInput(format!(
+            "crew pool from {source} has no member with a weight above 0"
+        )));
+    }
+    #[cfg(feature = "test-support")]
+    if let Some(ticket) = super::draw_quantile::pinned_crew_ticket(bound) {
+        return Ok(ticket);
+    }
+    // Rejection sampling avoids modulo bias for totals that are not a power of
+    // two. No random draw occurs for explicit or singleton choices.
+    let threshold = bound.wrapping_neg() % bound;
+    loop {
+        let ticket = random()?;
+        if ticket >= threshold {
+            return Ok(ticket % bound);
+        }
+    }
+}
+
+pub(crate) fn random_crew_ticket() -> Result<u64, OrbitError> {
+    getrandom::u64().map_err(|error| OrbitError::Execution(format!("draw automatic crew: {error}")))
+}
+
+/// Reproducible tickets for a draw that must come out the same when it is
+/// retried: each is the leading eight bytes of `sha256("<seed>:<round>")`.
+pub(crate) fn seeded_crew_ticket(seed: String) -> impl FnMut() -> Result<u64, OrbitError> {
+    let mut round: u64 = 0;
+    move || {
+        let digest = Sha256::digest(format!("{seed}:{round}").as_bytes());
+        round += 1;
+        let mut ticket = [0u8; 8];
+        ticket.copy_from_slice(&digest[..8]);
+        Ok(u64::from_be_bytes(ticket))
+    }
+}

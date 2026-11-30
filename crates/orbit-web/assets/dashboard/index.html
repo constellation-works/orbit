@@ -2,13 +2,15 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>orbit</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230A0A0A'/><g transform='translate(-0.883 -0.883) scale(0.3377)'><path d='M 82.00 49.47 A 32 32 0 1 1 50.53 18.00' fill='none' stroke='%23EDEDF0' stroke-width='13' stroke-linecap='round'/><circle cx='50' cy='50' r='10' fill='%23EDEDF0'/><circle cx='72.63' cy='27.37' r='12.5' fill='%236E9FFF'/></g></svg>">
+    <script src="/static/js/theme.js"></script>
     <script src="/static/vendor/marked.umd.js"></script>
     <script src="/static/vendor/purify.min.js"></script>
-    <link rel="stylesheet" href="/static/dashboard.css">  </head>
+    <link rel="stylesheet" href="/static/dashboard.css">
+  </head>
   <body>
     <a class="skip-link" id="skip-link" href="#tasks-main">Skip to content</a>
     <div class="shell">
@@ -20,10 +22,11 @@
       <header class="topbar">
           <div class="rail-brand">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 82 24" role="img" aria-label="Orbit">
-            <g transform="translate(-2.474 -2.474) scale(0.2895)"><path d="M 82.61 44.95 A 33 33 0 1 1 55.05 17.39" fill="none" stroke="#EDEDEF" stroke-width="10" stroke-linecap="round"/><circle cx="50" cy="50" r="8.5" fill="#EDEDEF"/><circle cx="73.33" cy="26.67" r="10.5" fill="#6E9FFF"/></g>
-            <path fill="#EDEDEF" transform="translate(0 1)" d="M35.26 17.24c-1.73 0-3.12-.52-4.18-1.56-1.05-1.05-1.58-2.45-1.58-4.2 0-1.72.53-3.1 1.6-4.14 1.07-1.05 2.45-1.58 4.16-1.58s3.09.53 4.14 1.58c1.07 1.04 1.6 2.42 1.6 4.14 0 1.75-.53 3.15-1.58 4.2-1.06 1.04-2.45 1.56-4.16 1.56Zm0-2.46c.86 0 1.55-.3 2.06-.9.52-.61.78-1.41.78-2.4 0-.98-.26-1.76-.78-2.36-.51-.6-1.2-.9-2.06-.9s-1.56.3-2.08.9c-.51.6-.76 1.38-.76 2.36 0 .99.25 1.79.76 2.4.52.6 1.22.9 2.08.9ZM43.65 17V6h2.58l.18 1.48c.32-.54.73-.95 1.24-1.24.52-.29 1.13-.44 1.84-.44.31 0 .59.03.84.08v2.74a5.5 5.5 0 0 0-.96-.08c-.82 0-1.49.23-2 .7-.5.45-.76 1.14-.76 2.06V17h-3Zm14.05.24c-.76 0-1.42-.15-1.98-.46a3.6 3.6 0 0 1-1.32-1.26L54.16 17h-2.54V1.8h3v5.46c.36-.45.8-.81 1.32-1.08a4 4 0 0 1 1.78-.38c1.46 0 2.64.53 3.52 1.58.9 1.04 1.34 2.41 1.34 4.1 0 1.72-.45 3.11-1.36 4.18-.9 1.05-2.07 1.58-3.52 1.58Zm-.68-2.48c.78 0 1.39-.3 1.84-.9.46-.6.7-1.39.7-2.38 0-.98-.24-1.76-.7-2.34-.45-.6-1.06-.9-1.84-.9-.77 0-1.38.3-1.84.9-.45.58-.68 1.36-.68 2.34 0 .99.23 1.78.68 2.38.46.6 1.07.9 1.84.9ZM65.12 17V6h3v11h-3Zm1.5-12.44c-.51 0-.94-.17-1.28-.5-.33-.34-.5-.76-.5-1.26s.17-.91.5-1.24c.34-.34.77-.52 1.28-.52s.93.18 1.26.52c.34.33.52.74.52 1.24s-.18.92-.52 1.26c-.33.33-.75.5-1.26.5ZM76.13 17.2c-1.25 0-2.22-.31-2.9-.94-.68-.64-1.02-1.58-1.02-2.82V8.48H70.3V6h1.92V3.34h3V6h3.02v2.48h-3.02v4.98c0 .45.1.76.3.94.2.17.55.26 1.04.26h1.6V17c-.28.07-.61.12-1 .16-.37.03-.72.04-1.04.04Z"></path>
+            <g transform="translate(-2.474 -2.474) scale(0.2895)"><path d="M 82.61 44.95 A 33 33 0 1 1 55.05 17.39" fill="none" stroke="var(--brand-ink)" stroke-width="10" stroke-linecap="round"/><circle cx="50" cy="50" r="8.5" fill="var(--brand-ink)"/><circle cx="73.33" cy="26.67" r="10.5" fill="var(--brand-accent)"/></g>
+            <path fill="var(--brand-ink)" transform="translate(0 1)" d="M35.26 17.24c-1.73 0-3.12-.52-4.18-1.56-1.05-1.05-1.58-2.45-1.58-4.2 0-1.72.53-3.1 1.6-4.14 1.07-1.05 2.45-1.58 4.16-1.58s3.09.53 4.14 1.58c1.07 1.04 1.6 2.42 1.6 4.14 0 1.75-.53 3.15-1.58 4.2-1.06 1.04-2.45 1.56-4.16 1.56Zm0-2.46c.86 0 1.55-.3 2.06-.9.52-.61.78-1.41.78-2.4 0-.98-.26-1.76-.78-2.36-.51-.6-1.2-.9-2.06-.9s-1.56.3-2.08.9c-.51.6-.76 1.38-.76 2.36 0 .99.25 1.79.76 2.4.52.6 1.22.9 2.08.9ZM43.65 17V6h2.58l.18 1.48c.32-.54.73-.95 1.24-1.24.52-.29 1.13-.44 1.84-.44.31 0 .59.03.84.08v2.74a5.5 5.5 0 0 0-.96-.08c-.82 0-1.49.23-2 .7-.5.45-.76 1.14-.76 2.06V17h-3Zm14.05.24c-.76 0-1.42-.15-1.98-.46a3.6 3.6 0 0 1-1.32-1.26L54.16 17h-2.54V1.8h3v5.46c.36-.45.8-.81 1.32-1.08a4 4 0 0 1 1.78-.38c1.46 0 2.64.53 3.52 1.58.9 1.04 1.34 2.41 1.34 4.1 0 1.72-.45 3.11-1.36 4.18-.9 1.05-2.07 1.58-3.52 1.58Zm-.68-2.48c.78 0 1.39-.3 1.84-.9.46-.6.7-1.39.7-2.38 0-.98-.24-1.76-.7-2.34-.45-.6-1.06-.9-1.84-.9-.77 0-1.38.3-1.84.9-.45.58-.68 1.36-.68 2.34 0 .99.23 1.78.68 2.38.46.6 1.07.9 1.84.9ZM65.12 17V6h3v11h-3Zm1.5-12.44c-.51 0-.94-.17-1.28-.5-.33-.34-.5-.76-.5-1.26s.17-.91.5-1.24c.34-.34.77-.52 1.28-.52s.93.18 1.26.52c.34.33.52.74.52 1.24s-.18.92-.52 1.26c-.33.33-.75.5-1.26.5ZM76.13 17.2c-1.25 0-2.22-.31-2.9-.94-.68-.64-1.02-1.58-1.02-2.82V8.48H70.3V6h1.92V3.34h3V6h3.02v2.48h-3.02v4.98c0 .45.1.76.3.94.2.17.55.26 1.04.26h1.6V17c-.28.07-.61.12-1 .16-.37.03-.72.04-1.04.04Z"></path>
             </svg>
           </div>
+          <div id="phone-scope" class="phone-scope"></div>
           <h1 class="crumb visually-hidden" id="topbar-crumb">Tasks</h1>
           <!-- Provider usage for the selected host, and one warning chip when a
                reading is elevated or worse. That chip opens the same detail as
@@ -48,21 +51,28 @@
           <span class="topbar-spacer"></span>
           <!-- Global search stays in the same place on every destination. -->
           <div class="topbar-task-actions" role="group" aria-label="Dashboard search and task actions">
-            <div class="task-search-wrap">
+            <button type="button" id="phone-search-open" class="action phone-search-open" aria-label="Search" aria-controls="task-search-wrap" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M17 17l-3.6-3.6"/></svg></button>
+            <div class="task-search-wrap" id="task-search-wrap">
               <svg class="task-search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M17 17l-3.6-3.6"/></svg>
               <input type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="global-search-results" id="task-search" placeholder="Search tasks or run ID" autocomplete="off" spellcheck="false" aria-label="Search tasks by ID or title, or open a run ID" />
               <button type="button" id="task-search-clear" aria-label="Clear search">Clear</button>
+              <button type="button" id="phone-search-close" class="esc-close phone-search-close" aria-label="Close search">esc</button>
               <div id="global-search-popover" class="global-search-popover" hidden>
                 <div id="global-search-results" role="listbox" aria-label="Task results"></div>
                 <div id="global-search-status" class="global-search-status" role="status"></div>
                 <div id="global-search-unavailable" class="global-search-status global-search-unavailable" role="status"></div>
               </div>
             </div>
-            <button type="button" id="task-create-open" class="action primary" aria-haspopup="dialog" aria-controls="task-create-panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New task</button>
+            <button type="button" id="task-create-open" class="action primary" aria-label="New task" aria-haspopup="dialog" aria-controls="task-create-panel" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New task</span></button>
           </div>
           <!-- Opt-in browser notifications for a drain end or a new hold while
                this tab is in the background; shown where notifications exist. -->
-          <button id="notify-btn" class="refresh-btn notify-btn" type="button" aria-pressed="false" aria-description="Notify me when a drain ends or a task is held while this tab is in the background" hidden><svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a5 5 0 0 1 10 0c0 4 1.5 5.5 2 6H3c.5-.5 2-2 2-6M8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span class="refresh-label">Notify</span></button>
+          <button id="notify-btn" class="refresh-btn notify-btn" type="button" aria-label="Notify" aria-pressed="false" aria-description="Notify me when a drain ends or a task is held while this tab is in the background" hidden><svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a5 5 0 0 1 10 0c0 4 1.5 5.5 2 6H3c.5-.5 2-2 2-6M8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span class="refresh-label">Notify</span></button>
+          <select id="dashboard-theme" class="action" aria-label="Theme">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+            <option value="system">System</option>
+          </select>
       </header>
       <!-- ORB-10972: the top-level nav is a left rail of `.tab` destinations.
            A destination's `.subtab` views are its children here, shown while
@@ -120,6 +130,7 @@
             </nav>
           <button class="tab" data-tab="knowledge" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h5a2 2 0 0 1 2 2v10a2 2 0 0 0-2-2H4z"/><path d="M16 4h-5a2 2 0 0 0-2 2v10a2 2 0 0 1 2-2h5z"/></svg><span class="rail-label">Knowledge</span><span class="rail-count" id="rail-count-knowledge"></span></button>
           <button class="tab" data-tab="plugins" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v3M13 3v3"/><rect x="4" y="6" width="12" height="7" rx="1.5"/><path d="M10 13v4"/></svg><span class="rail-label">Plugins</span><span class="rail-count" id="rail-count-plugins"></span></button>
+            <nav class="subtabs rail-subtabs dimmed" id="plugins-rail-subtabs" aria-label="Plugins views"></nav>
           <button class="tab" data-tab="config" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="14" r="1.6"/></svg><span class="rail-label">Settings</span><span class="rail-count" id="rail-count-config"></span></button>
             <nav class="subtabs rail-subtabs" id="config-subtabs" aria-label="Settings views">
               <button class="subtab active" data-subtab="workflow" type="button"><span class="rail-label">Workflow</span></button>
@@ -157,6 +168,10 @@
           </div>
         </div>
       </nav>
+      <div class="rail-views-popover" id="rail-views-popover" role="region" aria-labelledby="rail-views-popover-title" hidden>
+        <div class="rail-views-popover-head" id="rail-views-popover-title"></div>
+        <div class="rail-views-popover-body" id="rail-views-popover-body"></div>
+      </div>
       <div class="host-detail" id="host-detail" role="dialog" aria-label="Host resources" hidden></div>
       <div class="usage-dialog dialog-surface" id="provider-usage-dialog" role="dialog" aria-label="Provider usage" hidden></div>
 
@@ -172,9 +187,8 @@
 
     <section class="tab-pane" data-tab="tasks">
       <main class="tasks-layout" id="tasks-main">
-        <!-- The filter bar heads the list column, level with the dock's tabs;
-             where the chips would wrap there but fit in fewer rows across
-             both columns, it spans the dock column too (log-tail.js). -->
+        <!-- The filter bar heads the list, spanning the dock too when that
+             makes room for the full labels (log-tail.js). -->
         <div class="controls">
           <div id="task-filter" role="group" aria-label="Filter tasks"></div>
           <!-- Shown only while the dock is collapsed (dock-toggle.js). -->
@@ -765,6 +779,7 @@
           <header>
             <span>Auto-tasks</span>
             <span class="count" id="auto-tasks-count">-</span>
+            <span id="auto-task-create-action"></span>
           </header>
           <div class="operation-feedback" id="auto-task-operation-feedback" role="status" aria-live="polite"></div>
           <div class="body" id="auto-tasks-body">
@@ -786,7 +801,11 @@
       </main>
     </section>
     <section class="tab-pane" data-tab="knowledge" tabindex="0" role="region" aria-labelledby="topbar-crumb">
-      <main style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);">
+      <nav class="subtabs view-tabs" id="knowledge-subtabs" aria-label="Knowledge views">
+        <button class="subtab active" data-subtab="frictions" type="button">Frictions</button>
+        <button class="subtab" data-subtab="decisions" type="button">Decisions</button>
+      </nav>
+      <main id="knowledge-frictions-main" style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);">
         <section class="panel" id="knowledge-panel">
           <header><span id="knowledge-title">Knowledge</span><span class="count" id="knowledge-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
           <div class="friction-stats stat-tiles" id="friction-stats">
@@ -841,6 +860,54 @@
           </div>
         </section>
       </main>
+      <!-- Knowledge › Decisions: closed decision requests, read-only. Open
+           requests are answered on their task and are not listed here. -->
+      <main id="knowledge-decisions-main" style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);" hidden>
+        <section class="panel" id="decisions-panel">
+          <header><span>Decisions</span><span class="count" id="decisions-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
+          <div class="controls" id="decisions-controls">
+            <input type="search" id="decisions-search" placeholder="Search decisions..." autocomplete="off" spellcheck="false" aria-label="Search decisions" />
+            <label class="friction-filter-control" for="decisions-state-filter">
+              <span>State</span>
+              <select id="decisions-state-filter" class="decision-filter-select" aria-controls="decisions-body">
+                <option value="answered" selected>Answered</option>
+                <option value="lapsed">Superseded or expired</option>
+                <option value="closed">All closed</option>
+              </select>
+            </label>
+            <label class="friction-filter-control" for="decisions-kind-filter">
+              <span>Kind</span>
+              <select id="decisions-kind-filter" class="decision-filter-select" aria-controls="decisions-body">
+                <option value="questions" selected>Questions and grants</option>
+                <option value="handling">Task handling</option>
+                <option value="all">All</option>
+              </select>
+            </label>
+            <nav class="friction-pagination" id="decisions-pagination" aria-label="Decision pages" hidden>
+              <span id="decisions-page-status"></span>
+              <button type="button" id="decisions-previous" aria-description="Show the previous decision requests">Previous</button>
+              <button type="button" id="decisions-next" aria-description="Show the next decision requests">Next</button>
+            </nav>
+          </div>
+          <div class="decision-warnings" id="decisions-warnings" role="status" hidden></div>
+          <div class="body scoreboard-table-wrap" id="decisions-body">
+            <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
+              <div class="skeleton skeleton-row"></div>
+              <div class="skeleton skeleton-row" style="width: 80%"></div>
+              <div class="skeleton skeleton-row" style="width: 70%"></div>
+            </div>
+          </div>
+        </section>
+        <section class="panel" id="decision-detail-panel">
+          <header><span>Decision detail</span><span class="count" id="decision-detail-count">-</span></header>
+          <div class="body" id="decision-detail">
+            <div class="empty-state">
+              <div class="icon">✧</div>
+              <div class="text">No decision selected.</div>
+            </div>
+          </div>
+        </section>
+      </main>
     </section>
     <section class="tab-pane" data-tab="leases" tabindex="0" role="region" aria-labelledby="topbar-crumb">
       <!-- Path leases per path and the recent landing notices, read through
@@ -879,17 +946,20 @@
       </main>
     </section>
     <section class="tab-pane" data-tab="plugins" tabindex="0" role="region" aria-labelledby="topbar-crumb">
-      <!-- One generic surface for every installed plugin: its state, the
-           panels its manifest declares, and its link tiles. No plugin ships
-           markup or script, so a new plugin needs no dashboard edit. -->
-      <main class="plugins-layout">
+      <!-- Secondary tabs: Installed (default) plus one tab per page of each
+           plugin enabled in the selected workspace. Hidden when no enabled
+           plugin declares a page and Installed is open. -->
+      <nav class="subtabs view-tabs" id="plugins-subtabs" aria-label="Plugins views" hidden></nav>
+      <!-- Installed list: each plugin's state, declared panels, declared pages,
+           and link tiles. -->
+      <main class="plugins-layout" id="plugins-installed-main">
         <section class="panel" id="plugins-panel">
           <header>
             <span>Plugins</span>
             <span class="count" id="plugins-count">-</span>
           </header>
           <p class="plugins-explainer">
-            Installed on this machine, with the panels each plugin's manifest declares.
+            Installed on this machine, with the panels and pages each plugin's manifest declares.
             Operator sessions can enable or disable a plugin for this host or workspace. Installing, upgrading and editing grants stay on the CLI (<span class="mono">orbit plugin</span>).
           </p>
           <div class="body" id="plugins-body">
@@ -898,6 +968,14 @@
               <div class="skeleton skeleton-row" style="width: 80%"></div>
             </div>
           </div>
+        </section>
+      </main>
+      <!-- Sandboxed plugin page frame under the dashboard's identity and
+           reload strip (plugin-pages design §3–§4). -->
+      <main class="plugin-page-layout" id="plugins-page-main" hidden>
+        <section class="panel plugin-page-panel" id="plugin-page-panel">
+          <header class="plugin-page-strip" id="plugin-page-strip"></header>
+          <div class="body plugin-page-body" id="plugin-page-body"></div>
         </section>
       </main>
     </section>
@@ -924,7 +1002,14 @@
       </main>
     </section>
       </div>
+      <nav id="phone-nav" class="phone-nav" aria-label="Dashboard sections">
+        <button type="button" id="phone-more-open" class="tab" aria-controls="phone-more" aria-haspopup="dialog" aria-expanded="false"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/></svg><span class="rail-label">More</span></button>
+      </nav>
     </div>
+    <dialog id="phone-more" class="phone-more dialog-surface" aria-labelledby="phone-more-title">
+      <header><h2 id="phone-more-title">More</h2><button type="button" id="phone-more-close" class="esc-close" aria-label="Close navigation" autofocus>esc</button></header>
+      <nav id="phone-more-entries" aria-label="More sections"></nav>
+    </dialog>
     <!-- ORB-10972: always-on ambient line. Present on every tab, including the
          ones where the dock is not mounted; log-tail.js mirrors each event here
          as it arrives. This is what replaced the collapsed log panel. -->

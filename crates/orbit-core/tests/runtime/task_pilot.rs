@@ -4,26 +4,10 @@
 //! them. Fixtures run in isolated children with real stores and a real
 //! repository.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-use chrono::{Duration, Utc};
-use orbit_automation::delivery::digest;
-use orbit_core::application::automation::{
-    consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
-};
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitRuntime, Task, TaskStatus};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::{JobRunStoreBackend, KeyedJobRunAdmission};
-use orbit_tools::ToolContext;
-use orbit_types::workflow::automation::AutomationState;
-use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
-use orbit_types::workflow::{JobRunState, PipelineState, RoutineDefinition};
-use serde_json::{Value, json};
-use tempfile::TempDir;
-
 mod admission;
+
+mod corpus_mapping;
+
 mod artifact_attachment;
 // The provider fixture is an executable script.
 #[cfg(unix)]
@@ -39,23 +23,51 @@ mod crew_selection;
 mod finding_invalid;
 mod freshness;
 mod frozen_review;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod git_protection;
 mod inspection;
 mod malformed_input;
 // The provider fixture is an executable script.
 #[cfg(unix)]
 mod mixed_crews;
 mod native_os;
+mod no_diff_exemption;
+
+mod pilot_note;
 mod pilot_output;
 mod post_deploy;
 mod provider_hold;
 mod races;
 mod recheck;
+
+mod rejected_named_step;
 #[cfg(unix)]
 mod reservation_busy;
 mod review_evidence;
 mod settlement;
 mod source_moves;
 mod standalone_repilot;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use chrono::{Duration, Utc};
+use orbit_automation::delivery::digest;
+use orbit_core::app::automation::{
+    consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
+};
+use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_store::contract::KeyedJobRunAdmission;
+use orbit_tools::ToolContext;
+use orbit_types::task::{Task, TaskStatus};
+use orbit_types::workflow::automation::AutomationState;
+use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
+use orbit_types::workflow::{JobRunState, PipelineState, RoutineDefinition};
+use serde_json::{Value, json};
+use tempfile::TempDir;
 
 /// Read either generation of a pilot receipt through the public artifact API.
 pub(super) fn pilot_audit(
@@ -82,7 +94,7 @@ struct Workspace {
     root: TempDir,
     runtime: OrbitRuntime,
     repo: PathBuf,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Workspace {
@@ -130,7 +142,7 @@ impl Workspace {
             .unwrap();
         }
         let runtime = runtime_at(&global, &repo.join(".orbit"));
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -219,9 +231,10 @@ impl Workspace {
     fn routine_state(&self) -> AutomationState {
         let consumer = consumer_key(&self.runtime, "routine", "fixture-pilot").unwrap();
         self.runtime
-            .automation_store()
+            .sqlite_store()
             .unwrap()
-            .automation_state(&consumer)
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
             .unwrap()
             .unwrap()
     }
@@ -235,7 +248,7 @@ impl Workspace {
 
     /// [`Self::admitted`] for one attempt over several pending members.
     fn admitted_batch(&self, tasks: &[&Task], max_attempts: u32) -> MemberAttempt {
-        let store = self.runtime.automation_store().unwrap();
+        let store = self.runtime.sqlite_store().unwrap();
         let state = self.routine_state();
         let members = tasks
             .iter()
@@ -264,7 +277,11 @@ impl Workspace {
         let mut claimed = state.clone();
         claimed.generation += 1;
         claimed.members.as_mut().unwrap().active = Some(attempt.clone());
-        assert!(store.automation_commit(&state, &claimed, None).unwrap());
+        assert!(
+            store
+                .write(|tx| orbit_automation::checkpoint::commit_state(tx, &state, &claimed, None))
+                .unwrap()
+        );
 
         let KeyedJobRunAdmission::Admitted(run) = self
             .jobs
@@ -283,7 +300,12 @@ impl Workspace {
         acknowledged.members.as_mut().unwrap().active = Some(attempt.clone());
         assert!(
             store
-                .automation_commit(&claimed, &acknowledged, None)
+                .write(|tx| orbit_automation::checkpoint::commit_state(
+                    tx,
+                    &claimed,
+                    &acknowledged,
+                    None
+                ))
                 .unwrap()
         );
         pin_attempt_source(&self.runtime, &attempt).unwrap();
@@ -350,9 +372,7 @@ impl Workspace {
     /// Record each output as a successful checkpoint of `run_id`, the way
     /// the engine does: at the step's index and under its id.
     fn record_steps(&self, run_id: &str, steps: &[(&str, &Value)]) {
-        let mut state = self
-            .runtime
-            .read_run_state(run_id)
+        let mut state = orbit_core::app::run::read_run_state(&self.runtime, run_id)
             .unwrap()
             .unwrap_or_else(|| {
                 PipelineState::new(run_id.into(), "task_pilot_pipeline".into(), json!({}))
@@ -362,7 +382,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some((*output).clone()), None);
             state.record_pipeline_output(id, (*output).clone());
         }
-        self.runtime.write_run_state(run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
 
     fn task(&self, title: &str) -> Task {
@@ -384,7 +404,7 @@ impl Workspace {
         } else {
             input
         };
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(action, &json!({}), &input, ToolContext::default())
             .unwrap_or_else(|error| panic!("{action}: {error}"))
     }
@@ -457,7 +477,7 @@ impl Workspace {
         let run_id = self.live_run();
         let mut state = PipelineState::new(run_id.clone(), "task_pilot_pipeline".into(), json!({}));
         state.record_step(0, JobRunState::Success, Some(prepared), None);
-        self.runtime.write_run_state(&run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run_id, &state).unwrap();
         run_id
     }
 }
@@ -474,16 +494,17 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         .collect::<Vec<_>>();
     let holder = workspace.hold(&ids);
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
-    let run = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &job,
-            json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
-        )
-        .unwrap();
+    let run = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
+    )
+    .unwrap();
     assert!(run.success, "all-held selections are skips: {run:?}");
     assert_eq!(
-        workspace.runtime.show_job_run(&run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     let prepared = &run.pipeline["prepare"];
@@ -549,6 +570,147 @@ fn mixed_pilot_selection_applies_free_tasks_and_skips_held_tasks() {
         workspace.runtime.get_task(&free.id).unwrap().context_files,
         ["file:README.md"]
     );
+}
+
+fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_records_skip() {
+    use orbit_core::application::task::TaskUpdateParams;
+
+    let workspace = Workspace::new();
+    let in_progress = workspace.task("already in progress");
+    let in_progress = workspace
+        .runtime
+        .force_update_task_with_identity(
+            &in_progress.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    let proposed = workspace.task("ready to assess");
+
+    let prepared = workspace.prepare(&[&in_progress.id, &proposed.id]);
+    assert_eq!(prepared["task_ids"], json!([proposed.id]), "{prepared}");
+    assert_eq!(
+        prepared["partitions"],
+        json!([{"partition_index": 0, "task_ids": [proposed.id]}]),
+        "{prepared}"
+    );
+    let skips = json!([
+        {
+            "task_id": in_progress.id,
+            "reason": "status_not_eligible",
+            "status": TaskStatus::InProgress,
+        }
+    ]);
+    assert_eq!(prepared["excluded"], skips, "{prepared}");
+    assert_eq!(
+        prepared["excluded_by_reason"]["status_not_eligible"], 1,
+        "{prepared}"
+    );
+
+    let applied = workspace.action(
+        "apply_task_pilot_results",
+        json!({
+            "workspace_path": workspace.repo,
+            "prepared": prepared,
+            "results": [{
+                "partition_index": 0,
+                "task_ids": [proposed.id],
+                "tasks": [{
+                    "task_id": proposed.id,
+                    "context_files_before": [], "context_files_after": ["file:README.md"],
+                    "disposition": "selectors", "recommended_crew": "fixture",
+                    "recommended_complexity": "low", "confidence": "high",
+                    "assessment_rationale": "README.md contains the affected material.",
+                    "validation_approach": "Inspect the persisted scope.",
+                    "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
+                    "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+                    "duplicate_of": null, "already_landed": null,
+                }],
+            }],
+        }),
+    );
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    assert_eq!(applied["outcome"], "superseded", "{applied}");
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+    assert_eq!(applied["superseded_count"], 1, "{applied}");
+    assert_eq!(applied["unresolved_count"], 0, "{applied}");
+    assert_eq!(applied["discovery"]["excluded"], skips, "{applied}");
+    assert_eq!(
+        workspace.runtime.get_task(&in_progress.id).unwrap(),
+        in_progress
+    );
+    assert_eq!(
+        workspace
+            .runtime
+            .get_task(&proposed.id)
+            .unwrap()
+            .context_files,
+        ["file:README.md"]
+    );
+}
+
+fn all_in_progress_explicit_selection_succeeds_without_assessment() {
+    use orbit_core::application::task::TaskUpdateParams;
+
+    let workspace = Workspace::new();
+    let active = workspace.task("active task");
+    let active = workspace
+        .runtime
+        .force_update_task_with_identity(
+            &active.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+
+    let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
+    let run = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({
+            "task_ids": [active.id],
+            "workspace_path": workspace.repo,
+            "base_branch": "main",
+        }),
+    )
+    .expect("all-in-progress selection should not fail prepare_task_pilot");
+    assert!(run.success, "all-in-progress selections skip: {run:?}");
+    assert_eq!(
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+            .unwrap()
+            .state,
+        JobRunState::Success
+    );
+    let prepared = &run.pipeline["prepare"];
+    assert_eq!(prepared["task_count"], 0, "{prepared}");
+    assert_eq!(prepared["task_ids"], json!([]), "{prepared}");
+    assert_eq!(prepared["partitions"], json!([]), "{prepared}");
+    let expected = json!([
+        {
+            "task_id": active.id,
+            "reason": "status_not_eligible",
+            "status": TaskStatus::InProgress,
+        }
+    ]);
+    assert_eq!(prepared["excluded"], expected, "{prepared}");
+    assert_eq!(
+        prepared["excluded_by_reason"]["status_not_eligible"], 1,
+        "{prepared}"
+    );
+    assert_eq!(run.pipeline["apply"]["status"], "succeeded");
+    assert_eq!(run.pipeline["apply"]["outcome"], "superseded");
+    assert_eq!(run.pipeline["apply"]["applied_count"], 0);
+    assert_eq!(run.pipeline["apply"]["superseded_count"], 1);
+    assert_eq!(run.pipeline["apply"]["discovery"]["excluded"], expected);
+    assert_eq!(workspace.runtime.get_task(&active.id).unwrap(), active);
 }
 
 fn runtime_at(global: &Path, orbit_dir: &Path) -> OrbitRuntime {
@@ -1285,7 +1447,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
 }
 
 fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
-    use orbit_core::application::job::{TaskPilotRefusal, TaskPilotSubmitError};
+    use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
     use orbit_types::workflow::JobRunTrigger;
 
     let workspace = Workspace::new();
@@ -1314,10 +1476,13 @@ fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
         .unwrap();
     assert_eq!(changed, 1);
 
-    let error = workspace
-        .runtime
-        .submit_explicit_task_pilot(&task.id, Some("operator"), JobRunTrigger::cli())
-        .expect_err("a retrying pilot holds the task");
+    let error = orbit_core::app::run::submit_explicit_task_pilot(
+        &workspace.runtime,
+        &task.id,
+        Some("operator"),
+        JobRunTrigger::cli(),
+    )
+    .expect_err("a retrying pilot holds the task");
     match error {
         TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { run_id, task_id }) => {
             assert_eq!(run_id, run.run_id);
@@ -1338,6 +1503,8 @@ crate::scenario_table!(
     all_held_pilot_run_succeeds_and_retains_every_holder_skip_scenarios,
     all_held_pilot_run_succeeds_and_retains_every_holder_skip,
     mixed_pilot_selection_applies_free_tasks_and_skips_held_tasks,
+    mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_records_skip,
+    all_in_progress_explicit_selection_succeeds_without_assessment,
     preparation_routine_withholds_active_pilot_tasks_until_the_hold_ends,
     no_pilot_excludes_automatic_preparation_and_explains_the_tag,
     preparation_routine_admission_withholds_a_held_member_off_the_scan_page,

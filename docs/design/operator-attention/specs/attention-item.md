@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-11-16
+last_validated: 2026-11-28
 title: Spec — Attention item
 owner: claude
 status: Draft
 feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, human-decision-channel, distributed-drain]
-related_artifacts: [ORB-21164]
-last_updated: 2026-11-16
+related_artifacts: [ORB-21164, ORB-29657]
+last_updated: 2026-11-29
 ---
 
 # Spec: Attention item
@@ -31,27 +31,31 @@ trains readers to ignore the list.
 
 The kind set is closed in v1: adding a kind is a schema change to this spec and to the tool's
 enum. Each kind has exactly one source; the tool reads it and decides nothing the source does
-not already record. "Task-level" kinds are derived from one workspace's task, decision and
-review records alone; "runtime" kinds need run, claim, provider or host state.
+not already record. "Task-level" kinds are about a task and use the workspace
+owner's records. "Runtime" kinds report run, claim, provider or host state.
 
 | Kind | Level | Source of truth (reused predicate) | Item exists while | `since` |
 |---|---|---|---|---|
-| `pilot_warning` | task | `held_pilot_warnings` in `crates/orbit-core/src/application/task/pilot/promotion.rs`, the predicate behind `orbit task list --pilot-warnings` | a `proposed` task's latest pilot receipt holds promotion on at least one warning finding | the latest pilot receipt comment's time |
-| `pilot_hold` | task | `OrbitRuntime::pilot_admission_hold` (`task/pilot/admission/backlog.rs`) over `PilotAdmissionHold` (`task/pilot/admission/holds.rs`) | the task's latest applied assessment holds admission: stale assessment, duplicate, already landed, operator validation, host operational, native OS or unverified finding | the history entry that recorded the hold; the open decision request's `raised_at` when none |
+| `pilot_warning` | task | `held_pilot_warnings` in `crates/orbit-core/src/app/task/pilot/promotion.rs`, the predicate behind `orbit task list --pilot-warnings` | a `proposed` task's latest pilot receipt holds promotion on at least one warning finding | the latest pilot receipt comment's time |
+| `pilot_hold` | task | `pilot_admission_hold` (`app/task/pilot/admission/backlog.rs`) over `PilotAdmissionHold` (`app/task/pilot/admission/holds.rs`) | the task's latest applied assessment holds admission: stale assessment, duplicate, already landed, operator validation, host operational, native OS or unverified finding | the history entry that recorded the hold; the open decision request's `raised_at` when none |
 | `blocked` | task | `triage_candidacy` in `task/blocked_recovery/triage.rs`, over `current_block` and the final-recovery escalation | status is `blocked` and the block episode awaits a human: a claimed leaf needs an external prerequisite (`owner_route` or `environment`, surfaced immediately with its leaf error), final recovery escalated, or its backstop is silent. A block that final recovery is still resolving mechanically is not an item | the time the task moved to `blocked` (`blocked_at`) |
 | `decision_open` | task | `decision_requests_from_history`, effective state `open` (what `orbit.decision` action `list` returns) | an open request exists that no other item folds (see below): gates `agent_request` and `proposed_approval`, or any gate whose subject has no other item | `raised_at` |
-| `review_waiting` | task | the newest single-task delivery run and `current_completion_hold`, else the review gate record (`crates/orbit-core/src/application/review/`) and the `review_approval` decision gate | status is `review`, and either the newest delivery run ended `held` on a `delivery_*` code (`detail.waiting_on`: `delivery_hold`), a completion hold is current (`completion_hold`), or no review run is active and the task waits on an approval or an exhausted review budget (`approval` or `review_budget`). A live delivery run suppresses the hold item | the hold's finish or record time, else the time the review settled |
+| `review_waiting` | task | the newest single-task delivery run and `current_completion_hold`, else the review gate record (`crates/orbit-core/src/app/review/`) and the `review_approval` decision gate | status is `review`, and either the newest delivery run ended `held` on a `delivery_*` code (`detail.waiting_on`: `delivery_hold`), a completion hold is current (`completion_hold`), or no review run is active and the task waits on an approval or an exhausted review budget (`approval` or `review_budget`). A live delivery run suppresses the hold item | the hold's finish or record time, else the time the review settled |
+| `review_delivery_stalled` | task | owner task history, active deliveries and the PR's current head, checks and ref activity | status is `review` with an open delivery PR and no active run or repair. The latest landing event stopped or held on the base, or the current head conflicts or has failed required checks after 30 minutes | the recorded stop time or the later of the head ref update and the last completed check on that head |
 | `run_failed` | runtime | the job-run store (`JobRun`, `orbit.run` action `list`) | the newest submitted run of a job (per task when it has one) is `failed`, `timeout` or `interrupted`, falls inside the 48-hour run window, and nothing newer superseded it. On the workspace owner, its referenced task is not terminal and the run is not already an item that names it. A replica keeps a task-naming run visible because it cannot read the owner's task status (see below) | `finished_at` |
 | `run_stuck` | runtime | the job-run store: state `running` or `pending` | the run's owner process is gone (`pid` and `pid_start_time` no longer match a live process on the run's host) before reconcile records the existing `Interrupted` state (an orphaned-run disposition, not a separate state), or it has run past its bound: a run that declares a deadline (a drain's stamped/extended window from its pipeline state, or an explicit `deadline`/`for_seconds`/`timeout_seconds`/`ttl_seconds` in its input) is past that deadline plus the 120-minute grace, or its last progress (pipeline `updated_at` or recorded step activity) has stalled for 120 minutes; a run that declares no bound has run past 120 minutes | `started_at` (or `scheduled_at` when pending) |
-| `claim_stale` | runtime | the claim inspection behind `orbit.drain.claims` (`ClaimInspection`, `crates/orbit-store/src/contracts/task/coordination/settlement.rs`) | an unsettled claim has an expired reservation, a host-local bound run that is absent or terminal, an unresolved merge intent or an invalidated landing. These are diagnostics, not proof the worker died, so `reason` says "possibly stale" | the claim's last event time |
+| `claim_stale` | runtime | the claim inspection behind `orbit.drain.claims` (`ClaimInspection`, `crates/orbit-store/src/contract/task/coordination/settlement.rs`) | an unsettled claim has an expired reservation, a host-local bound run that is absent or terminal, an unresolved merge intent or an invalidated landing. These are diagnostics, not proof the worker died, so `reason` says "possibly stale" | the claim's last event time |
+| `delivery_stale_base` | runtime | held delivery setup and current local Git refs | an owner-base setup refusal remains unresolved; one workspace item reports the base, ahead/behind counts and owner-only commits with task markers where present | newest hold |
 | `ci_red` | runtime | provider read of the workspace's base branch (the data `github.run.list` returns for `git_remote` and `base_branch`) | the workflow's deciding run is `failure` or `timed_out`: its newest completed run on the base branch head, or, while its runs on that head are all pending, its newest completed run on the base branch (by `created_at`), so a newer green completion clears it; a workflow with no run on the current head is not decided | that run's `updated_at`, or its `created_at` when no usable update time is supplied; `detail.since_source` names the field used and `since_is_proxy: true` labels it an onset-time proxy; the provider projection supplies no exact completion timestamp |
 | `friction_untriaged` | record | the friction store, filtered to status `open` (`orbit friction list --status open`) | the record's status is still `open` | `created_at` |
 | `host_unhealthy` | runtime | `orbit host list` live probe (reachability, version, pull protocol), the default `orbit doctor` workspace check, and `orbit.drain.probe` refusals on a follower | a registered host does not answer or reports a skewed binary or protocol, or a default doctor check fails or warns | the check's recorded onset when the source has one, else `null` |
 | `notice_open` | record | the notice store's effective-open read (`list_notices` with status open), derived only on the home owner | an effective-open fleet notice is homed in the workspace; expired or closed notices are not items | `opened_at` |
-| `resident_stalled` | task | the resident mandate view and its checkpoint comments (`application/resident/due.rs`, `resident_stall`), derived only on the home owner | an `active` resident mandate (not paused, taken over, handed off or ended) wrote no checkpoint for twice its heartbeat, or its last three checkpoints are all `incomplete`, or its workspace's cycle routine is disabled — no cycle can fire at all then, however recently it checkpointed ([manager-channel](../../resident-orchestrator/specs/manager-channel.md#what-residents-report-through)) | the last checkpoint (task creation when it never checkpointed), or the first of the three incomplete ones |
+| `resident_stalled` | task | the resident mandate view and its checkpoint comments (`app/resident/due.rs`, `resident_stall`), derived only on the home owner | an `active` resident mandate (not paused, taken over, handed off or ended) wrote no checkpoint for twice its heartbeat, or its last three checkpoints are all `incomplete`, or its workspace's cycle routine is disabled — no cycle can fire at all then, however recently it checkpointed ([manager-channel](../../resident-orchestrator/specs/manager-channel.md#what-residents-report-through)) | the last checkpoint (task creation when it never checkpointed), or the first of the three incomplete ones |
 | `routine_tripped` | runtime | the host's routine circuit breakers (`routine_breakers` in `~/.orbit/orbit.db`, written by the routine sweep), reported by each checkout for the routines its workspace defines | the routine's breaker is open: its last three fires failed with the same error class, and the sweep stops firing it until a trial fire succeeds or an operator resets it ([routines design](../../routines/2_design.md#41-circuit-breaker)) | `tripped_at` |
-| `drain_paused` | runtime | the workspace's drain intent (`drain_intents`) and its `backlog`/`proposed` tasks, derived only on the owner and only while `workflow.standing_drain.enabled` is set ([standing-drain scope](../../standing-drain/1_scope.md)) | the intent has been `paused` by hand for over 12 hours while work waits | the pause's `updated_at` |
+| `drain_paused` | runtime | the workspace's drain intent (`drain_intents`) and its `backlog`/`proposed` tasks, derived only on the owner and only while `workflow.standing_drain.enabled` is set ([standing-drain](../../standing-drain/2_design.md)) | the intent has been `paused` by hand for over 12 hours while work waits | the pause's `updated_at` |
 | `drain_breaker_open` | runtime | the standing-drain keeper's drains (`workspace_auto_pipeline` runs whose trigger routine is `standing-drain-keeper`), derived only on the owner and only while the keeper is enabled | `max_failed_resubmits` keeper drains ended `failed` or `interrupted` (upgrade interruptions excluded) within one hour of each other since the last hand start; the breaker latches and stays open until a hand start | the newest such failure |
+| `held_ready` | task | the predicates automatic admission applies, read in observation mode: `no_drain_exclusion`, `task_dependencies_ready_with_index`, `human_crew_exclusion` and `scheduled_exclusion_from_history` (`unit/admission/backlog_exclusion/exclusions.rs`), so the item and `orbit run readiness` agree on why the task waits ([task-hold](./task-hold.md#the-held_ready-kind)) | status is `backlog`, the task carries `no-drain`, every dependency is ready, no human-crew or scheduled exclusion applies, and all of that has held for two hours (a fixed bound). A `proposed` task is never an item. Only the tag is judged: footprint conflicts, crew capacity and host routing are not checked | the latest of the move to `backlog`, the last dependency becoming `done`, `not_before` and the hold's `set_at` (`detail.ready_since`) |
+| `provider_limit_wait` | task | owner readiness's provider-limit wait (`ProviderLimitWaits::wait_for`, `application/task/provider_limit/wait.rs`): the live executor census and, with no owner drain, the owner's own readings, so the item and `orbit run readiness` agree | status is `backlog`, no `no-drain` tag, `not_before` passed, every dependency ready; a live executor holds the task's crew back for a live provider limit and none would take it (its crew, or a pool member for a pool-drawn crew); the task has waited an hour and the reset is more than an hour away | the latest of the move to `backlog`, the last dependency becoming `done` and `not_before` (`detail.waiting_since`) |
 
 Notes that bind implementations:
 
@@ -68,8 +72,12 @@ Notes that bind implementations:
   versus an operator verdict), so a task can carry both.
 - **A plain `proposed` task is not an item.** Awaiting approval is a normal state of most
   proposed tasks; listing them would drown the rest. See [3_vision.md §1](../3_vision.md#1-open-questions).
-- **Runtime kinds respect the caller's read rights.** `run_*` and `claim_stale` read sources
-  that require the Operator capability (`orbit.run` action `list`, `orbit.drain.claims`), with
+- **Pilot warning evidence is observational.** Attention reads pilot receipts and prerequisites
+  from settled bundles without recovering pending commits. If a prerequisite needed by the
+  warning classifier cannot be read, the source reports `pilot_warning` as `source_unavailable`.
+- **Runtime kinds respect the caller's read rights.** `run_*`, `claim_stale` and
+  `delivery_stale_base` read sources that require the Operator capability (`orbit.run` action
+  `list`, `orbit.drain.claims`, held delivery setup and current local Git refs), with
   one workspace-scoped `degraded` entry per selected unreadable kind otherwise.
   `host_unhealthy` is not workspace-scoped: it reads host health, which also requires Operator,
   and a session without it gets one host-scoped `degraded` entry (`scope` `host:<name>`, code
@@ -87,6 +95,7 @@ Notes that bind implementations:
   authoritative on the executing host) and the kind adds one `degraded` entry, code
   `source_unavailable`, message "Task records on a replica are not authoritative; read the
   workspace owner". A failed run that names no task is not degraded for that reason.
+  A failed PR watcher is marked `detail.superseded` and directs the reader to the current task when the owner task points to a newer verified delivery for that task. The current attempt and unverified run IDs retain ordinary advice.
   `detail.held_claim` is true only while a claim bound to the run on this host is still live
   (`claimed`, `running`, `handed_off` or `repair_pending`), or the follower's local pull for
   that run is not `settled`, `idle` or `refused`. A settled claim (`failed`, `landed`,
@@ -112,7 +121,25 @@ Notes that bind implementations:
   therefore reads that progress (a raw store read, never a reconciling one) alongside the
   liveness check. A drain inside its declared window whose pipeline is still advancing is
   not stuck, however long it has run; `detail` names `declared_deadline` and
-  `last_progress_at` when a declared bound was used.
+  `last_progress_at` when a declared bound was used. Every `run_stuck` item also names the
+  latest recorded step in `current_step_id` and `current_step_status` (null when none), so a
+  caller without the operator-only run read can tell an active run from an abandoned one.
+
+`delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later setup admits the same base. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
+
+`review_delivery_stalled` and the dashboard's `delivery_attention` share
+one owner-side projection. The timed condition requires an exact match between
+the PR head, the check rollup and the latest update of the head ref. If that
+clock is unavailable the timed source reports `source_unavailable`. The
+stored stop reason remains available when timing evidence alone is missing.
+PR observations can be cached for 20 seconds. The dashboard projection
+carries the blocker, head and time of the provider observation. For an open
+PR without a projected stall, the dashboard preserves the delivery run's
+warning until a push of the current head after that run supersedes it. A
+later check on the existing head leaves the warning visible.
+[GitHub check runs](https://docs.github.com/en/graphql/reference/checks#checkrun)
+and [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities)
+provide the timestamps.
 
 ### Runtime liveness and locality
 
@@ -177,9 +204,11 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `blocked` | `orbit decision answer` on the folded request; else `orbit.task.recover` action `requeue`; `also`: `orbit.task.show` |
 | `decision_open` | `orbit.decision` action `show` (read the options); `also`: one `orbit decision answer` per allowed answer |
 | `review_waiting` | merge the pull request and `orbit --workspace '<ws>' task update <id> --approve` for `completion_hold`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit --workspace '<ws>' task update <id> --approve` for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage`, `reason`) for `review_budget` |
-| `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs |
+| `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
+| `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
 | `run_stuck` | `orbit.run` action `show`; `also`: `orbit run cancel` |
-| `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); `also`: the claim inspection |
+| `delivery_stale_base` | inspect owner-only commits and preserve them and tracked changes before reconciling the base with origin, then retry delivery |
+| `claim_stale` | `orbit.task.recover` action `recover_claim` (needs exact tool keys `reason`, `request_key`, `expected_phase`, `status`; CLI flags `--reason`, `--request`, `--phase`, `--status`); its `summary` says it needs an operator, or a resident cycle holding `recover` once the reservation has expired and the claiming host reports no live run ([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)); `also`: the claim inspection |
 | `ci_red` | the repair task's `orbit.task.show` when one exists, else `github.run.view` on the failing run |
 | `friction_untriaged` | `orbit.friction` action `update` with `status: triaged` (the operator edits tags or body first when needed) |
 | `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one |
@@ -188,6 +217,8 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
 | `drain_paused` | `orbit run auto --for 24h` (a hand start lifts the pause); `also`: `orbit run readiness` |
 | `drain_breaker_open` | `orbit run auto --for 24h` once the cause is found (a hand start closes the breaker); `also`: `orbit run readiness` |
+| `held_ready` | `orbit.task.update` with `hold: {}` (release the hold so a drain can admit the task); `also`: `orbit run ship <id>` (runs the task once and leaves the hold) and `orbit.task.show`, and with no hold recorded an `orbit.task.update` whose `needs` are `reason` and `until` |
+| `provider_limit_wait` | for a pool-drawn crew, `orbit.task.update` with `crew: ""` (draw again from the pool); `also`: set another crew and `orbit.task.show`. Otherwise `orbit.task.update` whose `needs` is `crew`, `also` `orbit.task.show`. Each summary names waiting for the reset |
 
 For `claim_stale`, `input` carries only `claim_id` and `workspace`; the observed phase is
 `detail.phase`. The operator supplies `expected_phase` after inspecting it, a fresh/replayed
@@ -222,11 +253,13 @@ and are not waiting on a single task.
 | `pilot_warning` | medium | high | high when a finding is a contract conflict |
 | `pilot_hold` | medium | high | high when another task lists this one in `blocked_by` |
 | `blocked` | high | high | none |
-| `decision_open` | medium | high | request `risk_tier` `irreversible`, `authority` or `spend`; and one level when `expires_at` is within 6 hours |
+| `decision_open` | medium; low for gate `plugin_request` | high | request `risk_tier` `irreversible`, `authority` or `spend`, except for gate `plugin_request` (see below); and one level when `expires_at` is within 6 hours |
 | `review_waiting` | low for `approval` and `completion_hold`; medium for `delivery_hold` and `review_budget` | high | `review_budget` and `delivery_hold` start at medium |
+| `review_delivery_stalled` | medium | high | 30 minutes qualifies a PR condition. Severity follows the regular age thresholds |
 | `run_failed` | medium | high | high when `detail.held_claim` is true (a live claim; a settled claim does not raise severity) |
 | `run_stuck` | medium | high | high when the run holds a claim |
 | `claim_stale` | high | high | none |
+| `delivery_stale_base` | medium | high | none |
 | `ci_red` | high | critical | critical after the age thresholds are both passed |
 | `friction_untriaged` | low | medium | none |
 | `host_unhealthy` | high | critical | critical when the host owns an in-scope workspace and a default `orbit doctor` check on it errors, or when the federated read cannot read it or it is skewed (the owner's unreachable or version-skew item); a doctor result that only warns stays high, whoever owns the workspace, so warnings never outrank work-stopping conditions. Or when its failure is the reason another item is degraded |
@@ -234,7 +267,21 @@ and are not waiting on a single task.
 | `routine_tripped` | high | high | none; fingerprint state is `tripped_at` and `trips`, so a re-opened breaker after a failed trial is a new episode |
 | `drain_paused` | medium | medium | none; fingerprint state is the pause's `since` |
 | `drain_breaker_open` | high | high | none; fingerprint state is the newest failure's `since` |
+| `held_ready` | low with a hold recorded; medium with none | low with a hold recorded; high with none | a recorded hold never rises (no age rule); with none, the age ladder from `since`. `reason` is the hold's `reason` and `until`, or `tagged no-drain with no hold recorded`; `detail` carries `task_hold` (the record or `null`) and `ready_since`; fingerprint state is whether a hold is recorded, its `set_at` and a digest of its `reason` and `until` |
+| `provider_limit_wait` | low | high | the age ladder from `since`. `reason` names the crew, provider, reset and host; `detail` carries `crew`, `provider`, `reading`, `resets_at`, `host`, `pool_drawn` and `waiting_since`; fingerprint state is the crew, `resets_at` and host |
 | `notice_open` | `warn` and `incident` high, `maintenance` medium, `info` low (residents' status lines excluded) | critical | one step higher when the linked task is terminal but not `done`, or when the notice expires within 2 hours. This kind's severity is the notice rule in [notice-delivery](../../fleet-notices/specs/notice-delivery.md#attention-kind), not the age-bump ladder; its fingerprint state is `revision`, effective `status` and severity, with `refs` carrying `notice_id` and the linked `task_id`, `reason` the notice title, and `since` its `opened_at` |
+
+**`plugin_request` precedence.** Core fixes every `plugin_request` at `authority` tier by
+construction ([human-decision-channel §12.6](../../human-decision-channel/2_design.md#126-auto-answer-policy-human-only-authority-tier)),
+so the tier carries no urgency signal and the `authority` raise does not apply to an
+unfolded `plugin_request` `decision_open` item. Precedence, in order: base `low`; age raises
+one level at 24 and 72 hours; an `expires_at` within 6 hours raises one further level; the
+`high` ceiling caps the result. Observable severity: a fresh request with distant expiry is
+`low`; at 24 hours `medium`; at 72 hours `high`; a fresh request expiring within 6 hours
+`medium`, and `high` once it is also 24 hours old. An ordinary `authority` request of any other gate
+(for example `resident_authority` or `script_grant`) keeps the table rule: `high` at age
+zero with distant expiry. A `plugin_request` folded into a subject item changes neither that
+item's severity nor its kind.
 
 The thresholds, the 48-hour run window, the 120-minute stuck bound, the 60-second CI cache, the
 10-second source timeout and the 200-item workspace cap are fixed; the `[attention]` table that

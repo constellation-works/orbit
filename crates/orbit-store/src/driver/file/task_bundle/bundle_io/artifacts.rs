@@ -1,8 +1,6 @@
 //! Artifact manifests and blobs: manifest reads with optional payload
 //! verification, blob copies and manifest-to-file validation.
 
-use crate::fs::path_safety::read_contained_artifact_blob;
-use crate::fs::yaml::parse_yaml_with;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
@@ -13,6 +11,9 @@ use orbit_types::task::{
 use std::fs::{self};
 use std::path::Path;
 
+use crate::fs::path_safety::read_contained_artifact_blob;
+use crate::fs::yaml::parse_yaml_with;
+
 /// Whether a bundle read must hash every `artifacts/files/**` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArtifactPayloadCheck {
@@ -20,6 +21,17 @@ pub(super) enum ArtifactPayloadCheck {
     Verify,
     /// Listing/search materialization: parse the manifest, skip payload bytes.
     Defer,
+}
+
+/// Why reading one contained blob named by `file` did not yield verified
+/// bytes. Callers map each case to their own error class and message text;
+/// `Error` passes a containment or I/O refusal through unchanged.
+#[derive(Debug)]
+pub(crate) enum ManifestBlobReadFailure {
+    Missing,
+    SizeMismatch,
+    DigestMismatch,
+    Error(OrbitError),
 }
 
 pub(super) fn read_artifact_manifest(
@@ -52,17 +64,6 @@ pub(super) fn read_artifact_manifest(
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(OrbitError::Io(err.to_string())),
     }
-}
-
-/// Why reading one contained blob named by `file` did not yield verified
-/// bytes. Callers map each case to their own error class and message text;
-/// `Error` passes a containment or I/O refusal through unchanged.
-#[derive(Debug)]
-pub(crate) enum ManifestBlobReadFailure {
-    Missing,
-    SizeMismatch,
-    DigestMismatch,
-    Error(OrbitError),
 }
 
 /// Read the contained blob `file` names under `artifact_dir` and check its

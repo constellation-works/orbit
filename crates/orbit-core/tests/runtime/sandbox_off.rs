@@ -6,12 +6,14 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use orbit_core::OrbitRuntime;
-use orbit_core::application::workspace_sync::reconcile_workspace_managed_artifacts;
+use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_engine::{RuntimeHost, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::V2AuditWriter;
+use orbit_engine::V2DispatchInput;
+use orbit_engine::dispatch_v2_activity;
 use orbit_store::V2AuditEventFilter;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::{
@@ -89,7 +91,7 @@ fn explicit_off_survives_opens_and_sync_then_spawns_bare_without_inner_sandbox()
     }
 
     let runtime = open_runtime(&global, &workspace);
-    let resolved = runtime
+    let resolved = orbit_core::test_support::EngineHost::new(&runtime)
         .resolve_executor_sandbox("codex", Some("implementer"), None)
         .expect("resolve off")
         .expect("explicit descriptor");
@@ -158,7 +160,7 @@ fn dispatch_codex(
     runtime: &OrbitRuntime,
     dir: &Path,
 ) -> Vec<orbit_types::workflow::activity_job::V2AuditEvent> {
-    let store = Arc::new(orbit_store::Store::open_in_memory().expect("audit store"));
+    let store = orbit_store::Store::open_in_memory().expect("audit store");
     let audit = V2AuditWriter::with_disk_sinks(
         &dir.join("audit"),
         store.clone(),
@@ -183,13 +185,16 @@ fn dispatch_codex(
         input: serde_json::json!({"prompt": "Return success."}),
         audit: audit.clone(),
         run_id: "sandbox-off",
-        host: Some(runtime),
+        host: Some(&orbit_core::test_support::EngineHost::new(runtime)),
     })
     .expect("dispatch explicit off without a wrapper probe");
     assert!(outcome.success, "{:?}", outcome.message);
     assert_eq!(outcome.output["bare"], true);
     store
-        .list_v2_audit_events(&V2AuditEventFilter {
+        .read()
+        .expect("open store snapshot")
+        .v2_audit()
+        .list(&V2AuditEventFilter {
             workspace_id: "ws_test".to_string(),
             run_id: Some("sandbox-off".to_string()),
             source: Some("v2_envelope".to_string()),

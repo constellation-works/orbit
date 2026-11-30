@@ -13,12 +13,11 @@
 //! release: without it, an older signed set uploaded under a newer tag would
 //! verify.
 
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::io::{Read, Write};
 use std::time::Duration;
-
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::trust::{self, TrustedReleaseKey};
 
@@ -78,32 +77,6 @@ impl Display for Version {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
     }
-}
-
-/// Pick the newest stable release above `current` that carries every desktop
-/// asset this platform needs. `releases` is GitHub's release-list JSON.
-pub(crate) fn newest_update(releases: &Value, current: Version, bundle: &str) -> Option<Version> {
-    releases
-        .as_array()?
-        .iter()
-        .filter(|release| {
-            release["draft"].as_bool() == Some(false)
-                && release["prerelease"].as_bool() == Some(false)
-        })
-        .filter_map(|release| {
-            let version = Version::parse(release["tag_name"].as_str()?)?;
-            let names: Vec<&str> = release["assets"]
-                .as_array()?
-                .iter()
-                .filter_map(|asset| asset["name"].as_str())
-                .collect();
-            [MANIFEST, SIGNATURE, VERSION_FILE, bundle]
-                .iter()
-                .all(|needed| names.contains(needed))
-                .then_some(version)
-        })
-        .filter(|version| *version > current)
-        .max()
 }
 
 /// Why a check found no update to offer.
@@ -281,6 +254,32 @@ impl Releases {
             .read_to_vec()
             .map_err(|error| format!("could not download {asset}: {error}"))
     }
+}
+
+/// Pick the newest stable release above `current` that carries every desktop
+/// asset this platform needs. `releases` is GitHub's release-list JSON.
+pub(crate) fn newest_update(releases: &Value, current: Version, bundle: &str) -> Option<Version> {
+    releases
+        .as_array()?
+        .iter()
+        .filter(|release| {
+            release["draft"].as_bool() == Some(false)
+                && release["prerelease"].as_bool() == Some(false)
+        })
+        .filter_map(|release| {
+            let version = Version::parse(release["tag_name"].as_str()?)?;
+            let names: Vec<&str> = release["assets"]
+                .as_array()?
+                .iter()
+                .filter_map(|asset| asset["name"].as_str())
+                .collect();
+            [MANIFEST, SIGNATURE, VERSION_FILE, bundle]
+                .iter()
+                .all(|needed| names.contains(needed))
+                .then_some(version)
+        })
+        .filter(|version| *version > current)
+        .max()
 }
 
 /// Download URL of a release asset. The tag comes from a parsed version, so

@@ -1,11 +1,9 @@
 //! Filesystem ownership and mode checks for the private token store.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
-
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 
 #[cfg(unix)]
 /// Refuse a store or home that is not the running user's alone.

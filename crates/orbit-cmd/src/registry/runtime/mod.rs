@@ -1,12 +1,13 @@
 //! Registry-aware runtime composition and workspace selection.
 
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+mod callback_workspace;
+mod factory;
+mod selection;
 
 use orbit_common::OrbitError;
-use orbit_core::OrbitRuntime;
-use orbit_core::runtime::{
+use orbit_core::app::workspace::Opening;
+use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
+use orbit_runtime::{
     HostLifetime, OrbitRuntimeRoots, ResolvedOrbitRoots, WorkspaceRootHint,
     WorkspaceRuntimeBinding, managed_workspace_selector_from_env,
 };
@@ -15,19 +16,17 @@ use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
 };
 use serde_json::Value;
-
-use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::workspace_catalog::attach as attach_workspace_catalog;
-
-mod callback_workspace;
-mod factory;
-mod selection;
 
 pub use callback_workspace::refuse_cli_callback_workspace;
 pub use factory::{
     ConfigLayerStamp, RegisteredRuntimeFactory, RegisteredRuntimeStamp, ResolvedWorkspaceBinding,
     ResolvedWorkspaceSelection, workspace_runtime_binding,
 };
-pub(crate) use selection::opened_selector_inputs;
-pub use selection::{global_root_for, selector_looks_like_path};
+pub use selection::{
+    PreOpenRoute, PreOpenWorkerBinding, global_root_for, replay_refusal, selector_looks_like_path,
+};

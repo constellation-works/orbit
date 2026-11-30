@@ -8,13 +8,12 @@
 //! task's logs are unchanged, so a repeated read pays a file stamp per
 //! candidate instead of a history read.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::TaskTerminalTransition;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::OrbitRuntime;
 
@@ -37,18 +36,6 @@ pub struct TerminalTaskDates {
     /// status. Their completion time is unknown: `at` only bounds it from
     /// above, so it must not place them in a time bucket.
     pub undated: Vec<TaskTerminalTransition>,
-}
-
-/// The latest entry into `status` (creation in `status` included) in `history`.
-pub(crate) fn latest_status_entry_at(
-    history: &[TaskHistoryEntry],
-    status: TaskStatus,
-) -> Option<DateTime<Utc>> {
-    history
-        .iter()
-        .rev()
-        .find(|entry| entry.to_status == Some(status))
-        .map(|entry| entry.at)
 }
 
 /// What one clean history read answered for a task: the latest entry into
@@ -217,4 +204,16 @@ impl OrbitRuntime {
         dates.dated.sort_by_key(|row| row.terminal_at);
         Ok(dates)
     }
+}
+
+/// The latest entry into `status` (creation in `status` included) in `history`.
+pub(crate) fn latest_status_entry_at(
+    history: &[TaskHistoryEntry],
+    status: TaskStatus,
+) -> Option<DateTime<Utc>> {
+    history
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(status))
+        .map(|entry| entry.at)
 }

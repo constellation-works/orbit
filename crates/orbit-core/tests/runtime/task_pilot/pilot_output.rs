@@ -5,9 +5,9 @@
 //! Fixtures drive the real prepare and apply actions in isolated children.
 
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{Task, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
+use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
 use super::Workspace;
@@ -281,8 +281,7 @@ fn a_run_prepared_before_the_proof_existed_applies_its_result_without_one() {
     let workspace = Workspace::new();
     // Applied directly: the fixture's `action` fills in a proof.
     let apply = |prepared: &Value, task: &Task| {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .run_deterministic(
                 "apply_task_pilot_results",
                 &json!({}),

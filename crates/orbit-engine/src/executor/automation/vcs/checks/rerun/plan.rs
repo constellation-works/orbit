@@ -1,9 +1,20 @@
 //! Planning and admitting the unchanged-head failed-jobs retry.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{
+    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
+    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunRefusal, CiRerunRoot,
+    PrAutoFixBaseRed,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::rerun_diagnostic::{self, CiRerunDiagnostic, CiRerunStage};
 use super::super::{
-    head::classify_logged_job,
+    head::{BaseComparison, classify_logged_job},
     jobs::{answers, commit_jobs, job_label, unsuccessful},
     log::job_log,
     recovery::CheckFailureClass,
@@ -13,54 +24,45 @@ use super::send::{
     infrastructure_backoff, record_cancellation_exhausted, record_retry_exhausted,
     record_retry_history, send_reserved_rerun,
 };
+use super::unreadable_log::{
+    UNREADABLE_LOG_RERUN_PENDING, UnreadableLogRetry, retry_unreadable_log,
+    unreadable_log_rerun_pending,
+};
 use super::{
     CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
 };
-use crate::context::RuntimeHost;
-use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
-    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunRefusal, CiRerunRoot,
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the rerun planner takes pull status, failed jobs, base tip and the caller diagnostic together"
-)]
-pub(in crate::executor::automation::vcs) fn plan_ci_rerun<H: RuntimeHost + ?Sized>(
+/// What one unchanged-head retry plan reads: the owner tasks or handoff,
+/// the pull status and its failed checks, the candidate's base, the base
+/// branch and its tip, and the jobs a landing already classified.
+#[derive(Clone, Copy)]
+pub(in crate::executor::automation::vcs) struct CiRerunPlanInputs<'a> {
+    pub(in crate::executor::automation::vcs) workspace: &'a Path,
+    pub(in crate::executor::automation::vcs) tasks: &'a [String],
+    pub(in crate::executor::automation::vcs) handoff: Option<&'a str>,
+    pub(in crate::executor::automation::vcs) status: &'a PullRequestStatus,
+    pub(in crate::executor::automation::vcs) failed: &'a [(Option<String>, String)],
+    pub(in crate::executor::automation::vcs) base: &'a str,
+    pub(in crate::executor::automation::vcs) tip: &'a str,
+    pub(in crate::executor::automation::vcs) base_branch: &'a str,
+    pub(in crate::executor::automation::vcs) deadline_ms: u64,
+    pub(in crate::executor::automation::vcs) classified:
+        Option<&'a [crate::executor::automation::vcs::checks::recovery::FailedJob]>,
+    pub(in crate::executor::automation::vcs) allow_unreadable_log_rerun: bool,
+}
+
+pub(in crate::executor::automation::vcs) fn plan_ci_rerun<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
-    handoff: Option<&str>,
-    status: &PullRequestStatus,
-    failed: &[(Option<String>, String)],
-    base: &str,
-    tip: &str,
-    base_branch: &str,
-    deadline_ms: u64,
-    classified: Option<&[super::super::recovery::FailedJob]>,
+    inputs: CiRerunPlanInputs<'_>,
     execution: &str,
     observation: &mut Option<CiRerunDiagnostic>,
 ) -> Result<CiRerunStep, OrbitError> {
+    let CiRerunPlanInputs { tasks, status, .. } = inputs;
     let mut diagnostic = CiRerunDiagnostic::for_status(status);
-    let result = plan_ci_rerun_observed(
-        host,
-        workspace,
-        tasks,
-        handoff,
-        status,
-        failed,
-        base,
-        tip,
-        base_branch,
-        deadline_ms,
-        classified,
-        &mut diagnostic,
-    );
+    let result = plan_ci_rerun_observed(host, inputs, &mut diagnostic);
     *observation = match &result {
         Ok(CiRerunStep::Wait(reason) | CiRerunStep::Unreadable(reason)) => {
             Some(diagnostic.with_reason(reason))
@@ -78,24 +80,26 @@ pub(in crate::executor::automation::vcs) fn plan_ci_rerun<H: RuntimeHost + ?Size
     result
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the observed planner shares those landing inputs and writes into the caller-owned diagnostic"
-)]
-fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
+fn plan_ci_rerun_observed<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
-    workspace: &Path,
-    tasks: &[String],
-    handoff: Option<&str>,
-    status: &PullRequestStatus,
-    failed: &[(Option<String>, String)],
-    base: &str,
-    tip: &str,
-    base_branch: &str,
-    deadline_ms: u64,
-    classified: Option<&[super::super::recovery::FailedJob]>,
+    inputs: CiRerunPlanInputs<'_>,
     diagnostic: &mut CiRerunDiagnostic,
 ) -> Result<CiRerunStep, OrbitError> {
+    let CiRerunPlanInputs {
+        workspace,
+        tasks,
+        handoff,
+        status,
+        failed,
+        base,
+        tip,
+        base_branch,
+        deadline_ms,
+        classified,
+        allow_unreadable_log_rerun,
+    } = inputs;
     let (Some(head), Some(pr), Some(branch)) = (
         status.head_sha.as_deref(),
         status.number,
@@ -125,10 +129,67 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
         .filter(|job| unsuccessful(job) && failed.iter().any(|check| answers(job, check)))
         .filter_map(|job| job.run_id.number())
         .collect::<BTreeSet<_>>();
+    let owner_history = allow_unreadable_log_rerun
+        .then(|| tasks.iter().min())
+        .flatten()
+        .and_then(|task| host.get_task_history(task).ok());
+    if owner_history.as_ref().is_some_and(|history| {
+        unreadable_log_rerun_pending(history, &pr.to_string(), head, &jobs, &runs)
+    }) {
+        return Ok(CiRerunStep::Wait(UNREADABLE_LOG_RERUN_PENDING.into()));
+    }
+    let recover_unreadable_log = |diagnostic: &CiRerunDiagnostic, error| {
+        if matches!(error, OrbitError::Execution(_))
+            && diagnostic.stage == CiRerunStage::Log
+            && runs.len() == 1
+            && owner_history.as_ref().is_some_and(|history| {
+                !history
+                    .iter()
+                    .filter_map(PrAutoFixBaseRed::from_entry)
+                    .any(|record| record.failed_head == head)
+            })
+            && let Some(job) = jobs.iter().find(|job| {
+                job.run_id.number() == diagnostic.run_id && job.job_id.number() == diagnostic.job_id
+            })
+        {
+            match retry_unreadable_log(
+                host,
+                UnreadableLogRetry {
+                    workspace,
+                    tasks,
+                    pr,
+                    head,
+                    head_branch: branch,
+                    accepted_base: base,
+                    base_branch,
+                    deadline_ms,
+                },
+                &jobs,
+                failed,
+                job,
+            ) {
+                Ok(Some(step)) => return Ok(step),
+                Ok(None) => {}
+                Err(retry_error) => {
+                    tracing::debug!(%retry_error, "unreadable job log rerun could not be authorized");
+                }
+            }
+        }
+        Err(error)
+    };
     let mut conclusion_set = false;
     let mut roots = BTreeMap::<u64, Vec<CiRerunRoot>>::new();
-    let mut base_jobs = None;
-    let mut tip_jobs = None;
+    let mut comparison = BaseComparison {
+        host,
+        workspace,
+        head,
+        base,
+        base_branch,
+        moved_tip: (base != tip).then_some(tip),
+        deadline_ms: Some(deadline_ms),
+        base_jobs: None,
+        tip_jobs: None,
+    };
     let mut uncertain = false;
     let mut independent_candidate = false;
     let mut dependency_record = false;
@@ -137,13 +198,23 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
     let mut other_failure = false;
     // [ORB-23813] Every failed job stopped in a declared dependency-handoff
     // step: the failed-step names are the classification, so no log is read.
-    let handoff_set = handoff_step_set(&host.pr_config().ci_handoff_steps, &jobs, failed);
+    let handoff_set = handoff_step_set(
+        &host.run_settings().pr_config.ci_handoff_steps,
+        &jobs,
+        failed,
+    );
     let roots_preclassified = handoff_set.is_some();
+    let conclusion_roots = if roots_preclassified {
+        None
+    } else {
+        match try_conclusion_transient(host, workspace, &jobs, &runs, deadline_ms, diagnostic) {
+            Ok(roots) => roots,
+            Err(error) => return recover_unreadable_log(diagnostic, error),
+        }
+    };
     if let Some((run_id, handoff_roots)) = handoff_set {
         roots.insert(run_id, handoff_roots);
-    } else if let Some((run_id, pre_roots)) =
-        try_conclusion_transient(host, workspace, &jobs, &runs, deadline_ms, diagnostic)?
-    {
+    } else if let Some((run_id, pre_roots)) = conclusion_roots {
         // Conclusions (and a pure ci-await of them) are the classification.
         // The stopped job's log is not read, so a 404 or a truncated log
         // cannot turn the set inconclusive or ineligible.
@@ -186,7 +257,7 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
                         other_failure = true;
                         continue;
                     }
-                    return Err(error);
+                    return recover_unreadable_log(diagnostic, error);
                 }
             };
             diagnostic.stage = CiRerunStage::Classification;
@@ -206,7 +277,13 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
                         ) && log_payload(line).starts_with("orbit-dependency-evidence:")
                     });
             if emitted_record
-                && !super::super::suspect::cites_changed_candidate(workspace, head, base, &log)?
+                && !super::super::suspect::cites_changed_candidate(
+                    &host.process_env(),
+                    workspace,
+                    head,
+                    base,
+                    &log,
+                )?
             {
                 dependency_record = true;
                 // Protocol presence grants nothing; the adapter authenticates it
@@ -218,19 +295,7 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
             {
                 (prior.class, prior.signature.clone())
             } else {
-                let classification = classify_logged_job(
-                    host,
-                    workspace,
-                    job,
-                    &log,
-                    head,
-                    base,
-                    base_branch,
-                    (base != tip).then_some(tip),
-                    &mut base_jobs,
-                    &mut tip_jobs,
-                    Some(deadline_ms),
-                );
+                let classification = classify_logged_job(&mut comparison, job, &log);
                 let (class, _, _, signature) = match classification {
                     Ok(classification) => classification,
                     Err(deferred) => {
@@ -410,7 +475,10 @@ fn plan_ci_rerun_observed<H: RuntimeHost + ?Sized>(
         CiRerunAdmission::InfrastructureExhausted { attempts } => {
             let reason = format!(
                 "ci_infrastructure_retry_exhausted: classification=transient attempts={attempts} limit={}; the candidate stays in review",
-                host.pr_config().ci_infrastructure_retry.max_attempts
+                host.run_settings()
+                    .pr_config
+                    .ci_infrastructure_retry
+                    .max_attempts
             );
             record_retry_exhausted(host, tasks, handoff, &plan, attempts, &reason)?;
             Ok(CiRerunStep::BudgetSpent(reason))

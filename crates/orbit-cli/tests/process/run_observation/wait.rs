@@ -1,8 +1,7 @@
 //! CLI wait deadlines leave active runs observable under their actual state.
 
-use std::fs;
-
 use serde_json::Value;
+use std::fs;
 
 use super::{FAILED, Fixture, isolated_run_observation};
 
@@ -133,7 +132,8 @@ fn invalid_wait_deadline_does_not_submit_work() {
 #[cfg(unix)]
 fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-    use orbit_core::{OrbitRuntime, TaskStatus};
+    use orbit_core::runtime::OrbitRuntime;
+    use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::terminal();
@@ -369,7 +369,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
 /// Installs a fake codex provider that assesses every task id its prompt
 /// names, so a pilot run completes without a real provider.
 #[cfg(unix)]
-fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::OrbitRuntime) {
+fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::OrbitRuntime) {
     use orbit_types::resource::ExecutorResource;
     use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
     use std::os::unix::fs::PermissionsExt;
@@ -447,7 +447,8 @@ sys.stdout.write(json.dumps({
 #[cfg(unix)]
 fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     use orbit_core::application::task::TaskAddParams;
-    use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
+    use orbit_core::runtime::OrbitRuntime;
+    use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
     use orbit_types::workflow::JobRunState;
 
     let fixture = Fixture::terminal();
@@ -522,12 +523,10 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
     let mut task_ids = Vec::new();
     for entry in runs {
         assert_eq!(entry["state"], "success", "{entry}");
-        let run = runtime
-            .show_job_run(entry["run_id"].as_str().unwrap())
+        let run = orbit_core::app::run::show_job_run(&runtime, entry["run_id"].as_str().unwrap())
             .unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
-        let state = runtime
-            .read_run_state(&run.run_id)
+        let state = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
             .unwrap()
             .expect("completed pilot run state");
         assert_eq!(
@@ -557,7 +556,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
 #[cfg(unix)]
 fn explicit_task_pilot_honors_job_default_max_tasks() {
     use orbit_core::application::task::TaskAddParams;
-    use orbit_core::{TaskComplexity, TaskStatus, TaskType};
+    use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 
     let fixture = Fixture::terminal();
     fs::write(fixture.work.join("README.md"), "fixture\n").unwrap();
@@ -658,8 +657,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     let submitted: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(submitted["state"], "success", "{submitted}");
     let run_id = submitted["run_id"].as_str().expect("submitted run id");
-    let state = runtime
-        .read_run_state(run_id)
+    let state = orbit_core::app::run::read_run_state(&runtime, run_id)
         .unwrap()
         .expect("completed pilot run state");
     let prepared = state.pipeline["prepare"]["task_ids"]
@@ -679,7 +677,8 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
 #[cfg(unix)]
 fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     use orbit_core::application::task::TaskAddParams;
-    use orbit_core::{OrbitRuntime, TaskStatus};
+    use orbit_core::runtime::OrbitRuntime;
+    use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = Fixture::terminal();

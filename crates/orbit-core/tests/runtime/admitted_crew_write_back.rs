@@ -7,14 +7,16 @@
 //! ran grok under a codex capacity hold while still naming sol, and the
 //! explicitly crewed ORB-19386 ran luna in the control arm.
 
-use orbit_core::OrbitRuntime;
-use orbit_core::TaskComplexity;
-use orbit_core::application::experiment::{
-    ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+use orbit_core::app::experiment::{
+    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::{JobRunCancelOutcome, JobRunListParams};
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_types::workflow::ProviderFailureClass;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
+use orbit_core::unit::crew_pool;
+use orbit_types::task::TaskComplexity;
+use orbit_types::workflow::{JobRunState, ProviderFailureClass};
 use serde_json::{Value, json};
 
 use super::dispatch_admission::isolated;
@@ -56,34 +58,34 @@ provider = "claude"
 model = "opus-model"
 "#;
 
+const HOLD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// The control arm keeps ordinary routing; `cheap-pool` runs luna.
 fn started_crew_experiment(runtime: &OrbitRuntime) -> String {
     let actor = ExperimentActor {
         actor: "admitted-crew-test".into(),
         reason: None,
     };
-    let experiment = runtime
-        .create_experiment(
-            "cheap",
-            ExperimentDefinitionInput {
-                arms: Some(json!([
-                    { "name": "control", "control": true, "weight": 1 },
-                    {
-                        "name": "cheap-pool",
-                        "weight": 1,
-                        "overlay": { "crew": { "pool": [{ "crew": "luna", "weight": 1 }] } }
-                    }
-                ])),
-                primary_metric: Some("total_tokens".into()),
-                mode: Some("live".into()),
-                ..ExperimentDefinitionInput::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
-    runtime
-        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
-        .unwrap();
+    let experiment = experiment::create_experiment(
+        runtime,
+        "cheap",
+        ExperimentDefinitionInput {
+            arms: Some(json!([
+                { "name": "control", "control": true, "weight": 1 },
+                {
+                    "name": "cheap-pool",
+                    "weight": 1,
+                    "overlay": { "crew": { "pool": [{ "crew": "luna", "weight": 1 }] } }
+                }
+            ])),
+            primary_metric: Some("total_tokens".into()),
+            mode: Some("live".into()),
+            ..ExperimentDefinitionInput::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(runtime, &experiment.id, ExperimentChange::Start, actor).unwrap();
     experiment.id
 }
 
@@ -115,12 +117,14 @@ fn delivery_job_in_state(fx: &Fixture, state: &str) -> std::path::PathBuf {
 
 /// Admit `task` through a real submission; returns the run's input.
 fn submit(fx: &Fixture, job: &std::path::Path, input: Value) -> Value {
-    let submitted = fx
-        .runtime
-        .submit_job_run(job.to_str().unwrap(), input, Some("admitted-crew-test"))
-        .unwrap();
-    fx.runtime
-        .show_job_run_observed(&submitted.run_id)
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        input,
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
+    orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
         .unwrap()
         .input
         .unwrap()
@@ -152,7 +156,9 @@ fn enroll_both_arms_tagged(fx: &Fixture, job: &std::path::Path, tags: &[&str]) -
     for _ in 0..40 {
         let task = fx.tagged_task(tags, None).id;
         submit(fx, job, json!({ "task_id": task }));
-        let arm = fx.runtime.task_experiments(&task).unwrap()[0].arm.clone();
+        let arm = experiment::task_experiments(&fx.runtime, &task).unwrap()[0]
+            .arm
+            .clone();
         match arm.as_deref() {
             Some("cheap-pool") if treated.is_none() => treated = Some(task),
             Some("control") if control.is_none() => control = Some(task),
@@ -207,15 +213,15 @@ fn readout_with_config(
     fx: &Fixture,
     config: &str,
     experiment: &str,
-) -> orbit_core::application::experiment::ExperimentReadout {
+) -> orbit_core::app::experiment::ExperimentReadout {
     std::fs::write(fx.repo.join(".orbit/config.toml"), config).unwrap();
     let global = fx.repo.parent().unwrap().join("global");
     let runtime = OrbitRuntime::from_roots(&global, &fx.repo.join(".orbit")).unwrap();
-    runtime.experiment_readout(experiment, None).unwrap()
+    experiment::experiment_readout(&runtime, experiment, None).unwrap()
 }
 
 fn mismatches_for(
-    readout: &orbit_core::application::experiment::ExperimentReadout,
+    readout: &orbit_core::app::experiment::ExperimentReadout,
     task: &str,
 ) -> Vec<String> {
     readout
@@ -263,7 +269,9 @@ fn an_experiment_arm_crew_is_written_back_to_the_task_and_read_by_the_readout() 
         let task = fx.tagged_task(&[], None).id;
         assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
         let input = submit(&fx, &job, json!({ "task_id": task }));
-        let arm = fx.runtime.task_experiments(&task).unwrap()[0].arm.clone();
+        let arm = experiment::task_experiments(&fx.runtime, &task).unwrap()[0]
+            .arm
+            .clone();
         match arm.as_deref() {
             Some("cheap-pool") if treated.is_none() => {
                 assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
@@ -302,7 +310,7 @@ fn an_experiment_arm_crew_is_written_back_to_the_task_and_read_by_the_readout() 
         )
     );
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     let cheap = readout
         .arms
         .iter()
@@ -399,18 +407,16 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
 
     let input = submit(&fx, &job, json!({ "task_id": task }));
     assert_eq!(input["crew_selection"]["crew"], "sol", "{input}");
-    let rows = fx.runtime.task_experiments(&task).unwrap();
+    let rows = experiment::task_experiments(&fx.runtime, &task).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].arm, None, "{rows:?}");
     assert_eq!(rows[0].exclusion_reason.as_deref(), Some("explicit_crew"));
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert_eq!(readout.enrollment.explicit_crew_excluded, 1);
     assert_eq!(readout.enrollment.surface_conflict_excluded, 0);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
 
-    fx.runtime
-        .force_experiment_assignment(&experiment, &task, "cheap-pool")
-        .unwrap();
+    experiment::force_experiment_assignment(&fx.runtime, &experiment, &task, "cheap-pool").unwrap();
     let input = submit(&fx, &job, json!({ "task_id": task }));
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(
@@ -447,24 +453,21 @@ fn a_disabled_delivery_leaves_the_task_crew_and_history_unchanged() {
     let crew_before = crew_of(&fx, &task);
     let assigned_before = crew_assigned_entries(&fx, &task);
 
-    let error = fx
-        .runtime
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({ "task_id": task, "crew": "luna" }),
-            Some("admitted-crew-test"),
-        )
-        .unwrap_err();
+    let error = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task, "crew": "luna" }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("is disabled"), "{error}");
 
     assert_eq!(crew_of(&fx, &task), crew_before);
     assert_eq!(crew_assigned_entries(&fx, &task), assigned_before);
     // A disabled job has no catalog entry to filter runs by, so list them all:
     // the fixture workspace admitted nothing.
-    let runs = fx
-        .runtime
-        .list_job_runs(JobRunListParams::default())
-        .unwrap();
+    let runs =
+        orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
     assert!(runs.is_empty(), "{runs:?}");
 }
 
@@ -593,7 +596,7 @@ fn a_complexity_rerate_after_admission_does_not_invent_a_control_mismatch() {
     // readout's actual implementation identity.
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -622,7 +625,7 @@ fn a_run_level_pool_override_is_checked_against_its_admission_pool() {
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("luna"));
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -663,7 +666,7 @@ enabled = true
         enroll_both_arms_tagged(&fx, &job, &["crew-purpose:baseline_red_repair"]);
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("luna"));
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -686,8 +689,8 @@ fn a_control_crew_without_admission_evidence_is_unavailable_not_a_mismatch() {
     let (_treated, control) = enroll_both_arms(&fx, &job);
     // Simulate a pre-capture delivery: remove every job run for the task.
     {
-        use orbit_store::contracts::JobRunQuery;
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        use orbit_store::contract::JobRunQuery;
+        let jobs = orbit_core::runtime::JobRuns::shared(
             fx.runtime.sqlite_store().unwrap(),
             fx.runtime.workspace_id().unwrap(),
         );
@@ -703,7 +706,7 @@ fn a_control_crew_without_admission_evidence_is_unavailable_not_a_mismatch() {
         }
     }
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &control).is_empty(),
         "{:?}",
@@ -752,7 +755,7 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
         (Some("opus".to_string()), Some("explicit".to_string()))
     );
 
-    let report = fx.runtime.backfill_admitted_task_crews().unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
@@ -761,6 +764,40 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
         crew_of(&fx, &task),
         (Some("opus".to_string()), Some("explicit".to_string()))
     );
+}
+
+/// Submit a delivery of `task` whose substitute worker exits at once, and
+/// cancel the run before the worker's startup observer settles it. Without the
+/// hold the observer interrupts a run its worker left unclaimed, and under load it
+/// can do so before the cancel lands, leaving an `interrupted` run the backfill
+/// rightly copies from.
+fn submit_and_cancel_before_the_worker_settles(
+    fx: &Fixture,
+    job: &std::path::Path,
+    task: &str,
+) -> String {
+    let (reached, at_observer) = std::sync::mpsc::sync_channel::<()>(1);
+    let (release, resume) = std::sync::mpsc::sync_channel::<()>(1);
+    install_worker_reap_hook(WorkerReapPhase::BeforeReap, move |_| {
+        reached.send(()).unwrap();
+        resume.recv_timeout(HOLD_DEADLINE).unwrap();
+    });
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
+    at_observer.recv_timeout(HOLD_DEADLINE).unwrap();
+    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
+    assert_eq!(
+        cancelled.outcome,
+        JobRunCancelOutcome::Cancelled,
+        "{cancelled:?}"
+    );
+    release.send(()).unwrap();
+    submitted.run_id
 }
 
 /// [ORB-19602] The backfill skips a latest run cancelled before it
@@ -778,26 +815,75 @@ fn backfill_skips_a_latest_run_cancelled_before_implementation() {
     let job = delivery_job(&fx);
     let task = fx.tagged_task(&[], None).id;
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
-    let submitted = fx
-        .runtime
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({ "task_id": task }),
-            Some("admitted-crew-test"),
-        )
-        .unwrap();
-    fx.runtime.cancel_job_run(&submitted.run_id).unwrap();
+    let run_id = submit_and_cancel_before_the_worker_settles(&fx, &job, &task);
+    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &run_id).unwrap();
+    assert_eq!(run.state, JobRunState::Cancelled, "{run:?}");
     // Seed the historical system redraw that older binaries allowed after
     // cancellation, without an explicit assignment.
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
 
-    let report = fx.runtime.backfill_admitted_task_crews().unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
     );
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
+}
+
+/// The ordering that made the test above fail under load: the substitute
+/// worker exits unclaimed and its startup observer interrupts the run before the
+/// cancel arrives. The cancel then finds a terminal run and the backfill, which
+/// skips only a `cancelled` run, copies the crew that run drew. This test waits
+/// until `show_job_run_observed` reports a terminal state before cancelling;
+/// the separate cancel-first case above is the one that uses the reap hook to
+/// pin its ordering, which a loaded host only hits sometimes.
+#[test]
+fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
+    if !isolated(
+        "admitted_crew_write_back::backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel",
+    ) {
+        return;
+    }
+    let fx = fixture(RERATE_CREWS);
+    let job = delivery_job(&fx);
+    let task = fx.tagged_task(&[], None).id;
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + HOLD_DEADLINE;
+    while !orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
+        .unwrap()
+        .state
+        .is_terminal()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the worker never settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
+    assert_eq!(
+        cancelled.outcome,
+        JobRunCancelOutcome::AlreadyTerminal,
+        "{cancelled:?}"
+    );
+    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id).unwrap();
+    assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
+    seed_historical_scope_redraw(&fx, &task);
+    assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
+
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
+    assert!(
+        report.tasks.iter().any(|change| change.task_id == task),
+        "{report:?}"
+    );
+    assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
 }
 
 /// [ORB-19623] An explicit crew assignment that lands after the backfill has
@@ -842,7 +928,7 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         }
     };
     let report = orbit_core::test_support::with_crew_backfill_checkpoint(hook, || {
-        fx.runtime.backfill_admitted_task_crews()
+        crew_pool::backfill_admitted_task_crews(&fx.runtime)
     })
     .unwrap();
     assert!(ran.get(), "the checkpoint never landed the explicit crew");
@@ -873,8 +959,8 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
     // Drop the enrolling delivery so the history below holds exactly the
     // older explicit luna delivery and the newer normal sol delivery.
     {
-        use orbit_store::contracts::JobRunQuery;
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        use orbit_store::contract::JobRunQuery;
+        let jobs = orbit_core::runtime::JobRuns::shared(
             fx.runtime.sqlite_store().unwrap(),
             fx.runtime.workspace_id().unwrap(),
         );
@@ -921,7 +1007,7 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
     seed_historical_scope_redraw(&fx, &target);
     assert_eq!(crew_of(&fx, &target).0.as_deref(), Some("luna"));
 
-    let readout = fx.runtime.experiment_readout(&experiment, None).unwrap();
+    let readout = experiment::experiment_readout(&fx.runtime, &experiment, None).unwrap();
     assert!(
         mismatches_for(&readout, &target).is_empty(),
         "{:?}",
@@ -956,7 +1042,7 @@ fn seed_historical_scope_redraw(fx: &Fixture, task: &str) {
         .document
         .update_task_document(
             task,
-            orbit_store::contracts::TaskDocumentUpdateParams {
+            orbit_store::contract::TaskDocumentUpdateParams {
                 actor: "historical-scope-redraw-fixture".into(),
                 crew: Some(Some("luna".into())),
                 crew_source: Some(Some("pool:hard".into())),

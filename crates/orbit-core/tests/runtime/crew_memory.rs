@@ -4,15 +4,15 @@
 //! the memory arms reads no space.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::OrbitRuntime;
-use orbit_core::application::crew_memory::{MemoryFile, MemoryToolCaller, MemoryWrite};
-use orbit_core::application::experiment::{
-    ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+use orbit_core::app::crew_memory::{MemoryFile, MemoryToolCaller, MemoryWrite};
+use orbit_core::app::experiment::{
+    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::application::task::TaskAddParams;
-use orbit_store::contracts::{
+use orbit_core::runtime::OrbitRuntime;
+use orbit_store::contract::{
     CrewMemoryClosedProposalRow, CrewMemoryEventRow, CrewMemoryProposalDecision,
-    CrewMemoryProposalOutcome, CrewMemoryProposalRow, CrewMemoryStoreBackend,
+    CrewMemoryProposalOutcome, CrewMemoryProposalRow,
 };
 use serde_json::Value;
 
@@ -35,8 +35,7 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
         actor: "crew-memory-test".into(),
         reason: None,
     };
-    let experiment = runtime
-        .create_experiment(
+    let experiment = experiment::create_experiment(&runtime,
             "crew-memory-fixture",
             ExperimentDefinitionInput {
                 mode: Some("shadow".into()),
@@ -50,11 +49,10 @@ fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
             actor.clone(),
         )
         .expect("memory experiment");
-    runtime
-        .change_experiment(&experiment.id, ExperimentChange::Start, actor)
+    experiment::change_experiment(&runtime, &experiment.id, ExperimentChange::Start, actor)
         .expect("start memory experiment");
     assert!(
-        runtime.crew_memory_experiment_running(),
+        experiment::crew_memory_experiment_running(&runtime),
         "the board is empty unless a running experiment has a memory arm"
     );
     (root, runtime)
@@ -67,20 +65,23 @@ fn open_proposal(
     created_at: DateTime<Utc>,
 ) {
     let outcome = store
-        .open_crew_memory_proposal(
-            &CrewMemoryProposalRow {
-                workspace_id: workspace_id.to_string(),
-                id: id.to_string(),
-                proposing_key: "model-a".to_string(),
-                proposing_run_id: None,
-                text: format!("note {id}"),
-                evidence_json: "[]".to_string(),
-                status: "open".to_string(),
-                created_at,
-            },
-            &audit(workspace_id, created_at, "proposal_opened", id),
-            u32::MAX,
-        )
+        .write(|tx| {
+            orbit_core::app::crew_memory::open_proposal(
+                tx,
+                &CrewMemoryProposalRow {
+                    workspace_id: workspace_id.to_string(),
+                    id: id.to_string(),
+                    proposing_key: "model-a".to_string(),
+                    proposing_run_id: None,
+                    text: format!("note {id}"),
+                    evidence_json: "[]".to_string(),
+                    status: "open".to_string(),
+                    created_at,
+                },
+                &audit(workspace_id, created_at, "proposal_opened", id),
+                u32::MAX,
+            )
+        })
         .expect("seed proposal");
     assert!(
         matches!(outcome, CrewMemoryProposalOutcome::Opened),
@@ -109,13 +110,22 @@ struct StoredMemory {
 fn stored_memory(store: &orbit_store::Store, workspace_id: &str) -> StoredMemory {
     StoredMemory {
         open: store
-            .crew_memory_open_proposals(workspace_id)
+            .read()
+            .unwrap()
+            .crew_memory()
+            .open_proposals(workspace_id)
             .expect("read open proposals"),
         closed: store
-            .crew_memory_closed_proposals(workspace_id, 100)
+            .read()
+            .unwrap()
+            .crew_memory()
+            .closed_proposals(workspace_id, 100)
             .expect("read decided proposals"),
         events: store
-            .crew_memory_events(workspace_id, "global")
+            .read()
+            .unwrap()
+            .crew_memory()
+            .events(workspace_id, "global")
             .expect("read audit events"),
     }
 }
@@ -145,23 +155,26 @@ fn seed_lapsed_and_acceptance(store: &orbit_store::Store, workspace_id: &str) {
     let decided_at = now - Duration::days(2);
     open_proposal(store, workspace_id, "accepted-mid", decided_at);
     store
-        .decide_crew_memory_proposal(
-            &CrewMemoryProposalDecision {
-                workspace_id: workspace_id.to_string(),
-                id: "accepted-mid".to_string(),
-                status: "accepted".to_string(),
-                actor: "operator".to_string(),
-                at: decided_at,
-                reason: "kept".to_string(),
-            },
-            &audit(
-                workspace_id,
-                decided_at,
-                "proposal_accepted",
-                "accepted-mid",
-            ),
-            None,
-        )
+        .write(|tx| {
+            orbit_core::app::crew_memory::decide_proposal(
+                tx,
+                &CrewMemoryProposalDecision {
+                    workspace_id: workspace_id.to_string(),
+                    id: "accepted-mid".to_string(),
+                    status: "accepted".to_string(),
+                    actor: "operator".to_string(),
+                    at: decided_at,
+                    reason: "kept".to_string(),
+                },
+                &audit(
+                    workspace_id,
+                    decided_at,
+                    "proposal_accepted",
+                    "accepted-mid",
+                ),
+                None,
+            )
+        })
         .expect("seed acceptance");
     let tie_at = now - lapse - Duration::days(3);
     open_proposal(store, workspace_id, "lapsed-tie-a", tie_at);
@@ -198,9 +211,8 @@ fn recent_decision_stays_ahead_of_older_expiries() {
     assert_eq!(before.closed[0].proposal.id, "accepted-mid");
     assert_eq!(before.closed[0].proposal.status, "accepted");
 
-    let board = runtime
-        .crew_memory_proposal_board()
-        .expect("proposal board");
+    let board =
+        orbit_core::app::crew_memory::crew_memory_proposal_board(&runtime).expect("proposal board");
     let after = stored_memory(&store, &workspace_id);
     assert_eq!(
         after.open, before.open,
@@ -268,19 +280,19 @@ crate::scenario_table!(
 /// `orbit.memory.show`, and its run reads no other model's space.
 fn memory_read_grant_is_refused() {
     let (_root, runtime) = runtime();
-    runtime
-        .crew_memory_write(
-            "model-b",
-            MemoryWrite {
-                files: vec![MemoryFile {
-                    path: "notes.md".to_string(),
-                    text: "Check the lockfile before changing a dependency.\n".to_string(),
-                }],
-                evidence: Vec::new(),
-            },
-            None,
-        )
-        .expect("operator seeds model-b's space");
+    orbit_core::app::crew_memory::crew_memory_write(
+        &runtime,
+        "model-b",
+        MemoryWrite {
+            files: vec![MemoryFile {
+                path: "notes.md".to_string(),
+                text: "Check the lockfile before changing a dependency.\n".to_string(),
+            }],
+            evidence: Vec::new(),
+        },
+        None,
+    )
+    .expect("operator seeds model-b's space");
     let refused = runtime
         .add_task(TaskAddParams {
             title: "Consolidate crew memory".into(),
@@ -305,8 +317,7 @@ fn memory_read_grant_is_refused() {
         ..Default::default()
     };
 
-    runtime
-        .crew_memory_tool_show(&run, Some("model-b"), None)
+    orbit_core::app::crew_memory::crew_memory_tool_show(&runtime, &run, Some("model-b"), None)
         .expect_err("a run outside dreaming and the memory arms reads no space");
 }
 

@@ -1,12 +1,9 @@
 //! Known-red evidence from the base branch's latest push jobs, read back
 //! along its first-parent history from the tip.
 
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-
-use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
 
 use super::super::super::ci::log_signature::error_signature;
 use super::super::git::git_output;
@@ -14,16 +11,73 @@ use super::super::operations;
 use super::super::operations::{
     CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
 };
-
 use super::base_update::contains;
 use super::head::{CheckReadGap, prerequisite_log};
 use super::jobs::{
     answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, same_job, unsuccessful,
 };
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Base commits, the starting one included, read for a job that ran to a
 /// result before the evidence counts as missing.
 const BASE_WALK_LIMIT: usize = 8;
+
+/// The base branch's latest push jobs, read once per commit in one call.
+struct BaseHistory<'a, H: ?Sized> {
+    host: &'a H,
+    workspace: &'a Path,
+    base_branch: &'a str,
+    jobs: HashMap<String, Option<Vec<CiCommitJobEvidence>>>,
+}
+
+impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
+    /// The newest commit, from `start` back along first-parent history and
+    /// at most [`BASE_WALK_LIMIT`] commits, whose `job` ran to success or
+    /// failure, with that job. `None` when a same job has not concluded,
+    /// a commit lists that job more than once, a listing or the history
+    /// cannot be read, or no commit in the bound ran it to a result.
+    fn decisive(
+        &mut self,
+        process_env: &orbit_common::Env,
+        start: &str,
+        job: &CiCommitJobEvidence,
+    ) -> Option<(String, CiCommitJobEvidence)> {
+        let limit = format!("--max-count={BASE_WALK_LIMIT}");
+        let commits = git_output(
+            process_env,
+            self.workspace,
+            &["rev-list", "--first-parent", &limit, start],
+        )
+        .ok()?;
+        for commit in commits.split_whitespace() {
+            let (host, workspace, base_branch) = (self.host, self.workspace, self.base_branch);
+            let jobs = self
+                .jobs
+                .entry(commit.to_string())
+                .or_insert_with(|| latest_push_jobs(host, workspace, commit, base_branch))
+                .as_deref()?;
+            let matching = jobs
+                .iter()
+                .filter(|candidate| same_job(candidate, job))
+                .collect::<Vec<_>>();
+            match matching.as_slice() {
+                [] => {}
+                [found] if found.status.value() != Some(&CiJobStatus::Completed) => return None,
+                [found]
+                    if matches!(
+                        found.conclusion.value(),
+                        Some(CiJobConclusion::Success | CiJobConclusion::Failure)
+                    ) =>
+                {
+                    return Some((commit.to_string(), (*found).clone()));
+                }
+                [_] => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+}
 
 /// Compare every required failure with the base's latest push jobs. A green
 /// base needs no historical fork-point logs. A red base needs the same
@@ -43,9 +97,17 @@ const BASE_WALK_LIMIT: usize = 8;
 /// job, the failure is the candidate's: that check adds no refresh evidence
 /// and does not end the comparison. A required sibling that fails on the
 /// base with the same diagnostic is still a known-red base, and it wins.
-/// The result lists only those known-red checks. A base refresh still
-/// rebases onto the tip, which contains every green commit it names, so the
-/// reservation, ledger and push path stay those of a green tip.
+/// A known-red result's entries cover the examined checks that are not
+/// candidate-owned. A check the fork point and the base both passed is the
+/// candidate's and has no entry, even beside a red sibling. A red entry
+/// (`base_job`, `signature`, `base_commit`) proves the base fails that check
+/// with the head's normalized diagnostic. A `passing_job` entry proves only
+/// that the base passed the check while the fork point did not pass it; it
+/// proves no inherited failure, so consumers name the red entries alone. A
+/// base refresh still merges the tip, which contains every green commit it
+/// names, as one clean merge rather than a rebase. The reservation and ledger
+/// stay those of a green tip, and a conflicting merge is left to ordinary
+/// conflict recovery.
 ///
 /// The result is `None`, so the watcher decides, when no check is
 /// known-red and any of these holds: every required failure was
@@ -60,7 +122,9 @@ const BASE_WALK_LIMIT: usize = 8;
 /// [`unmoved_red_base`](super::unmoved_red_base) then holds instead of
 /// admitting a repair. Log-read failures instead return a typed gap: throttles
 /// retain the exact prerequisite identity and all reads share deadline_ms.
-pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<
+    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     head: &str,
@@ -94,18 +158,18 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: RuntimeHo
         };
         // Ambiguous workflow names, pending jobs and a history with no
         // result prove neither a passing base nor an inherited failure.
-        let Some((base_commit, base_job)) = history.decisive(tip, job) else {
+        let Some((base_commit, base_job)) = history.decisive(&host.process_env(), tip, job) else {
             return Ok(None);
         };
         if base_job.conclusion.value() == Some(&CiJobConclusion::Success) {
             let fork_point = fork_point.get_or_insert_with(|| {
-                git_output(workspace, &["merge-base", head, tip])
+                git_output(&host.process_env(), workspace, &["merge-base", head, tip])
                     .ok()
                     .map(|fork_point| fork_point.trim().to_string())
             });
             let fork_job = fork_point
                 .clone()
-                .and_then(|fork_point| history.decisive(&fork_point, job));
+                .and_then(|fork_point| history.decisive(&host.process_env(), &fork_point, job));
             if fork_job.as_ref().is_some_and(|(_, fork_point_job)| {
                 fork_point_job.conclusion.value() == Some(&CiJobConclusion::Success)
             }) {
@@ -158,7 +222,9 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: RuntimeHo
     // No known-red check, and either nothing to refresh or a candidate-owned
     // failure that must keep the ordinary repair. A green-base sibling alone
     // would be a base refresh; beside a candidate-owned check it is not.
-    if evidence.is_empty() || (!red && (candidate_owned || contains(workspace, tip, head))) {
+    if evidence.is_empty()
+        || (!red && (candidate_owned || contains(&host.process_env(), workspace, tip, head)))
+    {
         return Ok(None);
     }
     Ok(Some(
@@ -167,64 +233,9 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: RuntimeHo
     ))
 }
 
-/// The base branch's latest push jobs, read once per commit in one call.
-struct BaseHistory<'a, H: RuntimeHost + ?Sized> {
-    host: &'a H,
-    workspace: &'a Path,
-    base_branch: &'a str,
-    jobs: HashMap<String, Option<Vec<CiCommitJobEvidence>>>,
-}
-
-impl<H: RuntimeHost + ?Sized> BaseHistory<'_, H> {
-    /// The newest commit, from `start` back along first-parent history and
-    /// at most [`BASE_WALK_LIMIT`] commits, whose `job` ran to success or
-    /// failure, with that job. `None` when a same job has not concluded,
-    /// a commit lists that job more than once, a listing or the history
-    /// cannot be read, or no commit in the bound ran it to a result.
-    fn decisive(
-        &mut self,
-        start: &str,
-        job: &CiCommitJobEvidence,
-    ) -> Option<(String, CiCommitJobEvidence)> {
-        let limit = format!("--max-count={BASE_WALK_LIMIT}");
-        let commits = git_output(
-            self.workspace,
-            &["rev-list", "--first-parent", &limit, start],
-        )
-        .ok()?;
-        for commit in commits.split_whitespace() {
-            let (host, workspace, base_branch) = (self.host, self.workspace, self.base_branch);
-            let jobs = self
-                .jobs
-                .entry(commit.to_string())
-                .or_insert_with(|| latest_push_jobs(host, workspace, commit, base_branch))
-                .as_deref()?;
-            let matching = jobs
-                .iter()
-                .filter(|candidate| same_job(candidate, job))
-                .collect::<Vec<_>>();
-            match matching.as_slice() {
-                [] => {}
-                [found] if found.status.value() != Some(&CiJobStatus::Completed) => return None,
-                [found]
-                    if matches!(
-                        found.conclusion.value(),
-                        Some(CiJobConclusion::Success | CiJobConclusion::Failure)
-                    ) =>
-                {
-                    return Some((commit.to_string(), (*found).clone()));
-                }
-                [_] => {}
-                _ => return None,
-            }
-        }
-        None
-    }
-}
-
 /// The jobs of the latest push run of each workflow on `commit` of
 /// `base_branch`; `None` when they could not be read.
-fn latest_push_jobs<H: RuntimeHost + ?Sized>(
+fn latest_push_jobs<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     commit: &str,

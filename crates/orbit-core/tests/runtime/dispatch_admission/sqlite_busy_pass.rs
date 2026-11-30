@@ -7,9 +7,11 @@
 //! translation, so the pass is deferred like one held out by the task-commit
 //! file lock, not failed.
 
+use orbit_core::app::gc::test_support as gc;
 use std::time::Duration;
 
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
+use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
 use serde_json::json;
 
@@ -23,8 +25,8 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
     if !isolated(TEST) {
         return;
     }
-    use orbit_core::OrbitRuntime;
-    use orbit_store::contracts::RunResourceMinute;
+    use orbit_core::runtime::OrbitRuntime;
+    use orbit_store::contract::RunResourceMinute;
     use rusqlite::functions::FunctionFlags;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
@@ -49,10 +51,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         &store.connection(),
         &writer.sqlite_store().unwrap().connection()
     ));
-    let jobs = orbit_store::compose::workspace_job_run_store(
-        store.clone(),
-        runtime.workspace_id().unwrap(),
-    );
+    let jobs = orbit_core::runtime::JobRuns::shared(store.clone(), runtime.workspace_id().unwrap());
     let at = chrono::Utc::now() - chrono::Duration::days(40);
     let run = jobs
         .insert_job_run("task_auto_pipeline", 1, at, None, None)
@@ -68,24 +67,25 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
     .unwrap();
     // One delivery outside the retained cohort makes GC exercise both its
     // planning read and its deletion path.
-    use orbit_store::contracts::ResourceUsageStoreBackend;
     store
-        .record_run_resource_minute(&RunResourceMinute {
-            workspace_id: runtime.workspace_id().unwrap(),
-            run_id: run.run_id.clone(),
-            minute_index: 0,
-            minute_started_at: at,
-            task_id: task.id.clone(),
-            work_class: "change".into(),
-            complexity: Some("medium".into()),
-            resumed: false,
-            delivery_admitted_at: Some(at),
-            cpu_cores: 1.0,
-            cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-            memory_bytes: 1024,
-            samples: 1,
-            crew_model: Some("fixture-model".into()),
-            orbit_version: None,
+        .write(|tx| {
+            tx.resource_usage().put_run_minute(&RunResourceMinute {
+                workspace_id: runtime.workspace_id().unwrap(),
+                run_id: run.run_id.clone(),
+                minute_index: 0,
+                minute_started_at: at,
+                task_id: task.id.clone(),
+                work_class: "change".into(),
+                complexity: Some("medium".into()),
+                resumed: false,
+                delivery_admitted_at: Some(at),
+                cpu_cores: 1.0,
+                cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                memory_bytes: 1024,
+                samples: 1,
+                crew_model: Some("fixture-model".into()),
+                orbit_version: None,
+            })
         })
         .unwrap();
     store
@@ -116,7 +116,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
          WHERE j.run_id LIKE 'gc-history-%' AND m.run_id = ?1",
         [&run.run_id],
     ).unwrap();
-    let writer_jobs = orbit_store::compose::workspace_job_run_store(
+    let writer_jobs = orbit_core::runtime::JobRuns::shared(
         writer.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -134,19 +134,20 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
             .create_scalar_function("julianday", 1, FunctionFlags::SQLITE_UTF8, move |_| {
                 if !called_on_connection.swap(true, Ordering::SeqCst) {
                     let attempt = attempted.fetch_add(1, Ordering::SeqCst) + 1;
-                    let update = writer.run_tool_with_context(
-                        "orbit.task.update",
-                        json!({"id": task_id, "title": format!("updated during GC {attempt}")}),
-                        ToolContext {
-                            session_context: orbit_types::tool::ToolSessionContext {
-                                effective_capabilities: std::collections::BTreeSet::from([
-                                    orbit_types::tool::McpCapability::Operator,
-                                ]),
+                    let update = orbit_core::test_support::EngineHost::new(&writer)
+                        .run_tool_with_context(
+                            "orbit.task.update",
+                            json!({"id": task_id, "title": format!("updated during GC {attempt}")}),
+                            ToolContext {
+                                session_context: orbit_types::tool::ToolSessionContext {
+                                    effective_capabilities: std::collections::BTreeSet::from([
+                                        orbit_types::tool::McpCapability::Operator,
+                                    ]),
+                                    ..Default::default()
+                                },
                                 ..Default::default()
                             },
-                            ..Default::default()
-                        },
-                    );
+                        );
                     if let Err(error) = update {
                         failures
                             .lock()
@@ -174,7 +175,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
             Ok(())
         })
         .unwrap();
-    let report = runtime.gc_runs(true, None).unwrap();
+    let report = gc::gc_runs(&runtime, true, None).unwrap();
     assert!(
         report.resource_minutes[0].rows_removed > 0,
         "GC must exercise its deletion path"
@@ -225,13 +226,13 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let holder = rusqlite::Connection::open(database).unwrap();
     holder.execute_batch("BEGIN IMMEDIATE").unwrap();
     let input = json!({"run_id": drain, "max_active_leaf_runs": 2, "poll_sleep_seconds": 0});
-    let adoption = runtime.run_deterministic(
+    let adoption = orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
         "adopt_orphaned_deliveries",
         &json!({}),
         &input,
         ToolContext::default(),
     );
-    let admission = runtime.run_deterministic(
+    let admission = orbit_core::test_support::EngineHost::new(&runtime).run_deterministic(
         "classify_workspace_auto_tasks",
         &json!({}),
         &input,
@@ -242,10 +243,13 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let deferred = admission.expect("a busy deferral checkpoint must leave the loop alive");
     assert_eq!(deferred["pass_deferred"]["code"], "lock_busy", "{deferred}");
     assert_eq!(
-        runtime.show_job_run(&drain).unwrap().state.to_string(),
+        orbit_core::app::run::show_job_run(&runtime, &drain)
+            .unwrap()
+            .state
+            .to_string(),
         "running"
     );
-    let next = runtime
+    let next = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -272,10 +276,13 @@ fn a_drain_defers_an_admission_pass_held_out_by_a_sqlite_writer() {
         let (root, runtime, _repo) = runtime();
         seed(&runtime, Seed::default());
         let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-        let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-            root.path().join("home/.orbit"),
-            root.path().join("repo/.orbit"),
-        ))
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(
+                root.path().join("home/.orbit"),
+                root.path().join("repo/.orbit"),
+            ),
+        )
         .expect("host database path");
         let busy_timeout = Duration::from_millis(500);
         let (held, held_rx) = std::sync::mpsc::channel();
@@ -292,7 +299,7 @@ fn a_drain_defers_an_admission_pass_held_out_by_a_sqlite_writer() {
         });
         held_rx.recv().expect("the holder takes the lock");
 
-        let deferred = runtime
+        let deferred = orbit_core::test_support::EngineHost::new(&runtime)
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),

@@ -57,9 +57,11 @@ fn a_restricted_pull_drain_claims_only_allowed_crews_on_every_refill_and_resume(
         .finalize_job_run(&drain, JobRunState::Failed, Utc::now(), None)
         .unwrap();
     let resumed = pair.run_drain_with_input(input);
-    let mut state = pair.follower.read_run_state(&drain).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &drain)
+        .unwrap()
+        .unwrap();
     state.run_id = resumed.clone();
-    pair.follower.write_run_state(&resumed, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &resumed, &state).unwrap();
     let next_leaf = pair.running_leaf(&resumed, 1);
     pair.leaf_fails_with(&next_leaf, "candidate validation failed");
     for _ in 0..3 {
@@ -102,9 +104,7 @@ fn a_restricted_pull_drain_claims_only_allowed_crews_on_every_refill_and_resume(
             "{idle:#?}"
         );
     }
-    let window = pair
-        .follower
-        .pull_drain_crew_window(&resumed)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &resumed)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert_eq!(
@@ -199,19 +199,18 @@ fn an_unknown_or_blank_restriction_refuses_before_the_probe() {
             "must not be empty",
         ),
     ] {
-        let refused = pair
-            .follower
-            .submit_workspace_pull_run(
-                orbit_core::WorkspacePullRequest {
-                    selector: &selector,
-                    for_seconds: Some(60),
-                    max_active_leaf_runs: None,
-                    allowed_crews: &names,
-                    actor: None,
-                },
-                orbit_types::workflow::JobRunTrigger::cli(),
-            )
-            .expect_err("an invalid restriction refuses");
+        let refused = orbit_core::unit::distributed::submit_workspace_pull_run(
+            &pair.follower,
+            orbit_core::unit::distributed::WorkspacePullRequest {
+                selector: &selector,
+                for_seconds: Some(60),
+                max_active_leaf_runs: None,
+                allowed_crews: &names,
+                actor: None,
+            },
+            orbit_types::workflow::JobRunTrigger::cli(),
+        )
+        .expect_err("an invalid restriction refuses");
         assert!(refused.to_string().contains(expected), "{refused}");
     }
     assert!(pair.wire.calls("orbit.drain.probe").is_empty());

@@ -8,11 +8,10 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-use std::path::PathBuf;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use std::fs;
+use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {
@@ -38,11 +37,13 @@ impl Fixture {
         } else {
             temp.path().join("home/.orbit")
         };
+        let home = temp.path().join("home");
+        let repo = temp.path().join("repo");
         let fixture = Self {
-            home: temp.path().join("home"),
-            repo: temp.path().join("repo"),
-            root,
             _temp: temp,
+            home,
+            repo,
+            root,
         };
         fs::create_dir_all(&fixture.home).expect("home");
         fs::create_dir_all(&fixture.repo).expect("repo");
@@ -101,7 +102,13 @@ fn config_get_toml_only_table_names_the_config_files_to_read() {
     let fixture = Fixture::layered();
     let root = fixture.root.to_string_lossy().into_owned();
     for json in [true, false] {
-        let mut args = vec!["--root", &root, "config", "get", "workflow.agent_corpus"];
+        let mut args = vec![
+            "--root",
+            &root,
+            "config",
+            "get",
+            "workflow.tag_instructions",
+        ];
         if json {
             args.push("--json");
         }
@@ -113,7 +120,7 @@ fn config_get_toml_only_table_names_the_config_files_to_read() {
             assert_eq!(error["code"], "invalid_input");
         }
         for fact in [
-            "workflow.agent_corpus",
+            "workflow.tag_instructions",
             "TOML-only table",
             "<workspace>/.orbit/config.toml",
             "~/.orbit/config.toml",
@@ -255,6 +262,47 @@ fn config_set_under_root_refuses_without_workspace_layer_and_names_global() {
         written.contains("agent-main"),
         "--global must apply the edit the refusal pointed at: {written}"
     );
+}
+
+#[test]
+fn global_machine_web_public_url_can_be_set_read_and_validated() {
+    if crate::isolated_test::run_in_child(
+        "config_set_root::global_machine_web_public_url_can_be_set_read_and_validated",
+    ) {
+        return;
+    }
+    let fixture = Fixture::layered();
+    let root = fixture.root.to_string_lossy().into_owned();
+    let key = "machine.web.public_url";
+    let origin = "https://node.tailnet.ts.net";
+
+    fixture
+        .orbit(&["--root", &root, "config", "set", key, origin, "--global"])
+        .success();
+    let output = fixture
+        .orbit(&["--root", &root, "config", "get", key, "--json"])
+        .success()
+        .get_output()
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["value"], origin);
+
+    let before = fs::read(fixture.global_config()).unwrap();
+    let refused = fixture
+        .orbit(&[
+            "--root",
+            &root,
+            "config",
+            "set",
+            key,
+            "ftp://node.tailnet.ts.net",
+            "--global",
+        ])
+        .failure();
+    let error = String::from_utf8_lossy(&refused.get_output().stderr);
+    assert!(error.contains(key), "{error}");
+    assert!(error.contains("http or https origin"), "{error}");
+    assert_eq!(fs::read(fixture.global_config()).unwrap(), before);
 }
 
 /// Literal syntax, file preservation, init modes and confirmation output are
@@ -480,7 +528,8 @@ fn config_set_refusals_match_shared_admission_without_writes() {
     )
     .unwrap();
     let runtime =
-        orbit_core::OrbitRuntime::from_roots(&fixture.root, workspace.parent().unwrap()).unwrap();
+        orbit_core::runtime::OrbitRuntime::from_roots(&fixture.root, workspace.parent().unwrap())
+            .unwrap();
     for (key, value, flags, typed) in [
         (
             "workflow.base_brunch",
@@ -504,12 +553,12 @@ fn config_set_refusals_match_shared_admission_without_writes() {
         } else {
             orbit_config::ConfigScope::Global
         };
-        let expected = orbit_core::application::config::set_key(
+        let expected = orbit_core::app::config::set_key(
             &runtime,
             key,
             &typed,
             scope,
-            orbit_core::application::config::ConfigWriteInit::RequireExisting,
+            orbit_core::app::config::ConfigWriteInit::RequireExisting,
         )
         .unwrap_err()
         .to_string();
@@ -530,9 +579,11 @@ fn config_set_refusals_match_shared_admission_without_writes() {
             before
         );
     }
-    let events = runtime
-        .list_audit_events_filtered(&orbit_core::AuditEventFilter::default())
-        .unwrap();
+    let events = orbit_core::app::audit::list_audit_events_filtered(
+        &runtime,
+        &orbit_core::test_support::fixture_store::AuditEventFilter::default(),
+    )
+    .unwrap();
     assert!(
         events
             .iter()

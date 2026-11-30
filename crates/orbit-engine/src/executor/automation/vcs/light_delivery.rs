@@ -9,8 +9,6 @@
 //! task's history; a claimed leaf cannot write history, so its owner records
 //! the decision when it accepts the handoff.
 
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
@@ -18,14 +16,16 @@ use orbit_types::task::{
     GuardOutcome, LIGHT_DELIVERY_PATHS_KEY, LightDeliveryDecision, LightDeliveryJudgement,
     RecordedLightDeliveryDecision, ReviewSkipProfile,
 };
-
-use crate::context::{RuntimeHost, TaskAutomationUpdate};
+use std::path::Path;
 
 use super::baseline::in_detached_worktree;
 use super::git::{git_output_paths, git_run_bytes};
 use super::required::command::run_required_command;
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
 use super::worktree::scratch_checkout_path;
+use crate::context::{
+    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 /// Ceiling for one review-skip guard run.
 const GUARD_TIMEOUT_MS: u64 = 5 * 60 * 1000;
@@ -39,12 +39,20 @@ const GUARD_WORKTREE_DIR: &str = "orbit-review-skip-guard";
 /// Returns an error when `allow` holds an invalid glob or Git cannot diff the
 /// two commits.
 pub fn judge_light_delivery(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     base: &str,
     head: &str,
     allow: &[String],
 ) -> Result<LightDeliveryJudgement, OrbitError> {
-    judge_light_delivery_with_key(workspace, base, head, allow, LIGHT_DELIVERY_PATHS_KEY)
+    judge_light_delivery_with_key(
+        process_env,
+        workspace,
+        base,
+        head,
+        allow,
+        LIGHT_DELIVERY_PATHS_KEY,
+    )
 }
 
 /// [`judge_light_delivery`] against `allow`, naming `key` in a refusal.
@@ -53,6 +61,7 @@ pub fn judge_light_delivery(
 /// Returns an error when `allow` holds an invalid glob or Git cannot diff the
 /// two commits.
 pub fn judge_light_delivery_with_key(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     base: &str,
     head: &str,
@@ -61,6 +70,7 @@ pub fn judge_light_delivery_with_key(
 ) -> Result<LightDeliveryJudgement, OrbitError> {
     let filter = PathFilter::new(key, allow)?;
     let changed = git_output_paths(
+        process_env,
         workspace,
         &[
             "diff",
@@ -81,7 +91,9 @@ pub fn judge_light_delivery_with_key(
 
 /// The decision for `tag` over `task_ids` and the candidate `head` on
 /// `base`, or `None` when no delivered task carries the tag.
-pub(super) fn light_delivery_decision<H: RuntimeHost + ?Sized>(
+pub(super) fn light_delivery_decision<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -104,6 +116,7 @@ pub(super) fn light_delivery_decision<H: RuntimeHost + ?Sized>(
         return Ok(None);
     }
     let judgement = judge_light_delivery(
+        &host.process_env(),
         workspace,
         base,
         head,
@@ -119,7 +132,9 @@ pub(super) fn light_delivery_decision<H: RuntimeHost + ?Sized>(
 ///
 /// # Errors
 /// Returns an error when a task cannot be read or Git cannot diff.
-pub fn review_skip_decision<H: RuntimeHost + ?Sized>(
+pub fn review_skip_decision<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -143,8 +158,14 @@ pub fn review_skip_decision<H: RuntimeHost + ?Sized>(
         return Ok(None);
     }
     let profile_key = ReviewSkipProfile::paths_key(tag);
-    let judgement =
-        judge_light_delivery_with_key(workspace, base, head, &profile.paths, &profile_key)?;
+    let judgement = judge_light_delivery_with_key(
+        &host.process_env(),
+        workspace,
+        base,
+        head,
+        &profile.paths,
+        &profile_key,
+    )?;
     let all_tagged = tagged
         .iter()
         .all(|(_, tags)| tags.iter().any(|carried| carried == tag));
@@ -176,7 +197,7 @@ pub fn review_skip_decision<H: RuntimeHost + ?Sized>(
 /// Returns an error only when the guard cannot be materialized outside
 /// the checkout or `head` cannot be checked out; a missing or failing
 /// guard is a [`GuardOutcome`].
-pub fn run_review_skip_guard<H: RuntimeHost + ?Sized>(
+pub fn run_review_skip_guard<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     base: &str,
@@ -186,6 +207,7 @@ pub fn run_review_skip_guard<H: RuntimeHost + ?Sized>(
 ) -> Result<GuardOutcome, OrbitError> {
     let spec = format!("{base}:{guard}");
     let outcome = git_run_bytes(
+        &host.process_env(),
         workspace,
         &["cat-file", "-p", "--end-of-options", &spec],
         None,
@@ -230,25 +252,35 @@ pub fn run_review_skip_guard<H: RuntimeHost + ?Sized>(
     let key = orbit_common::security::release::sha256_hex(
         format!("{}\0{head}\0{tag}", std::process::id()).as_bytes(),
     );
-    let worktree =
-        scratch_checkout_path(workspace, &format!("{GUARD_WORKTREE_DIR}-{}", &key[..16]))?;
-    let run = in_detached_worktree(workspace, &worktree, head, |checkout| {
-        // Held until the run ends, so worktree GC cannot reclaim the host
-        // target underneath it and can once the checkout is gone.
-        let _lease = if host
-            .validation_subprocess_environment()
-            .build_output_env
-            .is_empty()
-        {
-            None
-        } else {
-            Some(lease_scratch_host_target(
-                checkout,
-                ScratchHostTarget::HostEvidence,
-            )?)
-        };
-        run_required_command(host, checkout, &command, None, GUARD_TIMEOUT_MS)
-    })??;
+    let worktree = scratch_checkout_path(
+        &host.process_env(),
+        workspace,
+        &format!("{GUARD_WORKTREE_DIR}-{}", &key[..16]),
+    )?;
+    let run = in_detached_worktree(
+        &host.process_env(),
+        workspace,
+        &worktree,
+        head,
+        |checkout| {
+            // Held until the run ends, so worktree GC cannot reclaim the host
+            // target underneath it and can once the checkout is gone.
+            let _lease = if host
+                .validation_subprocess_environment()
+                .build_output_env
+                .is_empty()
+            {
+                None
+            } else {
+                Some(lease_scratch_host_target(
+                    &host.process_env(),
+                    checkout,
+                    ScratchHostTarget::HostEvidence,
+                )?)
+            };
+            run_required_command(host, checkout, &command, None, GUARD_TIMEOUT_MS)
+        },
+    )??;
     if run.passed {
         Ok(GuardOutcome::Passed)
     } else if run.timed_out {
@@ -268,7 +300,7 @@ fn shell_quote(value: &str) -> String {
 
 /// Record `decision` in each delivered task's history unless the task's
 /// latest entry already records it, so a retried step records it once.
-pub(super) fn record_light_delivery<H: RuntimeHost + ?Sized>(
+pub(super) fn record_light_delivery<H: RunLifecycle + ?Sized>(
     host: &H,
     task_ids: &[String],
     decision: &LightDeliveryDecision,

@@ -3,7 +3,6 @@
 
 use std::io::Write;
 use std::path::Path;
-
 use tempfile::TempPath;
 
 use super::super::dispatcher::DispatchError;

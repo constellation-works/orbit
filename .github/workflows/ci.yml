@@ -12,7 +12,7 @@ on:
 # narrowing must account for an untested previous tip (see the scope job).
 # A workflow_dispatch run falls through to the per-run group below, so a
 # deploy-candidate dispatch for a chosen SHA is never queued behind, replaced
-# or cancelled by later agent-main pushes (see docs/DEVELOPMENT.md, Hosted CI).
+# or cancelled by later agent-main pushes (see docs/development/hosted-ci.md).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('push-{0}', github.ref) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -186,7 +186,7 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
-          # The removed-dashboard-label guard compares against the event base.
+          # The removed-dashboard-label and removed-code-identifier guards compare against the event base.
           fetch-depth: 0
 
       # Orchestration follows the workflow revision; candidate checks stay at the PR head.
@@ -231,6 +231,10 @@ jobs:
         with:
           path: .tool-cache/ripgrep-${{ env.RIPGREP_VERSION }}-${{ env.RIPGREP_LINUX_SHA256 }}/archive
           key: orbit-tool-ripgrep-${{ runner.os }}-linux-x86_64-${{ env.RIPGREP_VERSION }}-${{ env.RIPGREP_LINUX_SHA256 }}
+      - &guard-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "^22.23.4"
       - name: Run static repository guards
         env:
           CI_TEST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before || '' }}
@@ -326,7 +330,7 @@ jobs:
           targets: aarch64-apple-darwin
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -563,16 +567,11 @@ jobs:
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
-          # Body-history completeness needs every first-parent asset revision,
-          # and pull request self-test selection diffs against the base.
+          # Pull request self-test selection diffs against the base. The body
+          # history check uses saved fixtures for revisions missing in a shallow clone.
           fetch-depth: 0
 
       - *workflow-ci
-
-      - name: Check bundled auto-task body history
-        run: |
-          scripts/require-python.sh --yaml
-          python3 scripts/update-auto-task-body-history.py --check
 
       - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
         with:
@@ -580,7 +579,7 @@ jobs:
           components: rustfmt, clippy
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -733,13 +732,17 @@ jobs:
         timeout-minutes: 10
         run: bash .orbit/tmp/workflow-ci/scripts/ci-probe-bubblewrap.sh
 
+      - *guard-node
       - name: Run CI guardrails
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Pull requests run the self-tests whose inputs changed against the
           # base; a push runs every self-test.
           CI_SELF_TESTS: ${{ github.event_name == 'pull_request' && 'changed' || 'all' }}
-          CI_TEST_BASE: ${{ github.event.pull_request.base.sha }}
+          # A push checks the range it pushed, from `before` to the new tip. An
+          # all-zero `before` (a new branch) has no base, so the base stays empty
+          # and the gates fall back to agent-main as they did before.
+          CI_TEST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
         run: |
           set -euo pipefail
           TIMEFORMAT='guardrails_seconds=%R'
@@ -776,7 +779,8 @@ jobs:
       - name: Run CI QA guardrails
         env:
           CI_SELF_TESTS: ${{ github.event_name == 'pull_request' && 'changed' || 'all' }}
-          CI_TEST_BASE: ${{ github.event.pull_request.base.sha }}
+          # The same push base as the core guardrails job (see above).
+          CI_TEST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
         run: |
           set -euo pipefail
           TIMEFORMAT='qa_guardrails_seconds=%R'
@@ -798,7 +802,7 @@ jobs:
       # directly. Every unit this job compiles is a workspace member chained
       # through clippy-driver, which sccache cannot cache, and rust-cache
       # restores every dependency, so a compiler-object cache had no work
-      # (docs/runbooks/compiler-cache.md#ordinary-linux-ci).
+      # (docs/runbooks/RB-05-compiler-cache.md#ordinary-linux-ci).
       ORBIT_COMPILER_CACHE: "0"
     steps:
       - name: Admit runner disk space
@@ -848,7 +852,7 @@ jobs:
           components: clippy
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -885,13 +889,31 @@ jobs:
         id: workspace-test-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          path: ${{ runner.temp }}/workspace-test-outputs.tar.zst
+          key: v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/with-test-build-lint.sh', 'scripts/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            v2-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/with-test-build-lint.sh', 'scripts/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
+
+      # Keep the prior target cache available until a protected push has
+      # published a packed entry for this build-input identity.
+      - name: Restore legacy workspace test outputs
+        if: ${{ steps.workspace-test-cache.outputs.cache-matched-key == '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
           path: target
           key: v1-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/with-test-build-lint.sh', 'scripts/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
             v1-workspace-tests-${{ runner.os }}-rust-1.98.1-${{ hashFiles('Cargo.toml', 'Cargo.lock', '.cargo/config.toml', 'scripts/with-test-build-lint.sh', 'scripts/ci-workspace-cache.py', 'crates/*/Cargo.toml') }}-
 
       - name: Verify cached workspace inputs
-        run: python3 .orbit/tmp/workflow-ci/scripts/ci-workspace-cache.py restore --workspace "$GITHUB_WORKSPACE"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/workspace-test-outputs.tar.zst"
+          if [[ -f "$archive" ]]; then
+            TIMEFORMAT='workspace_cache_unpack_seconds=%R'
+            time { zstd -q -dc -M512MB "$archive" | tar -xf - -C "$GITHUB_WORKSPACE"; }
+          fi
+          python3 .orbit/tmp/workflow-ci/scripts/ci-workspace-cache.py restore --workspace "$GITHUB_WORKSPACE"
 
       # Each public pinned download retries transient responses until its 60s
       # deadline is spent; there is no fixed attempt count. Attempt diagnostics
@@ -943,24 +965,16 @@ jobs:
           TIMEFORMAT='test_build_seconds=%R'
           time ./scripts/ci-guardrails.sh --test-archive "$RUNNER_TEMP/nextest-archive.tar.zst"
           ls -l "$RUNNER_TEMP/nextest-archive.tar.zst"
-          python3 .orbit/tmp/workflow-ci/scripts/ci-workspace-cache.py capture --workspace "$GITHUB_WORKSPACE"
-
-      # Repeated linked executables extend beyond nextest's default 2 MiB
-      # compression window. Use a larger window only for transfer, split into
-      # NEXTEST_ARCHIVE_PARTS byte ranges; the original archive remains here
-      # for the partition proof below.
-      - name: Pack nextest archive for transfer
-        run: python3 .orbit/tmp/workflow-ci/scripts/ci-repack-nextest.py pack "$RUNNER_TEMP/nextest-archive.tar.zst" "$RUNNER_TEMP/nextest-transfer.tar.zst" --parts "$NEXTEST_ARCHIVE_PARTS"
 
       # The partition proof reads only the original archive, never the
-      # transfer parts, so it runs while the network-bound uploads below do
-      # instead of after them: every test job waits for this whole job, and
-      # the proof took 7-11 s of it hosted. The background subshell itself
-      # inherits an exclusive lock acquired before it starts and holds it
-      # until it has recorded the proof's status and exited. Acquiring it
-      # before forking prevents the later wait from overtaking the worker.
-      # "Prove the shards cover every test" blocks on that lock, prints the
-      # proof's output and exits with its status.
+      # transfer parts, so it starts as soon as the archive exists and runs
+      # concurrently with both the transfer repack and the uploads below
+      # instead of waiting behind repack (where it trailed the last upload by
+      # 3-5 s hosted). The background subshell itself inherits an exclusive lock
+      # acquired before it starts and holds it until it has recorded the proof's
+      # status and exited. Acquiring it before forking prevents the later wait
+      # from overtaking the worker. "Prove the shards cover every test" blocks on
+      # that lock, prints the proof's output and exits with its status.
       - name: Start the shard coverage proof
         env:
           CI_TEST_SCOPE: ${{ needs.scope.outputs.mode }}
@@ -975,6 +989,13 @@ jobs:
             ./scripts/ci-guardrails.sh --test-partitions "$RUNNER_TEMP/nextest-archive.tar.zst" || status=$?
             echo "$status" >"$proof/status"
           ) >"$proof/output" 2>&1 </dev/null &
+
+      # Repeated linked executables extend beyond nextest's default 2 MiB
+      # compression window. Use a larger window only for transfer, split into
+      # NEXTEST_ARCHIVE_PARTS byte ranges; the original archive remains intact
+      # for the concurrent partition proof started above.
+      - name: Pack nextest archive for transfer
+        run: python3 .orbit/tmp/workflow-ci/scripts/ci-repack-nextest.py pack "$RUNNER_TEMP/nextest-archive.tar.zst" "$RUNNER_TEMP/nextest-transfer.tar.zst" --parts "$NEXTEST_ARCHIVE_PARTS"
 
       # The transfer is already zstd-compressed. The steps run in order; the
       # test jobs `needs:` this job, so they start once all of it has finished.
@@ -1046,11 +1067,21 @@ jobs:
           fi
           exit "$(cat "$proof/status")"
 
+      # The wider history compresses repeated linked sections across the
+      # test executables before actions/cache wraps the file for storage.
+      - name: Pack workspace test outputs
+        if: ${{ github.event_name == 'push' && steps.workspace-test-cache.outputs.cache-hit != 'true' }}
+        run: |
+          set -euo pipefail
+          python3 .orbit/tmp/workflow-ci/scripts/ci-workspace-cache.py capture --workspace "$GITHUB_WORKSPACE"
+          TIMEFORMAT='workspace_cache_pack_seconds=%R'
+          time { tar -cf - target | zstd -q -c -3 --long=29 -T0 > "$RUNNER_TEMP/workspace-test-outputs.tar.zst"; }
+
       - name: Save workspace test outputs
         if: ${{ github.event_name == 'push' && steps.workspace-test-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target
+          path: ${{ runner.temp }}/workspace-test-outputs.tar.zst
           key: ${{ steps.workspace-test-cache.outputs.cache-primary-key }}
 
       - name: Report disk usage
@@ -1108,6 +1139,31 @@ jobs:
             exit 1
           fi
 
+      # [ORB-28514] The pinned toolchain download (6.4-9.9 s, median 7.5 s over
+      # the 26 test jobs of runs 45578312611 and 45583145947) needs neither the
+      # checkout nor the archive, so it runs beside both. This step starts the
+      # same `rustup toolchain install` the pinned action ran, in the
+      # background, and holds an exclusive lock on fd 9 until the install has
+      # recorded its status (the shard coverage proof's pattern in Test build).
+      # "Finish the pinned toolchain install" blocks on that lock before any
+      # step that needs `cargo`, prints the install's output and exits with its
+      # status. Keep the version equal to `rust-toolchain.toml` and the pinned
+      # action's `toolchain` elsewhere in this file.
+      - name: Start the pinned toolchain install
+        run: |
+          set -euo pipefail
+          install="$RUNNER_TEMP/toolchain-install"
+          mkdir "$install"
+          exec 9>"$install/lock"
+          flock 9
+          (
+            status=0
+            export RUSTUP_PERMIT_COPY_RENAME=1
+            { rustup toolchain install 1.98.1 --profile minimal --no-self-update &&
+              rustup default 1.98.1; } || status=$?
+            echo "$status" >"$install/status"
+          ) >"$install/output" 2>&1 </dev/null &
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # On pull_request, use the PR head SHA: not the branch name
@@ -1120,9 +1176,67 @@ jobs:
 
       - *workflow-ci
 
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # Rust 1.98.1
+      # A pattern downloads every matching artifact concurrently, one stream
+      # each, and verifies each artifact's digest. Of 240 shard first attempts
+      # in 20 full-scope runs (2026-11-20), every one took 1.95-31.81 s (median
+      # 4.6, p90 11.2, p99 22.2) and ended within 0.2 s of the action's own
+      # "Download artifact has finished successfully" line. Two earlier stalls
+      # had the same four-part shape: run 44227650517 held one part for 647 s,
+      # and run 44317809505 sat 167 s after that line. Each attempt therefore
+      # has one minute, about twice the measured maximum, so a stalled attempt
+      # costs at most 60 s of the 180 s the three attempts can spend
+      # (docs/design-patterns/test_strategy.md). Retry failures and timeouts up
+      # to twice, using a fresh directory each time so extraction cannot pick
+      # up a part from a failed attempt.
+      - name: Download nextest archive
+        id: nextest-archive-download
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          toolchain: "1.98.1"
+          pattern: nextest-archive-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/nextest-archive-1
+
+      - name: Download nextest archive attempt 2
+        id: nextest-archive-download-2
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nextest-archive-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/nextest-archive-2
+
+      - name: Download nextest archive attempt 3
+        id: nextest-archive-download-3
+        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-archive-download-2.outcome == 'failure' }}
+        timeout-minutes: 1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: nextest-archive-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/nextest-archive-3
+
+      # [ORB-28514] The toolchain finished installing while the checkout and the
+      # archive download ran. Everything below that needs `cargo` follows this
+      # step; a failed install fails the job here, with its own output and status.
+      - name: Finish the pinned toolchain install
+        run: |
+          set -euo pipefail
+          install="$RUNNER_TEMP/toolchain-install"
+          flock "$install/lock" true
+          cat "$install/output"
+          if [[ ! -s "$install/status" ]]; then
+            echo "toolchain install ended without an exit status" >&2
+            exit 1
+          fi
+          status="$(cat "$install/status")"
+          if [[ "$status" != 0 ]]; then
+            exit "$status"
+          fi
+          rustc --version --verbose
 
       - name: Restore cargo-nextest archive cache
         id: nextest-tool-cache
@@ -1204,49 +1318,6 @@ jobs:
           path: .tool-cache/uv-${{ env.UV_VERSION }}-${{ env.UV_LINUX_SHA256 }}/archive
           key: orbit-tool-uv-${{ runner.os }}-linux-x86_64-${{ env.UV_VERSION }}-${{ env.UV_LINUX_SHA256 }}
       - *bubblewrap-probe
-
-      # A pattern downloads every matching artifact concurrently, one stream
-      # each, and verifies each artifact's digest. Of 240 shard first attempts
-      # in 20 full-scope runs (2026-11-20), every one took 1.95-31.81 s (median
-      # 4.6, p90 11.2, p99 22.2) and ended within 0.2 s of the action's own
-      # "Download artifact has finished successfully" line. Two earlier stalls
-      # had the same four-part shape: run 44227650517 held one part for 647 s,
-      # and run 44317809505 sat 167 s after that line. Each attempt therefore
-      # has one minute, about twice the measured maximum, so a stalled attempt
-      # costs at most 60 s of the 180 s the three attempts can spend
-      # (docs/design-patterns/test_strategy.md). Retry failures and timeouts up
-      # to twice, using a fresh directory each time so extraction cannot pick
-      # up a part from a failed attempt.
-      - name: Download nextest archive
-        id: nextest-archive-download
-        timeout-minutes: 1
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: nextest-archive-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/nextest-archive-1
-
-      - name: Download nextest archive attempt 2
-        id: nextest-archive-download-2
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 1
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: nextest-archive-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/nextest-archive-2
-
-      - name: Download nextest archive attempt 3
-        id: nextest-archive-download-3
-        if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-archive-download-2.outcome == 'failure' }}
-        timeout-minutes: 1
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: nextest-archive-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/nextest-archive-3
 
       # An unsuccessful last attempt fails the job before extraction. The
       # action reports download-path after it verifies the downloaded parts.
@@ -1386,6 +1457,33 @@ jobs:
           fi
           cargo nextest run --profile ci --no-fail-fast "${reuse[@]}" \
             -E 'package(orbit-exec) & test(/^linux_landlock::tests::ruleset::/)'
+
+      # Require the public CLI permission-denial regression on an ordinary
+      # user. The isolated child forwards skip notices to nextest's output.
+      - name: Unreadable search index gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-cli')) }}
+        run: |
+          set -euo pipefail
+          if [[ $(id -u) -eq 0 ]]; then
+            echo "Unreadable search index gate requires a non-root user" >&2
+            exit 1
+          fi
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-cli) & test(=doctor::search_index_doctor_warns_when_a_fresh_index_file_is_unreadable)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 1 ]]; then
+            echo "Unreadable search index gate expected one test, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/unreadable-index-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/unreadable-index-gate.log"; then
+            echo "Unreadable search index gate skipped or deferred coverage" >&2
+            exit 1
+          fi
 
   test-2:
     needs: [pr-state, scope, test-build]

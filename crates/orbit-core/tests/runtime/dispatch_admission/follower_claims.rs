@@ -1,7 +1,7 @@
 //! Follower claims hold their frozen surface before a local run is created.
 
 use super::*;
-use orbit_store::contracts::{
+use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
 
@@ -45,7 +45,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
     let workspace_id = runtime.workspace_id().unwrap();
     let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before = runtime.list_job_runs(Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let explicit = list_backlog_tasks(&runtime, json!({"task_ids": [queued.id]}));
@@ -86,7 +86,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         );
     }
     assert_eq!(
-        runtime.list_job_runs(Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "held admission passes must create no run, including failed runs"
     );
@@ -165,7 +165,7 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
     let workspace_id = runtime.workspace_id().unwrap();
     let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before = runtime.list_job_runs(Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let discovery = list_backlog_tasks(&runtime, json!({}));
@@ -201,7 +201,7 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
         );
     }
     assert_eq!(
-        runtime.list_job_runs(Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "a task the work-start guard refuses must create no run"
     );
@@ -289,6 +289,62 @@ fn assert_no_diff_follower_claim_allows_admission(queued_tags: &[&str]) {
         false,
         "a no-diff claim still holds its own task: {readiness:#}"
     );
+}
+
+/// Admission and the transition used by worktree setup must agree on the
+/// same frozen claim for both kinds of holder.
+#[test]
+fn admission_and_worktree_start_agree_on_claim_holder_tags() {
+    if !isolated(
+        "dispatch_admission::follower_claims::admission_and_worktree_start_agree_on_claim_holder_tags",
+    ) {
+        return;
+    }
+    for no_diff in [false, true] {
+        let (_root, runtime, repo) = runtime();
+        write_files(&repo, &["shared.rs", "other.rs"]);
+        let tags = if no_diff {
+            &["no-diff-expected"][..]
+        } else {
+            &[]
+        };
+        let holder = seed(
+            &runtime,
+            Seed::named("holder").tags(tags).files(&["other.rs"]),
+        );
+        let queued = seed(&runtime, Seed::named("queued").files(&["shared.rs"]));
+        let claim = seed_follower_claim(&runtime, &holder.id);
+        let listing = list_backlog_tasks(&runtime, json!({"task_ids": [queued.id]}));
+        let admitted_by_drain = admitted(&listing).contains(&queued.id);
+        if !no_diff {
+            let excluded = excluded_entry(&listing, &queued.id);
+            assert_eq!(excluded["reason"], "context_lock_conflict");
+            assert_eq!(excluded["conflicts"][0]["locking_task_id"], holder.id);
+            assert!(
+                excluded["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&claim.run_context.run_id)
+            );
+        }
+        let start = RunLifecycle::admit_task_for_workflow(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &queued.id,
+            "worktree_setup",
+        );
+        assert_eq!(
+            admitted_by_drain,
+            start.is_ok(),
+            "listing: {listing:#}, start: {start:?}"
+        );
+        assert_eq!(admitted_by_drain, no_diff);
+        if let Err(error) = start {
+            assert!(
+                error.to_string().contains("overlaps an execution claim"),
+                "{error}"
+            );
+        }
+    }
 }
 
 /// A running follower claim with an expired reservation and a frozen surface

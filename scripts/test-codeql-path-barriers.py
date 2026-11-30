@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -45,7 +46,41 @@ CASES = [
 ]
 
 
+def defining_callable_path(function: str) -> str:
+    """Return the canonical `orbit_core` path of the one source file defining `function`."""
+    source = ROOT / "crates/orbit-core/src"
+    pattern = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+{re.escape(function)}\b", re.M)
+    found = [path for path in sorted(source.rglob("*.rs"))
+             if pattern.search(path.read_text(encoding="utf-8"))]
+    if len(found) != 1:
+        raise RuntimeError(f"expected one definition of {function}; got {found}")
+    parts = list(found[0].relative_to(source).with_suffix("").parts)
+    if parts[-1] in ("mod", "lib"):
+        parts.pop()
+    return "::".join(["orbit_core", *parts, function])
+
+
 def main() -> None:
+    production_models = (ROOT / ".github/codeql/extensions/orbit-rust-path-validation"
+                         / "path-validation.yaml").read_text(encoding="utf-8")
+    worker_filename_models = re.findall(
+        r'- \[\s*"([^"]*pipeline_worker_file_name)"\s*,\s*"([^"]+)"\s*,\s*'
+        r'"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\]',
+        production_models,
+    )
+    expected_worker_filename_model = (
+        defining_callable_path("pipeline_worker_file_name"),
+        "ReturnValue",
+        "path-injection",
+        "manual",
+    )
+    if worker_filename_models != [expected_worker_filename_model]:
+        raise RuntimeError(
+            "worker filename model must name its defining module with the existing "
+            f"ReturnValue scope; expected {[expected_worker_filename_model]}, "
+            f"got {worker_filename_models}"
+        )
+
     scratch = ROOT / ".orbit/tmp"
     scratch.mkdir(parents=True, exist_ok=True)
     fixture = Path(tempfile.mkdtemp(prefix="codeql-path-barriers-", dir=scratch))
@@ -57,6 +92,8 @@ def main() -> None:
     (fixture / "Cargo.toml").write_text(
         '[package]\nname = "orbit_barrier_probe"\nversion = "0.0.0"\n'
         'edition = "2021"\n\n[workspace]\n', encoding="utf-8")
+    (fixture / ".gitignore").write_text(
+        ".orbit/\ntarget/\nCargo.lock\nrunner.log\n", encoding="utf-8")
     (fixture / ".github/codeql/codeql-config.yml").write_text(
         'name: barrier-probe\npaths-ignore:\n  - ".orbit/**"\n  - "target/**"\n',
         encoding="utf-8")

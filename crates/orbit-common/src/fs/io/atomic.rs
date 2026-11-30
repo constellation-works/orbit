@@ -8,7 +8,163 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{create_new_private_file, create_private_dir_all};
 
+/// Set to `1` to make durability syncs no-ops in a debug build's test run.
+///
+/// `.cargo/config.toml` sets it for every process Cargo launches, so test
+/// binaries and the `orbit` children they spawn inherit it. On macOS each
+/// sync is an `F_FULLFSYNC` that flushes the whole drive's write cache, and
+/// concurrent suites queue behind each other's flushes. A test process loses
+/// nothing by skipping them: only a power loss or kernel crash can observe a
+/// missing sync. Release builds ignore the variable.
+pub use crate::env_vars::ORBIT_TEST_RELAXED_DURABILITY as RELAXED_DURABILITY_ENV;
+
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+static RELAXED_DURABILITY: OnceLock<bool> = OnceLock::new();
+
+/// Live [`crate::test_env::require_durable_syncs`] guards. Any one of them
+/// restores real syncs process-wide.
+pub(crate) static DURABLE_SYNC_HOLDS: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// Durability syncs requested on this thread, relaxed or not.
+    static DURABILITY_SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// A staged write that can be committed or dropped. Useful when a caller
+/// needs to perform additional validation between staging and commit.
+///
+/// Drop before `commit()` removes the temp file.
+pub struct StagedTextFile {
+    target_path: PathBuf,
+    temp_path: PathBuf,
+    parent_dir: Option<File>,
+    sync_parent: bool,
+    committed: bool,
+}
+
+impl StagedTextFile {
+    /// Stage a durable write. `commit()` renames and fsyncs the parent dir.
+    pub fn new(target_path: &Path, content: &str) -> io::Result<Self> {
+        Self::new_internal(target_path, content.as_bytes(), true)
+    }
+
+    fn new_internal(target_path: &Path, content: &[u8], durable: bool) -> io::Result<Self> {
+        Self::new_internal_with_permissions(target_path, content, durable, true)
+    }
+
+    fn new_internal_with_permissions(
+        target_path: &Path,
+        content: &[u8],
+        durable: bool,
+        preserve_existing_permissions: bool,
+    ) -> io::Result<Self> {
+        Self::stage_with(
+            target_path,
+            durable,
+            preserve_existing_permissions,
+            |file| file.write_all(content),
+        )
+    }
+
+    fn stage_with<F>(
+        target_path: &Path,
+        durable: bool,
+        preserve_existing_permissions: bool,
+        write: F,
+    ) -> io::Result<Self>
+    where
+        F: FnOnce(&mut File) -> io::Result<()>,
+    {
+        let parent = target_path.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no parent dir for {}", target_path.display()),
+            )
+        })?;
+        create_private_dir_all(parent)?;
+        let canonical_target = validated_atomic_target(target_path)?;
+        let canonical_parent = canonical_target.parent().ok_or_else(|| {
+            io::Error::other("validated atomic target is missing its parent directory")
+        })?;
+
+        let temp_path = temp_path_for(&canonical_target);
+        let mut file = create_new_private_file(&temp_path)?;
+        let mut cleanup = TempFileCleanup::new(temp_path.clone());
+
+        if preserve_existing_permissions && let Ok(metadata) = fs::metadata(&canonical_target) {
+            fs::set_permissions(&temp_path, metadata.permissions())?;
+        }
+
+        write(&mut file)?;
+        if durable {
+            sync_file(&file)?;
+        }
+        drop(file);
+
+        let parent_dir = durable.then(|| File::open(canonical_parent)).transpose()?;
+
+        cleanup.disarm();
+
+        Ok(Self {
+            target_path: canonical_target,
+            temp_path,
+            parent_dir,
+            sync_parent: durable,
+            committed: false,
+        })
+    }
+
+    /// Rename the staged file into place. A durable write can report a directory sync failure
+    /// after the rename succeeded.
+    pub fn commit(&mut self) -> io::Result<()> {
+        fs::rename(&self.temp_path, &self.target_path)?;
+        self.committed = true;
+        if self.sync_parent {
+            let Some(parent_dir) = self.parent_dir.as_ref() else {
+                return Err(io::Error::other(
+                    "durable staged file is missing its parent directory handle",
+                ));
+            };
+            sync_parent_dir(parent_dir)?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StagedTextFile {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let _ = fs::remove_file(&self.temp_path);
+    }
+}
+
+/// Removes a newly-created staging file if setup or writing fails before the
+/// staged file can take ownership of cleanup.
+struct TempFileCleanup {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TempFileCleanup {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempFileCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
 
 /// Atomically write `content` to `path`, then fsync the parent directory so
 /// the rename survives a crash. Creates parent directories as needed.
@@ -32,12 +188,23 @@ pub(crate) fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Res
 
 /// Atomically save private text beneath a root using a relative directory.
 /// Refuses symlinked directory components, traversal and non-file names.
-#[cfg(unix)]
 pub fn write_private_text_beneath(
     root: &Path,
     directory: &Path,
     name: &str,
     content: &str,
+) -> io::Result<()> {
+    write_private_bytes_beneath(root, directory, name, content.as_bytes())
+}
+
+/// Atomically save private bytes beneath a root using a relative directory.
+/// Refuses symlinked directory components, traversal and non-file names.
+#[cfg(unix)]
+pub fn write_private_bytes_beneath(
+    root: &Path,
+    directory: &Path,
+    name: &str,
+    content: &[u8],
 ) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
@@ -125,7 +292,7 @@ pub fn write_private_text_beneath(
     };
     // SAFETY: fd is newly opened and owned by this File.
     let mut file = unsafe { File::from_raw_fd(fd) };
-    file.write_all(content.as_bytes())?;
+    file.write_all(content)?;
     sync_file(&file)?;
     // renameat replaces a final symlink itself and never follows it.
     // SAFETY: both names and the held directory descriptor remain valid.
@@ -146,11 +313,11 @@ pub fn write_private_text_beneath(
 
 /// Fail closed where descriptor-relative scratch writes are unavailable.
 #[cfg(not(unix))]
-pub fn write_private_text_beneath(
+pub fn write_private_bytes_beneath(
     _root: &Path,
     _directory: &Path,
     _name: &str,
-    _content: &str,
+    _content: &[u8],
 ) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -193,105 +360,6 @@ pub fn write_new_private_text(path: &Path, content: &str) -> io::Result<()> {
 pub fn atomic_write_text_volatile(path: &Path, content: &str) -> io::Result<()> {
     let mut staged = StagedTextFile::new_internal(path, content.as_bytes(), false)?;
     staged.commit()
-}
-
-/// A staged write that can be committed or dropped. Useful when a caller
-/// needs to perform additional validation between staging and commit.
-///
-/// Drop before `commit()` removes the temp file.
-pub struct StagedTextFile {
-    target_path: PathBuf,
-    temp_path: PathBuf,
-    parent_dir: Option<File>,
-    sync_parent: bool,
-    committed: bool,
-}
-
-impl StagedTextFile {
-    /// Stage a durable write. `commit()` renames and fsyncs the parent dir.
-    pub fn new(target_path: &Path, content: &str) -> io::Result<Self> {
-        Self::new_internal(target_path, content.as_bytes(), true)
-    }
-
-    fn new_internal(target_path: &Path, content: &[u8], durable: bool) -> io::Result<Self> {
-        Self::new_internal_with_permissions(target_path, content, durable, true)
-    }
-
-    fn new_internal_with_permissions(
-        target_path: &Path,
-        content: &[u8],
-        durable: bool,
-        preserve_existing_permissions: bool,
-    ) -> io::Result<Self> {
-        Self::stage_with(
-            target_path,
-            durable,
-            preserve_existing_permissions,
-            |file| file.write_all(content),
-        )
-    }
-
-    fn stage_with<F>(
-        target_path: &Path,
-        durable: bool,
-        preserve_existing_permissions: bool,
-        write: F,
-    ) -> io::Result<Self>
-    where
-        F: FnOnce(&mut File) -> io::Result<()>,
-    {
-        let parent = target_path.parent().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("no parent dir for {}", target_path.display()),
-            )
-        })?;
-        create_private_dir_all(parent)?;
-        let canonical_target = validated_atomic_target(target_path)?;
-        let canonical_parent = canonical_target.parent().ok_or_else(|| {
-            io::Error::other("validated atomic target is missing its parent directory")
-        })?;
-
-        let temp_path = temp_path_for(&canonical_target);
-        let mut file = create_new_private_file(&temp_path)?;
-        let mut cleanup = TempFileCleanup::new(temp_path.clone());
-
-        if preserve_existing_permissions && let Ok(metadata) = fs::metadata(&canonical_target) {
-            fs::set_permissions(&temp_path, metadata.permissions())?;
-        }
-
-        write(&mut file)?;
-        if durable {
-            sync_file(&file)?;
-        }
-        drop(file);
-
-        let parent_dir = durable.then(|| File::open(canonical_parent)).transpose()?;
-
-        cleanup.disarm();
-
-        Ok(Self {
-            target_path: canonical_target,
-            temp_path,
-            parent_dir,
-            sync_parent: durable,
-            committed: false,
-        })
-    }
-
-    pub fn commit(&mut self) -> io::Result<()> {
-        fs::rename(&self.temp_path, &self.target_path)?;
-        self.committed = true;
-        if self.sync_parent {
-            let Some(parent_dir) = self.parent_dir.as_ref() else {
-                return Err(io::Error::other(
-                    "durable staged file is missing its parent directory handle",
-                ));
-            };
-            sync_parent_dir(parent_dir)?;
-        }
-        Ok(())
-    }
 }
 
 /// Resolve an atomic write target to a canonical parent and a single file
@@ -337,40 +405,6 @@ fn validated_atomic_target(path: &Path) -> io::Result<PathBuf> {
     Ok(canonical_target)
 }
 
-/// Removes a newly-created staging file if setup or writing fails before the
-/// staged file can take ownership of cleanup.
-struct TempFileCleanup {
-    path: PathBuf,
-    armed: bool,
-}
-
-impl TempFileCleanup {
-    fn new(path: PathBuf) -> Self {
-        Self { path, armed: true }
-    }
-
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for TempFileCleanup {
-    fn drop(&mut self) {
-        if self.armed {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
-}
-
-impl Drop for StagedTextFile {
-    fn drop(&mut self) {
-        if self.committed {
-            return;
-        }
-        let _ = fs::remove_file(&self.temp_path);
-    }
-}
-
 fn temp_path_for(target_path: &Path) -> PathBuf {
     let file_name = target_path
         .file_name()
@@ -403,22 +437,6 @@ pub fn sync_parent_dir(parent_dir: &File) -> io::Result<()> {
 // Durability syncs
 // ---------------------------------------------------------------------------
 
-/// Set to `1` to make durability syncs no-ops in a debug build's test run.
-///
-/// `.cargo/config.toml` sets it for every process Cargo launches, so test
-/// binaries and the `orbit` children they spawn inherit it. On macOS each
-/// sync is an `F_FULLFSYNC` that flushes the whole drive's write cache, and
-/// concurrent suites queue behind each other's flushes. A test process loses
-/// nothing by skipping them: only a power loss or kernel crash can observe a
-/// missing sync. Release builds ignore the variable.
-pub const RELAXED_DURABILITY_ENV: &str = "ORBIT_TEST_RELAXED_DURABILITY";
-
-static RELAXED_DURABILITY: OnceLock<bool> = OnceLock::new();
-
-/// Live [`crate::test_env::require_durable_syncs`] guards. Any one of them
-/// restores real syncs process-wide.
-pub(crate) static DURABLE_SYNC_HOLDS: AtomicUsize = AtomicUsize::new(0);
-
 /// Whether a [`RELAXED_DURABILITY_ENV`] value relaxes durability in a build
 /// that does (`debug_build`) or does not carry debug assertions.
 ///
@@ -429,20 +447,24 @@ pub fn relaxed_durability_requested(value: Option<&OsStr>, debug_build: bool) ->
     debug_build && value == Some(OsStr::new("1"))
 }
 
-/// Whether durability syncs are currently skipped. The variable is read once.
-pub fn durability_syncs_relaxed() -> bool {
-    let relaxed = *RELAXED_DURABILITY.get_or_init(|| {
-        relaxed_durability_requested(
-            std::env::var_os(RELAXED_DURABILITY_ENV).as_deref(),
-            cfg!(debug_assertions),
-        )
-    });
-    relaxed && DURABLE_SYNC_HOLDS.load(Ordering::SeqCst) == 0
+/// Set the existing process-wide durability policy at application startup.
+pub fn init_durability(_env: &crate::Env) {
+    #[cfg(debug_assertions)]
+    {
+        let relaxed = relaxed_durability_requested(_env.orbit_test_relaxed_durability(), true);
+        let _ = RELAXED_DURABILITY.set(relaxed);
+    }
 }
 
-thread_local! {
-    /// Durability syncs requested on this thread, relaxed or not.
-    static DURABILITY_SYNCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+/// Whether durability syncs are currently skipped.
+pub fn durability_syncs_relaxed() -> bool {
+    #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+    if RELAXED_DURABILITY.get().is_none() {
+        // Unit tests and test-support harnesses do not run Orbit's main.
+        init_durability(&crate::Env::capture());
+    }
+    RELAXED_DURABILITY.get().copied().unwrap_or(false)
+        && DURABLE_SYNC_HOLDS.load(Ordering::SeqCst) == 0
 }
 
 /// How many durability syncs ([`sync_file`], [`sync_file_data`]) this thread

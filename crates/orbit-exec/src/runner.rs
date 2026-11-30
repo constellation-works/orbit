@@ -1,14 +1,15 @@
+//! Subprocess execution request (`ExecRequest`), environment/stdin modes, and `run_process` entry points; imports `process`, `sandbox`, `supervision`, `orbit-common`, and `orbit-types`.
+
+use orbit_common::OrbitError;
+use orbit_common::process::supervisor::{Outcome, SupervisedChild};
+use orbit_common::security::redaction::is_sensitive_env_name;
+use orbit_types::tool::ExecutionResult;
 use std::io::PipeWriter;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::process::{Child, ChildStdout};
 use std::thread;
 use std::time::Instant;
-
-use orbit_common::OrbitError;
-use orbit_common::process::supervisor::{Outcome, SupervisedChild};
-use orbit_common::security::redaction::is_sensitive_env_name;
-use orbit_types::tool::ExecutionResult;
 
 use crate::sandbox::Sandbox;
 use crate::supervision::{ExecSupervision, supervise};
@@ -62,6 +63,21 @@ pub struct ExecRequest {
     pub debug: bool,
 }
 
+/// Outcome of supervising a process, including trusted stop metadata.
+///
+/// The deadline verdict is retained separately for callers that need it
+/// alongside the complete process result.
+#[derive(Debug, Clone)]
+pub struct SupervisedOutcome {
+    pub result: ExecutionResult,
+    /// The wall-clock deadline elapsed and the supervisor terminated the
+    /// child's process group.
+    pub timed_out: bool,
+    /// A capture stop, incoming signal, or child termination without an exit
+    /// code observed by supervision, never inferred from child output.
+    pub stop_cause: Option<crate::ProcessStopCause>,
+}
+
 /// Run a process after applying the supplied Orbit sandbox strategy.
 ///
 /// The strategy can add validation or containment before spawning the child.
@@ -74,20 +90,22 @@ pub struct ExecRequest {
 /// On Unix, termination signals are intercepted before spawning and forwarded
 /// to the previous disposition after the child's process group is cleaned up.
 pub fn run_process(
+    env: &orbit_common::Env,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<ExecutionResult, OrbitError> {
-    Ok(run_process_supervised(req, sandbox)?.result)
+    Ok(run_process_supervised(env, req, sandbox)?.result)
 }
 
 /// Run a process like [`run_process`], retaining the supervisor's structured
 /// stop cause alongside the captured result. Use this when classifying an
 /// inconclusive run: child output may contain any supervision diagnostic.
 pub fn run_process_supervised(
+    env: &orbit_common::Env,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<SupervisedOutcome, OrbitError> {
-    run_supervised(req, sandbox, false)
+    run_supervised(env, req, sandbox, false)
 }
 
 /// Run a probe: like [`run_process`], but a child the supervisor stops — at
@@ -100,13 +118,39 @@ pub fn run_process_supervised(
 /// child ignores the termination signal (an interactive shell does until it
 /// execs).
 pub(crate) fn run_probe_process(
+    env: &orbit_common::Env,
+    req: &ExecRequest,
+) -> Result<ExecutionResult, OrbitError> {
+    struct ProbeSandbox;
+    impl Sandbox for ProbeSandbox {
+        fn validate(&self, _req: &ExecRequest) -> Result<(), OrbitError> {
+            Ok(())
+        }
+        fn spawn(&self, req: &ExecRequest) -> Result<Child, OrbitError> {
+            crate::process::spawn_probe(req)
+        }
+    }
+    Ok(run_supervised(env, req, &ProbeSandbox, true)?.result)
+}
+
+/// Run a process like [`run_process`], but a child the supervisor stops (at
+/// `timeout_ms`, at the capture limit or on an intercepted signal) has its
+/// process group killed at once rather than signalled and given the
+/// termination grace period.
+///
+/// For a budgeted read whose caller must return by its own deadline even when
+/// the child ignores the termination signal. A child that may need the grace
+/// period to clean up stays on [`run_process`].
+pub fn run_process_kill_at_once(
+    env: &orbit_common::Env,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
 ) -> Result<ExecutionResult, OrbitError> {
-    Ok(run_supervised(req, sandbox, true)?.result)
+    Ok(run_supervised(env, req, sandbox, true)?.result)
 }
 
 fn run_supervised(
+    env: &orbit_common::Env,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
     kill_at_once: bool,
@@ -116,6 +160,7 @@ fn run_supervised(
     let started = Instant::now();
     let child = SupervisedChild::spawn_guarded(|| sandbox.spawn(req))?;
     let outcome = supervise(
+        env,
         child,
         ExecSupervision {
             timeout_ms: req.timeout_ms,
@@ -135,21 +180,6 @@ fn stdin_payload(req: &ExecRequest) -> Option<Vec<u8>> {
         StdinMode::Bytes(bytes) => Some(bytes.clone()),
         StdinMode::Inherit | StdinMode::Null => None,
     }
-}
-
-/// Outcome of supervising a process, including trusted stop metadata.
-///
-/// The deadline verdict is retained separately for callers that need it
-/// alongside the complete process result.
-#[derive(Debug, Clone)]
-pub struct SupervisedOutcome {
-    pub result: ExecutionResult,
-    /// The wall-clock deadline elapsed and the supervisor terminated the
-    /// child's process group.
-    pub timed_out: bool,
-    /// A capture stop, incoming signal, or child termination without an exit
-    /// code observed by supervision, never inferred from child output.
-    pub stop_cause: Option<crate::ProcessStopCause>,
 }
 
 /// Supervise a child that the caller already spawned.
@@ -173,16 +203,18 @@ pub struct SupervisedOutcome {
 /// [`run_process`] and [`spawn_supervised_cancellable`] also protect their own spawn
 /// operation from termination signals; prefer the latter when post-spawn work follows.
 pub fn supervise_child(
+    env: &orbit_common::Env,
     child: Child,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
 ) -> Result<SupervisedOutcome, OrbitError> {
-    supervise_child_cancellable(child, timeout_ms, stdin_payload, None)
+    supervise_child_cancellable(env, child, timeout_ms, stdin_payload, None)
 }
 
 /// Supervise a child with host-requested cancellation. Cancellation kills the
 /// whole process group from the owning wait loop, before reaping the child.
 pub fn supervise_child_cancellable(
+    env: &orbit_common::Env,
     child: Child,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -190,6 +222,7 @@ pub fn supervise_child_cancellable(
 ) -> Result<SupervisedOutcome, OrbitError> {
     let started = Instant::now();
     let outcome = supervise(
+        env,
         SupervisedChild::adopt(child),
         ExecSupervision {
             timeout_ms,
@@ -218,12 +251,14 @@ pub fn supervise_child_cancellable(
 /// post-spawn setup, use [`spawn_owned_supervised_cancellable`] to retain
 /// cleanup ownership throughout the closure.
 pub fn spawn_supervised_cancellable(
+    env: &orbit_common::Env,
     spawn: impl FnOnce() -> Result<Child, OrbitError>,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
     cancelled: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<SupervisedOutcome, OrbitError> {
     spawn_owned_supervised_cancellable(
+        env,
         || spawn().map(orbit_common::process::OwnedChild::from_spawned),
         timeout_ms,
         stdin_payload,
@@ -239,6 +274,7 @@ pub fn spawn_supervised_cancellable(
 /// setup and return the same handle; errors and panics then kill and reap its
 /// group without an unguarded transfer into supervision.
 pub fn spawn_owned_supervised_cancellable(
+    env: &orbit_common::Env,
     spawn: impl FnOnce() -> Result<orbit_common::process::OwnedChild, OrbitError>,
     timeout_ms: Option<u64>,
     stdin_payload: Option<Vec<u8>>,
@@ -247,6 +283,7 @@ pub fn spawn_owned_supervised_cancellable(
     let started = Instant::now();
     let child = SupervisedChild::spawn_guarded(spawn)?;
     let outcome = supervise(
+        env,
         child,
         ExecSupervision {
             timeout_ms,
@@ -293,6 +330,7 @@ fn supervised_outcome(outcome: Outcome, started: Instant) -> SupervisedOutcome {
 /// kills the child's process group and reaps the child before returning the error.
 /// As with [`run_process`], termination signals are intercepted before spawning.
 pub fn run_process_streaming_stdout<T, F>(
+    env: &orbit_common::Env,
     req: &ExecRequest,
     sandbox: &dyn Sandbox,
     consume: F,
@@ -313,6 +351,7 @@ where
     // drain bound, besides draining stderr, enforcing timeouts, and cleaning
     // up the child process group.
     let result = supervise(
+        env,
         child,
         ExecSupervision {
             timeout_ms: req.timeout_ms,

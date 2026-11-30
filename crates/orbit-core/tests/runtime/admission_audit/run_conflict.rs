@@ -9,8 +9,8 @@
 
 use super::run_support::{insert_pending_run, test_runtime};
 use chrono::{DateTime, Utc};
-use orbit_core::OrbitRuntime;
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{JobRun, JobRunState};
 
 use chrono::Duration;
@@ -24,14 +24,13 @@ fn finalize(
     state: JobRunState,
     finished_at: DateTime<Utc>,
 ) -> bool {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .finalize_job_run(&run.run_id, state, finished_at, Some(1_000))
         .expect("finalize run")
 }
 
 fn conflict_step(runtime: &OrbitRuntime, run_id: &str) -> Option<String> {
-    runtime
-        .show_job_run(run_id)
+    orbit_core::app::run::show_job_run(runtime, run_id)
         .expect("show run")
         .steps
         .into_iter()
@@ -63,7 +62,7 @@ fn success_after_a_false_interrupt_is_recorded_not_discarded() {
     let really_finished_at = started_at + Duration::seconds(50);
     finalize(&runtime, &run, JobRunState::Success, really_finished_at);
 
-    let shown = runtime.show_job_run(&run.run_id).expect("show run");
+    let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
     // The recorded terminal state stands: the first terminalization already
     // fired irreversible side effects, and cancellation must not be revocable.
     assert_eq!(shown.state, JobRunState::Interrupted);

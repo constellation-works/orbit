@@ -1,7 +1,8 @@
 //! Required task inputs are discoverable before a write is attempted.
 
-use crate::isolated_cli_fixture::Fixture;
 use serde_json::{Value, json};
+
+use crate::isolated_cli_fixture::Fixture;
 
 #[test]
 fn task_add_reports_required_complexity_before_dispatch() {
@@ -313,7 +314,7 @@ fn guarded_writes_name_selector_lists_accepted_fields_and_remedy() {
                 "expected_revision": "test-revision",
                 "verdict": {"outcome": "approve"}, "complexity": "low", "model": "codex",
             }),
-            vec!["'verdict'", "'complete'"],
+            vec!["'verdict'", "'complete'", "'fields'", "'field'"],
         ),
         (
             "comment",

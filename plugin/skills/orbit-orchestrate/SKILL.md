@@ -5,55 +5,53 @@ description: Prepares and supervises an Orbit backlog. Deduplicates and pilots t
 
 # Orbit Orchestrate
 
-Keep authorized work moving using durable task, run and delivery evidence.
-A managed implementation worker stays within its assigned task; this skill
-is for the operator supervising work.
+Keep authorized work moving from durable task, run and delivery evidence. This
+skill is for the operator supervising work; a managed implementation worker
+stays within its assigned task.
 
 ## Operating loop
 
 1. Inspect the owning workspace with `orbit attention --json` and `orbit run readiness --json`.
 2. Before filing a finding, search the owning task store with `orbit tool run orbit.search --input '{"query":"<distinctive terms>","kind":"task","all":true,"workspace":"<selector>"}'`.
-3. For authorized filing, create the task as `proposed`. Use `orbit tool run orbit.task.add --input '{"workspace":"<selector>","title":"<title>","description":"<description>","complexity":"<level>"}'` with the task fields described in [Search, then author](references/loop-author.md#search-then-author).
-4. Prepare the task with `orbit run task-pilot <task-id>`. Inspect the task and its assessment with `orbit task show <task-id>` before choosing a crew or promoting it.
-5. Record the selected crew with `orbit tool run orbit.task.update --input '{"id":"<task-id>","crew":"<crew>"}'` when the task needs a crew assignment. Follow [Select an allowed crew](references/loop-crew.md#select-an-allowed-crew).
-6. With promotion authority and readiness confirmed, run `orbit task update <task-id> --status backlog`. With dispatch authority, run `orbit run ship <task-id>` or `orbit run auto --for <window>`.
-7. Verify delivery with `orbit run show <run-id> --json` and `orbit task show <task-id>`. Route failures through the reference that matches the evidence.
+3. File authorized work as `proposed` with `orbit tool run orbit.task.add --input '{"workspace":"<selector>","title":"<title>","description":"<description>","complexity":"<level>"}'` and the fields in [Search, then author](references/loop-author.md#search-then-author).
+4. Prepare it with `orbit run task-pilot <task-id>`, then inspect the task and assessment with `orbit task show <task-id>` before choosing a crew or promoting.
+5. When the task needs a crew, record it with `orbit tool run orbit.task.update --input '{"id":"<task-id>","crew":"<crew>"}'` per [Select an allowed crew](references/loop-crew.md#select-an-allowed-crew).
+6. With promotion authority and confirmed readiness, run `orbit task update <task-id> --status backlog`. With dispatch authority, run `orbit run ship <task-id>` or `orbit run auto --for <window>`.
+7. Verify delivery with `orbit run show <run-id> --json` and `orbit task show <task-id>`; route failures to the reference matching the evidence.
 
 ## Rules for supervision
 
-- Discover the owning workspace and use its returned selector; see
+- Use the owning workspace's returned selector; see
   [tool surface](../orbit/references/tool-surface-routing.md). Never substitute a local
   store for an unavailable owner.
-- Follow the user's scope, crew choices and concurrency/build budget. After
-  authorized preparation succeeds, promote promptly. An active drain can claim
-  backlog work immediately, so finish scope changes before exposing it.
+- Follow the user's scope, crew choices and concurrency/build budget. Promote
+  promptly once authorized preparation succeeds; an active drain can claim
+  backlog work immediately, so finish scope changes first.
 - Creation, promotion and completion are distinct. `--complete` authorizes
-  delivery for work admitted in that invocation's window; it does not itself
-  authorize promotion, future windows or releases; `run auto --approve-proposed`
-  is the separate opt-in for a drain to approve qualifying proposed tasks, and
-  `run auto --auto-fix` the separate opt-in to repair its own PRs' failed
-  required checks and conflicts, which never merges.
-- Existing continuous-delivery authorization may cover them; apply the user's
+  delivery only for work admitted in that invocation's window, not promotion,
+  future windows or releases. `run auto --approve-proposed` separately opts a
+  drain into approving qualifying proposed tasks; `run auto --auto-fix`
+  separately opts it into repairing its own PRs' failed required checks and
+  conflicts, and never merges.
+- Existing continuous-delivery authorization may cover these; apply the user's
   actual instructions.
 - Verify persisted preparation, actual diffs, required checks and merge state.
-  Post-merge review/QA findings become repairs under continuous delivery; do not
-  invent an extra pre-merge approval gate. Repository protections still apply.
+  Under continuous delivery, post-merge review/QA findings become repairs; add
+  no extra pre-merge approval gate. Repository protections still apply.
 - Start every supervision pass (each wake of a long-running session) with
-  `orbit.attention` (`orbit attention`) on the owning host for the workspaces
-  you supervise.
-- Clear each `pilot_warning` and `pilot_hold`: repair the task
-  (criteria, context, dependencies; `required_tools` is set only at filing, so
-  re-file to change it), then re-pilot only if the hold stays, or record on the
-  task why it stays. A `context_files` edit by you on a proposed or backlog task
-  re-pilots it on its own.
-- Treat an empty result as clear only when `degraded` is empty and the read
-  reached the owner: a federated read that misses the owner can return
-  nothing. A caller holding neither the agent nor the operator capability
-  is refused with `capability_denied` and does not receive an empty
-  attention envelope.
+  `orbit.attention` (`orbit attention`) on the owning host for your workspaces.
+- Clear each `pilot_warning` and `pilot_hold`: repair the task (criteria,
+  context, dependencies; `required_tools` is set only at filing, so re-file to
+  change it), then re-pilot only if the hold stays, or record on the task why
+  it stays. Your `context_files` edit on a proposed or backlog task re-pilots it
+  automatically.
+- An empty result is clear only when `degraded` is empty and the read reached
+  the owner; a federated read that misses the owner can return nothing. A caller
+  with neither the agent nor the operator capability is refused with
+  `capability_denied`, not given an empty attention envelope.
 - Diagnose blocked work before retrying. Preserve user interventions and active
-  work. A stopped admission loop does not mean its children were cancelled.
-- Record `orchestrator` separately from execution `crew`. Neither attribution
+  work. A stopped admission loop has not cancelled its children.
+- Record `orchestrator` separately from execution `crew`; neither attribution
   field grants authority. Leave a durable handoff when a lane cannot proceed.
 
 ## Choose the reference
@@ -66,7 +64,7 @@ is for the operator supervising work.
 | Pick a crew, take over a task or record who orchestrated it | [`references/loop-crew.md`](references/loop-crew.md) |
 | Establish authority and inspect workspace readiness | [`references/loop-inspect.md`](references/loop-inspect.md) |
 | Pilot, promote and dispatch ready work | [`references/loop-promote.md`](references/loop-promote.md) |
-| Reconcile an open PR that predates the drain | [`references/loop-stalled-prs.md`](references/loop-stalled-prs.md) |
+| Reconcile an open PR that predates the drain, or refresh a held or review PR to its base tip (`orbit.workflow` action `refresh`) | [`references/loop-stalled-prs.md`](references/loop-stalled-prs.md) |
 | Correct course while a task is running, verify steering delivery or configure its bounds | [`references/mid-run-steering.md`](references/mid-run-steering.md) |
 | Compare implementer models when selecting a crew | [`references/model-ranking.md`](references/model-ranking.md) |
 | Choose a recent-run count for analytics | [`references/orchestration-analytics-windows.md`](references/orchestration-analytics-windows.md) |
@@ -102,6 +100,7 @@ is for the operator supervising work.
 | Read a typed delivery refusal and choose the next step | [`references/run-debugging-delivery-holds.md`](references/run-debugging-delivery-holds.md) |
 | Check branch, divergence and conflict evidence for a failed run | [`references/run-debugging-git-state.md`](references/run-debugging-git-state.md) |
 | Trace parent and child failures or interpret history, incidents and failure rows | [`references/run-debugging-history.md`](references/run-debugging-history.md) |
+| Hydrate a settled claim's missing leaf run evidence from its follower (operator on the owner), or verify its outcome | [`references/run-debugging-history.md#settlement-hydration`](references/run-debugging-history.md#settlement-hydration) |
 | Tell an inherited red base from candidate damage in hosted CI | [`references/run-debugging-hosted-checks.md`](references/run-debugging-hosted-checks.md) |
 | Verify a recorded PID or clean up a process group after authorized cancellation | [`references/run-debugging-live-processes.md`](references/run-debugging-live-processes.md) |
 | Inspect a base refresh or confirmed hold after an unchanged-head rerun fails | [`references/run-debugging-no-edit-rerun.md`](references/run-debugging-no-edit-rerun.md) |
@@ -127,7 +126,6 @@ is for the operator supervising work.
 | Inspect jobs and activities or submit and observe a job | [`references/workflows-run-jobs.md`](references/workflows-run-jobs.md) |
 | Look up the purpose and authority of a shipped pipeline | [`references/workflows-shipped-pipelines.md`](references/workflows-shipped-pipelines.md) |
 
-Use [task authoring](../orbit/references/task-authoring-contract.md) when filing work.
-Use [orbit-setup](../orbit-setup/SKILL.md) when the cause is host configuration,
-installation, scheduler setup or maintenance; do not load those procedures
-for ordinary dispatch.
+Use [task authoring](../orbit/references/task-authoring-contract.md) when filing work, and
+[orbit-setup](../orbit-setup/SKILL.md) only when the cause is host configuration,
+installation, scheduler setup or maintenance, not for ordinary dispatch.

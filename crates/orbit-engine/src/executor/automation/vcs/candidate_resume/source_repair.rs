@@ -1,17 +1,32 @@
 //! Continue only the candidate a durable operator reservation admitted.
+use orbit_common::OrbitError;
+use orbit_types::task::Task;
+use orbit_types::workflow::{
+    JobRun, SOURCE_REPAIR_RETAINED_PATCH_APPLIED, SourceRepairAdmission,
+    source_repair_authorizations,
+};
+use serde_json::{Value, json};
+use std::path::Path;
+
 use super::super::git::git_output;
 use super::super::pr_answers::read_pr_status;
 use super::adopt::{Adoption, adopt_published_branch};
 use super::apply::{Applied, apply, output, record};
+use super::retained_patch::{RetainedApplied, apply_retained_patch};
 use super::{Candidate, Outcome};
-use crate::context::RuntimeHost;
-use orbit_common::OrbitError;
-use orbit_types::task::Task;
-use orbit_types::workflow::{JobRun, SourceRepairAdmission, source_repair_authorizations};
-use serde_json::{Value, json};
-use std::path::Path;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
-pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
+/// The admitted repair run and the retained edits its admission binds.
+struct RetainedTarget<'a> {
+    run: &'a JobRun,
+    task: &'a Task,
+    admission: &'a SourceRepairAdmission,
+    bound: &'a orbit_types::workflow::SourceRepairRetainedPatch,
+}
+
+pub(super) fn continue_source<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     run: &JobRun,
     task: &Task,
@@ -42,11 +57,16 @@ pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
     if !reserved {
         return Err(refused("durable operator reservation missing"));
     }
-    let origin = git_output(workspace, &["config", "--get", "remote.origin.url"])?;
+    let origin = git_output(
+        &host.process_env(),
+        workspace,
+        &["config", "--get", "remote.origin.url"],
+    )?;
     if origin != binding.remote_url {
         return Err(refused("repository remote changed"));
     }
     let remote = git_output(
+        &host.process_env(),
         workspace,
         &[
             "ls-remote",
@@ -91,7 +111,13 @@ pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
         evidence_findings: None,
     };
     // A refusal never falls back to a new branch/PR or a fresh implementation.
-    match adopt_published_branch(workspace, &task.id, &candidate, &binding.head_sha)? {
+    match adopt_published_branch(
+        &host.process_env(),
+        workspace,
+        &task.id,
+        &candidate,
+        &binding.head_sha,
+    )? {
         Adoption::Adopted => {}
         Adoption::Refused(reason) => return Err(refused(&reason)),
     }
@@ -99,7 +125,14 @@ pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
     if admission.resident_repair_deadline().is_some() {
         repair["failed_step_id"] = json!("resident_source_repair");
     }
-    match apply(&candidate, &candidate.head_sha, workspace, base)? {
+    let process_env = host.process_env();
+    match apply(
+        &process_env,
+        &candidate,
+        &candidate.head_sha,
+        workspace,
+        base,
+    )? {
         Applied::Refused(reason) => return Err(refused(&reason)),
         Applied::Conflict { paths, output } => {
             repair["trigger"] = json!("conflict");
@@ -107,6 +140,15 @@ pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
             repair["output"] = json!(format!("{}\n\n{output}", admission.diagnosis));
         }
         Applied::Clean | Applied::AlreadyPresent => {}
+    }
+    if let Some(bound) = &binding.retained_patch {
+        let target = RetainedTarget {
+            run,
+            task,
+            admission: &admission,
+            bound,
+        };
+        apply_bound_retained_patch(host, &process_env, &target, workspace, &mut repair)?;
     }
     let outcome = Outcome::Repair(repair);
     record(host, task, &run.run_id, &candidate, &outcome)?;
@@ -118,9 +160,117 @@ pub(super) fn continue_source<H: RuntimeHost + ?Sized>(
     Ok(result)
 }
 
+/// Carry the operator-adopted final-recovery edits onto the adopted candidate
+/// and tell the implementer they are there. A conflicting candidate cannot
+/// take them: the exact bytes would land over conflict markers.
+fn apply_bound_retained_patch<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    host: &H,
+    process_env: &orbit_common::Env,
+    target: &RetainedTarget<'_>,
+    workspace: &Path,
+    repair: &mut Value,
+) -> Result<(), OrbitError> {
+    let RetainedTarget {
+        run,
+        task,
+        admission,
+        bound,
+    } = target;
+    let refused = |reason: &str| OrbitError::Execution(format!("source repair refused: {reason}"));
+    if repair["trigger"] != "continuation" {
+        return Err(refused(
+            "the candidate conflicts with the base, so the retained final-recovery edits cannot be applied over it; inspect again on a clean candidate",
+        ));
+    }
+    let bytes = host
+        .source_repair_retained_patch(&run.run_id)?
+        .ok_or_else(|| refused("bound retained final-recovery edits are unavailable"))?;
+    let note = format!(
+        "Retained final-recovery edits from run {} (sha256 {}) are applied as uncommitted changes: {}.",
+        admission.binding.source_run_id,
+        bound.sha256,
+        bound.paths.join(", ")
+    );
+    match apply_retained_patch(process_env, workspace, bound, &bytes)? {
+        RetainedApplied::Refused(reason) => return Err(refused(&reason)),
+        RetainedApplied::Clean => {
+            repair["output"] = json!(format!("{}\n\n{note}", admission.diagnosis));
+        }
+        RetainedApplied::Conflict {
+            paths,
+            output,
+            preserved_sides,
+        } => {
+            repair["trigger"] = json!("conflict");
+            repair["conflicting_paths"] = json!(paths);
+            if preserved_sides.is_empty() {
+                repair["output"] = json!(format!("{}\n\n{note}\n\n{output}", admission.diagnosis));
+            } else {
+                let side_notes = preserved_sides
+                    .iter()
+                    .map(|side| {
+                        let mut detail = format!(
+                            "- `{}`: working copy holds the current/integration version{}; retained edit is saved at `{}`",
+                            side.path,
+                            side.current_path
+                                .as_deref()
+                                .map(|path| format!(" (also saved at `{path}`)"))
+                                .unwrap_or_default(),
+                            side.retained_path,
+                        );
+                        if let Some(base) = &side.base_path {
+                            detail.push_str(&format!("; common ancestor is saved at `{base}`"));
+                        }
+                        detail
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                repair["retained_conflict_sides"] = json!(
+                    preserved_sides
+                        .iter()
+                        .map(|side| json!({
+                            "path": side.path,
+                            "retained_path": side.retained_path,
+                            "current_path": side.current_path,
+                            "base_path": side.base_path,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+                repair["output"] = json!(format!(
+                    "{}\n\n{note}\n\nConflicting binary or unmarked sides preserved under `.orbit/tmp/`:\n{side_notes}\n\n{output}",
+                    admission.diagnosis
+                ));
+            }
+        }
+    }
+    repair["retained_patch"] = json!({
+        "source_run_id": admission.binding.source_run_id,
+        "sha256": bound.sha256,
+        "paths": bound.paths,
+    });
+    host.apply_task_automation_update(
+        &task.id,
+        crate::context::TaskAutomationUpdate {
+            status_event: Some(SOURCE_REPAIR_RETAINED_PATCH_APPLIED.into()),
+            status_note: Some(
+                json!({"request_key":admission.request_key,
+                    "source_run_id":admission.binding.source_run_id,
+                    "sha256":bound.sha256,"run_id":run.run_id})
+                .to_string(),
+            ),
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}
+
 /// A host-authenticated completed owner candidate skips implementation after a
 /// clean apply. All later validation, review and completion gates run afresh.
-pub(super) fn continue_published_owner<H: RuntimeHost + ?Sized>(
+pub(super) fn continue_published_owner<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     run_id: &str,
     task: &Task,
@@ -150,7 +300,12 @@ pub(super) fn continue_published_owner<H: RuntimeHost + ?Sized>(
     {
         return Err(refused("admitting execution binding changed"));
     }
-    if git_output(workspace, &["config", "--get", "remote.origin.url"])? != binding.remote_url {
+    if git_output(
+        &host.process_env(),
+        workspace,
+        &["config", "--get", "remote.origin.url"],
+    )? != binding.remote_url
+    {
         return Err(refused("repository changed"));
     }
     let pr = read_pr_status(host, workspace, &binding.pull_request)?;
@@ -175,7 +330,13 @@ pub(super) fn continue_published_owner<H: RuntimeHost + ?Sized>(
         landing_stop: None,
         evidence_findings: None,
     };
-    let outcome = match apply(&candidate, &candidate.head_sha, workspace, base)? {
+    let outcome = match apply(
+        &host.process_env(),
+        &candidate,
+        &candidate.head_sha,
+        workspace,
+        base,
+    )? {
         Applied::Clean => Outcome::Carried,
         Applied::Conflict { paths, output } => {
             Outcome::Repair(json!({"trigger":"conflict","conflicting_paths":paths,"output":output}))
@@ -187,7 +348,13 @@ pub(super) fn continue_published_owner<H: RuntimeHost + ?Sized>(
         }
         Applied::Refused(reason) => return Err(refused(&reason)),
     };
-    match adopt_published_branch(workspace, &task.id, &candidate, &binding.head_sha)? {
+    match adopt_published_branch(
+        &host.process_env(),
+        workspace,
+        &task.id,
+        &candidate,
+        &binding.head_sha,
+    )? {
         Adoption::Adopted => {}
         Adoption::Refused(reason) => return Err(refused(&reason)),
     }
@@ -204,7 +371,9 @@ pub(super) fn continue_published_owner<H: RuntimeHost + ?Sized>(
 
 /// Publication reads the immutable run input, not a caller-shaped candidate
 /// checkpoint. The owner pipeline and claimed pipeline pass different fields.
-pub(in crate::executor::automation::vcs) fn publication_admission<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn publication_admission<
+    H: RunLifecycle + ReviewGate + ?Sized,
+>(
     host: &H,
     input: &Value,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
@@ -249,7 +418,7 @@ pub(in crate::executor::automation::vcs) fn publication_admission<H: RuntimeHost
 
 /// A before-landing reviewer fix follows this run's own successful initial
 /// publication. Its explicit lease cannot authorize an unrelated caller head.
-pub(in crate::executor::automation::vcs) fn publication_lease<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn publication_lease<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     binding: &orbit_types::workflow::SourceRepairBinding,

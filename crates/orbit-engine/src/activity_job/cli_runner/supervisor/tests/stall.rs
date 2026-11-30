@@ -23,10 +23,11 @@ struct Ran {
 fn run(program: &str, args: &[String], stall: Option<Duration>, timeout: Duration) -> Ran {
     let pid = Cell::new(0u32);
     let on_spawn = |spawned: u32| pid.set(spawned);
-    let (_stdout, _stderr, exit_code, duration, timed_out, stalled) =
-        spawn_with_timeout(SpawnWithTimeoutRequest {
-            stall_window: stall,
+    let (_stdout, _stderr, exit_code, duration, timed_out, stalled) = spawn_with_timeout(
+        &orbit_common::Env::capture(),
+        SpawnWithTimeoutRequest {
             on_spawn: Some(&on_spawn),
+            stall_window: stall,
             ..spawn_test_request(
                 program,
                 args,
@@ -39,8 +40,9 @@ fn run(program: &str, args: &[String], stall: Option<Duration>, timeout: Duratio
                     cwd: None,
                 },
             )
-        })
-        .expect("spawn the stall fixture");
+        },
+    )
+    .expect("spawn the stall fixture");
     Ran {
         stalled,
         timed_out,

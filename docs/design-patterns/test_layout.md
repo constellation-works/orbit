@@ -60,7 +60,7 @@ The principle: keep production directory listings free of `#[cfg(test)]` artefac
 ## When NOT to
 
 - **You're tempted to "fix" a test failure by widening a private to `pub(crate)` purely for test access.** That's the smell the structural enforcement is meant to catch. Either restructure so the seam is at a deliberate public boundary, or accept that the helper is covered transitively through its caller. Visibility widening that exists *only* for tests is debt. A `#[cfg(test)]` probe ([Layout shapes](#layout-shapes)) is not that widening: production builds do not compile it.
-- **You're writing an integration test that exercises the crate's public API end-to-end.** Add a module to the crate's integration binary for that area, `tests/<area>/main.rs` ([Integration-test cost](test_strategy.md#integration-test-cost)). It compiles against the crate's public surface, which is exactly what integration tests want.
+- **You're writing an integration test that exercises the crate's public API end-to-end.** Add a module to the crate's integration binary for that area, `tests/<area>/main.rs` ([Integration-test cost](test_strategy.md#integration-test-cost)). It compiles against the crate's public surface, which is exactly what integration tests want. `orbit-core`'s `runtime` registration guard reports ordinary top-level files and `<name>/mod.rs` directories not reached by direct root declarations or explicit `#[path]` mounts. It follows mounts transitively through reached top-level Rust files, including explicitly mounted dot-prefixed files; unmounted dot-prefixed leftovers such as the legacy generated module list are not reported. A build script would rebuild the library and its dependents on every test edit, so none is used.
 - Persistence and index lifecycle behavior that can use exported store and query helpers belongs in that area binary too; `crates/orbit-search/tests/lexical/main.rs` covers its SQLite migration and synchronous FTS updates through `LexicalIndex`.
 - **The module has zero non-trivial logic worth a unit test.** Don't scaffold an empty `tests/` for the sake of uniformity.
 
@@ -68,7 +68,7 @@ After relocating a suite to a crate-root integration binary, remove its empty
 source test module and unused private test support. In `orbit-exec`, sandbox
 compiler/spawn fixtures are modules of `tests/sandbox/main.rs`; only admitted
 private injection and security seams retain sibling source tests. The
-[applied audit](../dev/reviews/unit-test-audit-orbit-exec-applied-2026-10-12.md)
+[applied audit](../agents/records/reviews/unit-test-audit-orbit-exec-applied-2026-10-12.md)
 records the per-identity coverage and the qualifying seams.
 
 Where a crate had grown one integration binary per file, those files now share
@@ -244,7 +244,7 @@ in an exact child with inherited authority cleared and a disposable home. A move
 case carries its platform `cfg` from both the original function and declaring
 module; native macOS cases remain macOS coverage.
 
-The [per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-core-2026-10-13.json)
+The [per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-core-2026-10-13.json)
 records relocations, retirements and corrected admissions. Private broker scope,
 worker scope/counters, keyed admission, injected stop/clock/probe behavior and raw
 confined writers retain their required child fixtures and seams. Copying a private
@@ -257,7 +257,7 @@ and shell actions, host push/PR operations, and public worktree collection. Empt
 source modules and unused resume/commit/collector fixture support are removed.
 Private inspection leases, CI query/clock injection, raw process observers and
 final-removal safety seams keep their sibling layout, as recorded in the
-[engine per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-engine-2026-10-13.json).
+[engine per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-engine-2026-10-13.json).
 
 ## Public API integration suites
 
@@ -273,19 +273,20 @@ crate-root boundary cannot reach economically.
 
 Orbit-store's public persistence cases share `tests/store/main.rs`. The included
 roots group the boundaries: `file_store.rs`, `task_mutations.rs`,
-`migration_freeze.rs`, `task_registry_ledger.rs` and `publication.rs`, with
-supporting modules under matching directories. `tests/store/support/mod.rs`
+`migration_freeze.rs`, `task_registry_ledger.rs` and `publication.rs`. Those
+roots keep their tests and helpers; `main.rs` declares their supporting
+modules under matching directories. `tests/store/support/mod.rs`
 supplies isolated child execution and the shared task-creation fixture. Disk
 snapshots used as fixture
 evidence deserialize exported persisted types; they do not copy the private
 bundle reader. Private builders, ledger prefixes, counters and publication stage
 hooks remain beside their source as documented in the
-[per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-store-2026-10-13.json).
+[per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-store-2026-10-13.json).
 
 Orbit-web's HTTP, log-rendering and dashboard Node cases share the existing
 `tests/http_api.rs` binary, with fixtures under `tests/http_api/`. Empty API
 `auto_tasks`, `distributed`, `origin`, `tasks` and `runs` source test modules are
 removed, together with unused request/seeding support and the gate's test-only
-permit getter. The [per-identity reconciliation](../dev/reviews/unit-test-admission-orbit-web-2026-10-13.json)
+permit getter. The [per-identity reconciliation](../agents/records/reviews/unit-test-admission-orbit-web-2026-10-13.json)
 records 32 relocations and the two corrected private SSH budget/probe admissions.
 The original 24 admitted cases and their child fixtures retain their sibling layout.

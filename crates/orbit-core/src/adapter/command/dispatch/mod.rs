@@ -11,22 +11,28 @@ mod claimed;
 mod dry_run;
 mod execute;
 
-pub use audit::{
-    AuditContext, audit_role_label, audit_role_label_for_entry_point, trusted_mcp_audit_context,
-};
+pub use audit::{audit_role_label, audit_role_label_for_entry_point, trusted_mcp_audit_context};
 #[cfg(unix)]
 pub(crate) use brokered::RunDispatch;
+pub(crate) use callback::with_decision_apply_attribution;
 pub use callback::{refuse_plugin_child_cli_command, refuse_plugin_child_remote_callback};
 #[cfg(unix)]
-pub use claimed::{ClaimedOwnerRoute, bridge_claimed_owner_call, owner_route_unavailable};
+pub use claimed::{
+    ClaimedOwnerCall, ClaimedOwnerRoute, bridge_claimed_owner_call, owner_route_unavailable,
+};
 pub use dry_run::DryRunResult;
 pub(super) use execute::execute_global_plugin_dispatch;
 pub use execute::{
-    GlobalAuditStoreCache, ToolDispatchOutcome, ToolEntryPoint,
+    GlobalAuditStoreCache, GlobalToolCall, ToolCommandCall, ToolEntryPoint,
     execute_global_in_process_tool_dispatch,
-    execute_global_in_process_tool_dispatch_with_audit_writer, mark_tool_audit_recorded,
-    take_tool_audit_recorded, tool_suggestion_context,
+    execute_global_in_process_tool_dispatch_with_audit_writer, take_tool_audit_recorded,
+    tool_suggestion_context,
 };
+pub(crate) use execute::{mark_tool_audit_recorded, stamp_registered_tool_denial_liveness};
+
+fn is_notice_mutation(tool: &str) -> bool {
+    matches!(tool, "orbit.notice.post" | "orbit.notice.close")
+}
 
 #[cfg(test)]
 mod tests;

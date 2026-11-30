@@ -49,8 +49,12 @@ allowed_internal_deps() {
       # keeping a second parser and a second set of validators.
       echo "orbit-common orbit-config orbit-types"
       ;;
-    orbit-policy | orbit-exec | orbit-store)
+    orbit-policy | orbit-exec)
       echo "orbit-common orbit-types"
+      ;;
+    orbit-store)
+      # Its dev-only self dependency enables the `test-support` feature.
+      echo "orbit-common orbit-store orbit-types"
       ;;
     orbit-auth)
       # Credential code only: no HTTP framework, runtime handle or Orbit store,
@@ -90,8 +94,9 @@ allowed_internal_deps() {
       ;;
     orbit-cmd)
       # The shared application composition layer joins Core runtime kernels to
-      # machine-local Registry state for CLI and dashboard consumers.
-      echo "orbit-common orbit-config orbit-core orbit-mcp orbit-registry orbit-store orbit-tools orbit-types"
+      # machine-local Registry state for CLI and dashboard consumers. It
+      # implements the kernel's workspace-catalog trait, so it names the kernel.
+      echo "orbit-common orbit-config orbit-core orbit-mcp orbit-registry orbit-runtime orbit-store orbit-tools orbit-types"
       ;;
     orbit-mcp)
       # MCP owns framing, canonical discovery, and direct SSH stdio transport.
@@ -100,13 +105,16 @@ allowed_internal_deps() {
       ;;
     orbit-web)
       # Lease token scopes and startup machine settings are host-local inputs.
+      # It reaches a workspace only through orbit-core's apps, so it has no
+      # edge to orbit-runtime, orbit-store or orbit-engine.
       # Its dev-only self dependency enables the `test-support` feature.
-      echo "orbit-auth orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-engine orbit-store orbit-web"
+      echo "orbit-auth orbit-common orbit-cmd orbit-config orbit-core orbit-registry orbit-types orbit-web"
       ;;
     orbit-cli)
       # The executable assembles MCP and Web feature crates with Registry state
-      # and Core's authoritative runtime dispatcher.
-      echo "orbit-common orbit-cmd orbit-config orbit-core orbit-mcp orbit-registry orbit-web orbit-types orbit-engine orbit-exec orbit-tools"
+      # and Core's apps; it has no edge to orbit-runtime, orbit-store or
+      # orbit-engine.
+      echo "orbit-common orbit-cmd orbit-config orbit-core orbit-mcp orbit-registry orbit-web orbit-types orbit-exec orbit-tools"
       ;;
     *)
       return 1
@@ -120,20 +128,24 @@ allowed_dev_only_deps() {
       # Tools' own integration tests enable its `test-support` feature.
       echo "orbit-tools"
       ;;
+    orbit-store)
+      # Store's own integration tests enable its `test-support` feature.
+      echo "orbit-store"
+      ;;
     orbit-mcp)
       # Only integration tests enable its test-support transport hooks.
       echo "orbit-mcp"
       ;;
     orbit-web)
       # Only integration tests enable its test-support fixture hooks.
-      echo "orbit-engine orbit-store orbit-web"
+      echo "orbit-web"
       ;;
     orbit-cli)
-      echo "orbit-engine orbit-exec orbit-tools"
+      echo "orbit-exec orbit-tools"
       ;;
     orbit-engine)
       # Engine's own tests enable its `test-support` feature to build host
-      # doubles on the null host base; no other crate is reached.
+      # doubles from individual capability fixtures; no other crate is reached.
       echo "orbit-engine"
       ;;
     orbit-runtime)
@@ -267,11 +279,30 @@ for raw_path in sys.argv[2:]:
     path = pathlib.Path(raw_path)
     manifest = path.relative_to(workspace_manifest.parent)
     data = tomllib.loads(path.read_text())
+    crate_name = data.get("package", {}).get("name", "")
     for section in ("dependencies", "dev-dependencies", "build-dependencies"):
         check_group(manifest, section, data.get(section, {}))
     for target, groups in data.get("target", {}).items():
         for section in ("dependencies", "dev-dependencies", "build-dependencies"):
             check_group(manifest, f"target.{target}.{section}", groups.get(section, {}))
+    # Only the four SQLite-owning crates may depend on `rusqlite` in production
+    # (`[dependencies]` / `[build-dependencies]`).
+    if crate_name not in ("orbit-store", "orbit-search", "orbit-auth", "orbit-common"):
+        for section in ("dependencies", "build-dependencies"):
+            if "rusqlite" in data.get(section, {}):
+                print(
+                    f"{manifest}: {section}.rusqlite is forbidden outside "
+                    "orbit-store, orbit-search, orbit-auth and orbit-common"
+                )
+                failed = True
+        for target, groups in data.get("target", {}).items():
+            for section in ("dependencies", "build-dependencies"):
+                if "rusqlite" in groups.get(section, {}):
+                    print(
+                        f"{manifest}: target.{target}.{section}.rusqlite is forbidden outside "
+                        "orbit-store, orbit-search, orbit-auth and orbit-common"
+                    )
+                    failed = True
 
 sys.exit(1 if failed else 0)
 PY
@@ -309,10 +340,8 @@ done < "$dependency_listing"
 # `TaskAutomationPort`, and `job` reaches review admission only through its
 # `ReviewAdmissionHook`. Grouped `use crate::application::{…}` trees count too.
 app_src="$repo_root/crates/orbit-core/src/application"
-app_modules='task|task_bundle|automation|job|review|distributed|admission|workspace_auto|backlog_forecast|pull_drain|sweep_filing'
-# [ORB-22623] The clock settings and schedule display state keep contracts
-# below `routines` and `auto_tasks`.
-contracts_higher="${app_modules}|routines|auto_tasks"
+app_modules='task|task_bundle|automation|review|distributed|admission|workspace_auto|backlog_forecast|pull_drain|sweep_filing'
+contracts_higher="${app_modules/|pull_drain/}"
 
 # Print every `super::` path or use-tree in production code under application module
 # `$2` that climbs out of it to `application`, or past it to the crate root and back
@@ -328,14 +357,16 @@ contracts_higher="${app_modules}|routines|auto_tasks"
 # With `$4` set to `named-path`, match the `|`-separated path prefixes `$3`
 # anywhere in code, including grouped trees, while preserving comments and
 # literals as non-dependencies. A single name matches that identifier alone.
-# A leading `super::` chain is resolved from the lexical module under `src/`:
+# In every mode a leading `super::` chain is resolved from the lexical module:
 # the file's path plus each enclosing inline `mod`. Two `super` segments
 # inside `mod nested` in `application/probe.rs` land on `application`, so
 # they do not match `crate::adapter`. The same chain at file depth, or one
-# more `super` inside that module, does.
+# more `super` inside that module, does. Likewise `super::super::tag_instructions` inside
+# `mod nested` in `application/task/probe.rs` stays within `application::task`, a
+# local path, while one more `super` there names `application::tag_instructions`.
 # With `$5` set to `include-tests`, also scan sibling test modules.
 super_chains_into() {
-  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" <<'PY'
+  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" <<'PY'
 import pathlib
 import re
 import sys
@@ -383,7 +414,9 @@ def code_tokens(source):
 def use_tree(tokens, index, prefix=(), aliases=None):
     """Expand relative paths, carrying the prefix through nested use groups.
 
-    When `aliases` is a list, each `path as name` rename appends `(path, name)`.
+    When `aliases` is a list, each binding appends `(path, name)`: a `path as name`
+    rename, or an unaliased `path` that binds its last segment (`self` binds the
+    parent's name; a glob binds nothing).
     """
     paths = []
     while index + 1 < len(tokens) and tokens[index + 1][0] == "::":
@@ -407,6 +440,10 @@ def use_tree(tokens, index, prefix=(), aliases=None):
             if aliases is not None and index + 1 < len(tokens):
                 aliases.append((paths[-1], tokens[index + 1][0]))
             index += 2
+        elif aliases is not None:
+            bound = paths[-1][-2:-1] if paths[-1][-1] == "self" else paths[-1][-1:]
+            if bound and bound[0] != "*":
+                aliases.append((paths[-1], bound[0]))
     return paths, index
 
 
@@ -1167,6 +1204,8 @@ if not target.exists():
 paths = [target] if target.is_file() else sorted(target.rglob("*.rs"))
 for path in paths:
     rel = path.relative_to(app)
+    if str(rel) in sys.argv[6].split("|"):
+        continue
     if sys.argv[5] != "include-tests" and ("tests" in rel.parts[:-1] or rel.name == "tests.rs"):
         continue
     parts = ([] if crate_root and module else [app.name]) + list(rel.with_suffix("").parts)
@@ -1176,35 +1215,74 @@ for path in paths:
     tokens = list(code_tokens(source))
     if sys.argv[4] == "named-path":
         prefixes = [tuple(name.split("::")) for name in upper]
-        # A `use <path>::landing as l;` rename lets `l::checks` stand for
-        # `landing::checks`: track each alias of a multi-segment prefix's first
-        # segment, including aliases of aliases, and match prefixes through it.
-        renames = []
-        for index, (name, _) in enumerate(tokens):
-            if name == "use":
-                use_tree(tokens, index + 1, (), renames)
-        expanded = []
-        for prefix in prefixes:
-            if len(prefix) < 2:
-                continue
-            heads = {prefix[0]}
-            grown = True
-            while grown:
-                grown = False
-                for segments, alias in renames:
-                    if segments[-1] == "self" and len(segments) > 1:
-                        segments = segments[:-1]
-                    if segments[-1] in heads and alias not in heads and alias != "_":
-                        heads.add(alias)
-                        grown = True
-            expanded.extend((head, *prefix[1:]) for head in heads - {prefix[0]})
-        prefixes = [*prefixes, *expanded]
         module_parts = crate_module_parts(path)
         suffixes = inline_module_suffixes(tokens)
+        # Imports are visible in their enclosing block and its descendants,
+        # but not in sibling blocks or child modules. Record brace ancestry
+        # at each token; use-tree braces occur after the `use` token itself.
+        scopes = []
+        stack = []
+        for index, (name, _) in enumerate(tokens):
+            if name == "}" and stack:
+                stack.pop()
+            scopes.append(tuple(stack))
+            if name == "{":
+                stack.append(index)
+        located_renames = []
+        for index, (name, _) in enumerate(tokens):
+            if name != "use":
+                continue
+            found = []
+            use_tree(tokens, index + 1, (), found)
+            here = None if module_parts is None else [*module_parts, *suffixes[index]]
+            for segments, alias in found:
+                if segments[-1] == "self" and len(segments) > 1:
+                    segments = segments[:-1]
+                located_renames.append((segments, alias, scopes[index], suffixes[index]))
+                absolute = resolve_super_chain(segments, here)
+                if absolute is not None:
+                    located_renames.append((absolute, alias, scopes[index], suffixes[index]))
+
+        prefix_cache = {}
+
+        def visible_prefixes(at):
+            scope, module_suffix = scopes[at], suffixes[at]
+            key = (scope, module_suffix)
+            if key in prefix_cache:
+                return prefix_cache[key]
+            renames = [(segments, alias) for segments, alias, binding_scope, binding_module
+                       in located_renames if binding_module == module_suffix
+                       and scope[:len(binding_scope)] == binding_scope]
+            known = set(prefixes)
+            # Preserve first-segment aliases for paths such as landing::checks.
+            for prefix in prefixes:
+                if len(prefix) < 2:
+                    continue
+                heads = {prefix[0]}
+                grown = True
+                while grown:
+                    grown = False
+                    for segments, alias in renames:
+                        if segments[-1] in heads and alias not in heads and alias != "_":
+                            heads.add(alias)
+                            grown = True
+                known.update((head, *prefix[1:]) for head in heads - {prefix[0]})
+            pending = list(known)
+            while pending:
+                prefix = pending.pop()
+                for segments, alias in renames:
+                    if alias == "_" or prefix[:len(segments)] != segments:
+                        continue
+                    replacement = (alias, *prefix[len(segments):])
+                    if replacement not in known:
+                        known.add(replacement)
+                        pending.append(replacement)
+            prefix_cache[key] = known
+            return known
 
         def matches(segments, at):
             def hit(candidate):
-                return any(candidate[:len(prefix)] == prefix for prefix in prefixes)
+                return any(candidate[:len(prefix)] == prefix for prefix in visible_prefixes(at))
             if hit(segments):
                 return True
             here = None if module_parts is None else [*module_parts, *suffixes[at]]
@@ -1212,7 +1290,7 @@ for path in paths:
             return absolute is not None and hit(absolute)
 
         for index, (name, start) in enumerate(tokens):
-            starts_prefix = any(name == prefix[0] for prefix in prefixes)
+            starts_prefix = any(name == prefix[0] for prefix in visible_prefixes(index))
             # Only the first `super` of a path. A later `super` has climbed
             # less and would name a deeper module than the chain does.
             starts_super = (name == "super" and (index == 0 or tokens[index - 1][0] != "::")
@@ -1225,12 +1303,14 @@ for path in paths:
                 print(f"{path}:{number}:{source.splitlines()[number - 1]}")
                 failed = True
         continue
+    suffixes = None
     index = 0
     while index + 1 < len(tokens):
         if tokens[index][0] not in path_starts or tokens[index + 1][0] != "::":
             index += 1
             continue
         start = tokens[index][1]
+        at = index
         paths, index = use_tree(tokens, index)
         for segments in paths:
             ups = 0
@@ -1241,12 +1321,17 @@ for path in paths:
                 named = (len(absolute) > 0 and absolute[0] in upper
                          and (crate_root or segments[1:2] == (app.name,)))
             else:
-                # Resolve the chain from this file's module depth [ORB-22674]. It
-                # names an upper module when it lands on the climb target and an
-                # `upper` module follows, or when it climbs past the target to the
-                # crate root and descends `application::<upper>`. A landing inside
-                # a module, such as `application::task::distributed`, names none.
-                climbed = parts[: max(len(parts) - ups, 0)]
+                # Resolve the chain from its lexical module: this file's module
+                # depth [ORB-22674] plus each enclosing inline `mod`, as the
+                # named-path mode above does. It names an upper module when it
+                # lands on the climb target and an `upper` module follows, or
+                # when it climbs past the target to the crate root and descends
+                # `application::<upper>`. A landing inside a module, such as
+                # `application::task::distributed`, names none.
+                if suffixes is None:
+                    suffixes = inline_module_suffixes(tokens)
+                here = [*parts, *suffixes[at]]
+                climbed = here[: max(len(here) - ups, 0)]
                 resolved = [*climbed, *segments[ups:]]
                 depth = len(climb_target)
                 named = (len(climbed) <= depth
@@ -1283,21 +1368,30 @@ if dependency_matches -n "crate::application::(${contracts_higher})\\b" \
   echo "orbit-core application contracts must not import the application modules"
   fail=1
 fi
+if ! super_chains_into "$app_src" contracts 'crate::app::automation|crate::app::run|crate::app::task' named-path; then
+  echo "orbit-core application contracts must not name app::automation, app::run or app::task"
+  fail=1
+fi
+# [ORB-22623] Schedule display state keeps contracts below app::auto_task.
+if ! super_chains_into "$app_src" contracts 'crate::app::auto_task' named-path include-tests; then
+  echo "orbit-core application contracts must not name app::auto_task"
+  fail=1
+fi
 
-# Config path primitives are below aliases and operation, which must not
+# Config path primitives are below alias and operation, which must not
 # depend on layered admission. The leaf may only use TOML and std.
 config_src="$repo_root/crates/orbit-config/src"
 # These are policy owners, not optional files. A rename must update the rule,
 # rather than silently dropping that boundary from the scan.
-for module in aliases.rs seeding.rs config_document.rs crew operation provider_limit \
-  layering plugin_enablement.rs unknown.rs resolved/compatibility.rs config_io.rs \
+for module in alias.rs seeding.rs document/paths.rs crew operation provider_limit \
+  layering plugin_enablement.rs unknown.rs resolved/compatibility.rs document/io.rs \
   registry crew_defaults.rs; do
   if [[ ! -e "$config_src/$module" ]]; then
     echo "dependency scan path missing: $config_src/$module" >&2
     exit 1
   fi
 done
-for module in aliases.rs operation; do
+for module in alias.rs operation; do
   if ! super_chains_into "$config_src" "$module" layering crate-root; then
     echo "orbit-config ${module} must not name layering"
     fail=1
@@ -1305,29 +1399,29 @@ for module in aliases.rs operation; do
 done
 # [ORB-22707] The leaf also owns the typed path read, so it may use serde and
 # orbit-common's error and redaction, but never a sibling module.
-if dependency_matches -n '\b(crate|super|self)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/config_document.rs"; then
-  echo "orbit-config config_document must remain a TOML/serde/orbit-common/std leaf"
+if dependency_matches -n '\b(crate|super|self)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/document/paths.rs"; then
+  echo "orbit-config document/paths must remain a TOML/serde/orbit-common/std leaf"
   fail=1
 fi
-if dependency_matches -n '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]' "$config_src/config_document.rs" |
+if dependency_matches -n '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]' "$config_src/document/paths.rs" |
   grep -vE '[[:space:]]use[[:space:]]+(std|toml|serde|orbit_common)::|:use[[:space:]]+(std|toml|serde|orbit_common)::'; then
-  echo "orbit-config config_document must remain a TOML/serde/orbit-common/std leaf"
+  echo "orbit-config document/paths must remain a TOML/serde/orbit-common/std leaf"
   fail=1
 fi
 
 # [ORB-22707] The key registry sits above the domain admission modules whose
 # admitters and choices its key table calls. Those modules read TOML through
-# config_document and leave snapshot projections to registry/settings, so none
+# document::paths and leave snapshot projections to registry/settings, so none
 # names the registry; its crate-root re-exports count as the same edge.
 config_registry_names='registry|AutoConcurrencySettings|CONFIG_KEY_REGISTRY|ConfigKeyDescriptor|ConfigKeyTier|ConfigSection|ConfigSnapshot|ExperimentSettings|ExploreBriefSettings|ExploreSettings|LeaseListenerSettings|LeaseListenerTlsSettings|MachineSettings|MidRunSteeringSettings|NoticeKindHours|NoticeSettings|RegressionRiskSettings|ResourceThrottleSettings|WorkerContainmentSettings|admit_config_key|admit_settable_config_key|config_key_options|describe_config_key|immutable_key_note|is_global_only_key'
-for module in aliases.rs seeding.rs crew operation provider_limit; do
+for module in alias.rs seeding.rs crew operation provider_limit; do
   if ! super_chains_into "$config_src" "$module" "$config_registry_names" crate-root; then
-    echo "orbit-config ${module} must not name the registry; read TOML through config_document"
+    echo "orbit-config ${module} must not name the registry; read TOML through document::paths"
     fail=1
   fi
 done
 
-# [ORB-22315] File reads and path admission live in the config_io leaf, below
+# [ORB-22315] File reads and path admission live in the document::io leaf, below
 # loading and diagnostics and below the mutable ConfigStore those modules must
 # not reach. The crate-root re-exports of the store's types count as the same
 # edge. The leaf itself uses only std and orbit-common: no sibling module and no
@@ -1335,21 +1429,21 @@ done
 config_store_names='store|ConfigStore|ConfigScope|WorkspaceInitMode'
 for module in layering plugin_enablement.rs unknown.rs seeding.rs; do
   if ! super_chains_into "$config_src" "$module" "$config_store_names" crate-root; then
-    echo "orbit-config ${module} must not name the store; read through config_io"
+    echo "orbit-config ${module} must not name the store; read through document::io"
     fail=1
   fi
 done
 if ! super_chains_into "$config_src" resolved/compatibility.rs store crate-root; then
-  echo "orbit-config resolved/compatibility must read through config_io, not the store"
+  echo "orbit-config resolved/compatibility must read through document::io, not the store"
   fail=1
 fi
-if dependency_matches -n '\b(crate|super|self|toml|toml_edit|serde)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/config_io.rs"; then
-  echo "orbit-config config_io must remain a std/orbit-common leaf"
+if dependency_matches -n '\b(crate|super|self|toml|toml_edit|serde)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/document/io.rs"; then
+  echo "orbit-config document/io must remain a std/orbit-common leaf"
   fail=1
 fi
-if dependency_matches -n '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]' "$config_src/config_io.rs" |
+if dependency_matches -n '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?use[[:space:]]' "$config_src/document/io.rs" |
   grep -vE '[[:space:]]use[[:space:]]+(std|orbit_common)::|:use[[:space:]]+(std|orbit_common)::'; then
-  echo "orbit-config config_io must remain a std/orbit-common leaf"
+  echo "orbit-config document/io must remain a std/orbit-common leaf"
   fail=1
 fi
 
@@ -1554,10 +1648,7 @@ PY
 # blocks; application reaches them only through the ports the adapter implements
 # (`ToolInvocationPort`, `PullTransportPort`). The names are derived from the
 # adapter's blocks, so a new adapter method is covered without being listed.
-# Same-named methods on receivers that are not `OrbitRuntime`: the skill catalog's
-# `doctor` and the plugin store's `list_plugins`. Exact lines only.
-adapter_upcall_allowed='^health/artifact_diagnosis\.rs:[0-9]+:.*runtime\.skill_catalog\(\)\.doctor\(|^skill\.rs:[0-9]+:.*self\.skill_catalog\(\)\.doctor\(|^plugin/inspect/summary\.rs:[0-9]+:\s+\.list_plugins\(\)\?$|^plugin/secrets\.rs:[0-9]+:.*stores\(\)\.plugins\(\)\.list_plugins\(|^tool_name_migration/plugin_manifest\.rs:[0-9]+:.*stores\(\)\.plugins\(\)\.list_plugins\('
-if ! inherent_calls_into "$app_src" "" "" "$adapter_upcall_allowed" '' "$repo_root/crates/orbit-core/src/adapter"; then
+if ! inherent_calls_into "$app_src" "" "" '' '' "$repo_root/crates/orbit-core/src/adapter"; then
   echo "orbit-core application must not call inherent OrbitRuntime methods defined under adapter; reach them through an application-owned port [ORB-22004]"
   fail=1
 fi
@@ -1569,10 +1660,10 @@ fi
 # operations live in `application::task_bundle`, which the adapter calls
 # directly [ORB-24534].
 # The names are derived from the `impl OrbitRuntime` blocks under `composition/`
-# and under `bootstrap/`. Exact lines allowed: the lexical index store's own
-# `reindex_tasks`, and the `#[cfg(test)]` fixture that opens a runtime.
+# and under `bootstrap/`. Exact lines allowed: the `#[cfg(test)]` fixture that
+# opens a runtime.
 core_src="$repo_root/crates/orbit-core/src"
-joiner_upcall_allowed='^search/runtime\.rs:[0-9]+:.*lexical_index\(\)\.store\(\)\?\.reindex_tasks\(|^test_support\.rs:[0-9]+:.*OrbitRuntime::from_roots\('
+joiner_upcall_allowed='^test_support\.rs:[0-9]+:.*OrbitRuntime::from_roots\('
 for layer in application adapter; do
   if ! super_chains_into "$core_src/$layer" "" 'bootstrap|composition' crate-root ||
     ! inherent_calls_into "$core_src/$layer" "" 'composition|bootstrap' \
@@ -1582,77 +1673,77 @@ for layer in application adapter; do
   fi
 done
 
-# Runtime is the lowest core layer. Composition supplies its application port;
-# runtime must not name higher layers or call their inherent runtime methods.
-if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition' crate-root ||
-  ! inherent_calls_into "$core_src/runtime" "" 'application|adapter' '' '' "$core_src"; then
-  echo "orbit-core runtime must not name higher layers or call application or adapter inherent OrbitRuntime methods"
+# Runtime is the lowest core layer. It must not name higher layers or call
+# their inherent runtime methods.
+if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition|unit' crate-root ||
+  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run|crate::app::task' named-path ||
+  ! inherent_calls_into "$core_src/runtime" "" 'application|adapter|app/run' '' '' "$core_src"; then
+  echo "orbit-core runtime must not name higher layers, including app::run and app::task, or call application, adapter or app::run inherent OrbitRuntime methods"
   fail=1
 fi
 
+task_flows=(app/task/pilot app/task/decision app/task/decision_channel)
+
+# These moved application subjects still reach adapters or the joiners only
+# through application-owned ports.
+for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run "${task_flows[@]}"; do
+  if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
+    ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '^app/run/lock_holders\.rs:[0-9]+:.*runtime\.run_tool\("orbit\.task\.locks",' '' "$core_src"; then
+    echo "orbit-core ${moved_subject//\//::} must reach adapters, bootstrap and composition through application-owned ports"
+    fail=1
+  fi
+done
+
 # [ORB-17924], [ORB-17943] `task` reaches the state scheduler and its bounded
 # `Source` Git reader only through `task::TaskAutomationPort` and
-# `task::SourceGit`, with no allowlist. A call to an inherent `OrbitRuntime`
-# method that automation defines is the same edge by name [ORB-22035].
-if dependency_matches -n 'crate::application::automation\b|(super::)+automation\b' \
-  "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bautomation\b' \
-    "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  ! super_chains_into "$app_src" task automation ||
-  ! inherent_calls_into "$app_src" task automation '' ''; then
+# `task::SourceGit`, with no allowlist. The scheduler lives in
+# `app::automation`, which implements the port on `TaskPort` bound in
+# `app::port`; a path naming `app::automation` is the reintroduced edge. A call
+# to an inherent `OrbitRuntime` method that automation defines is the same
+# edge by name [ORB-22035].
+if ! super_chains_into "$app_src" task 'crate::app::automation' named-path ||
+  ! inherent_calls_into "$app_src" task app/automation '' '' "$core_src"; then
   echo "orbit-core task must reach automation through task::TaskAutomationPort and must not call its inherent methods"
   fail=1
 fi
 
 # [ORB-17936] `task` is the lowest of the ten modules above contracts. It
-# reaches `job`, `review`, `distributed`, `pull_drain`, `admission`,
-# `sweep_filing` and `workspace_auto` only through the ports it owns
-# (`TaskJobPort`, `TaskReviewPort`, `TaskDistributedPort`,
-# `TaskSweepFilingPort`, `TaskWorkspaceAutoPort`), which those modules
-# implement on `OrbitRuntime`. A path, a grouped tree, a `super::` chain that
-# climbs out of `task` into one of them, or a call to an inherent method they
-# define is a reintroduced edge [ORB-17972], [ORB-22003]. The names are
-# derived from their `impl OrbitRuntime` blocks, so port methods use distinct
-# names. `tag_instructions` sits outside the module order but above `task`
+# reaches `job`, `app::review`, `unit::distributed`,
+# `unit::sweep_filing` and `unit::workspace_auto` only through the ports it
+# owns (`TaskJobPort`, `TaskReviewPort`, `TaskDistributedPort`,
+# `TaskSweepFilingPort`, `TaskWorkspaceAutoPort`), which `app::run`,
+# `app::review` and the units implement on their `TaskPort`
+# bound in `app::port`. The lower-module guard below refuses any
+# `app::review` path. Task never names `unit::distributed` or
+# `unit::pull_drain`; the higher-unit path guard below rejects them. A
+# path, a grouped tree, a `super::` chain that climbs out of `task` into one of
+# them, or a call to an inherent method they define is a reintroduced edge
+# [ORB-17972], [ORB-22003]. The names are derived from their
+# `impl OrbitRuntime` blocks, so port methods use distinct names. `tag_instructions` sits outside the module order but above `task`
 # [ORB-22289]: task reads commit-pinned files through its own
-# `task::base_revision`, never through it. `backlog_forecast` is above
-# `workspace_auto` and task has no port to it [ORB-22287]: only the two
-# re-export lines below name it, a compatibility shim for `lib.rs` and
-# `orbit-web`. `codebase` sits outside the order but above `task` [ORB-22625]:
-# task owns the pure block classification (`task::classify_block`) and records
-# a done landing's diff stats through `TaskCodebasePort`, which `codebase`
-# implements on `OrbitRuntime`; `codebase` reads `distributed` itself.
-# `resident` sits outside the order but above `task` [ORB-22955]: it drives
+# `task::base_revision`, never through it. `unit::backlog_forecast` is
+# above `unit::workspace_auto` and task has no port to it [ORB-22287]; it is
+# guarded with the other lower modules below. `app::codebase` sits above
+# `task` [ORB-22625]: task owns the
+# pure block classification (`task::classify_block`) and records a done
+# landing's diff stats through `TaskCodebasePort`, which `app::codebase`
+# implements on `TaskPort` and binds in `app::port`; `app::codebase` reads
+# `distributed` itself.
+# `app::resident` sits outside the order but above `task` [ORB-22955]: it drives
 # task writes, so a decision answer applies a resident grant, and a task
 # comment write admits a resident record and refuses one needing redaction,
-# only through `TaskResidentPort`, which `resident` implements on
-# `OrbitRuntime`. `experiment` sits outside the order but above `task`
+# only through `TaskResidentPort`, implemented by `app::resident::TaskPort`
+# and bound in `app::port`. `app::experiment` sits outside the order but above `task`
 # [ORB-23015]: it reads tasks and their crew source back, so task show's
 # assignment readout and the provider-limit gate's experiment-pool check go
-# only through `TaskExperimentPort`, which `experiment` implements on
-# `OrbitRuntime`. `search` sits above `task` [ORB-23016]: it reads task
-# candidates and re-exports task-owned selector matching; task must never
-# reach search for that pure helper. `notice` sits outside the order but
-# above `task` [ORB-23017]: it reads tasks for poster authority and
-# linked-task status, so a transition into done closes linked notices only
-# through `TaskNoticePort`, which `notice` implements on `OrbitRuntime` in
-# `notice/close.rs` by delegating to the existing materializer. Tick repair,
-# dedupe, revision checks and owner fencing stay in notice. `evolution` sits
-# above `task` [ORB-23018]: it reads tasks and replays their comments, so task
-# projects committed checkpoint comments only through `TaskEvolutionPort`,
-# implemented in `evolution/operations.rs`. Ingestion and source-keyed replay
-# stay in evolution, including post-commit error propagation. `agent_corpus`
-# sits outside the order but above `task` [ORB-23421]: it reads decision
-# rules, task history and tasks back, and reads blobs through
-# `task::base_revision`, so task's decision-answer append, precedent digest
-# and final-recovery appends go only through `TaskCorpusPort`, which
-# `agent_corpus` implements on `OrbitRuntime` in `agent_corpus.rs` by
-# forwarding to its inherent methods.
-task_upper_modules='search|experiment|job|review|distributed|pull_drain|admission|backlog_forecast|sweep_filing|workspace_auto|tag_instructions|codebase|resident|notice|evolution|agent_corpus'
+# only through `TaskExperimentPort`, bound in `app::port`. `app::agent` reads
+# task data for agent reporting, so task cannot call it directly.
+# The moved job flows are functions in `app::run`;
+# a `crate::app::run` path from task is the same upward edge.
+task_upper_modules='tag_instructions'
 # Same-named methods on other types are not upper inherent methods; only
-# these exact lines are allowed: store reads through `stores().jobs()` and
-# `stores().tasks()`.
-task_upper_store_allowed='^task/steering\.rs:[0-9]+:.*stores\(\)\.jobs\(\)\.read_run_state|^task/steering\.rs:[0-9]+:\s+\.read_run_state\(run_id\)|^task/steering\.rs:[0-9]+:\s+\.read_run_state\(&source\.run_id\)|^task/pilot/drain_promotion\.rs:[0-9]+:\s+\.read_run_state\(run_id\)|^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
+# the store read through `stores().tasks()` is allowed.
+task_upper_store_allowed='^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
 task_upper_paths="$(dependency_matches -n "crate::application::(${task_upper_modules})\\b" \
   "$app_src/task" -g '*.rs' -g '!**/tests/**' || true)"
 if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
@@ -1660,60 +1751,109 @@ if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
     "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
   ! inherent_calls_into "$app_src" task "$task_upper_modules" \
     "$task_upper_store_allowed" '' ||
+  ! inherent_calls_into "$app_src" task app/review \
+    "$task_upper_store_allowed" '' "$core_src" ||
+  ! super_chains_into "$app_src" task 'crate::app::run' named-path ||
   ! super_chains_into "$app_src" task "$task_upper_modules"; then
-  echo "orbit-core task must reach job, review, distributed, pull_drain, admission, sweep_filing, workspace_auto, codebase, resident, experiment, notice, evolution and agent_corpus through its task ports, and must not name tag_instructions, search or backlog_forecast"
+  echo "orbit-core task must reach job, review, distributed, pull_drain, sweep_filing and workspace_auto through its task ports, and must not name tag_instructions"
   fail=1
 fi
 
-# [ORB-17937] `job` reaches the distributed drain and pull settlement only
-# through the ports it owns (`JobDrainPort`, `JobPullSettlementPort`), which
-# `distributed` and `pull_drain` implement on `OrbitRuntime`; the shapes they
-# share (`DrainClaimedLeaf`, `HostProviderHold`) are contracts. A path, a
-# grouped tree, a `super::` chain out of `job` into either, or a call to an
-# inherent method either defines (derived from their `impl OrbitRuntime`
-# blocks [ORB-22003]) is a reintroduced edge.
-job_drain_modules='distributed|pull_drain'
-if dependency_matches -n "crate::application::(${job_drain_modules})\\b" \
-  "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${job_drain_modules})\\b" \
-    "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job "$job_drain_modules" '' '' ||
-  ! super_chains_into "$app_src" job "$job_drain_modules"; then
-  echo "orbit-core job must reach distributed and pull_drain through job::JobDrainPort and job::JobPullSettlementPort"
+if ! super_chains_into "$app_src" task 'crate::app::agent|crate::app::codebase' named-path; then
+  echo "orbit-core task must not reach app::agent and must reach app::codebase through task::TaskCodebasePort bound in app::port"
   fail=1
 fi
+
+if ! super_chains_into "$app_src" task 'crate::app::resident|app::resident' named-path; then
+  echo "orbit-core task must reach app::resident only through task::TaskResidentPort bound in app::port"
+  fail=1
+fi
+
+# [ORB-28427] `notice`, `search`, `evolution` and `crew_memory` live in `app/`,
+# above `task`. `task` reaches `notice` and `evolution` only through
+# `TaskNoticePort` and `TaskEvolutionPort`, bound in `app/port.rs`, and must
+# never name any of those four apps directly. Like `resident`, those apps
+# must not import `adapter` or `bootstrap`.
+for moved_app in notice search evolution crew_memory resident; do
+  if [[ ! -d "$core_src/app/$moved_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$moved_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$moved_app" 'crate::adapter|crate::bootstrap' named-path; then
+    echo "orbit-core app::${moved_app} must not import adapter or bootstrap"
+    fail=1
+  fi
+done
+if ! super_chains_into "$app_src" task \
+  'crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory' \
+  named-path; then
+  echo "orbit-core task must reach app::notice and app::evolution through app::port, and must not name app::notice, app::search, app::evolution or app::crew_memory"
+  fail=1
+fi
+
+# Task flows retain the same lower-module rules after moving into the app.
+# The adjacent surface dispatch files may name higher apps.
+task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory'
+for task_flow in "${task_flows[@]}"; do
+  if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
+    ! inherent_calls_into "$core_src" "$task_flow" \
+      'application/tag_instructions|app/automation|app/review' '' '' "$core_src"; then
+    echo "orbit-core ${task_flow//\//::} must reach the apps above task through task's ports bound in app::port, must not name tag_instructions, and must not call their inherent methods"
+    fail=1
+  fi
+done
+
+# [ORB-17937] `job` reaches the distributed drain and pull settlement only
+# through the ports it owns (`JobDrainPort`, `JobPullSettlementPort`), which
+# `unit::distributed` and `unit::pull_drain` implement on adapters bound in
+# `app::port`. The higher-unit path guard below checks both edges.
 
 # [ORB-17938] `job` reaches review admission, state automation, backlog
 # admission and the auto drain's concurrency mode and leaf settlement only
 # through the ports it owns (`ReviewAdmissionHook`, `JobAutomationPort`,
 # `JobAdmissionPort`, `JobAutoConcurrencyPort`, `JobDrainLeafPort`
-# [ORB-23198]), which `review`, `automation`, `admission` and
-# `workspace_auto` implement on `OrbitRuntime`; the job name and filing tags
+# [ORB-23198]). `app::automation`, `app::review`, `unit::admission` and
+# `unit::workspace_auto` implement theirs on adapters bound in `app::port`;
+# the lower-module guard below refuses any `app::review` path. The job name
+# and filing tags
 # it shares with `review` and `sweep_filing` are contracts. A path, a grouped
 # tree, a `super::` chain out of `job` into any of them, or a call to an
 # inherent method they define (derived from their `impl OrbitRuntime`
 # blocks [ORB-22003]) is a reintroduced edge. Their free functions are
-# reachable only by the paths these checks refuse. `experiment` sits above
+# reachable only by the paths these checks refuse. `app::experiment` sits above
 # `job` [ORB-23015]: crew admission, fresh claim routing, claimed-leaf crew
-# installation and claimed-leaf capture validation reach it only through
-# `JobExperimentPort`, and the pool they read is the
+# installation and claimed-leaf capture validation reach it through
+# `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-job_upper_modules='admission|experiment|automation|backlog_forecast|review|sweep_filing|workspace_auto'
-if dependency_matches -n "crate::application::(${job_upper_modules})\\b" \
-  "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${job_upper_modules})\\b" \
-    "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job "$job_upper_modules" '' '' ||
-  ! super_chains_into "$app_src" job "$job_upper_modules"; then
-  echo "orbit-core job must reach review, automation, admission, workspace_auto and experiment through its job ports"
+for job_consumer in unit/crew_pool app/run; do
+  if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
+    ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||
+    ! super_chains_into "$core_src" "$job_consumer" 'crate::app::automation' named-path; then
+    echo "orbit-core ${job_consumer//\//::} must reach review and automation through job ports"
+    fail=1
+  fi
+done
+
+# Lower application modules reach `app::review` only through the ports they
+# own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
+# `app::review` implements on adapters bound in app::port.
+for lower_module in application/contracts application/task "${task_flows[@]}" unit/crew_pool app/run; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
+    echo "orbit-core ${lower_module//\//::} must not name app::review; use lower-owned ports bound in app::port"
+    fail=1
+  fi
+done
+if ! super_chains_into "$core_src" app/automation 'crate::app::review' named-path; then
+  echo "orbit-core app::automation must not name app::review; use lower-owned ports bound in app::port"
   fail=1
 fi
 
 # [ORB-17939] Above `job`, each module names only the modules below it in
-# `automation < review < distributed < pull_drain < admission <
-# workspace_auto < backlog_forecast < sweep_filing`. The cut edges go through ports the lower
-# module owns: `automation::AutomationReviewPort` (before-PR coverage and the
-# reviewer pools, implemented by `review`), `review::ReviewDistributedPort`
+# `automation < review < distributed < unit::pull_drain < unit::admission <
+# unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. The cut
+# edges go through ports the lower module owns: `automation::AutomationReviewPort`
+# (before-PR coverage and the reviewer pools, implemented by `review`),
+# `review::ReviewDistributedPort`
 # (the owner's ship contract and machine) and `distributed::
 # DistributedAdmissionPort` (the executor census); automation's pilot
 # reservations and review's handoff console take the owner's commit boundary
@@ -1725,184 +1865,242 @@ fi
 # edge.
 
 # Fail when production code under application module `$1` names one of the
-# `|`-separated higher modules `$2` or calls one of the `|`-separated inherent
-# methods and functions `$3` (empty for none).
+# `|`-separated higher application modules `$2` (empty for none) or calls one
+# of the `|`-separated inherent methods and functions `$3` (empty for none).
+# The higher-unit path guard below checks `unit::distributed`.
 guard_upper_layer() {
-  local module="$1" higher="$2" calls="$3"
-  if dependency_matches -n "crate::application::(${higher})\\b" \
-    "$app_src/$module" -g '*.rs' -g '!**/tests/**' ||
-    dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
-      "$app_src/$module" -g '*.rs' -g '!**/tests/**' ||
+  local module="$1" higher="$2" calls="$3" source_root="${4:-$app_src}"
+  if { [[ -n "$higher" ]] && dependency_matches -n "crate::application::(${higher})\\b" \
+    "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
+    { [[ -n "$higher" ]] && dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
+      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
     { [[ -n "$calls" ]] && dependency_matches -n "\\b(${calls})\\s*(::<[^>]*>)?\\s*\\(" \
-      "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    ! super_chains_into "$app_src" "$module" "$higher"; then
-    echo "orbit-core ${module} must reach ${higher//|/, } only through ports the lower module owns"
+      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
+    { [[ -n "$higher" ]] && ! super_chains_into "$source_root" "$module" "$higher"; }; then
+    echo "orbit-core ${module} must reach ${higher:+${higher//|/, }, }unit::distributed only through ports the lower module owns"
     fail=1
   fi
 }
-guard_upper_layer automation 'review|distributed|pull_drain|admission|workspace_auto|backlog_forecast|sweep_filing' \
-  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary'
-guard_upper_layer review 'distributed|pull_drain|admission|workspace_auto|backlog_forecast|sweep_filing' \
-  'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id'
-guard_upper_layer distributed 'pull_drain|admission|workspace_auto|backlog_forecast|sweep_filing' 'executor_census'
-guard_upper_layer pull_drain 'admission|workspace_auto|backlog_forecast|sweep_filing' ''
-guard_upper_layer admission 'workspace_auto|backlog_forecast|sweep_filing' 'read_live_leaf_runs'
-guard_upper_layer workspace_auto 'backlog_forecast|sweep_filing' ''
-guard_upper_layer backlog_forecast 'sweep_filing' ''
+guard_upper_layer app/automation '' \
+  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary' \
+  "$core_src"
+guard_upper_layer app/review '' \
+  'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
+  "$core_src"
 
-# [ORB-23334] `auto_tasks` sits above `automation`: its scheduler evaluates
-# delivery and conditions through automation, its listing projection reads
-# automation inspection and its enable path uses automation's preview.
+# The moved pull drain still reaches the adapter through PullTransportPort and
+# takes its runtime from its caller.
+if ! super_chains_into "$core_src" unit/pull_drain 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
+  ! inherent_calls_into "$core_src" unit/pull_drain 'adapter|bootstrap|composition' '' ''; then
+  echo "orbit-core unit::pull_drain must not name adapter, bootstrap or composition or call their inherent OrbitRuntime methods"
+  fail=1
+fi
+
+# The moved distributed drain reaches the higher units only through the ports
+# it owns, which they implement on adapters bound in app::port.
+if ! super_chains_into "$core_src" unit/distributed 'crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+  echo "orbit-core unit::distributed must reach higher units through ports the lower module owns"
+  fail=1
+fi
+
+# Only the lower-owned ports reach the moved units from application code.
+# The drain, pull settlement and admission adapters are bound in app::port.
+# Existing run commands query or dispatch the higher drain units directly.
+# The app root also re-exports the distributed command types for surfaces.
+run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submission.rs'
+for lower_module in application/contracts application/task "${task_flows[@]}" unit/crew_pool app/run; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path '' "$run_drain_commands"; then
+    echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"
+    fail=1
+  fi
+done
+
+# Crew pools are below job; all higher services enter through pool-owned ports.
+if ! super_chains_into "$core_src" unit/crew_pool 'crate::app::run' named-path; then
+  echo "orbit-core unit::crew_pool must not import app::run"
+  fail=1
+fi
+
+# Crew pools sit between task and run. Task still reaches crew selection
+# through TaskJobPort, whose job adapter delegates to unit::crew_pool.
+for lower_module in application/contracts application/task "${task_flows[@]}"; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::crew_pool' named-path; then
+    echo "orbit-core ${lower_module//\//::} must not name unit::crew_pool; task uses TaskJobPort"
+    fail=1
+  fi
+done
+
+if ! super_chains_into "$core_src" app/automation 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+  echo "orbit-core app::automation must reach higher units through ports the lower module owns"
+  fail=1
+fi
+
+if ! super_chains_into "$core_src" app/review 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+  echo "orbit-core app::review must reach higher units through ports the lower module owns"
+  fail=1
+fi
+
+if ! super_chains_into "$core_src" unit/pull_drain 'crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast' named-path; then
+  echo "orbit-core unit::pull_drain must reach higher units through ports the lower module owns"
+  fail=1
+fi
+
+if ! super_chains_into "$core_src" unit/admission 'crate::unit::workspace_auto|crate::unit::backlog_forecast' named-path; then
+  echo "orbit-core unit::admission must not name unit::workspace_auto or unit::backlog_forecast"
+  fail=1
+fi
+
+# [ORB-22287] The forecast calls workspace_auto. Both call admission.
+if ! super_chains_into "$core_src" unit/workspace_auto 'crate::unit::backlog_forecast' named-path; then
+  echo "orbit-core unit::workspace_auto must not name unit::backlog_forecast"
+  fail=1
+fi
+
+# Lower units must not reach sweep_filing.
+for moved_lower in unit/pull_drain unit/admission unit/workspace_auto unit/backlog_forecast; do
+  if ! super_chains_into "$core_src" "$moved_lower" 'crate::unit::sweep_filing' named-path; then
+    echo "orbit-core ${moved_lower/\//::} must not name unit::sweep_filing"
+    fail=1
+  fi
+done
+
+# [ORB-23334] `app::auto_task` sits above `automation`: its scheduler
+# evaluates delivery and conditions through automation, its listing projection
+# reads automation inspection and its enable path uses automation's preview.
 # Automation reads the catalog, validated definitions, discovery paths,
 # accepted history, open-instance dedupe and template/mint parameters only
-# through `automation::AutomationAutoTaskPort`, which `auto_tasks` implements on
-# `OrbitRuntime` in `auto_tasks/scheduler.rs`. A path, a grouped tree, a
-# `super::` chain into `auto_tasks`, or a call to an inherent method it defines
-# (names derived, UFCS included, so the port methods keep distinct names) is a
-# reintroduced edge. The downward edges from `auto_tasks` stay legal.
-if dependency_matches -n 'crate::application::auto_tasks\b' \
-  "$app_src/automation" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bauto_tasks\b' \
-    "$app_src/automation" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" automation auto_tasks '' '' ||
-  ! super_chains_into "$app_src" automation auto_tasks; then
-  echo "orbit-core automation must reach auto_tasks through automation::AutomationAutoTaskPort and must not call its inherent methods"
-  fail=1
-fi
-
-# [ORB-22416] `experiment` sits outside the order, above `distributed`: its
-# readout reads the claim receipt `distributed` owns, so the owner's capture of a
-# claimed task's experiments reaches `distributed` only through
-# `distributed::DistributedExperimentPort`, which `experiment` implements on
-# `OrbitRuntime`. A path, a grouped tree, a `super::` chain into `experiment`,
-# or a call to an inherent method it defines (names derived, so the port method
-# keeps a distinct name) is a reintroduced edge. The reverse edge, `experiment`
-# reading the claim receipt, stays legal.
-if dependency_matches -n 'crate::application::experiment\b' \
-  "$app_src/distributed" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bexperiment\b' \
-    "$app_src/distributed" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" distributed experiment '' '' ||
-  ! super_chains_into "$app_src" distributed experiment; then
-  echo "orbit-core distributed must reach experiment through distributed::DistributedExperimentPort and must not call its inherent methods"
-  fail=1
-fi
-
-# Experiment readout consumes agent facts; agents must not reach back into
-# experiment by path or by an inherent OrbitRuntime method it owns.
-if dependency_matches -n 'crate::application::experiment\b' \
-  "$app_src/agents" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bexperiment\b' \
-    "$app_src/agents" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" agents experiment '' '' ||
-  ! super_chains_into "$app_src" agents experiment; then
-  echo "orbit-core agents must not name experiment or call its inherent methods"
-  fail=1
-fi
-
-# [ORB-23019] `experiment` sits above `tag_instructions`: its overlays read
-# `LazyRevision`, `TagInstructionFailure` and `read_blob_at`, and call
-# `claim_base_revision`. Tag instructions reach overlay policy only through
-# `tag_instructions::TagInstructionExperimentPort`, which `experiment`
-# implements on `OrbitRuntime`. `tag_instructions` is one file, so the caller
-# scan names that file. A path, a grouped tree, a `super::` chain into
-# `experiment`, or a call to an inherent method it defines (names derived, so
-# the port method keeps a distinct name) is a reintroduced edge. The reverse
-# edge, experiment reading tag-instruction helpers, stays legal.
-if [[ ! -f "$app_src/tag_instructions.rs" ]]; then
-  echo "dependency scan path missing: $app_src/tag_instructions.rs" >&2
-  exit 1
-fi
-if dependency_matches -n 'crate::application::experiment\b' \
-  "$app_src/tag_instructions.rs" ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bexperiment\b' \
-    "$app_src/tag_instructions.rs" ||
-  ! inherent_calls_into "$app_src" tag_instructions.rs experiment '' '' ||
-  ! super_chains_into "$app_src" tag_instructions.rs experiment; then
-  echo "orbit-core tag_instructions must reach experiment through tag_instructions::TagInstructionExperimentPort and must not call its inherent methods"
-  fail=1
-fi
-
-# [ORB-22708] Landing sits above distributed. Task
-# owns the pure handoff-to-claim read; review records authority and reaches
-# dispatch only through its own ReviewLandingDispatchPort. Refuse paths,
-# grouped trees, relative chains and calls into landing's inherent methods.
-# These exact lines read the task store, whose method shares a runtime name.
-landing_store_reads_allowed='^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_attempts\(\)$|^task/external_merge/rescued\.rs:[0-9]+:\s+if tasks\.landing_attempts\(\)\?\.iter\(\)\.any\(\|attempt\| \{$|^review/handoff/console\.rs:[0-9]+:\s+self\.stores\(\)\.tasks\(\)\.landing_attempts\(\)\?$'
-for lower_module in task job review distributed; do
-  if dependency_matches -n 'crate::application::landing\b' \
-    "$app_src/$lower_module" -g '*.rs' -g '!**/tests/**' ||
-    dependency_matches -n -U 'crate::application::\{[^}]*\blanding\b' \
-      "$app_src/$lower_module" -g '*.rs' -g '!**/tests/**' ||
-    ! inherent_calls_into "$app_src" "$lower_module" landing "$landing_store_reads_allowed" '' ||
-    ! super_chains_into "$app_src" "$lower_module" landing; then
-    echo "orbit-core ${lower_module} must not name landing or call its inherent methods; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
+# through `automation::AutomationAutoTaskPort`, implemented on
+# `app::auto_task::AutomationPort` and bound in `app::port`. Job admission and
+# pull admission reach the auto-task job-step rules only through
+# `job::JobAutoTaskPort` and `distributed::DistributedAutoTaskPort`, bound the
+# same way. A path or a grouped tree naming `app::auto_task`, however it is
+# reached, is a reintroduced edge. The downward edges from `app::auto_task`
+# stay legal.
+auto_task_path='crate::app::auto_task'
+for job_consumer in unit/crew_pool app/run; do
+  if ! super_chains_into "$core_src" "$job_consumer" "$auto_task_path" named-path; then
+    echo "orbit-core ${job_consumer//\//::} must reach app::auto_task through the job auto-task port bound in app::port"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src" app/automation "$auto_task_path" named-path; then
+  echo "orbit-core app::automation must reach app::auto_task through its auto-task port bound in app::port"
+  fail=1
+fi
+if ! super_chains_into "$core_src" unit/distributed "$auto_task_path" named-path; then
+  echo "orbit-core unit::distributed must reach app::auto_task through its auto-task port bound in app::port"
+  fail=1
+fi
+# app::experiment reads tasks, runs, claim receipts, tag instructions and agent
+# facts. Lower modules that need experiment operations use their own ports
+# bound in app::port. Agent facts have no dependency on experiment.
+if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
+  ! inherent_calls_into "$core_src/app" experiment 'adapter|bootstrap|composition' '' '' "$core_src"; then
+  echo "orbit-core app::experiment must not name adapter, bootstrap or composition or call their inherent OrbitRuntime methods"
+  fail=1
+fi
 
-# [ORB-22623] `routines` (the sweep clock) sits outside the order, above
-# `automation` and `auto_tasks`: it calls automation's evaluation and the
-# auto-task scheduler, and reaches `review`, `pull_drain` and `backlog_forecast`.
-# The clock settings and schedule display state those two read live in
-# `contracts`. A path, a grouped tree, a `super::` chain into `routines`, or a
-# call to an inherent method it defines (names derived) is a reintroduced edge.
-# Resident reads the selected-checkout cycle switch through its own
-# ResidentRoutineStatusPort, implemented by routines [ORB-22956], so the
-# routines -> automation -> resident path has no back-edge into routines.
-for lower_module in automation auto_tasks resident; do
-  if dependency_matches -n 'crate::application::routines\b' \
-    "$app_src/$lower_module" -g '*.rs' -g '!**/tests/**' ||
-    dependency_matches -n -U 'crate::application::\{[^}]*\broutines\b' \
-      "$app_src/$lower_module" -g '*.rs' -g '!**/tests/**' ||
-    ! inherent_calls_into "$app_src" "$lower_module" routines '' '' ||
-    ! super_chains_into "$app_src" "$lower_module" routines; then
-    echo "orbit-core ${lower_module} must not name routines or call its inherent methods; use lower-owned contracts or resident::ResidentRoutineStatusPort"
+experiment_path='crate::app::experiment'
+for experiment_consumer in application/task "${task_flows[@]}" application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
+  if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path '' app/run/dashboard.rs; then
+    echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src/app" agent "$experiment_path" named-path; then
+  echo "orbit-core app::agent must not name app::experiment"
+  fail=1
+fi
+if ! super_chains_into "$core_src/runtime" "" "$experiment_path" named-path; then
+  echo "orbit-core runtime must not name app::experiment"
+  fail=1
+fi
 
-# [ORB-22287] The forecast has no ports, so nothing below it may call its
-# inherent methods (names derived); `task` and `job` are covered above, through
-# their upper-module lists.
-for lower_module in automation review distributed pull_drain admission workspace_auto; do
-  if ! inherent_calls_into "$app_src" "$lower_module" backlog_forecast '' ''; then
-    echo "orbit-core ${lower_module} must not call backlog_forecast's inherent methods"
+# [ORB-22708] Landing sits above distributed. Task owns the pure
+# handoff-to-claim read. Review reaches dispatch through its own
+# ReviewLandingDispatchPort, bound in app::port. The review app's dashboard
+# flow (`app/review/dashboard.rs`) is the owner's governed retry action, which
+# has called `unit::landing` from the app entry since before review moved into
+# `app::review`; every other review path is checked.
+review_landing_scan=()
+for review_entry in "$core_src"/app/review/*; do
+  [[ -e "$review_entry" && "${review_entry##*/}" != dashboard.rs ]] || continue
+  review_landing_scan+=("app/review/${review_entry##*/}")
+done
+for lower_module in application/task "${task_flows[@]}" unit/crew_pool app/run ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
+    echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src" unit/distributed 'crate::unit::landing' named-path; then
+  echo "orbit-core unit::distributed must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
+  fail=1
+fi
+
+# The routine app sits above automation and app::auto_task, and consumes clock
+# and schedule display contracts without a back-edge. The resident app reads
+# the selected-checkout cycle switch through its own status port.
+# Match the crate-qualified path so relative imports are checked at their
+# lexical depth, where `app::routine` can name a different module.
+if [[ ! -d "$core_src/app/routine" ]]; then
+  echo "dependency scan path missing: $core_src/app/routine" >&2
+  fail=1
+fi
+if ! super_chains_into "$app_src" contracts 'crate::app::routine' named-path include-tests; then
+  echo "orbit-core contracts must not name app::routine; use lower-owned contracts"
+  fail=1
+fi
+if ! super_chains_into "$core_src/app" automation 'crate::app::routine' named-path; then
+  echo "orbit-core app::automation must not name app::routine; use lower-owned contracts"
+  fail=1
+fi
+if ! super_chains_into "$core_src/app" auto_task 'crate::app::routine' named-path; then
+  echo "orbit-core app::auto_task must not name app::routine; use lower-owned contracts"
+  fail=1
+fi
+if ! super_chains_into "$core_src/app" resident 'crate::app::routine' named-path; then
+  echo "orbit-core app::resident must not name app::routine; use resident::ResidentRoutineStatusPort"
+  fail=1
+fi
 
 # Selective-review retirement removed review's risk-model freeze and its
-# codebase dependency. Keep that direction closed: review has no codebase
-# exception, including calls indexed from codebase's inherent runtime methods.
-if ! super_chains_into "$app_src" review codebase ||
-  ! inherent_calls_into "$app_src" review codebase '' ''; then
-  echo "orbit-core review must not name codebase or call its inherent methods"
+# codebase dependency. Keep that direction closed: review has no
+# `app::codebase` exception, and reads candidate size only through
+# `ReviewCandidateSizePort`, which `app::codebase` implements on `ReviewPort`
+# and binds in `app::port`.
+if ! super_chains_into "$core_src" app/review 'crate::app::codebase' named-path; then
+  echo "orbit-core review must not name app::codebase; read candidate size through review::ReviewCandidateSizePort bound in app::port"
   fail=1
 fi
 
-# [ORB-22287] `codebase` sits outside the order. The forecast's one authorized
-# edge into it is `runtime.task_riskiness_model()` in `assembly.rs`, whose
-# returned model answers `forecast_regression_prior`. Any other path or inherent
-# call into `codebase`, or any `codebase` path or call back into the forecast,
-# is a new edge.
-forecast_codebase_allowed='^backlog_forecast/assembly\.rs:[0-9]+:\s+let risk_model = runtime\.task_riskiness_model\(\)\?;$'
-if dependency_matches -n 'crate::application::codebase\b' \
-  "$app_src/backlog_forecast" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bcodebase\b' \
-    "$app_src/backlog_forecast" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" backlog_forecast codebase "$forecast_codebase_allowed" '' ||
-  ! super_chains_into "$app_src" backlog_forecast codebase; then
-  echo "orbit-core backlog_forecast may reach codebase only through runtime.task_riskiness_model() in assembly.rs"
+# [ORB-22287] `app::codebase` sits outside the order. The forecast's one
+# authorized edge into it is `crate::app::codebase::task_riskiness_model(runtime)`
+# in `assembly.rs`, whose returned model answers `forecast_regression_prior`.
+# Any other path into `app::codebase` (an import, a grouped tree, an alias or a
+# `super::` chain), or any path from `app::codebase` back into
+# the forecast, is a new edge.
+forecast_codebase_allowed='/backlog_forecast/assembly\.rs:[0-9]+:\s+let risk_model = crate::app::codebase::task_riskiness_model\(runtime\)\?;$'
+forecast_codebase_paths="$(super_chains_into "$core_src" unit/backlog_forecast 'crate::app::codebase' named-path)" ||
+  forecast_codebase_status=$?
+forecast_codebase_unallowed="$(printf '%s\n' "$forecast_codebase_paths" | rg -v -- "$forecast_codebase_allowed" | rg -v '^$' || true)"
+# A match prints its line; a nonzero exit with nothing printed is a scan error.
+if { [[ "${forecast_codebase_status:-0}" -ne 0 ]] && [[ -z "$forecast_codebase_paths" ]]; } ||
+  [[ -n "$forecast_codebase_unallowed" ]]; then
+  [[ -n "$forecast_codebase_unallowed" ]] && printf '%s\n' "$forecast_codebase_unallowed"
+  echo "orbit-core backlog_forecast may reach app::codebase only through crate::app::codebase::task_riskiness_model(runtime) in assembly.rs"
   fail=1
 fi
-if dependency_matches -n 'crate::application::backlog_forecast\b' \
-  "$app_src/codebase" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bbacklog_forecast\b' \
-    "$app_src/codebase" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" codebase backlog_forecast '' '' ||
-  ! super_chains_into "$app_src" codebase backlog_forecast; then
-  echo "orbit-core codebase must not name backlog_forecast or call its inherent methods"
+if [[ ! -d "$core_src/app/codebase" ]]; then
+  echo "dependency scan path missing: $core_src/app/codebase" >&2
+  exit 1
+fi
+if dependency_matches -n 'crate::unit::backlog_forecast\b' \
+  "$core_src/app/codebase" -g '*.rs' -g '!**/tests/**' ||
+  dependency_matches -n -U 'crate::unit::\{[^}]*\bbacklog_forecast\b' \
+    "$core_src/app/codebase" -g '*.rs' -g '!**/tests/**' ||
+  ! super_chains_into "$core_src/app" codebase 'crate::unit::backlog_forecast' named-path; then
+  echo "orbit-core app::codebase must not name unit::backlog_forecast"
   fail=1
 fi
 
@@ -1925,37 +2123,39 @@ if dependency_matches -n 'ResolvedConfig::load|ConfigRoots::' \
 fi
 
 # orbit-store is intentionally one crate, but its internal persistence graph
-# is directional: contracts and shared fs mechanics are leaves; each driver is
-# isolated; only repositories, workflows, and composition may join drivers.
+# is directional: contract and shared fs mechanics are leaves; each driver is
+# isolated; task writes across drivers belong to the commit boundary.
 store_src="$repo_root/crates/orbit-store/src"
-if ! super_chains_into "$store_src" contracts 'crate::driver|crate::repository|crate::workflow' named-path ||
+if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
   dependency_matches -n '\brusqlite\b' \
-    "$store_src/contracts" -g '*.rs' -g '!**/tests/**'; then
-  echo "orbit-store contracts must not import persistence implementations"
+    "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
+  echo "orbit-store contract must not import persistence implementations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::workflow|crate::Store|crate::StoreTx' named-path; then
-  echo "orbit-store file driver must not import SQLite, repositories, or workflows"
+if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::Store|crate::StoreTx' named-path; then
+  echo "orbit-store file driver must not import SQLite, repositories, migrations, or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::workflow' named-path; then
-  echo "orbit-store SQLite driver must not import file drivers, repositories, or workflows"
+if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary' named-path; then
+  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::workflow' named-path; then
+if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path; then
   echo "orbit-store filesystem primitives must not import drivers or orchestration"
   fail=1
 fi
 
 for retired_path in \
   "$store_src/backend" \
+  "$store_src/contracts" \
   "$store_src/file" \
   "$store_src/sqlite" \
   "$store_src/state_io" \
-  "$store_src/task_migration"; do
+  "$store_src/task_migration" \
+  "$store_src/workflow"; do
   if [[ -e "$retired_path" ]]; then
     echo "retired orbit-store ownership path still exists: $retired_path"
     fail=1
@@ -1964,6 +2164,9 @@ done
 
 for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
+  "$core_src/application/review" \
+  "$core_src/application/automation" \
+  "$core_src/application/job" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then
@@ -1976,7 +2179,7 @@ done
 # Core may gather authoritative facts, but must not grow a second checkpoint
 # implementation or hashing/coverage acceptance path [ORB-11331].
 if dependency_matches -n 'automation_commit\(|Sha256' \
-  "$repo_root/crates/orbit-core/src/application/automation" \
+  "$core_src/app/automation" \
   --glob '*.rs' --glob '!**/tests/**'; then
   echo "Core automation must use the shared scheduling/checkpoint contract"
   fail=1
@@ -1988,13 +2191,13 @@ fi
 # module. Core's review module must not grow its own digest, validator,
 # checkpoint, or evaluator.
 if dependency_matches -n 'automation_commit\(|Sha256|fn evaluate\b|fn exclusion\b|fn certificate_acceptable\b|fn task_meaning_digest\b|definition_epoch' \
-  "$repo_root/crates/orbit-core/src/application/review" \
+  "$core_src/app/review" \
   --glob '*.rs' --glob '!**/tests/**'; then
   echo "Core review must use orbit-automation's shared coverage rules and Store persistence"
   fail=1
 fi
 
-if dependency_matches -n 'ReviewStoreBackend|review_certificate_record|review_reserve' \
+if dependency_matches -n '\.review\(\)|ReviewRepository' \
   "$repo_root/crates/orbit-automation/src" \
   --glob '*.rs' --glob '!**/tests/**'; then
   echo "orbit-automation must not persist review evidence; Store owns ledgers and certificates"
@@ -2011,7 +2214,7 @@ if dependency_matches -n '\bpr\b' "$vcs_src/conventions.rs"; then
   fail=1
 fi
 projection_names='meaningful_execution_summary|render_acceptance_criteria|task_url|is_placeholder_execution_summary'
-for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already_resolved.rs; do
+for consumer in handoff.rs commit/actions.rs commit/summary.rs commit/already/resolved.rs; do
   if dependency_matches -n "\b(pr|body)::(${projection_names})\b|\bpr::\*|\bpr::body::\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\bpr::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer" ||
     dependency_matches -n -U "\bpr::body::\{[^}]*\b(${projection_names})\b" "$vcs_src/$consumer"; then
@@ -2041,9 +2244,10 @@ done
 # publication and candidate_resume read the model from pr_answers and must not
 # path-name `pr` [ORB-25493]. The order is `pr_answers < candidate_resume < pr`.
 # Print every such path as `<file>:<line>:<text>` and exit nonzero when one
-# is found. A missing scan root fails closed.
+# is found. A missing scan root fails closed. An optional fourth argument
+# forbids a type name even in an unqualified use.
 module_paths_into() {
-  python3 - "$1" "$2" "$3" <<'PY'
+  python3 - "$1" "$2" "$3" "${4:-}" <<'PY'
 import pathlib
 import re
 import sys
@@ -2051,6 +2255,7 @@ import sys
 root = pathlib.Path(sys.argv[1])
 module = sys.argv[2]
 forbidden = set(sys.argv[3].split("|"))
+forbidden_identifier = sys.argv[4]
 target = root / module
 if not target.exists():
     print(f"dependency scan path missing: {target}", file=sys.stderr)
@@ -2144,7 +2349,10 @@ for path in paths:
         if any(segment in forbidden for segments in imported for segment in segments):
             report(start)
     for index, (name, start) in enumerate(tokens):
-        if segment_name(name) not in forbidden:
+        segment = segment_name(name)
+        if segment == forbidden_identifier:
+            report(start)
+        if segment not in forbidden:
             continue
         previous = tokens[index - 1][0] if index else ""
         following = tokens[index + 1][0] if index + 1 < len(tokens) else ""
@@ -2229,27 +2437,38 @@ if ! super_chains_into "$engine_src/activity_job" "" DECLARED_FAILURE_EVIDENCE_K
   fail=1
 fi
 
-# [ORB-24781] `job::run` (a run record's lifecycle: queries, cancellation,
-# reconciliation and drain controls) sits below `job::pipeline` (submission,
-# admission and worker execution). Run owns its audit trail (`audit_record`),
-# worker-exit evidence and scope reads (`worker_exit`, `worker_scope`) and
-# definition reads (`definition`); pipeline imports those and never the
-# reverse. A path, a grouped tree or a `super::` chain from production code
-# under `job/run` into `pipeline`, or a call to an inherent method an `impl
-# OrbitRuntime` block under `job/pipeline` defines (derived, so a new method is
-# covered without being listed), is a reintroduced edge. A grouped tree runs to
-# the `;` ending its `use` item, not to its first `}`, so a nested group ahead of
-# `pipeline` cannot hide it [ORB-24832].
-run_src="$app_src/job/run"
-if dependency_matches -n '\b(crate::application::job|super::super|super)::pipeline\b' \
-  "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U '\b(crate::application::job|super::super|super)::\{[^;]*\bpipeline\b' \
-    "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^;]*\bjob::(pipeline\b|\{[^;]*\bpipeline\b)' \
-    "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job/run pipeline '' '' "$app_src/job"; then
-  echo "orbit-core job::run must not reach job::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
+# [ORB-24781] `app::run::record` (a run record's lifecycle: queries, cancellation,
+# reconciliation and drain controls) sits below the pipeline (submission,
+# admission and worker execution), which lives in `app::run::pipeline` and is
+# reached through the names `app/run/mod.rs` re-exports from it. Run owns its
+# audit trail (`audit_record`), worker-exit evidence and scope reads
+# (`worker_exit`, `worker_scope`) and definition reads (`definition`); pipeline
+# imports those and never the reverse. A path, a grouped tree or a `super::`
+# chain from production code under `app/run/record` that names `app::run::pipeline` or
+# one of those re-exports (derived, so a new export is covered without being
+# listed) is a reintroduced edge. The catalog re-exports of `app::run` stay
+# legal for run.
+run_app_root="$core_src/app/run"
+if [[ ! -d "$run_app_root/pipeline" || ! -f "$run_app_root/mod.rs" ]]; then
+  echo "dependency scan path missing: $run_app_root/pipeline" >&2
   fail=1
+else
+  run_pipeline_paths="$(python3 - "$run_app_root/mod.rs" <<'PY'
+import pathlib, re, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+names = []
+for tree in re.findall(r"\buse\s+pipeline::([^;]+);", source):
+    for member in re.sub(r"[{}\s]+", " ", tree).split(","):
+        words = member.split()
+        if words:
+            names.append(words[-1].rsplit("::", 1)[-1])
+print("|".join(["crate::app::run::pipeline", *(f"crate::app::run::{name}" for name in sorted(set(names)))]))
+PY
+)"
+  if ! super_chains_into "$core_src" app/run/record "$run_pipeline_paths" named-path; then
+    echo "orbit-core app::run::record must not reach app::run::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
+    fail=1
+  fi
 fi
 
 # [ORB-25492] orbit-web: api and serve sit above state, projections, lease and
@@ -2259,8 +2478,8 @@ fi
 # closed. Tests are skipped inside module_paths_into.
 web_src="$repo_root/crates/orbit-web/src"
 for module in \
-  state why_stuck.rs projections.rs connect.rs host_tunnels.rs health.rs \
-  assets.rs run_failure.rs shutdown.rs runtime_memo.rs; do
+  state projections.rs connect.rs host_tunnels.rs health.rs \
+  assets.rs shutdown.rs runtime_memo.rs; do
   if ! module_paths_into "$web_src" "$module" 'api|serve'; then
     echo "orbit-web ${module} must not name api or serve"
     fail=1
@@ -2296,6 +2515,38 @@ for entry in "$tools_src"/*; do
     fi
   fi
 done
+
+# The registry builds the builtin catalog and reads MCP rules and plugin
+# bindings. Neither lower module may reach back into the registry.
+for module in mcp plugin; do
+  if ! module_paths_into "$tools_src" "$module" registry ToolRegistry; then
+    echo "orbit-tools ${module} must not name registry or ToolRegistry"
+    fail=1
+  fi
+done
+
+# [ORB-28388, ORB-28389] orbit-runtime layers: `base` names none of `stored`,
+# `host` or `run` (or their crate-root re-exports); `stored` names only `base`
+# among the four layers; `host` names only `base` and `stored` and never `run`.
+# Missing layer directories fail closed.
+runtime_src="$repo_root/crates/orbit-runtime/src"
+runtime_run_names='run|Run|engine|recovery_decision|run_input|upgrade_handover|worker_coordination|pipeline_poll_wait_override|with_pipeline_poll_wait|check_worker_host_input|check_worker_search_scope|is_coordination_tool'
+runtime_host_names='host|Host|assets|command_exec|git_sandbox|scripts|tool_exec|task_pr_forge|plugin|host_resource|host_signal|AdmissionCrewSettings|with_host_load_sampling_wait'
+runtime_stored_names='stored|Stored|JobRuns|audit|workspace|recovery_authority|context|with_owner_read_retry_wait'
+if ! super_chains_into "$runtime_src" base \
+  "${runtime_stored_names}|${runtime_host_names}|${runtime_run_names}" crate-root; then
+  echo "orbit-runtime base must not name stored, host or run"
+  fail=1
+fi
+if ! super_chains_into "$runtime_src" stored \
+  "${runtime_host_names}|${runtime_run_names}" crate-root; then
+  echo "orbit-runtime stored must not name host or run"
+  fail=1
+fi
+if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
+  echo "orbit-runtime host must not name run"
+  fail=1
+fi
 
 if [[ "$fail" -ne 0 ]]; then
   exit 1

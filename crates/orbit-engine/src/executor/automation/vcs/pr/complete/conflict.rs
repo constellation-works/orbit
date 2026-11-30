@@ -1,10 +1,8 @@
 //! Admitting, refreshing and rebasing a pull request branch that conflicts with its base.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::PrAutoFixBlocker;
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::freshness::{
@@ -15,6 +13,10 @@ use super::super::super::push::push_batch_changes;
 use super::super::answers::PullRequestStatus;
 use super::super::auto_fix::{AutoFix, admit, stopped};
 use super::mutation::record_completion_mutation;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {
     input
@@ -36,7 +38,7 @@ pub(super) fn is_blocked_merge_state(status: &PullRequestStatus) -> bool {
 
 /// Admit an auto-fix repair of the conflict on the pull request's head
 /// before the pinned rebase can reach conflict recovery.
-pub(super) fn admit_conflict_repair<H: RuntimeHost + ?Sized>(
+pub(super) fn admit_conflict_repair<H: ReviewGate + ?Sized>(
     host: &H,
     auto_fix: &AutoFix,
     pr_number: &str,
@@ -66,11 +68,16 @@ pub(super) fn has_completion_recovery_checkpoint(input: &Value) -> bool {
             .all(|key| input_string_field(input, key).is_some())
 }
 
+/// The hold for a conflicting pull request completion may not repair: the
+/// task stays in review, so the run is parked rather than failed.
 pub(super) fn completion_conflict_error(pr_number: &str) -> OrbitError {
-    OrbitError::Execution(format!(
-        "pr_complete: pull request #{pr_number} cannot be merged (the branch has merge conflicts); \
-         the task stays in review"
-    ))
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::CompletionConflict,
+        message: format!(
+            "pr_complete: pull request #{pr_number} cannot be merged (the branch has merge \
+             conflicts); no authorized conflict repair is admitted, so the task stays in review"
+        ),
+    }
 }
 
 /// Reconcile a published candidate with the base that GitHub currently sees.
@@ -83,13 +90,16 @@ pub(super) fn completion_conflict_error(pr_number: &str) -> OrbitError {
 ///
 /// Returns the rewritten candidate SHA now published on the branch, which
 /// completion adopts for subsequent provider readback and delivery checks.
-pub(super) fn refresh_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
+pub(super) fn refresh_conflicting_pr_branch<H>(
     host: &H,
     input: &Value,
     workspace_path: &str,
     pr_number: &str,
     pull_request: &PullRequestStatus,
-) -> Result<Option<String>, OrbitError> {
+) -> Result<Option<String>, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
     let synced =
         rebase_conflicting_pr_branch(host, input, workspace_path, pr_number, pull_request)?;
     let push_input = json!({
@@ -112,13 +122,16 @@ pub(super) fn refresh_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
 /// Rebase the published candidate onto the base GitHub currently sees,
 /// locally, returning the `git_rebase` checkpoint a lease-checked push of the
 /// rewritten branch needs.
-pub(super) fn rebase_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
+pub(super) fn rebase_conflicting_pr_branch<H>(
     host: &H,
     input: &Value,
     workspace_path: &str,
     pr_number: &str,
     pull_request: &PullRequestStatus,
-) -> Result<Value, OrbitError> {
+) -> Result<Value, OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
+{
     let head =
         input_string_field(input, "head").ok_or_else(|| completion_conflict_error(pr_number))?;
     let published_head_sha = input_string_field(input, "published_head_sha")
@@ -144,7 +157,7 @@ pub(super) fn rebase_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
         )));
     }
 
-    let observed_remote_sha = remote_branch_sha(workspace, &head)?;
+    let observed_remote_sha = remote_branch_sha(&host.process_env(), workspace, &head)?;
     if observed_remote_sha.as_deref() != Some(published_head_sha.as_str()) {
         return Err(OrbitError::Execution(format!(
             "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \
@@ -153,9 +166,13 @@ pub(super) fn rebase_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
         )));
     }
 
-    let base_ref =
-        resolve_worktree_start_point(workspace, &base, base_sync_mode_from_input(input)?)?;
-    let observed_base_sha = commit_sha(workspace, &base_ref)?;
+    let base_ref = resolve_worktree_start_point(
+        &host.process_env(),
+        workspace,
+        &base,
+        base_sync_mode_from_input(input)?,
+    )?;
+    let observed_base_sha = commit_sha(&host.process_env(), workspace, &base_ref)?;
     if let Some(pinned) = input_string_field(input, "landed_repair_base_sha")
         && pinned != observed_base_sha
     {
@@ -165,8 +182,13 @@ pub(super) fn rebase_conflicting_pr_branch<H: RuntimeHost + ?Sized>(
         ));
     }
     let target_base_sha = observed_base_sha;
-    let published_freshness =
-        branch_freshness_against_ref(workspace, &published_head_sha, &base_ref, &target_base_sha)?;
+    let published_freshness = branch_freshness_against_ref(
+        &host.process_env(),
+        workspace,
+        &published_head_sha,
+        &base_ref,
+        &target_base_sha,
+    )?;
     if published_freshness.commits_ahead == 0 {
         return Err(OrbitError::Execution(format!(
             "pr_complete: published candidate '{published_head_sha}' is no longer ahead of \

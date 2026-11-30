@@ -1,14 +1,13 @@
 #![cfg(unix)]
 
+use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
+use orbit_types::task::{TaskRelation, TaskRelationType};
+use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
-
-use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
-use orbit_types::task::{TaskRelation, TaskRelationType};
-use serde_json::json;
 
 use super::git_commit as commit_batch_changes;
 use super::git_commit;
@@ -172,6 +171,62 @@ fn commit_names(repo: &Path, revision: &str) -> BTreeSet<String> {
         .collect()
 }
 
+#[test]
+fn commit_stages_ignored_tracked_deletion_without_ignored_untracked_files() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::commit_stages_ignored_tracked_deletion_without_ignored_untracked_files"
+    )) {
+        return;
+    }
+
+    let temp = initialized_git_repo();
+    let workspace = temp.path();
+    write_rel(workspace, "cache/tracked.pyc", "tracked cache artifact\n");
+    super::git_success(workspace, &["add", "cache/tracked.pyc"]).expect("stage tracked cache file");
+    super::git_success(workspace, &["commit", "-m", "track cache artifact"])
+        .expect("commit tracked cache file");
+
+    fs::remove_file(workspace.join("cache/tracked.pyc")).expect("delete tracked cache file");
+    fs::write(workspace.join(".gitignore"), "cache/\n").expect("ignore cache directory");
+    write_rel(workspace, "cache/untracked.pyc", "ignored cache artifact\n");
+
+    let mut task = task_with_file("T-IGNORE", "Ignore deleted cache", ".gitignore", "codex");
+    task.context_files = vec![
+        "file:.gitignore".to_string(),
+        "file:cache/tracked.pyc".to_string(),
+    ];
+    let host = CommitTestHost::new(vec![task], workspace.to_path_buf());
+    git_commit(
+        &host,
+        &json!({"workspace_path": workspace, "job_run_id": "batch-1"}),
+    )
+    .expect("commit ignored tracked deletion");
+
+    assert_eq!(
+        commit_names(workspace, "HEAD"),
+        BTreeSet::from([".gitignore".to_string(), "cache/tracked.pyc".to_string()])
+    );
+    assert_eq!(
+        git_output(workspace, &["show", "HEAD:.gitignore"]).unwrap(),
+        "cache/"
+    );
+    assert!(
+        git_output(workspace, &["cat-file", "-e", "HEAD:cache/tracked.pyc"]).is_err(),
+        "the deleted tracked path must be absent from the new commit"
+    );
+    assert!(workspace.join("cache/untracked.pyc").exists());
+    assert_eq!(
+        git_output(
+            workspace,
+            &["status", "--porcelain", "--untracked-files=all"]
+        )
+        .unwrap(),
+        "",
+        "the ignored untracked path stays in the worktree without being staged"
+    );
+}
+
 /// ORB-14096: candidate paths are literal Git pathspecs. A file named `*` or
 /// `a[bc]` must stage and commit only itself, not scratch, a character-class
 /// neighbour, or another task's files such as `app/i/page.tsx`.
@@ -332,6 +387,111 @@ fn regression_fallback_ignores_quoted_fix_subjects() {
     assert!(message.contains("Regression-From: T-MISSING"));
 }
 
+/// [ORB-30151] A pull request merged outside Orbit settles with `... outside
+/// Orbit`; an owner decision settles with `... by owner decision`. Both notes
+/// resolve a regression target to its merge commit, so the fix carries the
+/// `Fixes:` trailer. An abbreviated commit under either suffix resolves to
+/// nothing.
+#[test]
+fn regression_fixes_resolve_external_merge_settlement_suffixes() {
+    if !crate::admission_audit::run_isolated(concat!(
+        module_path!(),
+        "::regression_fixes_resolve_external_merge_settlement_suffixes"
+    )) {
+        return;
+    }
+
+    let temp = initialized_git_repo();
+    let repo = temp.path();
+    // Landed subjects omit the target marker, so only the recorded settlement
+    // can attribute the commit.
+    let land = |name: &str| {
+        fs::write(repo.join("README.md"), format!("{name}\n")).unwrap();
+        super::git_success(repo, &["commit", "-am", &format!("Land {name}")]).unwrap();
+        let sha = git_output(repo, &["rev-parse", "HEAD"]).unwrap();
+        let subject = git_output(repo, &["show", "-s", "--format=%s", &sha]).unwrap();
+        (sha, subject)
+    };
+    let fix_message = |id: &str, target: &str, note: &str| {
+        fs::write(repo.join("README.md"), format!("{id}\n")).unwrap();
+        let mut task = task_with_file(id, "Repair", "README.md", "codex");
+        task.relations.push(TaskRelation {
+            relation_type: TaskRelationType::RegressionFrom,
+            target: target.to_string(),
+            regression: None,
+        });
+        let host = CommitTestHost::new(vec![task], repo.to_path_buf())
+            .with_external_merge_settlement(target, note);
+        git_commit(
+            &host,
+            &json!({"workspace_path": repo, "job_run_id": "batch-1"}),
+        )
+        .expect("commit fix");
+        git_output(repo, &["log", "-1", "--format=%B"]).unwrap()
+    };
+
+    let (owner_sha, owner_subject) = land("owner");
+    let message = fix_message(
+        "T-FIX-OWNER",
+        "T-OWNER",
+        &format!(
+            "settled from pull request #41, merged into main as {owner_sha} by owner decision"
+        ),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{owner_subject}\")",
+            &owner_sha[..12]
+        )),
+        "owner decision must resolve: {message}"
+    );
+
+    let (outside_sha, outside_subject) = land("outside");
+    let message = fix_message(
+        "T-FIX-OUTSIDE",
+        "T-OUTSIDE",
+        &format!(
+            "settled from pull request #42, merged into main at 2026-11-27T00:33:03Z as {outside_sha} outside Orbit"
+        ),
+    );
+    assert!(
+        message.contains(&format!(
+            "Fixes: {} (\"{outside_subject}\")",
+            &outside_sha[..12]
+        )),
+        "outside Orbit must resolve: {message}"
+    );
+
+    let (abbreviated_sha, _) = land("abbreviated");
+    let abbreviated = &abbreviated_sha[..12];
+    for (id, target, note) in [
+        (
+            "T-FIX-ABBREV-OWNER",
+            "T-ABBREV-OWNER",
+            format!(
+                "settled from pull request #43, merged into main as {abbreviated} by owner decision"
+            ),
+        ),
+        (
+            "T-FIX-ABBREV-OUTSIDE",
+            "T-ABBREV-OUTSIDE",
+            format!(
+                "settled from pull request #44, merged into main at 2026-11-27T00:33:03Z as {abbreviated} outside Orbit"
+            ),
+        ),
+    ] {
+        let message = fix_message(id, target, &note);
+        assert!(
+            !message.contains("Fixes:"),
+            "abbreviated commit must not resolve ({target}): {message}"
+        );
+        assert!(
+            message.contains(&format!("Regression-From: {target}")),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn git_commit_neutralizes_forge_mentions_in_subjects_and_bodies() {
     if !super::super::run_isolated(concat!(
@@ -420,9 +580,14 @@ fn reviewer_repair_commit_keeps_trailer_values_byte_identical() {
         "attempt-1",
         "haiku@xhigh",
     );
-    orbit_engine::review_gate::commit_reviewer_repairs(repo, "anthropic / haiku", &message)
-        .unwrap()
-        .expect("a repair commit");
+    orbit_engine::review_gate::commit_reviewer_repairs(
+        &orbit_common::Env::capture(),
+        repo,
+        "anthropic / haiku",
+        &message,
+    )
+    .unwrap()
+    .expect("a repair commit");
     let committed = git_output(repo, &["log", "-1", "--format=%B"]).unwrap();
     assert!(
         committed.contains("\nOrbit-Review-Crew: haiku@xhigh"),

@@ -1,8 +1,8 @@
 //! CLI callback preflight, before any selected workspace store opens.
-use std::path::Path;
 
 use orbit_common::OrbitError;
 use orbit_tools::plugin::resolve_plugin_callback;
+use std::path::Path;
 
 use super::RegisteredRuntimeFactory;
 use super::selection::canonical_or_original;
@@ -18,7 +18,9 @@ pub fn refuse_cli_callback_workspace(
     tool: &str,
     selector: &str,
 ) -> Result<(), OrbitError> {
-    let Some(identity) = resolve_plugin_callback(global_root)? else {
+    let Some(identity) =
+        resolve_plugin_callback(&orbit_core::app::host::composition_env(), global_root)?
+    else {
         return Ok(());
     };
     if identity.unconfined {

@@ -1,13 +1,11 @@
+use orbit_common::OrbitError;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use serde::{Deserialize, Serialize};
-
+use crate::contract::WorkspaceConfig;
 use crate::fs::path_safety::validate_partition_id;
 use crate::fs::yaml::{parse_yaml_with, write_yaml_atomic_with};
-
-use crate::contracts::WorkspaceConfig;
 
 const CONFIG_SCHEMA_VERSION: u32 = 1;
 const CONFIG_FILE_NAME: &str = "config.yaml";

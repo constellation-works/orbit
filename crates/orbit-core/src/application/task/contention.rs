@@ -11,14 +11,13 @@
 //! selectors, including valid ones whose target no longer exists. A
 //! contention picture admission does not share is not worth reading.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::TaskStatus;
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
-use crate::runtime::task::locks::lock_context_files_for_task;
+use crate::runtime::stored::locks::lock_context_files_for_task;
 
 /// One pending task reduced to the fields the analysis reads.
 pub(crate) struct LockSurface {

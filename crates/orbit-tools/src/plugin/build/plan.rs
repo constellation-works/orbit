@@ -1,13 +1,13 @@
 //! Consent plan: resolved programs, toolchain roots, and the paths a build may read.
 
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
 use orbit_common::security::redaction::credential_safe_location;
 use orbit_exec::{PLUGIN_BUILD_DIR_CAP_BYTES, PLUGIN_BUILD_FETCH_PORT};
 use orbit_types::plugin::{PluginBuildOutput, PluginBuildSpec, format_plugin_build_argv};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::super::backend::resolve_declared_program;
 use super::super::source::{MAX_UNPACKED_BYTES, ResolvedCommit};
@@ -111,6 +111,7 @@ pub(super) fn quote_argv(argv: &[String]) -> String {
 /// `forbidden` are the paths no root may be or contain besides `$HOME` and
 /// the credential paths: the global Orbit root and the workspace roots.
 pub fn plan_plugin_build(
+    process_env: &orbit_common::Env,
     spec: &PluginBuildSpec,
     source: &str,
     commit: &ResolvedCommit,
@@ -168,18 +169,24 @@ pub fn plan_plugin_build(
         checked.push(&program.invoked);
         checked.push(&program.canonical);
     }
-    refuse_unsafe_roots(&checked, env, forbidden)?;
+    refuse_unsafe_roots(process_env, &checked, env, forbidden)?;
 
     let mut locators = Vec::new();
     if let Some(home) = &rustup_home {
-        locators.push(("RUSTUP_HOME".to_string(), home.display().to_string()));
-        if let Some(toolchain) = env.locator("RUSTUP_TOOLCHAIN")
+        locators.push((
+            env_vars::RUSTUP_HOME.to_string(),
+            home.display().to_string(),
+        ));
+        if let Some(toolchain) = env.locator(env_vars::RUSTUP_TOOLCHAIN)
             && !toolchain.contains('/')
         {
-            locators.push(("RUSTUP_TOOLCHAIN".to_string(), toolchain.to_string()));
+            locators.push((
+                env_vars::RUSTUP_TOOLCHAIN.to_string(),
+                toolchain.to_string(),
+            ));
         }
     }
-    for name in ["GOROOT", "JAVA_HOME"] {
+    for name in [env_vars::GOROOT, env_vars::JAVA_HOME] {
         if let Some(value) = env.locator(name)
             && let Ok(canonical) = Path::new(value).canonicalize()
             && roots.iter().any(|root| canonical.starts_with(root))
@@ -234,6 +241,7 @@ pub(super) fn recheck_build_paths(plan: &PluginBuildPlan) -> Result<(), OrbitErr
 /// never the global Orbit root, a workspace or a credential path, and is
 /// neither inside nor around one of them (§3.2).
 fn refuse_unsafe_roots(
+    process_env: &orbit_common::Env,
     paths: &[&Path],
     env: &PluginBuildHostEnv,
     forbidden: &[PathBuf],
@@ -246,7 +254,7 @@ fn refuse_unsafe_roots(
     for path in forbidden {
         sensitive.push((canonical_or_self(path), "an Orbit root or workspace", true));
     }
-    for path in orbit_exec::default_credential_read_denies() {
+    for path in orbit_exec::default_credential_read_denies(process_env) {
         sensitive.push((canonical_or_self(&path), "a credential path", true));
     }
     for path in paths {

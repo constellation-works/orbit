@@ -1,13 +1,15 @@
 //! Built-in operations reached only after application consent admitted the call.
 
-use crate::application::auto_tasks::crud::{self, AutoTaskAddParams, AutoTaskUpdateParams};
-use crate::{OrbitRuntime, application::task::TaskUpdateParams};
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::app::auto_task::{self, AutoTaskAddParams, AutoTaskUpdateParams};
+use crate::app::task;
+use crate::{OrbitRuntime, application::task::TaskUpdateParams};
 
 impl OrbitRuntime {
     pub(crate) fn execute_application_builtin(
@@ -74,13 +76,16 @@ impl OrbitRuntime {
                         })
                     })
                     .transpose()?;
+                let comment = string("comment")?;
+                let plan = string("plan")?;
+                let execution_summary = string("execution_summary")?;
                 let task = self.update_task_as_application(
                     &id,
                     TaskUpdateParams {
+                        plan,
+                        execution_summary,
+                        comment,
                         status,
-                        comment: string("comment")?,
-                        plan: string("plan")?,
-                        execution_summary: string("execution_summary")?,
                         ..Default::default()
                     },
                     actor,
@@ -92,16 +97,15 @@ impl OrbitRuntime {
                 ))
             }
             "orbit.decision.answer" => {
-                let request = self.answer_decision_request_as_human(
+                let request = task::answer_decision_request_as_human(
+                    self,
                     &required("id")?,
                     &required("answer")?,
                     string("note")?,
                     actor,
                     Some(provenance),
                 )?;
-                Ok(Some(crate::application::task::decision_request_json(
-                    &request,
-                )))
+                Ok(Some(task::decision_request_json(&request)))
             }
             "orbit.auto_task.add" => {
                 let parsed: ApplicationAutoTaskAdd = parse_application_input(input)?;
@@ -109,14 +113,17 @@ impl OrbitRuntime {
                 let _workspace = parsed.workspace;
                 let warnings = self.validate_required_tools(&parsed.template.required_tools)?;
                 let definition = {
-                    let _actor = crud::record_write_actor(actor);
-                    self.auto_task_add(AutoTaskAddParams {
-                        name: parsed.name,
-                        description: parsed.description,
-                        schedule: parsed.schedule,
-                        template: parsed.template,
-                        dedupe: parsed.dedupe,
-                    })?
+                    let _actor = auto_task::record_write_actor(actor);
+                    crate::app::auto_task::auto_task_add(
+                        self,
+                        AutoTaskAddParams {
+                            name: parsed.name,
+                            description: parsed.description,
+                            schedule: parsed.schedule,
+                            template: parsed.template,
+                            dedupe: parsed.dedupe,
+                        },
+                    )?
                 };
                 Ok(Some(auto_task_output(&definition, warnings)?))
             }
@@ -125,8 +132,9 @@ impl OrbitRuntime {
                 // Admitted by the ceiling and already checked. Not stored.
                 let _workspace = parsed.workspace;
                 let definition = {
-                    let _actor = crud::record_write_actor(actor);
-                    self.auto_task_update(
+                    let _actor = auto_task::record_write_actor(actor);
+                    crate::app::auto_task::auto_task_update(
+                        self,
                         &parsed.name,
                         AutoTaskUpdateParams {
                             enabled: parsed.enabled,
@@ -134,10 +142,14 @@ impl OrbitRuntime {
                         },
                     )?
                 };
-                let warnings = self.auto_task_update_tool_warnings(&definition, false)?;
+                let warnings = crate::app::auto_task::auto_task_update_tool_warnings(
+                    self,
+                    &definition,
+                    false,
+                )?;
                 let mut output = auto_task_output(&definition, warnings)?;
                 output["effective_enabled"] =
-                    serde_json::json!(self.auto_task_enabled(&definition));
+                    serde_json::json!(crate::app::automation::auto_task_enabled(self, &definition));
                 Ok(Some(output))
             }
             _ => Ok(None),

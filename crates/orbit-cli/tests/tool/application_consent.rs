@@ -1,10 +1,11 @@
 //! Consent schema v2 at the `orbit application consent` boundary: version
 //! selection by content, consent-time refusals and the host expiry cap.
-use super::Fixture;
-use super::application_authority::{app_command, consent};
 use chrono::{Duration, SecondsFormat, Utc};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+use super::Fixture;
+use super::application_authority::{app_command, consent};
 
 fn expires_in(days: i64) -> String {
     (Utc::now() + Duration::days(days)).to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -268,6 +269,7 @@ fn application_consent_prints_one_line_per_constrained_scope() {
         .lines()
         .find(|line| line.starts_with("approval-dismiss:"))
         .unwrap_or_else(|| panic!("{stdout}"));
+    let expires = crate::short_time::short_utc_str(&expires);
     assert!(dismiss.contains(&format!("expires {expires}")), "{dismiss}");
     assert!(!dismiss.contains("rate limit"), "{dismiss}");
     let limited_line = stdout

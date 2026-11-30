@@ -1,5 +1,9 @@
 #![allow(missing_docs)]
 
+use assert_cmd::Command as AssertCommand;
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -7,11 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use assert_cmd::Command as AssertCommand;
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::tempdir;
 
 macro_rules! isolated {
@@ -22,6 +21,22 @@ macro_rules! isolated {
         }
     };
 }
+
+macro_rules! contract_rows {
+    ($( $(#[$meta:meta])* $check:ident ),+ $(,)?) => {
+        for (name, check) in [$( $(#[$meta])* (stringify!($check), $check as fn()),)+] {
+            tracing::info!(case = name, "CLI contract row");
+            assert!(
+                std::panic::catch_unwind(check).is_ok(),
+                "CLI contract row {name} failed"
+            );
+        }
+    };
+}
+
+/// Upper bound on one `orbit` child, so a wedged command fails the test
+/// instead of hanging it.
+const ORBIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// One private home and checkout per scenario; no registry or state is shared between rows.
 struct Fixture {
@@ -234,6 +249,46 @@ impl Fixture {
             );
         }
     }
+}
+
+/// Restores a path's permissions when dropped, so an assertion that panics
+/// while the path is read-only cannot leave a directory the tempdir cannot
+/// delete (the leftover would sit inside an agent worktree's `.orbit/tmp`).
+#[cfg(unix)]
+struct RestorePermissions {
+    path: PathBuf,
+    original: fs::Permissions,
+}
+
+#[cfg(unix)]
+impl RestorePermissions {
+    fn set_mode(path: &Path, mode: u32) -> Self {
+        let original = fs::metadata(path).expect("path to restrict").permissions();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("restrict path");
+        Self {
+            path: path.to_path_buf(),
+            original,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RestorePermissions {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, self.original.clone());
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DataDirSetup {
+    Clean,
+    ProvidersFromHome,
+    SyntheticCheckout,
+}
+
+struct ConfigStamp {
+    bytes: Vec<u8>,
+    modified: std::time::SystemTime,
 }
 
 /// Seeded main checkout plus an initialized linked worktree:
@@ -531,34 +586,6 @@ fn init_submodule_fixture(superproject: &Path) -> PathBuf {
         ],
     );
     fs::canonicalize(superproject.join("sub")).expect("submodule checkout")
-}
-
-/// Restores a path's permissions when dropped, so an assertion that panics
-/// while the path is read-only cannot leave a directory the tempdir cannot
-/// delete (the leftover would sit inside an agent worktree's `.orbit/tmp`).
-#[cfg(unix)]
-struct RestorePermissions {
-    path: PathBuf,
-    original: fs::Permissions,
-}
-
-#[cfg(unix)]
-impl RestorePermissions {
-    fn set_mode(path: &Path, mode: u32) -> Self {
-        let original = fs::metadata(path).expect("path to restrict").permissions();
-        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("restrict path");
-        Self {
-            path: path.to_path_buf(),
-            original,
-        }
-    }
-}
-
-#[cfg(unix)]
-impl Drop for RestorePermissions {
-    fn drop(&mut self) {
-        let _ = fs::set_permissions(&self.path, self.original.clone());
-    }
 }
 
 #[cfg(unix)]
@@ -1133,13 +1160,90 @@ fn doctor_graph_cleanup_uses_split_roots_and_keeps_json_stdout_clean() {
     fixture.json(&linked_worktree, &["doctor", "--remove-graph", "--json"]);
 }
 
-/// [ORB-12131, ORB-12143] `--fix-orphan-task-stores` deletes task data. It
-/// refuses without `--confirm`. Once confirmed it removes only an empty
-/// partition and a populated one whose checkout is confirmed absent. The
-/// partitions of a live checkout, of a checkout that fails to stat for any
-/// reason other than absence, and with no binding at all keep their bundles.
-/// [ORB-14516] Empty and removed mount points are ambiguous absence and must
-/// keep their partitions too; a dangling parent symlink forces read_dir to fail.
+#[test]
+fn remove_guides_repair_when_checkout_parent_is_missing() {
+    isolated!("worktree_resolution::remove_guides_repair_when_checkout_parent_is_missing");
+    let fixture = Fixture::new("live");
+    write_machine_identity(&fixture.home);
+    Fixture::seed_repo(&fixture.repo);
+    fixture.init(&fixture.repo);
+    let missing_parent = fixture.temp.path().join("removed-mount");
+    let checkout = missing_parent.join("project");
+    Fixture::seed_repo(&checkout);
+    fixture.success(
+        &checkout,
+        &["workspace", "init", "--name", "removed-project"],
+    );
+    fixture.success(
+        &checkout,
+        &[
+            "task",
+            "add",
+            "--title",
+            "preserved task",
+            "--description",
+            "seed a bundle",
+            "--complexity",
+            "low",
+        ],
+    );
+    let partitions = fixture.home.join(".orbit/tasks/workspaces");
+    let before = task_store_partitions(&partitions);
+    assert!(before.values().any(|bundles| !bundles.is_empty()));
+    fs::remove_dir_all(&missing_parent).expect("remove checkout and parent");
+    let output = fixture
+        .command(&fixture.repo, &["workspace", "remove", "removed-project"])
+        .env("ORBIT_OPERATOR", "1")
+        .output()
+        .expect("remove workspace");
+    assert!(output.status.success(), "{}", stderr_of(&output));
+    let guidance = stdout_of(&output);
+    contains(
+        &guidance,
+        "populated, readable immediate parent",
+        "repair requires positive absence evidence",
+    );
+    contains(
+        &guidance,
+        "unreachable",
+        "missing parent preserves the partition",
+    );
+    contains(
+        &guidance,
+        "--fix-orphan-task-stores --confirm",
+        "confirmed repair is named",
+    );
+    // Doctor's aggregate exit status also reflects unrelated host checks.
+    let repaired = fixture.output(
+        &fixture.repo,
+        &["doctor", "--fix-orphan-task-stores", "--confirm", "--json"],
+    );
+    let report: Value = serde_json::from_slice(&repaired.stdout).expect("doctor JSON report");
+    assert!(
+        json_rows(&report)
+            .iter()
+            .any(|row| row["check"] == "fix-orphan-task-stores" && row["status"] == "ok"),
+        "confirmed repair must succeed: {report}"
+    );
+    let after = task_store_partitions(&partitions);
+    for (partition, bundles) in before {
+        assert_eq!(
+            after.get(&partition),
+            Some(&bundles),
+            "unreachable bundles survive repair"
+        );
+    }
+}
+
+/// [ORB-12131, ORB-12143, ORB-14516, ORB-29342] `--fix-orphan-task-stores`
+/// deletes task data. It refuses without `--confirm`. Once confirmed it
+/// removes only an empty partition and a populated one whose checkout is
+/// absent beneath a populated, readable immediate parent. The partitions,
+/// task bundle contents, and registry bindings of a live checkout, of offline
+/// live checkouts behind an empty mount directory or vanished mount point, of
+/// a checkout behind a dangling or non-directory parent, and with no binding
+/// at all are preserved; remounting the offline checkouts restores them as
+/// live claims with readable tasks.
 #[test]
 fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     const TEST: &str = "worktree_resolution::doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts";
@@ -1170,6 +1274,8 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     let file_volume = fixture.temp.path().join("file-volume");
     let empty_mount = fixture.temp.path().join("empty-mount");
     let removed_mount = fixture.temp.path().join("removed-mount");
+    let offline_backing = fixture.temp.path().join("offline-backing");
+    mkdir(&offline_backing);
     #[cfg(unix)]
     let dangling_parent = fixture.temp.path().join("dangling-parent");
     let mut partition_of = std::collections::BTreeMap::new();
@@ -1215,12 +1321,33 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     }
     mkdir(&partitions.join("ws_residue"));
     mkdir(&partitions.join("ws_unowned/ORB-00077"));
+    let before = task_store_partitions(&partitions);
+    let mut bundle_yaml_before = std::collections::BTreeMap::new();
+    for (&name, partition) in &partition_of {
+        let bundles = &before[partition];
+        assert_eq!(
+            bundles.len(),
+            1,
+            "{name} partition holds its bundle: {before:?}"
+        );
+        let task_id = bundles.iter().next().expect("seeded bundle id").clone();
+        let yaml = read_str(&partitions.join(partition).join(&task_id).join("task.yaml"));
+        contains(&yaml, &format!("{name} task"), "seeded bundle title");
+        bundle_yaml_before.insert(name, (task_id, yaml));
+    }
+    // Demonstrably deleted checkout: absent beneath a populated, readable immediate parent.
     fs::remove_dir_all(deleted_volume.join("gone")).expect("delete checkout");
     write(&deleted_volume.join("sibling"), b"still mounted");
+    // Non-directory parent (ENOTDIR).
     fs::remove_dir_all(&file_volume).expect("remove volume");
     write(&file_volume, b"not a directory");
-    fs::remove_dir_all(empty_mount.join("proj")).expect("empty mount");
-    fs::remove_dir_all(&removed_mount).expect("remove mount");
+    // Offline live checkouts moved aside to simulate an empty mount directory
+    // and a vanished mount point while the bound checkouts remain intact.
+    let offline_empty_mount_proj = offline_backing.join("empty-mount-proj");
+    let offline_removed_mount = offline_backing.join("removed-mount");
+    fs::rename(empty_mount.join("proj"), &offline_empty_mount_proj)
+        .expect("unmount empty-mount checkout");
+    fs::rename(&removed_mount, &offline_removed_mount).expect("unmount removed-mount directory");
     #[cfg(unix)]
     {
         fs::remove_dir_all(&dangling_parent).expect("remove symlink parent checkout");
@@ -1242,14 +1369,15 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     let classified = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
         .expect("inspect partition classifications")
         .expect("partitions exist");
+    let stale: Vec<_> = classified
+        .stale
+        .iter()
+        .map(|partition| partition.path.clone())
+        .collect();
     assert_eq!(
-        classified
-            .stale
-            .iter()
-            .map(|p| p.path.clone())
-            .collect::<Vec<_>>(),
+        stale,
         vec![partitions.join(&partition_of["gone"])],
-        "ORB-14516: only absence beneath a populated immediate parent is stale"
+        "ORB-29342: only a checkout absent beneath a populated, readable immediate parent is stale: {classified:?}"
     );
     let unreachable_names = partition_of
         .keys()
@@ -1262,18 +1390,38 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
                 .unreachable
                 .iter()
                 .any(|p| p.partition.path == partitions.join(&partition_of[name])),
-            "ORB-14516: {name} must be unreachable: {classified:?}"
-        );
-    }
-    let before = task_store_partitions(&partitions);
-    for name in partition_of.keys() {
-        assert_eq!(
-            before[&partition_of[name]].len(),
-            1,
-            "{name} partition holds its bundle: {before:?}"
+            "ORB-29342: {name} must stay unreachable: {classified:?}"
         );
     }
     let live = fixture.temp.path().join("live");
+    let diagnosed = fixture.json(&live, &["doctor", "--json"]);
+    let orphan_row = json_rows(&diagnosed)
+        .iter()
+        .find(|row| row["check"] == "orphan-task-stores")
+        .unwrap_or_else(|| panic!("orphan-task-stores row missing: {diagnosed}"));
+    assert_eq!(orphan_row["status"], "warning", "{orphan_row}");
+    let diagnosis_message = orphan_row["message"].as_str().expect("diagnosis message");
+    contains(
+        diagnosis_message,
+        &partition_of["empty-mount"],
+        "doctor reports empty-mount as unreachable",
+    );
+    contains(
+        diagnosis_message,
+        &partition_of["removed-mount"],
+        "doctor reports removed-mount as unreachable",
+    );
+    contains(
+        diagnosis_message,
+        &partition_of["gone"],
+        "doctor reports gone as stale",
+    );
+    let remediation = orphan_row["remediation"].as_str().expect("remediation");
+    contains(
+        remediation,
+        "populated, readable immediate parent",
+        "doctor CLI explains evidence required before deleting task bundles",
+    );
     let refused = fixture.output(&live, &["doctor", "--fix-orphan-task-stores", "--json"]);
     assert!(
         !refused.status.success(),
@@ -1301,30 +1449,197 @@ fn doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts() {
     assert_eq!(
         task_store_partitions(&partitions),
         expected,
-        "only empty and confirmed-absent partitions may go"
+        "only empty residue and demonstrably deleted checkouts may go"
     );
-    for name in unreachable_names {
+    assert!(
+        !orbit_cmd::task_store::partition_is_bound(&global_root, &partition_of["gone"])
+            .expect("check retired binding"),
+        "repair must retire gone's binding"
+    );
+    for name in &unreachable_names {
         assert!(
             orbit_cmd::task_store::partition_is_bound(&global_root, &partition_of[name])
                 .expect("check retained binding"),
-            "ORB-14516: repair must retain {name}'s binding"
+            "ORB-29342: repair must retain {name}'s binding"
         );
     }
-    for mount in [&empty_mount, &removed_mount] {
-        mkdir(&mount.join("proj"));
+    for name in std::iter::once(&"live").chain(unreachable_names.iter()) {
+        let (task_id, expected_yaml) = &bundle_yaml_before[name];
+        let actual_yaml = read_str(
+            &partitions
+                .join(&partition_of[name])
+                .join(task_id)
+                .join("task.yaml"),
+        );
+        assert_eq!(
+            &actual_yaml, expected_yaml,
+            "ORB-29342: repair must preserve {name}'s task bundle contents"
+        );
+    }
+    // Remount the offline live checkouts: each becomes a live claim again and
+    // its seeded task remains readable through the CLI.
+    fs::rename(&offline_empty_mount_proj, empty_mount.join("proj"))
+        .expect("remount empty-mount checkout");
+    fs::rename(&offline_removed_mount, &removed_mount).expect("remount removed-mount directory");
+    #[cfg(unix)]
+    {
+        let target = fixture.temp.path().join("offline-volume");
+        mkdir(&target.join("proj"));
+        fs::remove_file(&dangling_parent).expect("remove dangling parent symlink");
+        std::os::unix::fs::symlink(&target, &dangling_parent)
+            .expect("restore parent behind a live directory");
     }
     let restored = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
         .expect("inspect restored checkouts")
         .expect("partitions exist");
     for name in ["empty-mount", "removed-mount"] {
+        let path = partitions.join(&partition_of[name]);
         assert!(
             restored
                 .unreachable
                 .iter()
-                .all(|p| p.partition.path != partitions.join(&partition_of[name])),
-            "ORB-14516: remounted {name} must become a live claim"
+                .all(|p| p.partition.path != path)
+                && restored.stale.iter().all(|p| p.path != path),
+            "ORB-29342: remounted {name} must become a live claim: {restored:?}"
         );
     }
+    #[cfg(unix)]
+    assert!(
+        restored
+            .unreachable
+            .iter()
+            .all(|p| p.partition.path != partitions.join(&partition_of["dangling-parent"])),
+        "restored dangling-parent must become a live claim"
+    );
+    for (name, repo) in [
+        ("empty-mount", empty_mount.join("proj")),
+        ("removed-mount", removed_mount.join("proj")),
+    ] {
+        let listed = fixture.json(&repo, &["task", "list", "--json"]);
+        let tasks = listed
+            .as_array()
+            .unwrap_or_else(|| panic!("{name} tasks array: {listed}"));
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task["title"].as_str() == Some(&format!("{name} task"))),
+            "ORB-29342: remounted {name} checkout must read back its preserved task: {listed}"
+        );
+    }
+}
+
+/// [ORB-29113] A checkout hidden behind a permission failure stays
+/// unreachable and keeps its partition through the confirmed repair, while a
+/// plain-absent sibling in the same run is still reclaimed.
+#[cfg(unix)]
+#[test]
+fn doctor_orphan_store_perm_denied_keeps_partition() {
+    isolated!("worktree_resolution::doctor_orphan_store_perm_denied_keeps_partition");
+    // Root reads through any mode bits, so an access refusal needs an ordinary user.
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        #[allow(
+            clippy::print_stderr,
+            reason = "the test gate must see when this host runs as root and the case is skipped"
+        )]
+        {
+            eprintln!("SKIP: permission-denied check requires a non-root user");
+        }
+        return;
+    }
+    let fixture = Fixture::new("live");
+    let home = fixture.home.as_path();
+    write_machine_identity(home);
+    plant_agent_cli_stub(home, "claude");
+    let partitions = home.join(".orbit/tasks/workspaces");
+    let locked_volume = fixture.temp.path().join("locked-volume");
+    let mut partition_of = std::collections::BTreeMap::new();
+    for (name, repo) in [
+        ("live", fixture.temp.path().join("live")),
+        ("gone", fixture.temp.path().join("deleted").join("gone")),
+        ("locked", locked_volume.join("proj")),
+    ] {
+        Fixture::seed_repo(&repo);
+        let before = task_store_partitions(&partitions);
+        fixture.success(&repo, &["workspace", "init", "--name", name]);
+        fixture.success(
+            &repo,
+            &[
+                "task",
+                "add",
+                "--title",
+                &format!("{name} task"),
+                "--description",
+                "seed a task bundle",
+                "--complexity",
+                "low",
+            ],
+        );
+        let created: Vec<_> = task_store_partitions(&partitions)
+            .into_keys()
+            .filter(|partition| !before.contains_key(partition))
+            .collect();
+        let [partition] = created.as_slice() else {
+            panic!("{name} must create exactly one partition: {created:?}");
+        };
+        partition_of.insert(name, partition.clone());
+    }
+    fs::remove_dir_all(fixture.temp.path().join("deleted").join("gone")).expect("delete checkout");
+    write(
+        &fixture.temp.path().join("deleted").join("sibling"),
+        b"still mounted",
+    );
+    let _restore = RestorePermissions::set_mode(&locked_volume, 0o000);
+    assert_eq!(
+        fs::metadata(locked_volume.join("proj"))
+            .expect_err("checkout stat must refuse")
+            .kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let global_root = home.join(".orbit");
+    let classified = orbit_cmd::task_store::inspect_task_store_partitions(&global_root)
+        .expect("inspect partition classifications")
+        .expect("partitions exist");
+    assert_eq!(
+        classified
+            .stale
+            .iter()
+            .map(|partition| partition.path.clone())
+            .collect::<Vec<_>>(),
+        vec![partitions.join(&partition_of["gone"])],
+        "ORB-29113: the plain-absent checkout is stale: {classified:?}"
+    );
+    assert!(
+        classified
+            .unreachable
+            .iter()
+            .any(|partition| partition.partition.path == partitions.join(&partition_of["locked"])),
+        "ORB-29113: the permission-denied checkout must stay unreachable: {classified:?}"
+    );
+    let live = fixture.temp.path().join("live");
+    let repaired = fixture.json(
+        &live,
+        &["doctor", "--fix-orphan-task-stores", "--confirm", "--json"],
+    );
+    assert!(
+        json_rows(&repaired)
+            .iter()
+            .any(|row| row["check"] == "fix-orphan-task-stores" && row["status"] == "ok"),
+        "confirmed repair reports outcome: {repaired}"
+    );
+    assert!(
+        !partitions.join(&partition_of["gone"]).exists(),
+        "the confirmed-absent partition must go"
+    );
+    assert!(
+        partitions.join(&partition_of["locked"]).is_dir(),
+        "the unreachable partition must stay"
+    );
+    assert!(
+        orbit_cmd::task_store::partition_is_bound(&global_root, &partition_of["locked"])
+            .expect("check retained binding"),
+        "ORB-29113: repair must retain the locked checkout's binding"
+    );
 }
 
 /// `--fix-stale-locks` clears a dead holder record while preserving its file.
@@ -1643,10 +1958,6 @@ fn string_field<'a>(value: &'a Value, field: &str) -> &'a str {
         .unwrap_or_else(|| panic!("expected string field `{field}` in {value}"))
 }
 
-/// Upper bound on one `orbit` child, so a wedged command fails the test
-/// instead of hanging it.
-const ORBIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
-
 fn orbit_command(
     cwd: &Path,
     home: &Path,
@@ -1833,13 +2144,6 @@ fn write_auto_task_fixture(orbit_dir: &Path, description: &str) {
     );
 }
 
-#[derive(Clone, Copy)]
-enum DataDirSetup {
-    Clean,
-    ProvidersFromHome,
-    SyntheticCheckout,
-}
-
 fn doctor_providers_with_explicit_root_does_not_bind_parent_of_data_dir() {
     check_data_dir_checkout(DataDirSetup::ProvidersFromHome);
 }
@@ -2002,11 +2306,6 @@ fn registered_workspace_id(fixture: &Fixture, repo: &Path) -> String {
         .and_then(|row| row["id"].as_str())
         .unwrap_or_else(|| panic!("registered workspace for {}: {listed}", repo.display()))
         .to_string()
-}
-
-struct ConfigStamp {
-    bytes: Vec<u8>,
-    modified: std::time::SystemTime,
 }
 
 fn config_stamp(path: &Path) -> ConfigStamp {
@@ -2217,15 +2516,6 @@ fn config_set_explicit_workspace_selector_bypasses_indirect_refusal() {
         !read_str(&config_b).contains("implicit"),
         "refused implicit write must not change workspace B"
     );
-}
-
-macro_rules! contract_rows {
-    ($( $(#[$meta:meta])* $check:ident ),+ $(,)?) => {
-        for (name, check) in [$( $(#[$meta])* (stringify!($check), $check as fn()),)+] {
-            tracing::info!(case = name, "CLI contract row");
-            assert!(std::panic::catch_unwind(check).is_ok(), "CLI contract row {name} failed");
-        }
-    };
 }
 
 #[test]

@@ -20,7 +20,7 @@ for workflow in "${workflow_files[@]}"; do
 done
 
 # Modes: the default full run (`make ci`); --fast (`make ci-fast`); the offline
-# file/metadata-only --static (`make ci-guards`); and the two
+# static checks (`make ci-guards`); and the two
 # parts of the split hosted workflow (.github/workflows/ci.yml). --checks runs
 # formatting, production Clippy, documentation, an Apple-target type-check
 # and the supply-chain gate.
@@ -240,9 +240,11 @@ if [[ -n "$archive" ]]; then
   # The archive reuses the list build's artifacts. Cargo's fingerprint log
   # prints nothing for a fresh unit and the dirty reason for each rebuilt one,
   # so a lost reuse names its cause in the step log (ORB-20805).
+  # This file is local to Test build. The transfer step compresses the
+  # same tar stream separately, so favor speed for this intermediate.
   run_phase workspace-test-archive env CARGO_LOG=cargo::core::compiler::fingerprint=info \
     "$lint" cargo nextest archive --locked \
-    "${targets[@]}" --archive-file "$archive"
+    "${targets[@]}" --zstd-level=-7 --archive-file "$archive"
   exit 0
 fi
 
@@ -252,6 +254,7 @@ if [[ "$static" == true ]]; then
 fi
 
 run_self_tests=true
+run_dashboard_fixture=false
 if [[ "$static" == true ]]; then
   run_self_tests=false
 elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == changed) ]]; then
@@ -277,13 +280,23 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
     # feeds the adapter self-test. A change to either runs those self-tests.
     while IFS= read -r -d '' path; do
       case "$path" in
+        scripts/removed-dashboard-labels-allowlist.json)
+          # The core guard reads this live; its fixture cases live in this suite.
+          # Keep the QA and unsplit routes conservative.
+          if [[ "$separate_qa" == true ]]; then
+            run_dashboard_fixture=true
+            continue
+          fi
+          run_self_tests=true
+          break
+          ;;
         scripts/* | .github/* | Makefile | .cargo/* | Cargo.toml | Cargo.lock | \
           .config/nextest.toml | \
           crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml | \
-          install.sh | RELEASING.md | docs/dev/qa/path-leases-listener-sudo.md | \
+          install.sh | RELEASING.md | docs/agents/records/qa/path-leases-listener-sudo.md | \
           docs/standards/* | AGENTS.md | CLAUDE.md | \
           plugin/* | npm/* | .agents/* | .claude-plugin/* | \
-          server.json | examples/release-readiness/scripts/release-readiness.yaml)
+          server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
           run_self_tests=true
           break
           ;;
@@ -294,9 +307,12 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
   fi
 fi
 
-# Selection must precede Cargo and repository guards: these mandatory fixtures
-# import yaml even though the standalone local workflow linter can warn/skip.
-if [[ "$run_self_tests" == true || "$static" == true || "$qa_only" == true ]]; then
+# The guard pool always runs the auto-task body-history generator, which imports
+# yaml at load, so every guard mode (fast, static, guards and guards-core) needs
+# PyYAML before Cargo or any repository guard starts, whatever the self-test
+# selection. --guards-qa keeps this gate too, and --checks runs no guard pool.
+# The standalone local workflow linter can still warn and skip without it.
+if [[ "$checks" == false ]]; then
   "$repo_root/scripts/require-python.sh" --yaml
 fi
 
@@ -483,10 +499,13 @@ skipped() {
     case "$name" in
       check-workflow-action-pins.sh | check-desktop-ui.sh | smoke-plugin-install.sh)
         # Network checks, Node behavior tests and scratch installations stay
-        # in --fast/full mode, outside the file/metadata-only lane.
+        # in --fast/full mode, outside the static lane.
         return 0
         ;;
     esac
+  fi
+  if [[ "$name" == test-ci-fast-guards.py && "$run_dashboard_fixture" == true && "$static" == false ]]; then
+    return 1
   fi
   if [[ "$name" == test-* && "$name" != test-qa-full-sweep.py && "$run_self_tests" == false ]]; then
     if [[ "$static" == false ]]; then
@@ -516,21 +535,6 @@ run_exclusive_guard() {
   drain_pool
 }
 
-# The one lint environment: what `cargo clippy --workspace --lib --bins --
-# -D warnings -A clippy::disallowed_methods` sets for its `cargo check`,
-# spelled out the way with-test-build-lint.sh spells out the folded build's
-# (the same string). Production code denies clippy::disallowed_methods
-# through the crate-root `deny` attributes, which override this `-A`;
-# test and test-feature code stays exempt. Documentation runs under it
-# too. Cargo fingerprints it, so documentation reuses Clippy's check of
-# every workspace library instead of checking the workspace again with
-# plain rustc before rustdoc can start.
-with_production_lint() {
-  RUSTC_WORKSPACE_WRAPPER=clippy-driver \
-    CLIPPY_ARGS='-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__-A__CLIPPY_HACKERY__clippy::disallowed_methods__CLIPPY_HACKERY__' \
-    "$@"
-}
-
 # Production clippy, then documentation. Each takes the Cargo build
 # lock, so they run in sequence; a failure still reports the later phases, and
 # the first failure is the chain's status. The crate-root attributes deny
@@ -549,9 +553,11 @@ with_production_lint() {
 # and no cfg pairs target_os = "macos" with a single target_arch.
 run_check_chain() {
   local status=0 next=0
-  run_phase clippy-production with_production_lint run_lowered cargo check --workspace --lib --bins || status=$?
+  run_phase clippy-production run_lowered "$lint" --check \
+    cargo check --workspace --lib --bins --message-format=json || status=$?
   next=0
-  RUSTDOCFLAGS="-D warnings" run_phase documentation with_production_lint run_lowered cargo doc --no-deps --workspace || next=$?
+  RUSTDOCFLAGS="-D warnings" run_phase documentation run_lowered "$lint" --check \
+    cargo doc --no-deps --workspace --message-format=json || next=$?
   if [[ "$status" -eq 0 ]]; then status="$next"; fi
   if [[ "$checks" == true ]]; then
     next=0
@@ -616,9 +622,11 @@ if [[ "$static" == false && "$checks" == false ]]; then
     run_exclusive_guard "$repo_root/scripts/test-build-budget.sh"
     run_exclusive_guard "$repo_root/scripts/test-ci-await-jobs.py"
     run_exclusive_guard "$repo_root/scripts/test-ci-fast-guards.py"
+    run_exclusive_guard "$repo_root/scripts/test-rust-source-order.py"
     run_exclusive_guard "$repo_root/scripts/test-ci-workspace-cache.py"
     run_exclusive_guard "$repo_root/scripts/test-installer-security.sh"
     run_exclusive_guard "$repo_root/scripts/test-ci-test-affected.py"
+    run_exclusive_guard "$repo_root/scripts/test-ci-lint-affected.py"
     run_exclusive_guard "$repo_root/scripts/test-codeql-rust-local.py"
     run_exclusive_guard "$repo_root/scripts/test-compiler-cache.sh"
     run_exclusive_guard "$repo_root/scripts/test-compiler-cache-namespaces.sh"
@@ -652,6 +660,8 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-pr-state-workflows.py"
   run_guard "$repo_root/scripts/check-orphan-modules.sh"
   run_guard "$repo_root/scripts/check-workflow-action-pins.sh"
+  # Walks every first-parent revision, so it is among the longest members.
+  run_guard "$repo_root/scripts/update-auto-task-body-history.py" --check
   # Its inventory check always runs; its fixture self-test (the non-static
   # --check) only when self-test inputs changed.
   if [[ "$separate_qa" == false ]]; then
@@ -662,19 +672,27 @@ if [[ "$checks" == false ]]; then
     fi
   fi
   run_guard "$repo_root/scripts/check-error-translation.sh"
+  run_guard "$repo_root/scripts/check-parent-module-imports.py"
   run_guard "$repo_root/scripts/check-unused-dependencies.py"
   run_guard "$repo_root/docs/standards/check.sh"
   run_guard "$repo_root/scripts/check-doc-links.py"
-  run_guard "$repo_root/scripts/check-cli-imports.sh"
   run_guard "$repo_root/scripts/unit-test-inventory.py" --check "$repo_root/scripts/unit-test-baseline.json"
   run_guard "$repo_root/scripts/check-doctest-fences.sh"
   run_guard "$repo_root/scripts/generate-doc-indexes.sh" --check
+  run_guard "$repo_root/scripts/test-generate-doc-indexes.py"
   run_guard "$repo_root/scripts/test-agent-corpus.py"
   run_guard "$repo_root/scripts/check-installer-pubkey.sh"
   run_guard "$repo_root/scripts/check-dependency-direction.sh"
+  run_guard "$repo_root/scripts/check-architecture-ratchet.py"
+  run_guard "$repo_root/scripts/check-rust-module-order.py"
+  run_guard "$repo_root/scripts/check-too-many-arguments.py"
+  run_guard "$repo_root/scripts/check-rust-source-order.py" --check-baseline
+  run_guard "$repo_root/scripts/check-source-style-diff.py"
+  run_guard "$repo_root/scripts/check-architecture-map.py"
   run_guard "$repo_root/scripts/check-workflow-yaml.py"
   run_guard "$repo_root/scripts/check-test-shell-waits.py"
   run_guard "$repo_root/scripts/check-removed-dashboard-labels.py"
+  run_guard "$repo_root/scripts/check-removed-code-identifiers.py"
   run_guard "$repo_root/scripts/check-test-child-runners.py"
   run_guard "$repo_root/scripts/check-codeql-production-paths.py"
   run_guard "$repo_root/scripts/check-codeql-extension-schema.py"
@@ -695,13 +713,16 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/check-desktop-ui.sh"
   run_guard "$repo_root/scripts/check-dashboard-vendor.py"
   run_guard "$repo_root/scripts/check-dashboard-css-literals.py"
+  run_guard "$repo_root/scripts/check-dashboard-last-item-stretch.py"
   run_guard "$repo_root/scripts/sync-plugin-skills.sh" --check
+  run_guard node "$repo_root/plugin/hooks/mod/tests/linkify.mjs"
   run_guard "$repo_root/scripts/smoke-plugin-install.sh"
 
   # Fixture self-tests that assert no elapsed time or timeout and touch no real
   # Cargo target. Full CI always runs these; fast mode selects them by inputs.
   # The exclusive suites run in their own lane, above.
   run_guard "$repo_root/scripts/test-mcp-registry-publish-workflow.sh"
+  run_guard "$repo_root/scripts/test-check-parent-module-imports.py"
   run_guard "$repo_root/scripts/test-check-unused-dependencies.py"
   run_guard "$repo_root/scripts/test-release-workflow.py"
   run_guard "$repo_root/scripts/test-release-promotion.py"
@@ -713,7 +734,11 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-linux-gated-test-items.py"
   run_guard "$repo_root/scripts/test-refresh-dashboard-vendor.py"
   run_guard "$repo_root/scripts/test-check-dashboard-css-literals.py"
+  run_guard "$repo_root/scripts/test-check-dashboard-last-item-stretch.py"
+  run_guard "$repo_root/scripts/test-check-architecture-map.py"
   run_guard "$repo_root/scripts/test-unit-test-inventory.py"
+  run_guard "$repo_root/scripts/test-check-too-many-arguments.py"
+  run_guard "$repo_root/scripts/test-check-source-style-diff.py"
   run_guard "$repo_root/scripts/test-codeql-extension-schema.py"
   run_guard "$repo_root/scripts/test-codeql-production-paths.py"
   run_guard "$repo_root/scripts/test-auto-task-body-history.py"

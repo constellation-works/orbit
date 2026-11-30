@@ -33,6 +33,12 @@ pub const BLOCKED_TASK_TRIAGED_EVENT: &str = "blocked_task_triaged";
 /// run. The requeue bound still counts old ones.
 pub const BLOCKED_TASK_TRIAGE_RESUMED_EVENT: &str = "blocked_task_triage_resumed";
 
+/// Lead of the comment the retired triage wrote beside its marker.
+const TRIAGE_COMMENT_LEAD: &str = "blocked_task_triage ";
+/// Decision kind on the typed final-recovery event a triage requeue recorded.
+/// That typed decision, not the marker note, names the run.
+const TRIAGE_REQUEUE_DECISION: &str = "blocked_task_triage_requeue";
+
 /// Why a block episode qualifies for triage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,10 +74,6 @@ impl TriageEpisode {
     pub fn key(&self) -> String {
         episode_key(self.blocked_at)
     }
-}
-
-fn episode_key(blocked_at: DateTime<Utc>) -> String {
-    blocked_at.to_rfc3339_opts(SecondsFormat::Nanos, true)
 }
 
 /// Whether a task's current block episode awaits triage, and why not.
@@ -143,109 +145,6 @@ impl TriageCandidacy {
             }
         }
     }
-}
-
-/// Classify `task`'s current block episode for triage at `now`.
-///
-/// An episode qualifies when its newest recorded final-recovery decision is
-/// an escalation, its claimed leaf requires an external prerequisite, or it
-/// has no decision and is older than the backstop's
-/// [`MAX_EPISODE_AGE_HOURS`]. It never qualifies once triaged, when a human
-/// set the block, nor after a human write — the backstop's rule.
-pub fn triage_candidacy(
-    task: &Task,
-    history: &[TaskHistoryEntry],
-    comments: &[TaskComment],
-    artifacts: &[ArtifactManifestFileV2],
-    now: DateTime<Utc>,
-) -> TriageCandidacy {
-    if task.status != TaskStatus::Blocked {
-        return TriageCandidacy::NotBlocked;
-    }
-    let Some(start) = history
-        .iter()
-        .rposition(|entry| entry.to_status == Some(TaskStatus::Blocked))
-    else {
-        return TriageCandidacy::NoEpisode;
-    };
-    let blocked_at = history[start].at;
-    let episode = &history[start..];
-    if let Some(marker) = episode
-        .iter()
-        .find(|entry| entry.event == BLOCKED_TASK_TRIAGED_EVENT)
-    {
-        return TriageCandidacy::Triaged { at: marker.at };
-    }
-    // A human who set the block made the status change themselves.
-    if !is_automation_actor(&history[start].by) {
-        return TriageCandidacy::HumanIntervened {
-            by: history[start].by.clone(),
-        };
-    }
-    match later_touch(blocked_at, task.updated_at, history, comments, artifacts) {
-        Some(LaterTouch::Human { by }) => return TriageCandidacy::HumanIntervened { by },
-        Some(LaterTouch::Unexplained { changed_at }) => {
-            return TriageCandidacy::UnexplainedChange { changed_at };
-        }
-        None => {}
-    }
-    // An in-pipeline escalation blocks the task with its own status entry,
-    // which may be stamped after the decision it carries; that entry counts.
-    let decision = FinalRecoveryRecord::newest_since(history, blocked_at);
-    let operator_prerequisite = history[start]
-        .note
-        .as_deref()
-        .and_then(orbit_store::contracts::ClaimFailedNote::parse)
-        .and_then(|note| note.failure_class)
-        .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
-    let basis = match &decision {
-        _ if operator_prerequisite => TriageBasis::ExternalPrerequisite,
-        Some(record) if record.outcome == "escalated" => TriageBasis::Escalated,
-        Some(record) => {
-            return TriageCandidacy::NotEscalated {
-                outcome: record.outcome.clone(),
-            };
-        }
-        None if episode.iter().any(is_escalation) => TriageBasis::Escalated,
-        None if now - blocked_at > Duration::hours(MAX_EPISODE_AGE_HOURS) => TriageBasis::Undecided,
-        None => return TriageCandidacy::AwaitingBackstop,
-    };
-    let block = current_block(history);
-    let run_id = block
-        .and_then(blocking_run_id)
-        .map(str::to_string)
-        .or_else(|| task.job_run_id.clone());
-    // The decision comment is written before the status entry that blocks
-    // the task, so it is matched by the blocking run, not by time alone.
-    let run_field = run_id.as_ref().map(|run_id| format!("run_id={run_id}"));
-    let escalation = comments
-        .iter()
-        .rev()
-        .filter(|comment| comment.by == SYSTEM_ACTOR_LABEL)
-        .find(|comment| {
-            comment.message.lines().next().is_some_and(|header| {
-                let mut fields = header.split_whitespace();
-                fields.next() == Some("final_recovery")
-                    && header
-                        .split_whitespace()
-                        .any(|field| field == "outcome=escalated")
-                    && (comment.at >= blocked_at
-                        || run_field
-                            .as_deref()
-                            .is_some_and(|run| fields.any(|field| field == run)))
-            })
-        })
-        .map(|comment| comment.message.clone());
-    TriageCandidacy::Qualifies(TriageEpisode {
-        task_id: task.id.clone(),
-        blocked_at,
-        basis,
-        run_id,
-        block_note: block
-            .and_then(|entry| entry.note.clone())
-            .unwrap_or_default(),
-        escalation,
-    })
 }
 
 /// One blocked task as the triage reads it.
@@ -320,12 +219,6 @@ impl TriageTarget {
     }
 }
 
-/// Lead of the comment the retired triage wrote beside its marker.
-const TRIAGE_COMMENT_LEAD: &str = "blocked_task_triage ";
-/// Decision kind on the typed final-recovery event a triage requeue recorded.
-/// That typed decision, not the marker note, names the run.
-const TRIAGE_REQUEUE_DECISION: &str = "blocked_task_triage_requeue";
-
 /// What a retired blocked-task triage marker recorded as its outcome.
 ///
 /// `Requeued` is the only outcome handled-by treats as a recovery. Any other
@@ -374,6 +267,113 @@ pub(crate) struct LegacyBlockedTriageRecord {
     /// The run the same-time typed final-recovery decision binds. Absent when
     /// that decision was not recorded.
     pub(crate) run_id: Option<String>,
+}
+
+fn episode_key(blocked_at: DateTime<Utc>) -> String {
+    blocked_at.to_rfc3339_opts(SecondsFormat::Nanos, true)
+}
+
+/// Classify `task`'s current block episode for triage at `now`.
+///
+/// An episode qualifies when its newest recorded final-recovery decision is
+/// an escalation, its claimed leaf requires an external prerequisite, or it
+/// has no decision and is older than the backstop's
+/// [`MAX_EPISODE_AGE_HOURS`]. It never qualifies once triaged, when a human
+/// set the block, nor after a human write — the backstop's rule.
+pub fn triage_candidacy(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+    comments: &[TaskComment],
+    artifacts: &[ArtifactManifestFileV2],
+    now: DateTime<Utc>,
+) -> TriageCandidacy {
+    if task.status != TaskStatus::Blocked {
+        return TriageCandidacy::NotBlocked;
+    }
+    let Some(start) = history
+        .iter()
+        .rposition(|entry| entry.to_status == Some(TaskStatus::Blocked))
+    else {
+        return TriageCandidacy::NoEpisode;
+    };
+    let blocked_at = history[start].at;
+    let episode = &history[start..];
+    if let Some(marker) = episode
+        .iter()
+        .find(|entry| entry.event == BLOCKED_TASK_TRIAGED_EVENT)
+    {
+        return TriageCandidacy::Triaged { at: marker.at };
+    }
+    // A human who set the block made the status change themselves.
+    if !is_automation_actor(&history[start].by) {
+        return TriageCandidacy::HumanIntervened {
+            by: history[start].by.clone(),
+        };
+    }
+    match later_touch(blocked_at, task.updated_at, history, comments, artifacts) {
+        Some(LaterTouch::Human { by }) => return TriageCandidacy::HumanIntervened { by },
+        Some(LaterTouch::Unexplained { changed_at }) => {
+            return TriageCandidacy::UnexplainedChange { changed_at };
+        }
+        None => {}
+    }
+    // An in-pipeline escalation blocks the task with its own status entry,
+    // which may be stamped after the decision it carries; that entry counts.
+    let decision = FinalRecoveryRecord::newest_since(history, blocked_at);
+    let operator_prerequisite = history[start]
+        .note
+        .as_deref()
+        .and_then(orbit_store::contract::ClaimFailedNote::parse)
+        .and_then(|note| note.failure_class)
+        .is_some_and(orbit_types::workflow::ClaimFailureClass::requires_operator_decision);
+    let basis = match &decision {
+        _ if operator_prerequisite => TriageBasis::ExternalPrerequisite,
+        Some(record) if record.outcome == "escalated" => TriageBasis::Escalated,
+        Some(record) => {
+            return TriageCandidacy::NotEscalated {
+                outcome: record.outcome.clone(),
+            };
+        }
+        None if episode.iter().any(is_escalation) => TriageBasis::Escalated,
+        None if now - blocked_at > Duration::hours(MAX_EPISODE_AGE_HOURS) => TriageBasis::Undecided,
+        None => return TriageCandidacy::AwaitingBackstop,
+    };
+    let block = current_block(history);
+    let run_id = block
+        .and_then(blocking_run_id)
+        .map(str::to_string)
+        .or_else(|| task.job_run_id.clone());
+    // The decision comment is written before the status entry that blocks
+    // the task, so it is matched by the blocking run, not by time alone.
+    let run_field = run_id.as_ref().map(|run_id| format!("run_id={run_id}"));
+    let escalation = comments
+        .iter()
+        .rev()
+        .filter(|comment| comment.by == SYSTEM_ACTOR_LABEL)
+        .find(|comment| {
+            comment.message.lines().next().is_some_and(|header| {
+                let mut fields = header.split_whitespace();
+                fields.next() == Some("final_recovery")
+                    && header
+                        .split_whitespace()
+                        .any(|field| field == "outcome=escalated")
+                    && (comment.at >= blocked_at
+                        || run_field
+                            .as_deref()
+                            .is_some_and(|run| fields.any(|field| field == run)))
+            })
+        })
+        .map(|comment| comment.message.clone());
+    TriageCandidacy::Qualifies(TriageEpisode {
+        task_id: task.id.clone(),
+        blocked_at,
+        basis,
+        run_id,
+        block_note: block
+            .and_then(|entry| entry.note.clone())
+            .unwrap_or_default(),
+        escalation,
+    })
 }
 
 /// Decode `entry` when it is a retired `blocked_task_triaged` marker.

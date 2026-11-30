@@ -1,5 +1,14 @@
 //! Provider envelope and sandbox preparation.
 
+use orbit_agent::{Agent, AgentConfig};
+use orbit_types::workflow::ExecutorSandboxKind;
+use orbit_types::workflow::activity_job::AgentLoopSpec;
+use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIVITY};
+use orbit_types::workflow::{
+    CREW_MEMORY_PRECEDENCE_SENTENCE, V2AuditEventKind, render_pilot_notes, render_tag_instructions,
+};
+use serde_json::Value;
+
 use super::super::super::super::argv::{
     apply_provider_static_arg_fixups, neutralize_inner_sandbox,
 };
@@ -7,14 +16,7 @@ use super::super::CliDispatchContext;
 use super::super::preparation::PreparedCliDispatch;
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::dispatcher::DispatchError;
-use orbit_agent::{Agent, AgentConfig};
-use orbit_types::workflow::ExecutorSandboxKind;
-use orbit_types::workflow::activity_job::AgentLoopSpec;
-use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIVITY};
-use orbit_types::workflow::{
-    CREW_MEMORY_PRECEDENCE_SENTENCE, V2AuditEventKind, render_tag_instructions,
-};
-use serde_json::Value;
+use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The built-in provider CLI permission-denial guidance an activity with
 /// `provider_denial_guidance: true` receives on every dispatch.
@@ -32,7 +34,7 @@ pub(super) struct ProviderEnvelope {
 }
 
 pub(super) fn prepare_provider_envelope<'a>(
-    context: CliDispatchContext<'a>,
+    context: CliDispatchContext<'a, impl Dispatch + HostEnvironment + RunLifecycle + ?Sized>,
     prepared: &PreparedCliDispatch<'_>,
 ) -> Result<ProviderEnvelope, DispatchError> {
     let CliDispatchContext {
@@ -133,7 +135,11 @@ pub(super) fn prepare_provider_envelope<'a>(
     // `pr.agent_sections` / `pr.required_sections`: the implementer writes
     // their content to a task artifact `pr_open` reads.
     if activity_name == AGENT_IMPLEMENT_ACTIVITY
-        && let Some(instruction) = host.pr_config().conventions.implement_instruction()
+        && let Some(instruction) = host
+            .run_settings()
+            .pr_config
+            .conventions
+            .implement_instruction()
     {
         envelope_spec.instruction.push_str("\n\n");
         envelope_spec.instruction.push_str(&instruction);
@@ -156,6 +162,20 @@ pub(super) fn prepare_provider_envelope<'a>(
                 .collect(),
         });
     }
+    // Workspace-configured pilot notes apply only to `task_pilot`; an unusable
+    // file switches off its own label without refusing the pilot.
+    if let Some(pilot_notes) = host.pilot_notes_for_activity(run_id, activity_name, input) {
+        let rendered = render_pilot_notes(&pilot_notes.applied);
+        if !rendered.is_empty() {
+            envelope_spec.instruction.push_str("\n\n");
+            envelope_spec.instruction.push_str(&rendered);
+        }
+        audit.emit_lossy(V2AuditEventKind::PilotNotesApplied {
+            step_id: step_id.to_string(),
+            activity_name: activity_name.to_string(),
+            notes: pilot_notes.records,
+        });
+    }
     // A memory arm's `crew_memory` field is data; this fixed sentence, after
     // the tag and experiment instructions, says what it is and what wins.
     if experiment_overlays
@@ -166,20 +186,6 @@ pub(super) fn prepare_provider_envelope<'a>(
         envelope_spec
             .instruction
             .push_str(CREW_MEMORY_PRECEDENCE_SENTENCE);
-    }
-    if let Some(corpus) = host.agent_corpus_for_activity(run_id, activity_name)? {
-        envelope_spec.instruction.push_str("\n\n");
-        envelope_spec.instruction.push_str(&corpus.text);
-        audit.emit_lossy(V2AuditEventKind::AgentCorpusApplied {
-            step_id: step_id.to_string(),
-            activity_name: activity_name.to_string(),
-            index: corpus.index,
-            revision: corpus.revision,
-            paths: corpus.rows.iter().map(|row| row.path.clone()).collect(),
-            sha256: corpus.sha256,
-            bytes: corpus.text.len(),
-            truncated: corpus.truncated,
-        });
     }
     // Direct dispatches build the recovery input themselves and never pass
     // through bind_recovery_context. Stamp the same host pin onto the
@@ -240,7 +246,7 @@ pub(super) fn rebuilt_envelope_input(input: &serde_json::Value) -> serde_json::V
 
 /// Configure provider argv and native confinement before constructing its agent.
 pub(super) fn prepare_provider_agent(
-    context: CliDispatchContext<'_>,
+    context: CliDispatchContext<'_, impl Dispatch + RuntimeHostProcessEnvironment + ?Sized>,
     provider: &str,
     sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
     resolved_sandbox: Option<&crate::activity_job::dispatcher::ResolvedSandbox>,
@@ -254,7 +260,11 @@ pub(super) fn prepare_provider_agent(
     // value to an absolute path under the writable claude state dir, so the
     // log lands somewhere `denyModify: .orbit/**` does not block. See
     // T20260505-22.
-    apply_provider_static_arg_fixups(provider, &mut cli_executor.args);
+    apply_provider_static_arg_fixups(
+        &context.host.process_env(),
+        provider,
+        &mut cli_executor.args,
+    );
 
     // Inner-sandbox neutralization. When orbit-exec wraps the CLI we are the
     // single source of truth for filesystem enforcement; the agent's own

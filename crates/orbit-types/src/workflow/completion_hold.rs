@@ -5,9 +5,8 @@
 //! completion, which stays an explicit per-invocation authorization
 //! ([`super::CompletionPolicy`]).
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use crate::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
 
@@ -62,18 +61,6 @@ impl CompletionHoldRule {
             && self.complexity_at_least.is_none()
             && self.types.is_empty()
             && self.tags.is_empty()
-    }
-}
-
-/// The rank of an assessed complexity on the `low < medium < hard < xhard`
-/// scale; `None` for `unassessed`.
-pub fn completion_hold_complexity_rank(complexity: TaskComplexity) -> Option<u8> {
-    match complexity {
-        TaskComplexity::Low => Some(0),
-        TaskComplexity::Medium => Some(1),
-        TaskComplexity::Hard => Some(2),
-        TaskComplexity::XHard => Some(3),
-        TaskComplexity::Unassessed => None,
     }
 }
 
@@ -145,6 +132,18 @@ impl CompletionHold {
 impl fmt::Display for CompletionHold {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.summary())
+    }
+}
+
+/// The rank of an assessed complexity on the `low < medium < hard < xhard`
+/// scale; `None` for `unassessed`.
+pub fn completion_hold_complexity_rank(complexity: TaskComplexity) -> Option<u8> {
+    match complexity {
+        TaskComplexity::Low => Some(0),
+        TaskComplexity::Medium => Some(1),
+        TaskComplexity::Hard => Some(2),
+        TaskComplexity::XHard => Some(3),
+        TaskComplexity::Unassessed => None,
     }
 }
 

@@ -67,10 +67,7 @@ fn local_run(fixture: &Fixture, merge: Value) -> String {
     state.record_pipeline_output("commit", commit);
     state.record_step(2, JobRunState::Success, Some(merge.clone()), None);
     state.record_pipeline_output("merge", merge);
-    fixture
-        .runtime
-        .write_run_state(&run.run_id, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, &state).unwrap();
     run.run_id
 }
 
@@ -118,10 +115,12 @@ pub(super) fn completion_held_local_merge_is_observed_as_no_landing() {
             _ => unreachable!(),
         };
         let run_id = local_run(&fixture, merge);
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some(&run_id))
-            .unwrap();
+        let observed = orbit_core::app::run::observe_task_delivery(
+            &fixture.runtime,
+            &fixture.task,
+            Some(&run_id),
+        )
+        .unwrap();
         assert_eq!(
             observed.commit.status,
             CommitObservationStatus::Committed,

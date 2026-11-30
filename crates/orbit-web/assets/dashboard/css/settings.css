@@ -126,6 +126,8 @@
 .settings-section-body > .settings-row:first-child { border-top: 0; }
 .settings-name, .settings-val { min-width: 0; }
 .settings-wide { grid-column: 2 / -1; }
+/* A key wraps only at the `<wbr>`s settingsKeyName puts after its `.` and `_`.
+   `anywhere` breaks inside a segment only when that one segment is wider than the column. */
 .settings-key { color: var(--fg); font: var(--text-md)/1.45 var(--font-mono); overflow-wrap: anywhere; }
 .settings-key-pre { color: var(--fg-mute); }
 .settings-label { color: var(--fg); font-size: var(--text-md); font-weight: 500; }
@@ -203,6 +205,11 @@
   .settings-stack .settings-section :is(button, input, select, textarea, a[href]) {
     scroll-margin-top: calc(var(--settings-bar-h, 0px) + 8px);
   }
+  /* The bar's search well and action buttons share the 28px height of its
+     other controls (Reload and the section jumps). Narrower widths keep the
+     heights set in the 900px block below. */
+  .settings-bar .settings-search { height: 28px; }
+  .settings-bar-actions > .settings-btn { height: 28px; }
 }
 
 @media (max-width: 900px) {
@@ -271,7 +278,7 @@
 .config-crew-toggle { display: none; }
 .config-crew-row:focus { outline: none; }
 .config-crew-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
-.config-crew-row.referenced { background: rgba(110, 159, 255, 0.06); }
+.config-crew-row.referenced { background: var(--accent-wash); }
 .config-crew-row.disabled .config-crew-cells { color: var(--fg-disabled); }
 .config-crew-identity { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .config-crew-description { color: var(--fg-mute); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -326,7 +333,7 @@
 }
 .config-review-status.alert {
   border: 1px solid var(--state-failed); border-left-width: 4px; border-radius: var(--radius-sm);
-  background: rgba(255, 90, 90, 0.08); color: var(--fg-soft);
+  background: color-mix(in srgb, var(--state-failed) 8%, transparent); color: var(--fg-soft);
 }
 .config-review-switch { font-size: var(--text-sm); font-weight: 600; }
 .config-review-status.alert .config-review-switch { color: var(--state-failed); }

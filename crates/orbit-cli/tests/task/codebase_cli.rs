@@ -1,19 +1,20 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{ActorIdentity, JobRun, JobRunState, OrbitRuntime};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskCommentRowV2,
     TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus,
 };
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::json;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use crate::isolated_cli_fixture::Fixture;
 
@@ -115,6 +116,22 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         json!(["symbol:src/lib.rs#parse:function"])
     );
 
+    assert_eq!(detail["absent_at_head"], true);
+    assert_eq!(analytics["regressions"]["rows"][0]["absent_at_head"], true);
+    let text = fixture
+        .command(&[&["codebase", "analytics"][..], &selection].concat())
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(
+        String::from_utf8(text)
+            .unwrap()
+            .contains("src/lib.rs [absent at HEAD]")
+    );
+
     // The human view lists the regressed task with the task that regressed it.
     let human = fixture
         .command(&[&["codebase", "show", "src/lib.rs"][..], &selection].concat())
@@ -131,6 +148,8 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         }),
         "the regressed task and its regression are listed:\n{human}"
     );
+
+    assert!(human.contains("absent at HEAD"));
 
     // The human view gives each link's dimensions, and the regression flags
     // filter what the rankings count.
@@ -216,6 +235,470 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         refused.contains("src/absent.rs"),
         "a path nothing touched is refused by name: {refused}"
     );
+}
+
+/// A path's show marks the absent partner of each coupled pair, in JSON and in the text view.
+#[test]
+fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
+    if crate::isolated_test::run_in_child(
+        "codebase_cli::codebase_cli_marks_the_absent_partner_in_a_path_show",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    for path in ["src/live.rs", "src/gone.rs"] {
+        let file = fixture.repo.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "coupling fixture\n").unwrap();
+    }
+
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
+            .unwrap()
+            .with_actor(ActorIdentity::human("codebase-fixture"));
+        let task = runtime
+            .add_task(TaskAddParams {
+                title: "coupled paths".into(),
+                description: "codebase analytics fixture".into(),
+                context_files: vec!["file:src/live.rs".into(), "file:src/gone.rs".into()],
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            })
+            .unwrap();
+        let reservation = orbit_core::app::run::reserve_task_locks(
+            &runtime,
+            json!({"task_ids": [task.id.to_string()], "ttl_seconds": 600}),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(reservation["reserved"], true, "{reservation}");
+    }
+    fs::remove_file(fixture.repo.join("src/gone.rs")).unwrap();
+
+    let selection = ["--window", "30d", "--min-support", "1"];
+    let detail = fixture.json(
+        &[
+            &["codebase", "show", "src/live.rs"][..],
+            &selection,
+            &["--json"],
+        ]
+        .concat(),
+    );
+    assert!(detail.get("absent_at_head").is_none(), "{detail}");
+    let pairs = detail["rankings"]["change_coupling"]["pairs"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(pairs.len(), 1, "{detail}");
+    assert_eq!(
+        pairs[0]["absent_paths_at_head"],
+        json!(["src/gone.rs"]),
+        "{detail}"
+    );
+
+    let human = fixture
+        .command(&[&["codebase", "show", "src/live.rs"][..], &selection].concat())
+        .env("NO_COLOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let human = String::from_utf8(human).unwrap();
+    assert!(
+        human.contains("src/gone.rs [absent at HEAD]"),
+        "the show text labels the absent partner of the pair:\n{human}"
+    );
+}
+
+/// A width-limited analytics table keeps both pair member identities and the absence marker visible.
+#[cfg(unix)]
+#[test]
+fn codebase_cli_marks_the_absent_coupling_member_at_terminal_width() {
+    if crate::isolated_test::run_in_child(
+        "codebase_cli::codebase_cli_marks_the_absent_coupling_member_at_terminal_width",
+    ) {
+        return;
+    }
+
+    let first = "crates/orbit-core/src/application/codebase/sections/long_left_subsystem/analytics_path/first_absent_member.rs";
+    let second = "crates/orbit-core/src/application/codebase/sections/long_right_subsystem/analytics_path/second_present_member.rs";
+    let (plain, piped_table, rendered, analytics) =
+        run_coupling_pair_analytics(first, second, true, false);
+
+    let pair = &analytics["change_coupling"]["rows"][0];
+    assert_eq!(pair["paths"], json!([first, second]), "{analytics}");
+    assert_eq!(pair["absent_paths_at_head"], json!([first]), "{analytics}");
+    assert_eq!(pair["numerator"], 1, "{analytics}");
+    assert_eq!(pair["denominator"], 1, "{analytics}");
+    assert_eq!(pair["rate"], 1.0, "{analytics}");
+
+    assert!(
+        plain.contains(&format!("{first} [absent at HEAD] <-> {second}")),
+        "untruncated plain analytics text retains both paths and the absence note:\n{plain}"
+    );
+    assert!(
+        plain.contains("100%"),
+        "untruncated plain analytics text retains the rate:\n{plain}"
+    );
+    assert!(
+        piped_table.contains(&format!("{first} [absent at HEAD] <-> {second}")),
+        "untruncated table analytics text retains both paths and the absence note:\n{piped_table}"
+    );
+    assert!(
+        piped_table.contains("FIRST")
+            && piped_table.contains("100%")
+            && piped_table.contains("1/1"),
+        "untruncated table analytics text retains absence indicator and rate:\n{piped_table}"
+    );
+
+    let absent_row = rendered
+        .lines()
+        .find(|line| line.contains("FIRST"))
+        .unwrap_or_else(|| panic!("terminal table marks the first path as absent:\n{rendered}"));
+    assert!(
+        absent_row.contains('…'),
+        "the pair paths are shortened while the absent member remains visible: {absent_row}"
+    );
+    assert!(
+        absent_row.contains("irst_absent_member.rs"),
+        "the shortened row preserves the first member's identity: {absent_row}"
+    );
+    assert!(
+        absent_row.contains(" <-> "),
+        "the shortened row preserves the pair separator: {absent_row}"
+    );
+    assert!(
+        absent_row.contains("ond_present_member.rs"),
+        "the shortened row preserves the second member's identity: {absent_row}"
+    );
+    assert!(
+        absent_row.contains("100%") && absent_row.contains("1/1"),
+        "the shortened row retains the coupling rate and count: {absent_row}"
+    );
+    assert!(
+        rendered.contains("ABSENT MEMBER"),
+        "the terminal table labels its absent-member column:\n{rendered}"
+    );
+
+    // Even when both members share a deep prefix and identical filename, both remain distinguishable.
+    let left_mod =
+        "crates/orbit-core/src/application/codebase/sections/left_shared_subsystem/mod.rs";
+    let right_mod =
+        "crates/orbit-core/src/application/codebase/sections/right_shared_subsystem/mod.rs";
+    let (plain_mod, _, rendered_mod, analytics_mod) =
+        run_coupling_pair_analytics(left_mod, right_mod, false, true);
+    assert_eq!(
+        analytics_mod["change_coupling"]["rows"][0]["absent_paths_at_head"],
+        json!([right_mod]),
+        "{analytics_mod}"
+    );
+    assert!(
+        plain_mod.contains(&format!("{left_mod} <-> {right_mod} [absent at HEAD]")),
+        "untruncated shared-filename pair retains full paths and absence note:\n{plain_mod}"
+    );
+    let mod_row = rendered_mod
+        .lines()
+        .find(|line| line.contains("SECOND"))
+        .unwrap_or_else(|| {
+            panic!("terminal table marks the second path as absent:\n{rendered_mod}")
+        });
+    assert!(
+        mod_row.contains("left_share")
+            && mod_row.contains("right_shar")
+            && mod_row.matches("/mod.rs").count() == 2
+            && mod_row.contains(" <-> "),
+        "the shortened row disambiguates shared-filename members: {mod_row}"
+    );
+}
+
+/// Ten coupling rows widen `#` to 2, so at 80 columns `PATHS` shrinks to the
+/// even width 48 (odd pair budget 43): shared-prefix, shared-filename members
+/// must still disambiguate instead of collapsing to fragments that differ by a
+/// single prefix character (ORB-27878).
+#[cfg(unix)]
+#[test]
+fn codebase_cli_disambiguates_shared_filename_pairs_at_even_column_width() {
+    if crate::isolated_test::run_in_child(
+        "codebase_cli::codebase_cli_disambiguates_shared_filename_pairs_at_even_column_width",
+    ) {
+        return;
+    }
+
+    let left_mod =
+        "crates/orbit-core/src/application/codebase/sections/left_shared_subsystem/mod.rs";
+    let right_mod =
+        "crates/orbit-core/src/application/codebase/sections/right_shared_subsystem/mod.rs";
+    let left_design = "docs/design/auto-tasks/2_design.md";
+    let right_design = "docs/design/model-ranking/2_design.md";
+    // `shared_alpha` rides two reservations so one pair lands at 1/2 (50%):
+    // non-uniform RATE and COUNT columns survive uniform suppression, keeping
+    // all five columns and `PATHS` at the even width 48.
+    let filler: Vec<(String, String)> = (0..6)
+        .map(|index| {
+            (
+                format!("src/filler_{index:02}_alpha.rs"),
+                format!("src/filler_{index:02}_beta.rs"),
+            )
+        })
+        .collect();
+    let mut pairs: Vec<(&str, &str, bool, bool)> = vec![
+        (left_mod, right_mod, false, true),
+        (left_design, right_design, false, false),
+        ("src/shared_alpha.rs", "src/shared_beta.rs", false, false),
+        ("src/shared_alpha.rs", "src/shared_gamma.rs", false, false),
+    ];
+    for (first, second) in &filler {
+        pairs.push((first.as_str(), second.as_str(), false, false));
+    }
+    let (_, _, rendered, analytics) = run_coupling_pairs_analytics(&pairs);
+
+    let rows = analytics["change_coupling"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(rows.len(), 10, "{analytics}");
+    assert!(
+        rows.iter()
+            .any(|row| row["absent_paths_at_head"] == json!([right_mod])),
+        "the ten-row analytics keeps the absent mod member: {analytics}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["numerator"] == json!(1) && row["denominator"] == json!(2)),
+        "a half-rate pair keeps the RATE and COUNT columns visible: {analytics}"
+    );
+
+    let mod_row = rendered
+        .lines()
+        .find(|line| line.contains("SECOND"))
+        .unwrap_or_else(|| {
+            panic!("terminal table marks the second mod path as absent:\n{rendered}")
+        });
+    assert!(
+        mod_row.contains("left_")
+            && mod_row.contains("right_")
+            && mod_row.matches("/mod.rs").count() == 2
+            && mod_row.contains(" <-> "),
+        "the even-width row keeps both shared-filename member identities: {mod_row}"
+    );
+
+    let design_row = rendered
+        .lines()
+        .find(|line| line.contains("design.md"))
+        .unwrap_or_else(|| panic!("terminal table keeps the design pair's filename:\n{rendered}"));
+    assert!(
+        design_row.contains("auto-tasks")
+            && design_row.contains("model-ran")
+            && design_row.contains(" <-> "),
+        "the even-width row keeps both design feature names: {design_row}"
+    );
+
+    assert!(
+        rendered
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .all(|line| line.chars().count() <= 80),
+        "every rendered terminal line stays within 80 columns:\n{rendered}"
+    );
+}
+
+#[cfg(unix)]
+fn run_coupling_pair_analytics(
+    first: &str,
+    second: &str,
+    remove_first: bool,
+    remove_second: bool,
+) -> (String, String, String, serde_json::Value) {
+    run_coupling_pairs_analytics(&[(first, second, remove_first, remove_second)])
+}
+
+/// Each `(first, second, remove_first, remove_second)` tuple reserves one
+/// coupling pair; removals mark members absent at HEAD. Multiple pairs widen
+/// the `#` column once the table reaches 10 rows, which shrinks `PATHS` to an
+/// even width and exercises the odd pair budget.
+#[cfg(unix)]
+fn run_coupling_pairs_analytics(
+    pairs: &[(&str, &str, bool, bool)],
+) -> (String, String, String, serde_json::Value) {
+    use std::io::Read as _;
+    use std::os::fd::FromRawFd as _;
+    use std::process::{Command, Stdio};
+
+    let fixture = Fixture::new();
+    for (first, second, _, _) in pairs {
+        for path in [first, second] {
+            let file = fixture.repo.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "coupling fixture\n").unwrap();
+        }
+    }
+
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
+            .unwrap()
+            .with_actor(ActorIdentity::human("codebase-fixture"));
+        for (index, (first, second, _, _)) in pairs.iter().enumerate() {
+            let task = runtime
+                .add_task(TaskAddParams {
+                    title: format!("coupled paths {index}"),
+                    description: "codebase analytics fixture".into(),
+                    context_files: vec![format!("file:{first}"), format!("file:{second}")],
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                })
+                .unwrap();
+            let id = task.id.to_string();
+            let reservation = orbit_core::app::run::reserve_task_locks(
+                &runtime,
+                json!({"task_ids": [id], "ttl_seconds": 600}),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(reservation["reserved"], true, "{reservation}");
+            // History keeps released rows, so release at once: later pairs
+            // may share a file without tripping the live lock.
+            let reservation_id = reservation["reservation_id"].as_str().unwrap().to_string();
+            let released = orbit_core::runtime::stored::locks::release(
+                &runtime,
+                json!({ "reservation_id": reservation_id }),
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(released["released"], true, "{released}");
+        }
+    }
+    for (first, second, remove_first, remove_second) in pairs {
+        if *remove_first {
+            fs::remove_file(fixture.repo.join(first)).unwrap();
+        }
+        if *remove_second {
+            fs::remove_file(fixture.repo.join(second)).unwrap();
+        }
+    }
+
+    let analytics = fixture.json(&[
+        "codebase",
+        "analytics",
+        "--window",
+        "30d",
+        "--min-support",
+        "1",
+        "--json",
+    ]);
+
+    let run_untruncated = |format: &str| {
+        let out = fixture
+            .command(&[
+                "--format",
+                format,
+                "codebase",
+                "analytics",
+                "--window",
+                "30d",
+                "--min-support",
+                "1",
+            ])
+            .env("NO_COLOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(out).unwrap()
+    };
+    let plain = run_untruncated("plain");
+    let piped_table = run_untruncated("table");
+
+    let mut master_fd = -1;
+    let mut slave_fd = -1;
+    let mut dimensions = libc::winsize {
+        ws_row: 24,
+        ws_col: 80,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: openpty initializes both descriptors on success and reads a valid winsize.
+    let rc = unsafe {
+        libc::openpty(
+            &mut master_fd,
+            &mut slave_fd,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(dimensions),
+        )
+    };
+    assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: openpty returned two fresh, distinct descriptors, each wrapped once.
+    let mut master = unsafe { fs::File::from_raw_fd(master_fd) };
+    // SAFETY: openpty returned two fresh, distinct descriptors, each wrapped once.
+    let slave = unsafe { fs::File::from_raw_fd(slave_fd) };
+    let mut command = Command::new(assert_cmd::cargo::cargo_bin!("orbit"));
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    let child = command
+        .current_dir(&fixture.repo)
+        .env("HOME", &fixture.home)
+        .env("USERPROFILE", &fixture.home)
+        .env("XDG_CONFIG_HOME", fixture.home.join("xdg"))
+        .env("TERM", "xterm-256color")
+        .env("COLUMNS", "80")
+        .env("NO_COLOR", "1")
+        .arg("--root")
+        .arg(&fixture.root)
+        .args([
+            "codebase",
+            "analytics",
+            "--window",
+            "30d",
+            "--min-support",
+            "1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(command);
+    let mut rendered = Vec::new();
+    let mut buffer = [0; 2048];
+    loop {
+        match master.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => rendered.extend_from_slice(&buffer[..read]),
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
+            Err(error) => panic!("read terminal output: {error}"),
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "analytics command failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rendered = String::from_utf8(rendered).unwrap();
+    (plain, piped_table, rendered, analytics)
 }
 
 /// The public CLI reads landed paths rather than inferring them from context.
@@ -341,7 +824,7 @@ fn append_row(path: PathBuf, row: &impl serde::Serialize) {
 fn record_landing(root: &Path, id: &str, commit: &str) {
     let path = bundle(root, id).unwrap().join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
-    let row = TaskEventRowV2 { schema_version: TASK_ARTIFACT_SCHEMA_VERSION, event_id: format!("EV-{:04}", rows+1), at: chrono::Utc::now(), by: "system".into(), event_type: "landing_completed".into(), note: Some(json!({"delivery":"local_candidate","candidate":commit,"verified":"landing_ref_contains_candidate"}).to_string()), from_status: None, to_status: Some(TaskStatus::Done), operation_id: None, decision: None };
+    let row = TaskEventRowV2 { schema_version: TASK_ARTIFACT_SCHEMA_VERSION, event_id: format!("EV-{:04}", rows+1), at: chrono::Utc::now(), by: "system".into(), event_type: "landing_completed".into(), note: Some(json!({"delivery":"local_candidate","candidate":commit,"verified":"landing_ref_contains_candidate"}).to_string()), from_status: None, to_status: Some(TaskStatus::Done), operation_id: None, decision: None, surface: None, caller: None };
     append_row(path, &row);
 }
 
@@ -393,7 +876,10 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
         runtime
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &run, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&runtime.workspace_id().unwrap(), &run, None)
+            })
             .unwrap();
         // The piloted task's crew is distinct from the pilot activity's draw.
         let key = orbit_types::workflow::CrewPurpose::TaskPilot.config_key();
@@ -411,19 +897,21 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 auto_effort: None,
             },
         );
-        runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
         runtime
-            .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
-                agent_execution_id: None,
-                job_run_id: run.run_id.clone(),
-                account: None,
-                activity_id: "pilot".into(),
-                agent: "fixture".into(),
-                provider: None,
-                model: Some("luna-model".into()),
-                task_ids: Vec::new(),
-                trace: Default::default(),
-            })
+            .insert_invocation_trace_record(
+                &orbit_core::test_support::fixture_store::InvocationInsertParams {
+                    agent_execution_id: None,
+                    job_run_id: run.run_id.clone(),
+                    account: None,
+                    activity_id: "pilot".into(),
+                    agent: "fixture".into(),
+                    provider: None,
+                    model: Some("luna-model".into()),
+                    task_ids: Vec::new(),
+                    trace: Default::default(),
+                },
+            )
             .unwrap();
         runtime
             .add_task(TaskAddParams {
@@ -589,7 +1077,7 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
             .to_string();
         // No host checkpoint is present: observing the run must still resolve
         // its repository and report unavailable delivery rather than a landing.
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .insert_job_run(
                 "codebase_fixture",
                 1,
@@ -630,8 +1118,8 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
             .env("GIT_TRACE", &trace)
             .env(
                 "RUST_LOG",
-                "orbit_core::application::job::run::delivery=debug,\
-                 orbit_core::application::job::catalog=debug",
+                "orbit_core::app::run::record::delivery=debug,\
+                 orbit_core::app::run::catalog=debug",
             )
             .assert()
             .success()

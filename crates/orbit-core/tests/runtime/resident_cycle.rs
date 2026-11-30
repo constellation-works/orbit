@@ -6,31 +6,41 @@
 //! synthesized `incomplete` checkpoint and its recovery never repeats an
 //! action the dead cycle completed.
 
+mod answer_triage;
+
 mod assignment_lifecycle;
 mod attention_read;
 mod checkpoint_history;
+mod claim_recovery;
 mod control_admission;
+mod cycle_tools;
 mod deadline_expiry;
 mod drain_status_read;
 mod friction_update;
 mod landing;
 #[cfg(unix)]
 mod launch;
+mod promote_held;
 mod recover;
 mod refresh;
 mod wake_scope;
 
+use orbit_core::app::resident;
+use orbit_core::app::task;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::automation::evaluate_routine;
+use orbit_core::app::automation::evaluate_routine;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_store::contracts::{JobRunStoreBackend, KeyedJobRunAdmission};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::HostEnvironment as _;
+use orbit_store::contract::KeyedJobRunAdmission;
+use orbit_tools::{ActivityBinding, ToolContext};
 use orbit_types::task::{TaskArtifact, TaskHistoryEntry, TaskStatus};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use orbit_types::workflow::{
     JobRunState, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow, ResidentComment,
     RoutineDefinition,
@@ -64,10 +74,18 @@ struct Fixture {
     global: PathBuf,
     repo: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
+    /// The cycle run `as_cycle_agent` is serving, whose notice writes carry
+    /// its activity binding.
+    cycle_run: std::cell::RefCell<Option<String>>,
 }
 
 fn fixture() -> Fixture {
+    fixture_at("repo")
+}
+
+/// A fixture whose workspace root directory is named `repo_dir`.
+fn fixture_at(repo_dir: &str) -> Fixture {
     crate::scenarios::require_isolated_mutable_fixture("resident_cycle::fixture");
     let env = std::cell::RefCell::new(Some(orbit_common::test_env::unset(TOOL_ENV)));
     // The default macOS temp path leaves too little room for the broker socket.
@@ -78,7 +96,7 @@ fn fixture() -> Fixture {
     };
     let root = TempDir::new_in(temp_root).unwrap();
     let global = root.path().join("global");
-    let repo = root.path().join("repo");
+    let repo = root.path().join(repo_dir);
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
@@ -103,7 +121,7 @@ fn fixture() -> Fixture {
     git(&["add", "."]);
     git(&["commit", "-qm", "seed"]);
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -114,6 +132,7 @@ fn fixture() -> Fixture {
         repo,
         runtime,
         jobs,
+        cycle_run: Default::default(),
     }
 }
 
@@ -124,6 +143,12 @@ macro_rules! isolated_fixture {
             return;
         }
         fixture()
+    }};
+    ($name:ident, $repo_dir:expr) => {{
+        if !super::dispatch_admission::isolated(concat!("resident_cycle::", stringify!($name))) {
+            return;
+        }
+        fixture_at($repo_dir)
     }};
 }
 
@@ -142,14 +167,43 @@ pub(super) fn call(
 ) -> Result<Value, String> {
     // MCP names a family action through its family.
     let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-    runtime
-        .execute_tool_command_dispatch_with_session_context(
-            &tool,
-            input,
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session(capability),
+    let env = orbit_common::Env::capture();
+    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Mcp,
+                session_context: session(capability),
+            },
+        )
+        .map(|outcome| outcome.value)
+        .map_err(|error| error.to_string())
+}
+
+/// The local `orbit tool run` route a resident shell uses: no session
+/// capabilities, so authority is the process envelope, and the family name
+/// is what the caller sends.
+pub(super) fn call_cli(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
+    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
+    let env = orbit_common::Env::capture();
+    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Cli,
+                session_context: ToolSessionContext {
+                    transport: Some(McpTransport::Local),
+                    ..Default::default()
+                },
+            },
         )
         .map(|outcome| outcome.value)
         .map_err(|error| error.to_string())
@@ -179,6 +233,8 @@ pub(super) fn resident_test_broker(
             "orbit.task.recover:repilot",
             "orbit.task.recover:requeue",
             "orbit.task.recover:resume_delivery",
+            "orbit.task.recover:recover_claim",
+            "orbit.decision.answer",
         ]
         .map(String::from)
         .into(),
@@ -198,15 +254,41 @@ pub(super) fn resident_test_broker(
 }
 
 impl Fixture {
-    /// Declare the client's run for routing, without an authenticated broker.
+    /// Run `body` as `run_id`'s cycle agent in process, without a broker. Its
+    /// notice writes carry the run's activity binding, as the dispatching host
+    /// supplies it.
     fn as_cycle_agent<T>(&self, run_id: &str, body: impl FnOnce() -> T) -> T {
-        self.with_cycle_environment(run_id, None, body)
+        let outer = self.cycle_run.replace(Some(run_id.to_string()));
+        let result = self.with_cycle_environment(run_id, None, body);
+        self.cycle_run.replace(outer);
+        result
+    }
+
+    /// `ORBIT_RUN_ID` and an agent name, without the managed-run marker.
+    /// Audit can still name the run; the resident binding cannot.
+    fn as_run_id_without_marker<T>(&self, run_id: &str, body: impl FnOnce() -> T) -> T {
+        self.env.borrow_mut().take();
+        let managed = orbit_common::test_env::scoped(TOOL_ENV.into_iter().map(|name| match name {
+            "ORBIT_RUN_ID" => (name, Some(run_id)),
+            "ORBIT_AGENT_NAME" => (name, Some("claude")),
+            _ => (name, None),
+        }));
+        let result = body();
+        drop(managed);
+        *self.env.borrow_mut() = Some(orbit_common::test_env::unset(TOOL_ENV));
+        result
     }
 
     #[cfg(unix)]
     fn as_brokered_cycle<T>(&self, mandate: &str, run_id: &str, body: impl FnOnce() -> T) -> T {
         use orbit_engine::PluginBrokerHandle;
-        let broker = resident_test_broker(&self.runtime, mandate, run_id);
+        let broker = self.with_cycle_environment(run_id, None, || {
+            let runtime = orbit_core::test_support::with_runtime_env(
+                self.runtime.clone(),
+                orbit_common::Env::capture(),
+            );
+            resident_test_broker(&runtime, mandate, run_id)
+        });
         self.with_cycle_environment(run_id, Some(broker.socket_path().to_str().unwrap()), body)
     }
 
@@ -345,7 +427,26 @@ impl Fixture {
     }
 
     fn agent_call(&self, tool: &str, input: Value) -> Result<Value, String> {
-        call(&self.runtime, tool, input, McpCapability::Agent)
+        let cycle = self.cycle_run.borrow().clone();
+        match cycle {
+            Some(run_id) if tool == "orbit.notice.post" => {
+                orbit_core::test_support::EngineHost::new(&self.runtime)
+                    .run_tool_with_context(
+                        tool,
+                        input,
+                        ToolContext {
+                            session_context: session(McpCapability::Agent),
+                            activity_binding: Some(ActivityBinding {
+                                job_run_id: run_id,
+                                task_id: None,
+                            }),
+                            ..ToolContext::default()
+                        },
+                    )
+                    .map_err(|error| error.to_string())
+            }
+            _ => call(&self.runtime, tool, input, McpCapability::Agent),
+        }
     }
 
     fn seed_action_row(&self, mandate: &str, row: ResidentActionRow) {
@@ -354,7 +455,7 @@ impl Fixture {
             .task_history()
             .update_task_history(
                 mandate,
-                orbit_store::contracts::TaskHistoryUpdateParams {
+                orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![TaskHistoryEntry {
                         at: Utc::now(),
@@ -365,6 +466,8 @@ impl Fixture {
                         to_status: None,
                         operation_id: None,
                         decision: None,
+                        surface: None,
+                        caller: None,
                     }],
                     ..Default::default()
                 },
@@ -437,7 +540,7 @@ impl Fixture {
         let audit_dir = tempfile::tempdir().unwrap();
         let audit = V2AuditWriter::with_disk_sinks(
             audit_dir.path(),
-            Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+            orbit_store::Store::open_in_memory().unwrap(),
             "ws_test",
             run,
             "codex:test".to_string(),
@@ -451,7 +554,7 @@ impl Fixture {
             input: json!({"brief": brief, "crew": "sol"}),
             audit,
             run_id: run,
-            host: Some(&self.runtime),
+            host: Some(&orbit_core::test_support::EngineHost::new(&self.runtime)),
         })
         .map(|outcome| outcome.success)
         .map_err(|error| error.to_string())
@@ -464,11 +567,63 @@ impl Fixture {
     }
 
     fn begin_cycle(&self, run: &str, at: DateTime<Utc>) -> Value {
-        self.runtime.begin_resident_cycle(run, at).unwrap()
+        resident::begin_resident_cycle(&self.runtime, run, at).unwrap()
+    }
+
+    // Seed historical state in the isolated fixture through the coordinated store.
+    fn append_history(&self, id: &str, event: &str, note: String) {
+        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &self.runtime.global_root(),
+            ),
+        )
+        .unwrap();
+        let backends = orbit_store::compose::workspace_coordinated_backends(
+            registry,
+            self.runtime.workspace_id().unwrap(),
+            self.runtime.sqlite_store().unwrap(),
+        )
+        .unwrap();
+        backends
+            .task
+            .history
+            .update_task_history(
+                id,
+                orbit_store::contract::TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![orbit_types::task::TaskHistoryEntry {
+                        at: Utc::now(),
+                        by: "system".into(),
+                        event: event.into(),
+                        note: Some(note),
+                        from_status: None,
+                        to_status: None,
+                        operation_id: None,
+                        decision: None,
+                        surface: None,
+                        caller: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    fn expire_cycle(&self, mandate: &str, run: &str, brief: &Value) {
+        let live = orbit_types::workflow::ResidentLiveCycle {
+            cycle: brief["cycle"].as_str().unwrap().into(),
+            run_id: run.into(),
+            expires_at: Utc::now() - Duration::hours(1),
+        };
+        self.append_history(
+            mandate,
+            "resident_cycle_changed",
+            serde_json::to_string(&live).unwrap(),
+        );
     }
 
     fn finish_cycle(&self, run: &str) {
-        self.runtime.finish_resident_cycle(run).unwrap();
+        resident::finish_resident_cycle(&self.runtime, run).unwrap();
         self.stop_run(run, JobRunState::Success);
     }
 
@@ -492,9 +647,14 @@ impl Fixture {
             .as_object_mut()
             .unwrap()
             .extend(overrides.as_object().unwrap().clone());
-        self.runtime
-            .append_resident_checkpoint(mandate, checkpoint, Some("codex".into()), None)
-            .unwrap()
+        resident::append_resident_checkpoint(
+            &self.runtime,
+            mandate,
+            checkpoint,
+            Some("codex".into()),
+            None,
+        )
+        .unwrap()
     }
 
     fn checkpoint(&self, brief: &Value, run: &str) {
@@ -581,7 +741,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
                 "recovery_of": null,
                 "authority": {"rights": [], "observe_only": false, "narrowed_by": null},
                 "notes": notes,
-                "next_wake": {"reason": "heartbeat", "not_before": now + Duration::hours(2)},
+                "next_wake": {"reason": "heartbeat", "not_before": now + Duration::hours(2) + Duration::minutes(1)},
                 "conversation_ref": reference
             }),
         );
@@ -600,7 +760,7 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
         let brief = self.begin_cycle(&run, at);
         assert_eq!(brief["cycle_count"], 1, "{brief}");
         self.checkpoint(&brief, &run);
-        let finished = self.runtime.finish_resident_cycle(&run).unwrap();
+        let finished = resident::finish_resident_cycle(&self.runtime, &run).unwrap();
         self.stop_run(&run, JobRunState::Success);
         (brief, finished)
     }
@@ -633,6 +793,244 @@ fn routine() -> RoutineDefinition {
         }},
     }))
     .unwrap()
+}
+
+#[test]
+fn resident_status_line_does_not_consume_the_open_warning_cap() {
+    let fx = isolated_fixture!(resident_status_line_does_not_consume_the_open_warning_cap);
+    let (watched, mandate) = fx.watched_mandate("Resident warning cap");
+    fx.grant(&mandate, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "resident-notice-open-cap");
+    let now = Utc::now();
+    let brief = fx.begin_cycle(&run, now);
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+
+    let warning_prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+    let (warnings, status_line, tenth_warning, over_cap_warning) =
+        orbit_core::test_support::with_notice_post_time(now, || {
+            fx.as_cycle_agent(&run, || {
+                let warnings = (0..9)
+                    .map(|index| {
+                        fx.agent_call(
+                            "orbit.notice.post",
+                            json!({
+                                "kind": "warn",
+                                "title": format!("Blocker {index}"),
+                                "dedupe_key": format!("{warning_prefix}blocker-{index}"),
+                                "linked_task": watched,
+                            }),
+                        )
+                        .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                let status_line = fx
+                    .agent_call(
+                        "orbit.notice.post",
+                        json!({
+                            "kind": "info",
+                            "title": "Watching work",
+                            "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
+                        }),
+                    )
+                    .unwrap();
+                let tenth_warning = fx
+                    .agent_call(
+                        "orbit.notice.post",
+                        json!({
+                            "kind": "warn",
+                            "title": "Blocker 9",
+                            "dedupe_key": format!("{warning_prefix}blocker-9"),
+                            "linked_task": watched,
+                        }),
+                    )
+                    .unwrap();
+                let over_cap_warning = fx.agent_call(
+                    "orbit.notice.post",
+                    json!({
+                        "kind": "warn",
+                        "title": "Blocker 10",
+                        "dedupe_key": format!("{warning_prefix}blocker-10"),
+                        "linked_task": watched,
+                    }),
+                );
+                (warnings, status_line, tenth_warning, over_cap_warning)
+            })
+        });
+
+    assert_eq!(warnings.len(), 9);
+    assert!(warnings.iter().all(|post| post["outcome"] == "created"));
+    assert_eq!(status_line["outcome"], "created");
+    assert_eq!(status_line["notice"]["kind"], "info");
+    assert_eq!(tenth_warning["outcome"], "created");
+    let error = over_cap_warning.expect_err("the eleventh blocker warning must be refused");
+    assert!(
+        error.starts_with("notice_limit_exceeded"),
+        "expected the resident open-notice limit, got: {error}"
+    );
+
+    for post in warnings.iter().chain([&status_line, &tenth_warning]) {
+        let id = post["notice"]["id"].as_str().unwrap();
+        let shown = call(
+            &fx.runtime,
+            "orbit.notice.show",
+            json!({"id": id}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        assert_eq!(shown["notice"]["status"], "open", "{shown}");
+        assert_eq!(shown["notice"]["title"], post["notice"]["title"]);
+        assert_eq!(shown["notice"]["reports"]["count"], 1);
+        assert_eq!(shown["notice"]["author"]["task_id"], mandate);
+    }
+    assert_eq!(
+        fx.runtime.get_task(&watched).unwrap().status,
+        TaskStatus::Proposed
+    );
+    assert_eq!(
+        fx.runtime.get_task(&mandate).unwrap().status,
+        TaskStatus::InProgress
+    );
+
+    fx.checkpoint(&brief, &run);
+    fx.finish_cycle(&run);
+}
+
+#[test]
+fn expired_resident_status_line_is_recreated_at_full_warning_cap() {
+    let fx = isolated_fixture!(expired_resident_status_line_is_recreated_at_full_warning_cap);
+    let (watched, mandate) = fx.watched_mandate("Resident expired status cap");
+    fx.grant(&mandate, &["dispatch"]);
+    let warning_prefix = orbit_types::record::resident_notice_key_prefix(&mandate);
+    let status_key = orbit_types::record::resident_status_notice_key(&mandate);
+
+    let t0 = Utc::now();
+    let run1 = fx.cycle_run(&mandate, "resident-notice-expired-status-1");
+    let brief1 = fx.begin_cycle(&run1, t0);
+    assert_eq!(brief1["cycle_count"], 1, "{brief1}");
+
+    let (first_status, warnings) = orbit_core::test_support::with_notice_post_time(t0, || {
+        fx.as_cycle_agent(&run1, || {
+            let first_status = fx
+                .agent_call(
+                    "orbit.notice.post",
+                    json!({
+                        "kind": "info",
+                        "title": "Watching work",
+                        "dedupe_key": status_key,
+                    }),
+                )
+                .unwrap();
+            let warnings = (0..10)
+                .map(|index| {
+                    fx.agent_call(
+                        "orbit.notice.post",
+                        json!({
+                            "kind": "warn",
+                            "title": format!("Blocker {index}"),
+                            "dedupe_key": format!("{warning_prefix}blocker-{index}"),
+                            "linked_task": watched,
+                        }),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>();
+            (first_status, warnings)
+        })
+    });
+    assert_eq!(first_status["outcome"], "created");
+    assert_eq!(warnings.len(), 10);
+    assert!(warnings.iter().all(|post| post["outcome"] == "created"));
+    fx.write_checkpoint(
+        &brief1,
+        &run1,
+        json!({"next_wake": {"reason": "heartbeat", "not_before": t0 + Duration::hours(2)}}),
+    );
+    fx.finish_cycle(&run1);
+
+    // After 5 hours, the 4-hour status line has expired while all ten 72-hour
+    // blocker warnings remain open.
+    let t1 = t0 + Duration::hours(5);
+    let first_expires: DateTime<Utc> =
+        serde_json::from_value(first_status["notice"]["expires_at"].clone()).unwrap();
+    assert!(
+        first_expires < t1,
+        "initial status line should be expired at t1: {first_status}"
+    );
+    let run2 = fx.cycle_run(&mandate, "resident-notice-expired-status-2");
+    let brief2 = fx.begin_cycle(&run2, t1);
+    assert_eq!(brief2["cycle_count"], 1, "{brief2}");
+
+    let (recreated_status, over_cap_warn, over_cap_info) =
+        orbit_core::test_support::with_notice_post_time(t1, || {
+            fx.as_cycle_agent(&run2, || {
+                let recreated_status = fx
+                    .agent_call(
+                        "orbit.notice.post",
+                        json!({
+                            "kind": "info",
+                            "title": "Still watching blockers",
+                            "dedupe_key": status_key,
+                        }),
+                    )
+                    .unwrap();
+                let over_cap_warn = fx.agent_call(
+                    "orbit.notice.post",
+                    json!({
+                        "kind": "warn",
+                        "title": "Blocker 10",
+                        "dedupe_key": format!("{warning_prefix}blocker-10"),
+                        "linked_task": watched,
+                    }),
+                );
+                let over_cap_info = fx.agent_call(
+                    "orbit.notice.post",
+                    json!({
+                        "kind": "info",
+                        "title": "Extra info",
+                        "dedupe_key": format!("{warning_prefix}extra-info"),
+                    }),
+                );
+                (recreated_status, over_cap_warn, over_cap_info)
+            })
+        });
+
+    assert_eq!(recreated_status["outcome"], "created");
+    assert_ne!(
+        recreated_status["notice"]["id"], first_status["notice"]["id"],
+        "recreating after expiry creates a new notice row"
+    );
+    assert_eq!(recreated_status["notice"]["kind"], "info");
+    assert_eq!(recreated_status["notice"]["dedupe_key"], status_key);
+    assert_eq!(recreated_status["notice"]["reports"]["count"], 1);
+
+    for (name, refused) in [("warn", over_cap_warn), ("info", over_cap_info)] {
+        let error = refused.expect_err(&format!(
+            "eleventh non-status {name} notice must still be refused"
+        ));
+        assert!(
+            error.starts_with("notice_limit_exceeded") && error.contains("max_open_per_resident"),
+            "expected max_open_per_resident refusal for {name}, got: {error}"
+        );
+    }
+
+    for post in warnings.iter().chain([&recreated_status]) {
+        let id = post["notice"]["id"].as_str().unwrap();
+        let shown = call(
+            &fx.runtime,
+            "orbit.notice.show",
+            json!({"id": id}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        assert_eq!(shown["notice"]["status"], "open", "{shown}");
+    }
+
+    fx.write_checkpoint(
+        &brief2,
+        &run2,
+        json!({"next_wake": {"reason": "heartbeat", "not_before": t1 + Duration::hours(2)}}),
+    );
+    fx.finish_cycle(&run2);
 }
 
 /// [ORB-24301] A cycle launches in a managed worktree of the workspace
@@ -684,7 +1082,7 @@ fn a_cycle_launches_in_a_managed_worktree_that_finalize_removes() {
     );
 
     fx.checkpoint(&brief, &run);
-    fx.runtime.finish_resident_cycle(&run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert!(
         !worktree.exists(),
         "finalize removes the cycle's managed worktree"
@@ -809,7 +1207,7 @@ fn a_locked_resident_worktree_stays_and_finalize_reports_gits_refusal() {
         .unwrap();
     assert!(lock.success(), "git worktree lock");
 
-    let finished = fx.runtime.finish_resident_cycle(&run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["finalized"], true, "{finished}");
     let error = finished["worktree_removal_error"]
         .as_str()
@@ -842,6 +1240,67 @@ fn a_locked_resident_worktree_stays_and_finalize_reports_gits_refusal() {
         listed.contains(&worktree.display().to_string()),
         "Git still registers the locked worktree: {listed}"
     );
+}
+
+/// A locked resident worktree is a registered worktree whatever its path
+/// holds. Git's machine-delimited listing carries a multiline workspace
+/// root and a multiline lock reason whole, so the checkout is kept and
+/// Git's refusal is reported instead of the checkout being treated as
+/// unregistered and deleted as owned.
+#[test]
+fn a_locked_resident_worktree_is_registered_under_ordinary_and_multiline_roots() {
+    for (label, repo_dir) in [("ordinary", "repo"), ("multiline", "multi\nline repo")] {
+        let fx = isolated_fixture!(
+            a_locked_resident_worktree_is_registered_under_ordinary_and_multiline_roots,
+            repo_dir
+        );
+        let (_watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 4");
+        let run = fx.cycle_run(&mandate, "resident-cycle-locked-root");
+        let brief = fx.begin_cycle(&run, Utc::now());
+        let worktree = PathBuf::from(
+            brief["workspace_path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{label}: a due cycle names its worktree: {brief}")),
+        );
+        assert_eq!(
+            worktree.to_str().unwrap().contains('\n'),
+            label == "multiline",
+            "{label}: the worktree path {worktree:?}"
+        );
+        std::fs::write(worktree.join("investigation.txt"), "keep-this").unwrap();
+        let lock = crate::git_test_support::command()
+            .args([
+                "worktree",
+                "lock",
+                "--reason",
+                "keep this\ncycle investigation",
+                worktree.to_str().unwrap(),
+            ])
+            .current_dir(&fx.repo)
+            .status()
+            .unwrap();
+        assert!(lock.success(), "{label}: git worktree lock");
+
+        let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
+        assert_eq!(finished["finalized"], true, "{label}: {finished}");
+        let error = finished["worktree_removal_error"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{label}: finalize reports the refusal: {finished}"));
+        assert!(
+            error.contains("refused to remove registered resident cycle worktree"),
+            "{label}: the locked checkout takes the registered branch: {error}"
+        );
+        assert!(
+            error.contains("cannot remove a locked working tree"),
+            "{label}: the report quotes Git's refusal: {error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(worktree.join("investigation.txt")).unwrap(),
+            "keep-this",
+            "{label}: a locked checkout is never routed to unregistered cleanup"
+        );
+        assert!(worktree.join(".git").exists(), "{label}: still a checkout");
+    }
 }
 
 /// [ORB-24317] A directory already at `resident-<run>` is not this run's
@@ -877,7 +1336,7 @@ fn a_preexisting_resident_directory_is_preserved_without_ownership_proof() {
         "preserve"
     );
 
-    let finished = fx.runtime.finish_resident_cycle(&run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["finalized"], true, "{finished}");
     let removal = finished["worktree_removal_error"]
         .as_str()
@@ -956,7 +1415,7 @@ fn a_preexisting_registered_worktree_is_preserved_without_ownership_proof() {
         "observe reports the foreign worktree: {brief}"
     );
 
-    let finished = fx.runtime.finish_resident_cycle(&run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["finalized"], true, "{finished}");
     assert!(
         finished["worktree_removal_error"]
@@ -1079,15 +1538,15 @@ fn a_mandate_fires_only_on_change_after_its_floor_and_never_beside_a_live_cycle(
         !fx.due_mandates(later).contains(&asking),
         "an open request it already saw does not wake it"
     );
-    fx.runtime
-        .answer_decision_request_as_human(
-            &request_id,
-            "1",
-            None,
-            "human:daniel".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &request_id,
+        "1",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
     assert!(
         fx.due_mandates(later).contains(&asking),
         "the human's answer wakes it"
@@ -1154,7 +1613,7 @@ fn a_cycle_reaches_only_its_granted_rights_and_workspaces() {
     });
 
     // Outside its run binding, the same caller is not a resident cycle.
-    fx.runtime.finish_resident_cycle(&run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_cycle_agent(&run, || {
         let error = fx
             .agent_call(
@@ -1169,10 +1628,10 @@ fn a_cycle_reaches_only_its_granted_rights_and_workspaces() {
 /// The run's recorded state and step errors, then the tail of its worker log,
 /// where the worker's own stderr lands. The run record does not show that log.
 fn leaf_diagnostics(fx: &Fixture, run_id: &str) -> String {
-    let record = match fx
-        .runtime
-        .list_job_runs_observed(orbit_core::application::job::JobRunListParams::default())
-    {
+    let record = match orbit_core::app::run::list_job_runs_observed(
+        &fx.runtime,
+        orbit_core::app::run::JobRunListParams::default(),
+    ) {
         Ok(runs) => match runs.into_iter().find(|run| run.run_id == run_id) {
             Some(run) => {
                 let steps = run
@@ -1257,13 +1716,15 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
             json!({"task_ids": [task], "mode": "local", "workspace": workspace, "model": "codex"}))
         };
     let leaf_runs = || {
-        fx.runtime
-            .list_job_runs(orbit_core::application::job::JobRunListParams::default())
-            .unwrap()
-            .into_iter()
-            .filter(|run| run.job_id != "resident_cycle_pipeline")
-            .map(|run| run.run_id)
-            .collect::<Vec<_>>()
+        orbit_core::app::run::list_job_runs(
+            &fx.runtime,
+            orbit_core::app::run::JobRunListParams::default(),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|run| run.job_id != "resident_cycle_pipeline")
+        .map(|run| run.run_id)
+        .collect::<Vec<_>>()
     };
 
     let task = leaf("Leaf");
@@ -1291,9 +1752,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
     // that ends without one fails at once, with its own record and log tail.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let finished = fx
-            .runtime
-            .show_job_run_observed(shipped_run)
+        let finished = orbit_core::app::run::show_job_run_observed(&fx.runtime, shipped_run)
             .is_ok_and(|run| run.state.is_terminal());
         if worker_binding.exists() {
             break;
@@ -1321,7 +1780,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
 
     // After its cycle, the same run is no longer dispatching anything.
     let later = leaf("After the cycle");
-    fx.runtime.finish_resident_cycle(&run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_brokered_cycle(&mandate, &run, || {
         let error = ship(&later, &workspace).expect_err("a lapsed cycle may only read");
         assert!(error.contains("resident_cycle_stale"), "{error}");
@@ -1366,41 +1825,8 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     std::fs::write(fx.repo.join("pruned.rs"), "pub fn restored() {}\n").unwrap();
     // Seed the exact history produced by the retired pruning path, using the
     // coordinated store just as persisted old task records would carry it.
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(&fx.runtime.global_root()),
-    )
-    .unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
-        registry,
-        fx.runtime.workspace_id().unwrap(),
-        fx.runtime.sqlite_store().unwrap(),
-    )
-    .unwrap();
-    let append_history = |id: &str, event: &str, note: String| {
-        backends
-            .task
-            .history
-            .update_task_history(
-                id,
-                orbit_store::contracts::TaskHistoryUpdateParams {
-                    actor: "system".into(),
-                    append_history: vec![orbit_types::task::TaskHistoryEntry {
-                        at: Utc::now(),
-                        by: "system".into(),
-                        event: event.into(),
-                        note: Some(note),
-                        from_status: None,
-                        to_status: None,
-                        operation_id: None,
-                        decision: None,
-                    }],
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-    };
     for id in [&named, &swept] {
-        append_history(
+        fx.append_history(
             id,
             "context_files_pruned",
             "dropped: file:pruned.rs (selector anchor not found in workspace)".into(),
@@ -1421,7 +1847,7 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     // The native `orbit task lint` command uses this public registry API.
     // Lint is intentionally inactive on MCP / `orbit tool run`.
     let lint = |input| {
-        fx.runtime
+        orbit_core::test_support::with_runtime_env(fx.runtime.clone(), orbit_common::Env::capture())
             .run_tool("orbit.task.lint", input)
             .map_err(|error| error.to_string())
     };
@@ -1434,18 +1860,9 @@ fn restoring_lint_refuses_resident_cycles_without_partial_context_writes() {
     ] {
         if state == "expired" {
             // Advance only persisted lease time, never wall-clock sleeps.
-            let live = orbit_types::workflow::ResidentLiveCycle {
-                cycle: brief["cycle"].as_str().unwrap().into(),
-                run_id: run.clone(),
-                expires_at: Utc::now() - Duration::hours(1),
-            };
-            append_history(
-                &mandate,
-                "resident_cycle_changed",
-                serde_json::to_string(&live).unwrap(),
-            );
+            fx.expire_cycle(&mandate, &run, &brief);
         } else if state == "finished" {
-            fx.runtime.finish_resident_cycle(&run).unwrap();
+            resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
         }
         let before: Vec<_> = [&named, &swept, &mandate]
             .into_iter()
@@ -1626,8 +2043,59 @@ fn a_killed_cycle_is_recovered_without_repeating_its_completed_actions() {
         "the recovered action did not run again"
     );
     fx.checkpoint(&brief, &run);
-    let finished = fx.runtime.finish_resident_cycle(&run).unwrap();
+    let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["synthesized"], false, "{finished}");
+}
+
+/// A scalar `field` projection answers a ledgered write with its bare value,
+/// which cannot carry the `resident_action_key` a cycle cites. The call is
+/// refused before its ledger row opens, so nothing runs unrecorded; the same
+/// write with a `fields` list keeps its key on the ledger row.
+#[test]
+fn a_scalar_field_projection_is_refused_before_a_ledgered_write_runs() {
+    let fx = isolated_fixture!(a_scalar_field_projection_is_refused_before_a_ledgered_write_runs);
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 4");
+    let run = fx.cycle_run(&mandate, "resident-cycle-scalar-field");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    let cycle = brief["cycle"].as_str().unwrap().to_string();
+    let comments = fx.runtime.get_task_comments(&watched).unwrap().len();
+
+    fx.as_cycle_agent(&run, || {
+        let error = fx
+            .agent_call(
+                "orbit.task.update",
+                json!({"id": watched, "comment": "Checked CI.", "field": "id", "model": "codex"}),
+            )
+            .expect_err("a scalar field projection is refused before the write");
+        assert!(error.contains("resident_projection_refused"), "{error}");
+    });
+    assert_eq!(
+        fx.runtime.get_task_comments(&watched).unwrap().len(),
+        comments,
+        "the refused write did not run"
+    );
+    assert!(
+        fx.runtime
+            .get_task_history(&mandate)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.event != RESIDENT_ACTION_EVENT),
+        "the refused write opened no ledger row"
+    );
+
+    let projected = fx.as_cycle_agent(&run, || {
+        fx.agent_call(
+            "orbit.task.update",
+            json!({"id": watched, "comment": "Checked CI.", "fields": ["id"], "model": "codex"}),
+        )
+        .unwrap()
+    });
+    assert_eq!(projected["id"], watched, "{projected}");
+    let key = projected["resident_action_key"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a `fields` projection keeps the key: {projected}"));
+    assert_eq!(key, format!("resident:{mandate}:{cycle}:1"));
+    assert_eq!(fx.latest_action_row(&mandate, &cycle).key, key);
 }
 
 #[test]
@@ -1917,7 +2385,7 @@ fn a_stopped_assignment_whose_live_cycle_dies_is_handed_to_review_without_a_new_
             .all(|checkpoint| checkpoint.cycle != format!("rcy-{recovery_run}")),
         "no new agent cycle was started: {checkpoints:?}"
     );
-    let shown = fx.runtime.show_resident_mandate(&mandate).unwrap();
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
     assert!(shown["live_cycle"].is_null(), "{shown}");
 }
 
@@ -1988,8 +2456,7 @@ fn a_transient_run_lookup_error_keeps_a_live_cycle_while_a_missing_or_expired_ru
     // The lookup error surfaces instead of marking the live cycle dead:
     // no takeover, no synthesized checkpoint.
     let takeover_run = fx.cycle_run(&mandate, "resident-cycle-takeover");
-    fx.runtime
-        .begin_resident_cycle(&takeover_run, now + Duration::minutes(11))
+    resident::begin_resident_cycle(&fx.runtime, &takeover_run, now + Duration::minutes(11))
         .expect_err("a lookup error is not a dead cycle");
     fx.set_run_state(&live_run, &state);
 
@@ -2075,15 +2542,15 @@ fn brief_reconstructs_mandate_authority_checkpoints_requests_wake_and_notices_wi
         )
         .unwrap();
     let answered_id = answered_req["id"].as_str().unwrap().to_string();
-    fx.runtime
-        .answer_decision_request_as_human(
-            &answered_id,
-            "1",
-            Some("JSON matches checkpoint records.".into()),
-            "human:daniel".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &fx.runtime,
+        &answered_id,
+        "1",
+        Some("JSON matches checkpoint records.".into()),
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
 
     let watched_open = fx.add_task(TaskAddParams {
         title: "Decide workspace B widening".into(),
@@ -2220,7 +2687,7 @@ PY
     );
     fx.install_codex(&program, script);
 
-    let (_, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
     let now = Utc::now();
 
     // Cycle 1: establishes a live conversation_ref ("conv-live").
@@ -2232,6 +2699,14 @@ PY
         "Cycle 1 seeded conv-live.",
         true,
     );
+
+    // An unchanged heartbeat check records scheduling state without replacing
+    // the provider conversation that the next real cycle must resume.
+    let skip = fx.cycle_run(&mandate, "resident-continuity-heartbeat-skip");
+    let skipped = fx.begin_cycle(&skip, now + Duration::minutes(121));
+    assert_eq!(skipped["cycle_count"], 0, "{skipped}");
+    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    fx.stop_run(&skip, JobRunState::Success);
 
     for (case, minutes, reference, next_reference, notes, hours, continuity) in [
         (
@@ -2254,6 +2729,20 @@ PY
         ),
     ] {
         let run = fx.cycle_run(&mandate, &format!("resident-continuity-{case}"));
+        // An unchanged heartbeat-only check skips its cycle, so each cycle
+        // here wakes on a real change to the watched task.
+        let status = if case == "live" {
+            TaskStatus::Blocked
+        } else {
+            TaskStatus::Backlog
+        };
+        fx.update_task(
+            &watched,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+        );
         let brief = fx.begin_cycle(&run, now + Duration::minutes(minutes));
         if case == "live" {
             assert_eq!(brief["continuity"], "resumed", "{case}: {brief}");
@@ -2276,6 +2765,24 @@ PY
             checkpoint["checkpoint"]["continuity"], continuity,
             "{case}: expired reference must record continuity: rebuilt in checkpoint"
         );
+        let stored = fx
+            .runtime
+            .get_task_comments(&mandate)
+            .unwrap()
+            .iter()
+            .filter_map(
+                |comment| match ResidentComment::parse(&comment.message).ok()? {
+                    ResidentComment::Checkpoint(checkpoint)
+                        if checkpoint.cycle == brief["cycle"].as_str().unwrap() =>
+                    {
+                        Some(checkpoint)
+                    }
+                    _ => None,
+                },
+            )
+            .next_back()
+            .unwrap();
+        assert_eq!(stored.continuity, continuity, "{case}: {stored:?}");
         fx.finish_cycle(&run);
     }
 
@@ -2321,7 +2828,7 @@ fn instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles() 
     let fx = isolated_fixture!(
         instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles
     );
-    let (_, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
     let now = Utc::now();
 
     // Setup only: establish the live provider conversation a later cycle
@@ -2343,6 +2850,20 @@ fn instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles() 
         .enumerate()
     {
         let run = fx.cycle_run(&mandate, key);
+        // An unchanged heartbeat-only check skips its cycle, so flip the
+        // watched task to make each dispatched cycle wake on a real change.
+        let status = if index % 2 == 0 {
+            TaskStatus::Blocked
+        } else {
+            TaskStatus::Backlog
+        };
+        fx.update_task(
+            &watched,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+        );
         let brief = fx.begin_cycle(&run, now + Duration::minutes(130 * (index as i64 + 1)));
         assert_eq!(brief["continuity"], "resumed", "cycle {index}: {brief}");
         assert_eq!(brief["conversation_ref"], "conv-live", "cycle {index}");
@@ -2357,6 +2878,13 @@ fn instructed_checkpoint_preserves_conversation_ref_across_two_resumed_cycles() 
 
     // The second instructed checkpoint still leaves a resumable reference.
     let run = fx.cycle_run(&mandate, "resident-instructed-3");
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    );
     let brief = fx.begin_cycle(&run, now + Duration::minutes(390));
     assert_eq!(brief["continuity"], "resumed", "{brief}");
     assert_eq!(brief["conversation_ref"], "conv-live");
@@ -2384,7 +2912,7 @@ fn dispatch_resumed_cycle_with_fake_codex(
     );
     fx.install_codex(&program, script);
 
-    let (_, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
+    let (watched, mandate) = fx.watched_mandate("Ship scribe v2 slice 5");
     let now = Utc::now();
     fx.seed_conversation(
         &mandate,
@@ -2396,6 +2924,13 @@ fn dispatch_resumed_cycle_with_fake_codex(
     );
 
     let run2 = fx.cycle_run(&mandate, "resident-resume-under-test");
+    fx.update_task(
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    );
     let brief2 = fx.begin_cycle(&run2, now + Duration::minutes(130));
     assert_eq!(brief2["conversation_ref"], conversation_ref);
     let outcome = fx.dispatch_cycle(&run2, &brief2);

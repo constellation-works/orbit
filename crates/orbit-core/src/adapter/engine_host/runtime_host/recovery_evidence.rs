@@ -1,14 +1,13 @@
 //! Import a recovery's evidence under the host's admitted task authority.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
-use orbit_engine::RuntimeHost;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{JobRunState, is_reserved_review_artifact};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::application::task::{TaskUpdateParams, admit_agent_artifact};
@@ -42,11 +41,11 @@ pub(super) fn persist_final_recovery_evidence(
     workspace: &Path,
     evidence: &Value,
 ) -> Result<(), OrbitError> {
-    let run = runtime
+    let run = super::EngineHost::new(runtime)
         .get_job_run(run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
-    let admitted = runtime.read_run_state(run_id)?.is_some_and(|state| {
+    let admitted = crate::app::run::read_run_state(runtime, run_id)?.is_some_and(|state| {
         state.final_recovery.is_some_and(|checkpoint| {
             checkpoint.key.run_id == run_id
                 && checkpoint.task_id == task_id
@@ -59,15 +58,17 @@ pub(super) fn persist_final_recovery_evidence(
             "the run has no undecided final recovery for this task",
         ));
     }
-    if runtime.worker_invocation().is_some() {
-        let leaf = runtime.claimed_leaf_in_final_recovery(run_id)?;
+    if runtime.role().is_worker() {
+        let leaf = crate::app::run::claimed_leaf_in_final_recovery(runtime, run_id)?;
         if leaf.claim.task_id != task_id {
             return Err(refused("the task is not the claimed task"));
         }
     } else {
         let task = runtime.get_task(task_id)?;
         let owns_task = match task.job_run_id.as_deref() {
-            Some(owner) => runtime.recovery_run_descends_from(run.clone(), owner)?,
+            Some(owner) => {
+                crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
+            }
             None => false,
         };
         if task.status.is_terminal() || !owns_task {
@@ -120,11 +121,11 @@ pub(super) fn persist_final_recovery_evidence(
         admit_agent_artifact(&mut artifact)?;
         artifacts.push(artifact);
     }
-    if runtime.worker_invocation().is_some() {
+    if let Some(owner) = runtime.run().claim_owner() {
         // Only the trusted host path can carry a worker update. It sends bytes,
         // never executor-local paths; the owner's claim fence rechecks task ID.
         if !artifacts.is_empty() {
-            runtime.route_worker_tool(
+            owner.call(
                 "orbit.task.artifact.put",
                 json!({
                     "id": task_id, "artifacts": artifacts,
@@ -132,12 +133,12 @@ pub(super) fn persist_final_recovery_evidence(
                 Default::default(),
             )?;
         }
-        runtime.route_worker_host_tool(
+        owner.host_call(
             "orbit.task.update",
             json!({
                 "id": task_id,
-                "_worker_update": orbit_store::contracts::ClaimWorkerUpdate {
-                    evidence: orbit_store::contracts::ClaimEvidence {
+                "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
+                    evidence: orbit_store::contract::ClaimEvidence {
                         summary: Some(evidence.execution_summary), ..Default::default()
                     },
                     ..Default::default()
@@ -156,7 +157,9 @@ pub(super) fn persist_final_recovery_evidence(
             .with_task_write_lock(task_id, &mut || {
                 let task = runtime.get_task(task_id)?;
                 let owns_task = match task.job_run_id.as_deref() {
-                    Some(owner) => runtime.recovery_run_descends_from(run.clone(), owner)?,
+                    Some(owner) => {
+                        crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
+                    }
                     None => false,
                 };
                 if task.status.is_terminal() || !owns_task {

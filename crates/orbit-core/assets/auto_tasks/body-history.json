@@ -251,6 +251,30 @@
         "## Record and diff",
         "## Rules and command surfaces"
       ],
+      "digest": "24768f75634e54e91fe9d99563f418f52f3a14dabb0cd87b614cc83dbcd2f7b2",
+      "revision": "cb623c657107a0b92fbd15765b1e8989a9146dc6",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 9 1 * *"
+        },
+        "tags": [
+          "auto-task-yield-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Linkage gap",
+        "## Measure each enabled definition (last 30 days)",
+        "## Propose retuning (at most 3 tasks)",
+        "## Record and diff",
+        "## Rules and command surfaces"
+      ],
       "digest": "2d4d1087259537cb126b62745ba7a33fdb5f05cc638c7c750f8b28617cc6b106",
       "revision": "972939b6952d2c5da8e4421365f8c3d3ca33928c",
       "settings": {
@@ -349,6 +373,30 @@
       ],
       "digest": "d8ce5de7c330cb1987d44c4e0d23c4ed7ea0ea7926375b3c1f66c0fce2b71fe0",
       "revision": "ff7de70fa52d78f9c40e834bdb111622efe8ff77",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 9 1 * *"
+        },
+        "tags": [
+          "auto-task-yield-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Linkage gap",
+        "## Measure each enabled definition (last 30 days)",
+        "## Propose retuning (at most 3 tasks)",
+        "## Record and diff",
+        "## Rules and command surfaces"
+      ],
+      "digest": "de61f94e5b60b8e1df3a1d77ca58efa9c8a6c4afc3e13479b148b4824b3421e9",
+      "revision": "60454d1c2c52f8b551146e5807eb7deff4f05953",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -722,6 +770,36 @@
       ],
       "digest": "8de8d71564cd3e4d8283060598a5ad477b17d25d0cc8a4240b551ee78e26b55e",
       "revision": "63b11fc981c0051a153b61d2059979ce9d86434a",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "low",
+        "schedule": {
+          "every_minutes": 4320
+        },
+        "tags": [
+          "code-health-sweep",
+          "no-diff-expected",
+          "tech-debt"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Discover the repository's shape",
+        "## Duplicate and conflict safety",
+        "## Filing",
+        "## Handoff",
+        "## Pass A — dead code, whole repository, every run",
+        "## Pass B — one area, read in full",
+        "## Pass C — compatibility retirement, whole repository, every run",
+        "## Pin and cursor",
+        "## Rules and command surfaces",
+        "## What other work owns"
+      ],
+      "digest": "d18f3b14dfbb7450162e170c51bf1620c36d6d69802be4d4fb1275ffc9a42276",
+      "revision": "813982b3621280bef92b618675aa3c71bcf417ec",
       "settings": {
         "complexity": "hard",
         "dedupe": "skip_if_open",
@@ -1230,6 +1308,34 @@
       ],
       "digest": "6dde89649d024a958a0ddccd2c9b44e5811f83cb93bd84c332921988f9e5f56e",
       "revision": "37d10744d68d076be18ace14b3387d9f961da570",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 */6 * * *"
+        },
+        "tags": [
+          "code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Attribute each finding to the task that introduced it",
+        "## Build the last-reviewed map and select two modules",
+        "## File confirmed findings",
+        "## Findings that narrow a shared invariant",
+        "## Partition the tree into modules",
+        "## Pin the commit",
+        "## Record the rotation and the cursor",
+        "## Review the two selected modules in full",
+        "## Rules and command surfaces"
+      ],
+      "digest": "76b1fb00f19ca02b75e2b45103f3ce9617d061b69dabf9130edbea55b492f264",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
       "settings": {
         "complexity": "hard",
         "dedupe": "skip_if_open",
@@ -2293,6 +2399,31 @@
     },
     {
       "comments": [],
+      "digest": "a2dd277c740214a0acd34241b98fb4d10fa25b7c60c1c5f87d622226674c2c13",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "deliveries_landed": {
+            "branch": "__ORBIT_BASE_BRANCH__",
+            "coverage": "landed_code_review_v1",
+            "max_items": 20,
+            "max_wait_minutes": 360,
+            "retries": 1,
+            "threshold": 3
+          }
+        },
+        "tags": [
+          "delivery-code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [],
       "digest": "adc5b68a4961c15884838dbf380dcde8063b60d2898f21faaf1d17d0ce1a0ae3",
       "revision": "09e60b0757811368879fd0885f36950f586c0aa0",
       "settings": {
@@ -2744,6 +2875,35 @@
     },
     {
       "comments": [
+        "# CONTRIBUTING.md), so the pilot never drops a minted selector with a",
+        "# Preparation keeps these selectors. It does not replace them with the",
+        "# The executing worker selects the batch at run time inside this bound.",
+        "# batch or with a document the brief excludes. A dir:. lock starves on a",
+        "# busy drain, so the minted task locks just this scope. Minting drops a",
+        "# footprint anchor the checkout lacks (for example a repository without",
+        "# promotion-holding warning.",
+        "## Attach the ledger",
+        "## Select a batch",
+        "## Validate and record"
+      ],
+      "digest": "259b5dd4c57495110046ef775d757762469e1f0f7f724f275d888584403e00f5",
+      "revision": "0d6d6c9c719cdcaa0f5eb3dfa9286effbbc4897a",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 6 * * *"
+        },
+        "tags": [
+          "doc-duties",
+          "docs"
+        ]
+      }
+    },
+    {
+      "comments": [
         "# Preparation keeps these selectors. It does not replace them with the",
         "# The executing worker selects the batch at run time inside this bound.",
         "# batch or with a document the brief excludes. A dir:. lock starves on a",
@@ -2780,6 +2940,35 @@
       ],
       "digest": "5438845f8c108b0ac1645565eb4b73d8f0c3c593d77906c646822e9519fe79be",
       "revision": "ece2cce0fa66cdec8e5bf16d30cfd813df4bc1a6",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 6 * * *"
+        },
+        "tags": [
+          "doc-duties",
+          "docs"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "# CONTRIBUTING.md), so the pilot never drops a minted selector with a",
+        "# Preparation keeps these selectors. It does not replace them with the",
+        "# The executing worker selects the batch at run time inside this bound.",
+        "# batch or with a document the brief excludes. A dir:. lock starves on a",
+        "# busy drain, so the minted task locks just this scope. Minting drops a",
+        "# footprint anchor the checkout lacks (for example a repository without",
+        "# promotion-holding warning.",
+        "## Attach the ledger",
+        "## Select a batch",
+        "## Validate and record"
+      ],
+      "digest": "624c916f29245cb29af468b090706d593ee353aac546e5626b436da96ee501da",
+      "revision": "2070292fe244556f80cd934fe5a299eb633f81b4",
       "settings": {
         "complexity": "low",
         "dedupe": "skip_if_open",
@@ -3001,6 +3190,31 @@
         "## Record the run",
         "## Rules and command surfaces"
       ],
+      "digest": "0245f46c1bc920c1de0f23940d90a094a2d5ed88dab40c09dd5941f2366c9ad5",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
       "digest": "5f450445373d4890071e8c8b89c52ad3990c62837c30f2c7121597cc6be87f60",
       "revision": "ccaefd0362f7349dbacbb3901b3c990a8ba614d4",
       "settings": {
@@ -3078,6 +3292,31 @@
       ],
       "digest": "80ad2547c3c401f10e6ae70c8a9378a7c804eb43c3bed7a069ea4cd1c2096cd7",
       "revision": "ece2cce0fa66cdec8e5bf16d30cfd813df4bc1a6",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "cf6904e770293ed94b9e5197da2a52d1f79ae370ee187130d0fcbf38a62f8624",
+      "revision": "02fd64375d7a05a3245cffc204a15646fb39cdde",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -3556,6 +3795,27 @@
         "## Pass",
         "## Rules and command surfaces"
       ],
+      "digest": "9da3ec6cba67345f396688e796fb2b12e76472ed17d32c4d8b4ed584649ffae8",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "15 7 * * *"
+        },
+        "tags": [
+          "friction-curation",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Rules and command surfaces"
+      ],
       "digest": "fa8f83ea7dc6c77cca17f987fc675ed40999757511397cc8a60e10ea882d5b79",
       "revision": "ff7de70fa52d78f9c40e834bdb111622efe8ff77",
       "settings": {
@@ -3738,6 +3998,31 @@
       "settings": {
         "complexity": "medium",
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 6 1 * *"
+        },
+        "tags": [
+          "full-code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Cap and rank the filings",
+        "## File one area review per area",
+        "## Finish",
+        "## Partition the tree",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "4834c8c76962a972dfc6194763c2b57c08d0732980fce3f7122c03a79ced3873",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",
@@ -4631,6 +4916,31 @@
         "## 6. Corpus proposal, report and cursor",
         "## Rules and command surfaces"
       ],
+      "digest": "8cfb2c41151b64c454d56637b73902367f723ebbf474f764fe4c96b945c6b637",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 6 * * *"
+        },
+        "tags": [
+          "pilot-block-patterns"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Collect",
+        "## 3. Group by cause and route to the source",
+        "## 4. Dedupe and file",
+        "## 5. Check earlier fixes",
+        "## 6. Corpus proposal, report and cursor",
+        "## Rules and command surfaces"
+      ],
       "digest": "959dd38154cf4dada27658f7ffe239179ac56038bc44d7fdd1b3f11893641216",
       "revision": "d07a926817492b88e3f3d2b30fc3271989f66ed3",
       "settings": {
@@ -4888,6 +5198,32 @@
       ],
       "digest": "0b17e4b2b4069bd8260758e70cef107072ec7cd5e9c96c08d07a9c6a1d441215",
       "revision": "4f14e4ed63f609cd6ad1af3a0cc4b58c5e44c159",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "12648e395267a06d98b4acac171c979a01bc1ca9015cc8329b7fd2ea6b504992",
+      "revision": "302bca2e90f0a5bd574f481db622ef9132bc8360",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -5323,6 +5659,32 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "eba5ba3d196851c1de0cbefd9f0564068a08efbd1e96579ece5e26c10f92bf53",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "qa-sweep": [
@@ -5610,6 +5972,27 @@
       "settings": {
         "complexity": "medium",
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "50 * * * *"
+        },
+        "tags": [
+          "qa-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Persist the execution summary",
+        "## Record the cursor"
+      ],
+      "digest": "7b85316591efea1232a7e1b2b78e19d93e6566df47750a50c1125b30fa3e43fc",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "medium",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",
@@ -5944,6 +6327,33 @@
         "## Sample",
         "## Stay blind"
       ],
+      "digest": "43f21e1d2ba52dc35d1299ecf448e496a3715f01b504173b53981e7cfdcae3c1",
+      "revision": "48a01af62e10404b4ddcd036034dbc08fa469a32",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 7 * * 1"
+        },
+        "tags": [
+          "regression-label-audit",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "#!/usr/bin/env python3",
+        "## Agreement",
+        "## Definition fields",
+        "## Helper",
+        "## Persist",
+        "## Re-label",
+        "## Sample",
+        "## Stay blind"
+      ],
       "digest": "890db10e68b4ce0d3a7c3a6d3c2182e69354d44e0b1e7d776fbc42801bce63fe",
       "revision": "c431f0c509814997df447463716354416ca41073",
       "settings": {
@@ -5962,6 +6372,32 @@
     }
   ],
   "run-failure-patterns": [
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
+      "digest": "0eef53b5a7b75f872135fec1f616904441974a263d40dd578233afd7c4877be6",
+      "revision": "62b122b21d0eddeabc0cc79f6d97e2583db9fc7a",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
     {
       "comments": [
         "## 1. Windows",
@@ -6058,6 +6494,32 @@
       ],
       "digest": "297474524e298b7aa742fd9dba1c33fd3f29ae1b9cac09d36f1f1f7aacf48ebd",
       "revision": "6f0a564346ded7f0695f909b2fc17177cb266d58",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
+      "digest": "394f19d3d619768c92c0389ed0c2e0fba8ebd54c0884dadc14777afb37af534b",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -6462,6 +6924,32 @@
         "## 6. Report and cursor",
         "## Rules and command surfaces"
       ],
+      "digest": "a553306d33a2d6356fa2d7185c44379b531a31c630ab1b0433472f6699ec33a3",
+      "revision": "d4bd2f7581aac158679649846524a45066c2ea15",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
       "digest": "b206114490649b185375e3ead7ba2b9934dcc78723b3e43e31fddb98bdd45391",
       "revision": "ef65d1a5682e7352fb809bad89080dd505b0d2d2",
       "settings": {
@@ -6647,6 +7135,28 @@
       "settings": {
         "complexity": "hard",
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 8 * * 1"
+        },
+        "tags": [
+          "security-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass",
+        "## Review scope",
+        "## Rules and command surfaces"
+      ],
+      "digest": "30487745e5ffb764c6ce55b9453c1c06fe0218498df589db6577ed4d97e4195b",
+      "revision": "21290f9b1c7f2487c28e8b232b7f7736eebeafc3",
+      "settings": {
+        "complexity": "hard",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",

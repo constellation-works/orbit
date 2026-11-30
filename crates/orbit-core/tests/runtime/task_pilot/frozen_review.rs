@@ -7,9 +7,10 @@
 //! its own recovery, so settlement leaves its admitted attempt in place.
 
 use super::*;
+use orbit_engine::RunLifecycle;
 
 use orbit_automation::delivery::input_digest;
-use orbit_core::application::automation::evaluate_auto_task;
+use orbit_core::app::automation::evaluate_auto_task;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::workflow::automation::{
@@ -34,17 +35,20 @@ fn definition(workspace: &Workspace) -> orbit_types::workflow::AutoTaskDefinitio
             }),
         )
         .unwrap();
-    workspace.runtime.auto_task_toggle(NAME, true).unwrap();
-    workspace.runtime.auto_task_show(NAME).unwrap().unwrap()
+    orbit_core::app::auto_task::auto_task_toggle(&workspace.runtime, NAME, true).unwrap();
+    orbit_core::app::auto_task::auto_task_show(&workspace.runtime, NAME)
+        .unwrap()
+        .unwrap()
 }
 
 fn state(workspace: &Workspace) -> AutomationState {
     let consumer = consumer_key(&workspace.runtime, "auto-task", NAME).unwrap();
     workspace
         .runtime
-        .automation_store()
+        .sqlite_store()
         .unwrap()
-        .automation_state(&consumer)
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
         .unwrap()
         .unwrap()
 }
@@ -57,7 +61,7 @@ fn put_coverage(
     run_id: &str,
     evidence: &orbit_types::workflow::automation::CoverageEvidence,
 ) {
-    use orbit_store::contracts::TaskArtifactUpdateParams;
+    use orbit_store::contract::TaskArtifactUpdateParams;
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TaskArtifact;
 
@@ -115,8 +119,7 @@ fn executor_run_owned_by(workspace: &Workspace, task: &str, pid: u32) -> String 
         .jobs
         .mark_job_run_running(&run.run_id, Utc::now(), pid)
         .unwrap();
-    workspace
-        .runtime
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             task,
             TaskAutomationUpdate {
@@ -204,8 +207,12 @@ fn admit_incomplete_review(
     admitted.pending_commits = vec![after.commit.clone()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = workspace.runtime.automation_store().unwrap();
-    assert!(store.automation_commit(&base, &admitted, None).unwrap());
+    let store = workspace.runtime.sqlite_store().unwrap();
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &base, &admitted, None))
+            .unwrap()
+    );
 
     let run_id = executor_run_owned_by(workspace, &review.id, pid);
     put_coverage(workspace, &review.id, &run_id, &evidence_template(&attempt));
@@ -220,16 +227,15 @@ fn admit_incomplete_review(
 /// Terminalize the review's run in `state`. The task blocks through the run's
 /// `workflow_run_failed` event whatever the state.
 fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState) {
-    workspace
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &review.run_id,
-            state,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &workspace.runtime,
+        &review.run_id,
+        state,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
     let blocked = workspace.runtime.get_task(&review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(
@@ -274,7 +280,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     let now = incomplete.now;
     let batch = incomplete.batch.clone();
     let after = batch.through_inclusive.clone();
-    let store = workspace.runtime.automation_store().unwrap();
+    let store = workspace.runtime.sqlite_store().unwrap();
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
@@ -357,7 +363,10 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     let done = state(&workspace);
     assert!(done.active.is_none(), "{done:?}");
     assert_eq!(done.covered, after, "{done:?}");
-    let receipts = store.automation_receipts(&done.consumer, 10).unwrap();
+    let receipts = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().receipts(&done.consumer, 10))
+        .unwrap();
     assert_eq!(receipts.len(), 1);
     assert_eq!(receipts[0].action_id, second_task);
 }
@@ -393,8 +402,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
         (TaskStatus::Backlog, "operator_requeue"),
         (TaskStatus::Blocked, "operator_block"),
     ] {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
                 &review.review,
                 TaskAutomationUpdate {

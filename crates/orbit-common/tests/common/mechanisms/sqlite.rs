@@ -1,243 +1,6 @@
 //! Private SQLite opens refuse redirected paths, and a read-only observation
 //! sees commits another process makes after it opened.
 
-use orbit_common::storage::sqlite::open_private;
-#[cfg(unix)]
-use rusqlite::Connection;
-
-#[test]
-fn private_open_rejects_parent_directory_traversal() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("nested").join("..").join("escape.db");
-
-    let error = match open_private(&path) {
-        Ok(_) => panic!("reject traversal"),
-        Err(error) => error,
-    };
-
-    assert!(error.to_string().contains("parent-directory traversal"));
-    assert!(!dir.path().join("nested").exists());
-    assert!(!dir.path().join("escape.db").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn private_open_rejects_symlink_database() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let target = dir.path().join("target.db");
-    Connection::open(&target).expect("create target");
-    let link = dir.path().join("link.db");
-    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
-
-    let error = match open_private(&link) {
-        Ok(_) => panic!("reject symlink database"),
-        Err(error) => error,
-    };
-
-    assert!(error.to_string().contains("must not be a symlink"));
-}
-
-#[cfg(unix)]
-#[test]
-fn private_open_rejects_symlinked_sidecars_without_touching_their_targets() {
-    use std::os::unix::fs::PermissionsExt;
-
-    for suffix in ["-wal", "-shm"] {
-        for database_exists in [true, false] {
-            let dir = tempfile::tempdir().expect("tempdir");
-            let path = dir.path().join("linked.db");
-            if database_exists {
-                Connection::open(&path)
-                    .and_then(|connection| connection.execute_batch("CREATE TABLE fixture(v);"))
-                    .expect("create writable database");
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
-                    .expect("make database permissive");
-            }
-            let target = dir.path().join("unrelated.txt");
-            std::fs::write(&target, b"unrelated bytes").expect("write target");
-            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644))
-                .expect("make target permissive");
-            let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
-            std::os::unix::fs::symlink(&target, &sidecar).expect("link sidecar");
-
-            let error = match open_private(&path) {
-                Ok(_) => panic!("a {suffix} symlink must fail the writable open"),
-                Err(error) => error,
-            };
-
-            assert!(
-                error.to_string().contains("must not be a symlink"),
-                "{suffix}: {error}"
-            );
-            assert_eq!(
-                std::fs::read(&target).expect("read target"),
-                b"unrelated bytes",
-                "{suffix} target bytes (database existed: {database_exists})"
-            );
-            assert_eq!(
-                std::fs::metadata(&target)
-                    .expect("target metadata")
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o644,
-                "{suffix} target mode (database existed: {database_exists})"
-            );
-        }
-    }
-}
-
-/// Header inspection must not start a schema/WAL read before the file set's
-/// observation currency has been selected. All fixtures are valid databases,
-/// including SQLite's valid empty-file initial state.
-#[test]
-fn observing_private_database_headers_creates_no_sidecars() {
-    use orbit_common::storage::sqlite::{ObservationCurrency, open_observational};
-
-    for journal in ["empty", "delete", "wal"] {
-        let directory = tempfile::tempdir().expect("private fixture");
-        let path = directory.path().join("observed.db");
-        if journal == "empty" {
-            std::fs::write(&path, b"").expect("valid empty SQLite database");
-        } else {
-            let connection = rusqlite::Connection::open(&path).expect("fixture writer");
-            connection
-                .pragma_update(None, "journal_mode", journal)
-                .expect("journal mode");
-            connection
-                .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
-                .expect("valid fixture");
-            if journal == "wal" {
-                connection
-                    .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-                    .expect("checkpoint fixture");
-            }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400))
-                .expect("private read-only fixture");
-        }
-        let before = std::fs::read(&path).expect("fixture before opening SQLite");
-        let opened = open_observational(&path).expect("observe valid private database");
-        assert!(opened.read_only);
-        assert_eq!(
-            opened.currency,
-            if journal == "wal" {
-                ObservationCurrency::MainFileOnly
-            } else {
-                ObservationCurrency::Live
-            }
-        );
-        let count: i64 = opened
-            .connection
-            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
-            .expect("read schema");
-        assert_eq!(count, if journal == "empty" { 0 } else { 1 });
-        opened
-            .connection
-            .execute_batch("CREATE TABLE forbidden(value);")
-            .expect_err("observation never gains write access");
-        drop(opened);
-        assert_eq!(
-            std::fs::read(&path).expect("fixture after SQLite closed"),
-            before
-        );
-        for suffix in ["-wal", "-shm"] {
-            assert!(
-                !std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists(),
-                "{journal}: observation must not create {suffix}"
-            );
-        }
-    }
-}
-
-/// Unsupported platforms must refuse an online repair instead of opening and
-/// closing an ordinary descriptor beside other SQLite users. Generic lock-file
-/// permission repair remains covered independently in the filesystem suite.
-#[cfg(unix)]
-#[test]
-fn sqlite_permission_repair_is_safe_or_explicitly_refused() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let directory = tempfile::tempdir().expect("private fixture");
-    let path = directory.path().join("permissions.db");
-    {
-        let writer = Connection::open(&path).expect("fixture writer");
-        writer
-            .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
-            .expect("valid fixture");
-    }
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
-        .expect("permissive fixture");
-    let before = std::fs::read(&path).expect("closed fixture bytes");
-    let result = open_private(&path);
-    #[cfg(target_os = "linux")]
-    {
-        match result {
-            Ok(opened) => {
-                assert!(!opened.read_only);
-                assert_eq!(
-                    std::fs::metadata(&path)
-                        .expect("hardened file")
-                        .permissions()
-                        .mode()
-                        & 0o7777,
-                    0o600
-                );
-                let value: i64 = opened
-                    .connection
-                    .query_row("SELECT value FROM fixture", [], |row| row.get(0))
-                    .expect("preserved data");
-                assert_eq!(value, 7);
-            }
-            Err(error) => {
-                assert!(
-                    error
-                        .to_string()
-                        .contains("safe SQLite permission repair is unavailable"),
-                    "only the documented unsupported-kernel refusal is accepted: {error}"
-                );
-                assert_eq!(
-                    std::fs::metadata(&path)
-                        .expect("unchanged file")
-                        .permissions()
-                        .mode()
-                        & 0o7777,
-                    0o644
-                );
-                assert_eq!(std::fs::read(&path).expect("unchanged bytes"), before);
-            }
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let error = match result {
-            Ok(_) => panic!("unsafe online repair must be refused"),
-            Err(error) => error,
-        };
-        assert!(
-            error
-                .to_string()
-                .contains("safe SQLite permission repair is unavailable"),
-            "{error}"
-        );
-        assert_eq!(
-            std::fs::metadata(&path)
-                .expect("unchanged file")
-                .permissions()
-                .mode()
-                & 0o7777,
-            0o644
-        );
-        assert_eq!(std::fs::read(&path).expect("unchanged bytes"), before);
-        for suffix in ["-wal", "-shm"] {
-            assert!(!std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists());
-        }
-    }
-}
-
 /// Read-only observation fixtures, all built around one shape: a database
 /// another process may commit to while this process only observes it.
 #[cfg(unix)]
@@ -262,6 +25,74 @@ mod read_only_observation {
     /// hand steps back and forth.
     const WRITER_DATABASE_ENV: &str = "ORBIT_TEST_OBSERVATION_DATABASE";
     const WRITER_CONTROL_ENV: &str = "ORBIT_TEST_OBSERVATION_CONTROL";
+
+    /// A writer holding the database open in another process.
+    ///
+    /// It has to be another process: SQLite shares one wal-index mapping per
+    /// file within a process, so an in-process writer would let an observing
+    /// connection ride on the writer's writable mapping — exactly what a
+    /// separate read-only mount cannot do.
+    ///
+    /// The child opens the database read-write and then waits, so the fixture
+    /// can make the files read-only for this process while the child keeps
+    /// committing through the descriptors it already holds. That is the shape
+    /// of the reported failure: a reader behind a read-only view of a database
+    /// a writer still reaches from writable storage.
+    struct ExternalWriter {
+        child: Child,
+        control: PathBuf,
+        commits: usize,
+    }
+
+    impl ExternalWriter {
+        /// Re-runs this test binary as the writer. The filter below names
+        /// [`external_writer_process`] by its module path; renaming that test
+        /// without updating it fails the entry-point guard before spawning.
+        /// The ready sentinel then proves the writer actually started.
+        fn start(database: &Path, control: PathBuf) -> Self {
+            orbit_common::test_env::assert_child_test_exists(
+                "sqlite::read_only_observation::external_writer_process",
+            );
+            fs::create_dir_all(&control).expect("create writer control directory");
+            let child = Command::new(std::env::current_exe().expect("test binary path"))
+                .args([
+                    "--exact",
+                    "sqlite::read_only_observation::external_writer_process",
+                    "--ignored",
+                ])
+                .env(WRITER_DATABASE_ENV, database)
+                .env(WRITER_CONTROL_ENV, &control)
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("spawn the writer process");
+
+            let writer = Self {
+                child,
+                control,
+                commits: 0,
+            };
+            wait_for(&writer.control.join("ready"), "ready");
+            writer
+        }
+
+        /// Commit one row and wait for the writer to confirm it.
+        fn commit(&mut self, value: &str) {
+            self.commits += 1;
+            let request = self.control.join(format!("commit-{}", self.commits));
+            let confirmation = self.control.join(format!("committed-{}", self.commits));
+            publish_bytes(&request, value.as_bytes());
+            wait_for(&confirmation, "commit");
+            let outcome = fs::read_to_string(&confirmation).expect("read commit outcome");
+            assert_eq!(outcome, "ok", "the writer process failed to commit");
+        }
+    }
+
+    impl Drop for ExternalWriter {
+        fn drop(&mut self) {
+            let _ = fs::write(self.control.join("stop"), b"");
+            let _ = self.child.wait();
+        }
+    }
 
     fn sqlite_file(path: &Path, suffix: &str) -> PathBuf {
         PathBuf::from(format!("{}{suffix}", path.display()))
@@ -346,74 +177,6 @@ mod read_only_observation {
         });
         fs::rename(&staging, path)
             .unwrap_or_else(|error| panic!("publish {}: {error}", path.display()));
-    }
-
-    /// A writer holding the database open in another process.
-    ///
-    /// It has to be another process: SQLite shares one wal-index mapping per
-    /// file within a process, so an in-process writer would let an observing
-    /// connection ride on the writer's writable mapping — exactly what a
-    /// separate read-only mount cannot do.
-    ///
-    /// The child opens the database read-write and then waits, so the fixture
-    /// can make the files read-only for this process while the child keeps
-    /// committing through the descriptors it already holds. That is the shape
-    /// of the reported failure: a reader behind a read-only view of a database
-    /// a writer still reaches from writable storage.
-    struct ExternalWriter {
-        child: Child,
-        control: PathBuf,
-        commits: usize,
-    }
-
-    impl ExternalWriter {
-        /// Re-runs this test binary as the writer. The filter below names
-        /// [`external_writer_process`] by its module path; renaming that test
-        /// without updating it fails the entry-point guard before spawning.
-        /// The ready sentinel then proves the writer actually started.
-        fn start(database: &Path, control: PathBuf) -> Self {
-            orbit_common::test_env::assert_child_test_exists(
-                "sqlite::read_only_observation::external_writer_process",
-            );
-            fs::create_dir_all(&control).expect("create writer control directory");
-            let child = Command::new(std::env::current_exe().expect("test binary path"))
-                .args([
-                    "--exact",
-                    "sqlite::read_only_observation::external_writer_process",
-                    "--ignored",
-                ])
-                .env(WRITER_DATABASE_ENV, database)
-                .env(WRITER_CONTROL_ENV, &control)
-                .stdout(Stdio::null())
-                .spawn()
-                .expect("spawn the writer process");
-
-            let writer = Self {
-                child,
-                control,
-                commits: 0,
-            };
-            wait_for(&writer.control.join("ready"), "ready");
-            writer
-        }
-
-        /// Commit one row and wait for the writer to confirm it.
-        fn commit(&mut self, value: &str) {
-            self.commits += 1;
-            let request = self.control.join(format!("commit-{}", self.commits));
-            let confirmation = self.control.join(format!("committed-{}", self.commits));
-            publish_bytes(&request, value.as_bytes());
-            wait_for(&confirmation, "commit");
-            let outcome = fs::read_to_string(&confirmation).expect("read commit outcome");
-            assert_eq!(outcome, "ok", "the writer process failed to commit");
-        }
-    }
-
-    impl Drop for ExternalWriter {
-        fn drop(&mut self) {
-            let _ = fs::write(self.control.join("stop"), b"");
-            let _ = self.child.wait();
-        }
     }
 
     /// The child half of [`ExternalWriter`]; never part of an ordinary run.
@@ -581,6 +344,342 @@ mod read_only_observation {
                 !sqlite_file(&copy, missing).exists(),
                 "refusal must not create the missing companion"
             );
+        }
+    }
+}
+
+use orbit_common::storage::sqlite::open_private;
+use rusqlite::Connection;
+
+#[test]
+fn private_open_rejects_parent_directory_traversal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("nested").join("..").join("escape.db");
+
+    let error = match open_private(&path) {
+        Ok(_) => panic!("reject traversal"),
+        Err(error) => error,
+    };
+
+    assert!(error.to_string().contains("parent-directory traversal"));
+    assert!(!dir.path().join("nested").exists());
+    assert!(!dir.path().join("escape.db").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn private_open_rejects_symlink_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.db");
+    Connection::open(&target).expect("create target");
+    let link = dir.path().join("link.db");
+    std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+
+    let error = match open_private(&link) {
+        Ok(_) => panic!("reject symlink database"),
+        Err(error) => error,
+    };
+
+    assert!(error.to_string().contains("must not be a symlink"));
+}
+
+#[cfg(unix)]
+#[test]
+fn private_open_rejects_symlinked_sidecars_without_touching_their_targets() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for suffix in ["-wal", "-shm"] {
+        for database_exists in [true, false] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let path = dir.path().join("linked.db");
+            if database_exists {
+                Connection::open(&path)
+                    .and_then(|connection| connection.execute_batch("CREATE TABLE fixture(v);"))
+                    .expect("create writable database");
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                    .expect("make database permissive");
+            }
+            let target = dir.path().join("unrelated.txt");
+            std::fs::write(&target, b"unrelated bytes").expect("write target");
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644))
+                .expect("make target permissive");
+            let sidecar = std::path::PathBuf::from(format!("{}{suffix}", path.display()));
+            std::os::unix::fs::symlink(&target, &sidecar).expect("link sidecar");
+
+            let error = match open_private(&path) {
+                Ok(_) => panic!("a {suffix} symlink must fail the writable open"),
+                Err(error) => error,
+            };
+
+            assert!(
+                error.to_string().contains("must not be a symlink"),
+                "{suffix}: {error}"
+            );
+            assert_eq!(
+                std::fs::read(&target).expect("read target"),
+                b"unrelated bytes",
+                "{suffix} target bytes (database existed: {database_exists})"
+            );
+            assert_eq!(
+                std::fs::metadata(&target)
+                    .expect("target metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o644,
+                "{suffix} target mode (database existed: {database_exists})"
+            );
+        }
+    }
+}
+
+/// Header inspection must not start a schema/WAL read before the file set's
+/// observation currency has been selected. All fixtures are valid databases,
+/// including SQLite's valid empty-file initial state.
+#[test]
+fn observing_private_database_headers_creates_no_sidecars() {
+    use orbit_common::storage::sqlite::{ObservationCurrency, open_observational};
+
+    for journal in ["empty", "delete", "wal"] {
+        let directory = tempfile::tempdir().expect("private fixture");
+        let path = directory.path().join("observed.db");
+        if journal == "empty" {
+            std::fs::write(&path, b"").expect("valid empty SQLite database");
+        } else {
+            let connection = rusqlite::Connection::open(&path).expect("fixture writer");
+            connection
+                .pragma_update(None, "journal_mode", journal)
+                .expect("journal mode");
+            connection
+                .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
+                .expect("valid fixture");
+            if journal == "wal" {
+                connection
+                    .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                    .expect("checkpoint fixture");
+            }
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400))
+                .expect("private read-only fixture");
+        }
+        let before = std::fs::read(&path).expect("fixture before opening SQLite");
+        let opened = open_observational(&path).expect("observe valid private database");
+        assert!(opened.read_only);
+        assert_eq!(
+            opened.currency,
+            if journal == "wal" {
+                ObservationCurrency::MainFileOnly
+            } else {
+                ObservationCurrency::Live
+            }
+        );
+        let count: i64 = opened
+            .connection
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
+            .expect("read schema");
+        assert_eq!(count, if journal == "empty" { 0 } else { 1 });
+        opened
+            .connection
+            .execute_batch("CREATE TABLE forbidden(value);")
+            .expect_err("observation never gains write access");
+        drop(opened);
+        assert_eq!(
+            std::fs::read(&path).expect("fixture after SQLite closed"),
+            before
+        );
+        for suffix in ["-wal", "-shm"] {
+            assert!(
+                !std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists(),
+                "{journal}: observation must not create {suffix}"
+            );
+        }
+    }
+}
+
+/// A cleanly checkpointed WAL-mode database with no sidecars, plus the path.
+fn clean_wal_database(directory: &std::path::Path) -> std::path::PathBuf {
+    let path = directory.join("inspected.db");
+    let writer = Connection::open(&path).expect("fixture writer");
+    writer
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("journal mode");
+    writer
+        .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
+        .expect("valid fixture");
+    drop(writer);
+    for suffix in ["-wal", "-shm"] {
+        assert!(
+            !std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists(),
+            "a cleanly closed fixture keeps no {suffix}"
+        );
+    }
+    path
+}
+
+fn sidecars(path: &std::path::Path) -> Vec<bool> {
+    ["-wal", "-shm"]
+        .iter()
+        .map(|suffix| std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists())
+        .collect()
+}
+
+fn fixture_value(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT max(value) FROM fixture", [], |row| row.get(0))
+        .expect("read fixture")
+}
+
+/// A directory whose mode keeps write bits set but that the executing
+/// identity cannot write is read-only for inspection: the open answers from
+/// the clean database and creates no sidecar.
+#[cfg(unix)]
+#[test]
+fn inspecting_a_directory_the_identity_cannot_write_creates_no_sidecars() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = clean_wal_database(directory.path());
+    // Owner `r-x`, group and other `rwx`: some write bits stay set, and the
+    // owner's own class decides access.
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o577))
+        .expect("restrict directory");
+    let probe = directory.path().join("probe");
+    let privileged = std::fs::write(&probe, b"").is_ok();
+    let result = orbit_common::storage::sqlite::open_existing_read_only(&path)
+        .map(|connection| fixture_value(&connection));
+    let after = sidecars(&path);
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
+        .expect("restore directory");
+    if privileged {
+        // A privileged identity can write anywhere; nothing to assert.
+        return;
+    }
+    assert_eq!(result.expect("inspection open"), 7);
+    assert_eq!(after, [false, false]);
+}
+
+/// Committed frames that live only in the `-wal` are never dropped: an open
+/// beside a live writer and an open of a crashed writer's file set (no
+/// `-shm`) both read them.
+#[test]
+fn inspecting_a_database_with_committed_wal_frames_reads_them() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = clean_wal_database(directory.path());
+    let writer = Connection::open(&path).expect("live writer");
+    writer
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("keep frames in the wal");
+    writer
+        .execute_batch("INSERT INTO fixture VALUES(8);")
+        .expect("committed frame");
+
+    let published = sidecars(&path);
+    assert_eq!(published, [true, true]);
+    let connection =
+        orbit_common::storage::sqlite::open_existing_read_only(&path).expect("inspection open");
+    assert_eq!(fixture_value(&connection), 8, "live writer's frame");
+    drop(connection);
+    assert_eq!(sidecars(&path), published, "the sidecar set is as found");
+
+    let crashed = tempfile::tempdir().expect("crashed copy");
+    let copy = crashed.path().join("inspected.db");
+    std::fs::copy(&path, &copy).expect("copy database");
+    std::fs::copy(
+        format!("{}-wal", path.display()),
+        format!("{}-wal", copy.display()),
+    )
+    .expect("copy wal");
+    assert_eq!(sidecars(&copy), [true, false]);
+    let connection =
+        orbit_common::storage::sqlite::open_existing_read_only(&copy).expect("inspection open");
+    assert_eq!(fixture_value(&connection), 8, "crashed writer's frame");
+    drop(writer);
+}
+
+/// Unsupported platforms must refuse an online repair instead of opening and
+/// closing an ordinary descriptor beside other SQLite users. Generic lock-file
+/// permission repair remains covered independently in the filesystem suite.
+#[cfg(unix)]
+#[test]
+fn sqlite_permission_repair_is_safe_or_explicitly_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("private fixture");
+    let path = directory.path().join("permissions.db");
+    {
+        let writer = Connection::open(&path).expect("fixture writer");
+        writer
+            .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
+            .expect("valid fixture");
+    }
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+        .expect("permissive fixture");
+    let before = std::fs::read(&path).expect("closed fixture bytes");
+    let result = open_private(&path);
+    #[cfg(target_os = "linux")]
+    {
+        match result {
+            Ok(opened) => {
+                assert!(!opened.read_only);
+                assert_eq!(
+                    std::fs::metadata(&path)
+                        .expect("hardened file")
+                        .permissions()
+                        .mode()
+                        & 0o7777,
+                    0o600
+                );
+                let value: i64 = opened
+                    .connection
+                    .query_row("SELECT value FROM fixture", [], |row| row.get(0))
+                    .expect("preserved data");
+                assert_eq!(value, 7);
+            }
+            Err(error) => {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("safe SQLite permission repair is unavailable"),
+                    "only the documented unsupported-kernel refusal is accepted: {error}"
+                );
+                assert_eq!(
+                    std::fs::metadata(&path)
+                        .expect("unchanged file")
+                        .permissions()
+                        .mode()
+                        & 0o7777,
+                    0o644
+                );
+                assert_eq!(std::fs::read(&path).expect("unchanged bytes"), before);
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let error = match result {
+            Ok(_) => panic!("unsafe online repair must be refused"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("safe SQLite permission repair is unavailable"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::metadata(&path)
+                .expect("unchanged file")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o644
+        );
+        assert_eq!(std::fs::read(&path).expect("unchanged bytes"), before);
+        for suffix in ["-wal", "-shm"] {
+            assert!(!std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists());
         }
     }
 }

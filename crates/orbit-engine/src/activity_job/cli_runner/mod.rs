@@ -15,6 +15,9 @@ mod spawn;
 mod spawn_diagnostics;
 mod stdout_preview;
 mod supervisor;
+
+pub(crate) use orchestrator::CliDispatchContext;
+
 #[cfg(feature = "test-support")]
 pub use spawn::with_bwrap_probe_unavailable;
 #[cfg(feature = "test-support")]

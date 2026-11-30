@@ -9,22 +9,24 @@
 
 use orbit_common::OrbitError;
 use orbit_config::TagInstructionSetting;
-use orbit_store::contracts::AdmissionShipContract;
+use orbit_store::contract::AdmissionShipContract;
 use orbit_types::workflow::{
     CapturedTagInstructions, ExperimentActivityOverlay, MAX_TAG_INSTRUCTION_PROMPT_BYTES,
-    TAG_INSTRUCTIONS_SCHEMA_VERSION, TagInstruction, TagInstructionError, TagInstructionRefusal,
+    PilotNoteAuditRecord, PilotNotesResolution, TAG_INSTRUCTIONS_SCHEMA_VERSION,
+    TASK_PILOT_ACTIVITY, TagInstruction, TagInstructionError, TagInstructionRefusal,
     TagInstructionRole, TagInstructionSource, select_tag_instructions,
 };
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::runtime::assets::DEFAULT_TAG_INSTRUCTIONS;
+use crate::runtime::run_input::singular_task_id_from_input;
+
 // Compatibility shim: the commit-pinned readers moved to
 // `task::base_revision` so task code no longer routes through this module.
 // Retire it by re-pointing the remaining importers (experiment overlays)
 // at the new home in a follow-up.
 pub(crate) use crate::application::task::base_revision::{commit_at, read_blob_at};
-use crate::runtime::assets::DEFAULT_TAG_INSTRUCTIONS;
-use crate::runtime::run_input::singular_task_id_from_input;
 
 /// Most instruction text one claim receipt captures. An entry past it is
 /// captured as a refusal, so the leaf refuses a task it applies to rather
@@ -47,9 +49,8 @@ pub(crate) enum TagInstructionFailure {
 /// This port is the way in: experiment implements it on
 /// [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds it.
 /// Selection, default suppression, role filtering and the combined prompt
-/// budget stay here. The query name stays distinct from the inherent method
-/// it forwards to, so the dependency guard can index that method.
-pub(in crate::application) trait TagInstructionExperimentPort {
+/// budget stay here. The adapter is bound in `app::port`.
+pub(crate) trait TagInstructionExperimentPort {
     /// Live overlays for `activity_name` of `run_id` and the task `input`
     /// names, in assignment order. Implemented by experiment.
     fn tag_instruction_experiment_overlays(
@@ -61,6 +62,102 @@ pub(in crate::application) trait TagInstructionExperimentPort {
 }
 
 impl OrbitRuntime {
+    /// Resolve all mapped `[workflow.pilot_notes.<label>]` files for
+    /// `activity_name` at the source revision `input` names.
+    ///
+    /// Returns `None` for any activity other than `task_pilot` or when no
+    /// pilot notes are configured, keeping prompts byte-identical and emitting
+    /// no audit event. Never fails the pilot.
+    pub(crate) fn pilot_notes_for_activity(
+        &self,
+        activity_name: &str,
+        input: &Value,
+    ) -> Option<PilotNotesResolution> {
+        if activity_name != TASK_PILOT_ACTIVITY {
+            return None;
+        }
+        let settings = self.pilot_note_settings();
+        if settings.is_empty() {
+            return None;
+        }
+        let requested_revision = input
+            .get("source_revision")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                input
+                    .get("inspection_revision")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            });
+        let revision = match requested_revision {
+            Some(rev) => match commit_at(&self.paths().repo_root, rev) {
+                Ok(commit) => commit,
+                Err(reason) => {
+                    let records = settings
+                        .entries()
+                        .map(|(label, path)| {
+                            PilotNoteAuditRecord::disabled(
+                                label,
+                                path,
+                                Some(rev.to_string()),
+                                reason.clone(),
+                            )
+                        })
+                        .collect();
+                    return Some(PilotNotesResolution {
+                        applied: Vec::new(),
+                        records,
+                    });
+                }
+            },
+            None => {
+                let records = settings
+                    .entries()
+                    .map(|(label, path)| {
+                        PilotNoteAuditRecord::disabled(
+                            label,
+                            path,
+                            None,
+                            "no source revision is available for this pilot run".to_string(),
+                        )
+                    })
+                    .collect();
+                return Some(PilotNotesResolution {
+                    applied: Vec::new(),
+                    records,
+                });
+            }
+        };
+
+        let mut applied = Vec::new();
+        let mut records = Vec::new();
+        for (label, path) in settings.entries() {
+            match crate::application::pilot_note::resolve_pilot_note_at(
+                &self.paths().repo_root,
+                &revision,
+                label,
+                path,
+            ) {
+                Ok(note) => {
+                    records.push(note.audit_record());
+                    applied.push(note);
+                }
+                Err(reason) => {
+                    records.push(PilotNoteAuditRecord::disabled(
+                        label,
+                        path,
+                        Some(revision.clone()),
+                        reason,
+                    ));
+                }
+            }
+        }
+        Some(PilotNotesResolution { applied, records })
+    }
+
     /// The tag instructions `activity_name` of `run_id` receives for the task
     /// `input` names, in application order. A claimed leaf answers from its
     /// receipt's capture; every other run resolves this host's mapping, with
@@ -91,7 +188,8 @@ impl OrbitRuntime {
             }
         }
         .map_err(TagInstructionFailure::Refused)?;
-        let overlays = self.tag_instruction_experiment_overlays(run_id, activity_name, input)?;
+        let overlays = crate::app::port::TagInstructionExperiment(self)
+            .tag_instruction_experiment_overlays(run_id, activity_name, input)?;
         with_experiment_instructions(selected, &overlays, role)
     }
 
@@ -120,7 +218,6 @@ impl OrbitRuntime {
             revision: None,
             instructions: Vec::new(),
             refusals: Vec::new(),
-            agent_corpus: Default::default(),
         };
         let mut bytes = 0;
         for (tag, role) in pairs {
@@ -148,12 +245,6 @@ impl OrbitRuntime {
                     error: error.to_string(),
                 }),
             }
-        }
-        for (activity, index) in self.tag_instruction_settings().agent_corpus() {
-            let injection = revision
-                .get()
-                .and_then(|revision| self.read_agent_corpus_at(activity, index, &revision));
-            captured.agent_corpus.insert(activity.clone(), injection);
         }
         captured.revision = revision.resolved();
         captured
@@ -212,8 +303,10 @@ impl OrbitRuntime {
     /// leaf whose admission is unreadable, or whose older owner captured
     /// nothing, resolves on this replica instead and says so.
     pub(crate) fn claimed_tag_instructions(&self) -> Option<CapturedTagInstructions> {
-        self.worker_invocation()?;
-        let captured = self.current_claimed_leaf().map(|leaf| {
+        if !self.role().is_worker() {
+            return None;
+        }
+        let captured = crate::app::run::current_claimed_leaf(self).map(|leaf| {
             leaf.admission
                 .receipt
                 .and_then(|receipt| receipt.tag_instructions)
@@ -255,6 +348,35 @@ impl OrbitRuntime {
     }
 }
 
+/// A revision looked up at most once, and only when a workspace file needs
+/// it, so a task with only default instructions never touches Git.
+pub(crate) struct LazyRevision<'a> {
+    resolve: Box<dyn FnMut() -> Result<String, String> + 'a>,
+    value: Option<Result<String, String>>,
+}
+
+impl<'a> LazyRevision<'a> {
+    pub(crate) fn new(resolve: impl FnMut() -> Result<String, String> + 'a) -> Self {
+        Self {
+            resolve: Box::new(resolve),
+            value: None,
+        }
+    }
+
+    pub(crate) fn get(&mut self) -> Result<String, String> {
+        if self.value.is_none() {
+            self.value = Some((self.resolve)());
+        }
+        self.value
+            .clone()
+            .unwrap_or_else(|| Err("no revision".to_string()))
+    }
+
+    fn resolved(&self) -> Option<String> {
+        self.value.clone().and_then(Result::ok)
+    }
+}
+
 /// `selected` with live experiment arms applied after it: a suppressing arm
 /// removes Orbit's shipped defaults, and each arm's instruction follows every
 /// tag instruction. The total still fits the per-prompt cap.
@@ -288,33 +410,4 @@ fn with_experiment_instructions(
         ));
     }
     Ok(selected)
-}
-
-/// A revision looked up at most once, and only when a workspace file needs
-/// it, so a task with only default instructions never touches Git.
-pub(crate) struct LazyRevision<'a> {
-    resolve: Box<dyn FnMut() -> Result<String, String> + 'a>,
-    value: Option<Result<String, String>>,
-}
-
-impl<'a> LazyRevision<'a> {
-    pub(crate) fn new(resolve: impl FnMut() -> Result<String, String> + 'a) -> Self {
-        Self {
-            resolve: Box::new(resolve),
-            value: None,
-        }
-    }
-
-    pub(crate) fn get(&mut self) -> Result<String, String> {
-        if self.value.is_none() {
-            self.value = Some((self.resolve)());
-        }
-        self.value
-            .clone()
-            .unwrap_or_else(|| Err("no revision".to_string()))
-    }
-
-    fn resolved(&self) -> Option<String> {
-        self.value.clone().and_then(Result::ok)
-    }
 }

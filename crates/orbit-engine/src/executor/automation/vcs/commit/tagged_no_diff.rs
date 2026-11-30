@@ -9,11 +9,10 @@
 //! clean worktree, and the owner on its own copy of the task, whose tag is
 //! authoritative. Claimed tagged work must not deliver a change.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::git::git_output;
 
@@ -59,17 +58,19 @@ pub(super) fn diff_refused(
 /// Recheck the checkpoint on the leaf's live worktree: the task still carries
 /// the tag, HEAD is the pinned base, and nothing is pending.
 pub(super) fn verify_handoff(
+    process_env: &orbit_common::Env,
     task: &Task,
     workspace: &Path,
     checkpoint: &Value,
 ) -> Result<(), OrbitError> {
     verify_handoff_at_revision(task, checkpoint)?;
-    if git_output(workspace, &["rev-parse", "HEAD"])?
+    if git_output(process_env, workspace, &["rev-parse", "HEAD"])?
         != checkpoint["base_sha"].as_str().unwrap_or_default()
     {
         return Err(refused("HEAD is not the checkpoint's pinned base"));
     }
     if !git_output(
+        process_env,
         workspace,
         &["status", "--porcelain", "--untracked-files=all"],
     )?

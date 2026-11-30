@@ -100,6 +100,7 @@ pub(super) fn run_fan_out(
                 let res = run_step(&worker_step, &worker_ctx);
                 let state = match &res {
                     Ok(o) if o.success => "finished",
+                    Err(DispatchError::GitObjectLinkEscape(_)) => "held",
                     Ok(_) => "failed",
                     Err(_) => "failed",
                 };
@@ -153,6 +154,7 @@ pub(super) fn run_fan_out(
     let mut collected_count = 0u32;
     let mut failed_count = 0u32;
     let mut first_error: Option<DispatchError> = None;
+    let mut first_git_hold: Option<DispatchError> = None;
     let mut first_failure: Option<String> = None;
     let mut first_failure_code: Option<orbit_types::workflow::StepFailureCode> = None;
     let mut sorted = results
@@ -190,6 +192,11 @@ pub(super) fn run_fan_out(
                     format!("worker {idx} completed with success=false")
                 })));
             }
+            Err(hold @ DispatchError::GitObjectLinkEscape(_)) => {
+                errors.push(Value::String(hold.to_string()));
+                first_git_hold.get_or_insert(hold);
+                collected.push(Value::Null);
+            }
             Err(e) => {
                 failed_count += 1;
                 errors.push(Value::String(e.to_string()));
@@ -212,7 +219,7 @@ pub(super) fn run_fan_out(
     );
 
     let block_ok = match &fan_in.join {
-        JoinMode::All => failed_count == 0,
+        JoinMode::All => collected_count == worker_count,
         JoinMode::Any => collected_count > 0,
         JoinMode::Quorum { n } => collected_count >= *n,
     };
@@ -223,6 +230,14 @@ pub(super) fn run_fan_out(
 
     if !block_ok && let Some(err) = first_error {
         return Err(err);
+    }
+    // Preserve unrelated failures and successful joins. A join short solely
+    // because workers could not prepare their sandbox holds on the host.
+    if !block_ok
+        && failed_count == 0
+        && let Some(hold) = first_git_hold
+    {
+        return Err(hold);
     }
 
     let collected_value = Value::Array(collected);
@@ -235,10 +250,10 @@ pub(super) fn run_fan_out(
     // first worker message. An ordinary failure earlier in the batch must
     // not hide a provider failure and leave the next routine tick unheld.
     Ok(StepOutcome {
-        failure_code: (!block_ok).then_some(first_failure_code).flatten(),
         success: block_ok,
         output: collected_value,
         message: (!block_ok).then_some(first_failure).flatten(),
+        failure_code: (!block_ok).then_some(first_failure_code).flatten(),
     })
 }
 

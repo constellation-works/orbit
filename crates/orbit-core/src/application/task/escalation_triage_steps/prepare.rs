@@ -2,24 +2,23 @@
 //! one's crew (from the pilot-warning purpose pool, else the hard tier) and
 //! partition them by crew.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{CrewSource, Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::automation::members::StateTriggerKind;
 use orbit_types::workflow::{ActivityCrewPoolMember, CrewPurpose};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::{
+    SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
+};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 use crate::application::task::batch_prepare::{
-    BatchSpec, Qualification, held_by_run_detail, prepare_batch,
+    BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
 };
-use crate::application::task::pilot::input::requested_workspace_root;
-use crate::application::task::pilot::requested_base_branch;
-use crate::application::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
 use crate::application::task::{TaskAutomationPort, TaskDistributedPort, TaskJobPort};
 use crate::application::task::{TaskListFilter, crew_named_by};
 
@@ -80,6 +79,17 @@ impl Subject {
     }
 }
 
+/// One triager draw: the crew, where it was drawn from and the weights the
+/// draw ran on.
+struct TriagerDraw {
+    crew: String,
+    /// The complexity tier drawn from; `None` for a purpose-pool draw.
+    tier: Option<TaskComplexity>,
+    /// `purpose:<purpose>`, `pool:<tier>`, or `default`.
+    source: String,
+    eligible_pool: Vec<ActivityCrewPoolMember>,
+}
+
 pub(crate) fn prepare(
     runtime: &OrbitRuntime,
     action: &str,
@@ -89,7 +99,9 @@ pub(crate) fn prepare(
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
     let subject = Subject::parse(action, input)?;
     let workspace_root = requested_workspace_root(runtime, action, input)?;
-    let claim = runtime.state_claim(input).map_err(failed)?;
+    let claim = crate::app::port::TaskAutomation(runtime)
+        .state_claim(input)
+        .map_err(failed)?;
     if let Some(claim) = &claim
         && claim.kind != subject.trigger_kind()
     {
@@ -135,40 +147,44 @@ pub(crate) fn prepare(
             before_workspace: vec![("subject", json!(subject.as_str()))],
             before_task_count: Vec::new(),
         },
-        |runtime| runtime.escalation_triage_holders(),
-        |_| true,
-        |task, held, _explicit| {
-            if held.contains_key(&task.id) {
-                return Ok(Qualification::Rejected("already_triaging"));
-            }
-            match qualify(runtime, subject, task)? {
-                Ok((row, author)) => Ok(Qualification::Selected((row, author))),
-                Err(reason) => Ok(Qualification::Rejected(reason)),
-            }
-        },
-        |task, (mut row, author): (Value, Option<String>)| {
-            let triager = triager(runtime, subject, task, author.as_deref())?;
-            let crew = triager.crew.clone();
-            row["crew"] = json!(crew);
-            row["tier"] = json!(triager.tier);
-            row["crew_source"] = json!(triager.source);
-            row["eligible_pool"] = json!(triager.eligible_pool);
-            Ok((row, crew))
-        },
-        skipped_detail,
-        |tasks, task_ids| {
-            let draws = tasks
-                .iter()
-                .filter(|task| task_ids.iter().any(|id| task["task_id"] == *id))
-                .map(|task| {
-                    json!({
-                        "task_id": task["task_id"],
-                        "source": task["crew_source"],
-                        "eligible_pool": task["eligible_pool"],
+        BatchHooks {
+            held: |runtime: &OrbitRuntime| {
+                crate::app::port::TaskAutomation(runtime).escalation_triage_holders()
+            },
+            keep_automatic: |_: &Task| true,
+            qualify: |task: &Task, held: &HeldRuns, _explicit: bool| {
+                if held.contains_key(&task.id) {
+                    return Ok(Qualification::Rejected("already_triaging"));
+                }
+                match qualify(runtime, subject, task)? {
+                    Ok((row, author)) => Ok(Qualification::Selected((row, author))),
+                    Err(reason) => Ok(Qualification::Rejected(reason)),
+                }
+            },
+            draw: |task: &Task, (mut row, author): (Value, Option<String>)| {
+                let triager = triager(runtime, subject, task, author.as_deref())?;
+                let crew = triager.crew.clone();
+                row["crew"] = json!(crew);
+                row["tier"] = json!(triager.tier);
+                row["crew_source"] = json!(triager.source);
+                row["eligible_pool"] = json!(triager.eligible_pool);
+                Ok((row, crew))
+            },
+            skipped_detail,
+            partition_extra: |tasks: &[Value], task_ids: &[String]| {
+                let draws = tasks
+                    .iter()
+                    .filter(|task| task_ids.iter().any(|id| task["task_id"] == *id))
+                    .map(|task| {
+                        json!({
+                            "task_id": task["task_id"],
+                            "source": task["crew_source"],
+                            "eligible_pool": task["eligible_pool"],
+                        })
                     })
-                })
-                .collect::<Vec<_>>();
-            Some(("draws", json!(draws)))
+                    .collect::<Vec<_>>();
+                Some(("draws", json!(draws)))
+            },
         },
     )
 }
@@ -211,21 +227,10 @@ fn assessment_author(
     let Some(run_id) = &warnings.pilot_run_id else {
         return Ok(None);
     };
-    Ok(runtime
+    Ok(crate::app::port::TaskJob(runtime)
         .stored_run_state(run_id)?
         .as_ref()
-        .and_then(|state| runtime.pilot_assessment_crew(state)))
-}
-
-/// One triager draw: the crew, where it was drawn from and the weights the
-/// draw ran on.
-struct TriagerDraw {
-    crew: String,
-    /// The complexity tier drawn from; `None` for a purpose-pool draw.
-    tier: Option<TaskComplexity>,
-    /// `purpose:<purpose>`, `pool:<tier>`, or `default`.
-    source: String,
-    eligible_pool: Vec<ActivityCrewPoolMember>,
+        .and_then(|state| crate::app::port::TaskDistributed(runtime).pilot_assessment_crew(state)))
 }
 
 /// `task`'s triager: a draw from the subject's `workflow.purpose_crews` pool,
@@ -243,7 +248,8 @@ fn triager(
 ) -> Result<TriagerDraw, OrbitError> {
     let avoid = author.into_iter().collect::<Vec<_>>();
     if let Some(purpose) = subject.purpose()
-        && let Some((candidates, _)) = runtime.purpose_pool_members(purpose, true)?
+        && let Some((candidates, _)) =
+            crate::app::port::TaskJob(runtime).purpose_pool_members(purpose, true)?
     {
         let preferred = candidates
             .iter()
@@ -260,9 +266,10 @@ fn triager(
             preferred
         };
         let source = CrewSource::Purpose(purpose.as_str().to_string()).to_string();
-        let mut ticket = runtime
+        let mut ticket = crate::app::port::TaskJob(runtime)
             .seeded_crew_draw_tickets(format!("{ESCALATION_TRIAGE_JOB}:{}:{purpose}", task.id));
-        let draw = runtime.crew_pool_draw(candidates, &source, &mut *ticket)?;
+        let draw =
+            crate::app::port::TaskJob(runtime).crew_pool_draw(candidates, &source, &mut *ticket)?;
         return Ok(TriagerDraw {
             crew: draw.crew.name,
             tier: None,
@@ -271,14 +278,15 @@ fn triager(
         });
     }
     if let Some(assignment) = runtime.draw_finding_verifier(task, TRIAGE_TIER, &avoid)? {
+        let source = format!("pool:{}", assignment.tier);
         return Ok(TriagerDraw {
-            source: format!("pool:{}", assignment.tier),
             crew: assignment.crew,
             tier: Some(assignment.tier),
+            source,
             eligible_pool: assignment.eligible_pool,
         });
     }
-    let crew = runtime.inspection_default_crew(TRIAGE_TIER)?;
+    let crew = crate::app::port::TaskJob(runtime).inspection_default_crew(TRIAGE_TIER)?;
     Ok(TriagerDraw {
         crew: crew.name,
         tier: Some(TRIAGE_TIER),

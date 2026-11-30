@@ -10,7 +10,7 @@
 //! The CLI "table" form (a real terminal, pinned width, truncation) cannot be
 //! produced from this harness: `assert_cmd` captures stdout through a pipe,
 //! so `std::io::stdout().is_terminal()` is always `false` inside the child
-//! process, and both `crate::output::table::sink_width` and comfy-table's own
+//! process, and both `crate::output::common::table::sink_width` and comfy-table's own
 //! `should_style` gate on that same check.
 //!
 //! ## Regenerating goldens
@@ -23,10 +23,6 @@
 //! without an intentional rendering change is the regression this suite
 //! exists to catch.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, GOVERNED_OPERATIONS, OperationSurface,
@@ -38,19 +34,15 @@ use orbit_tools::ToolRegistry;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tempfile::{TempDir, tempdir_in};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_OUTPUT_GOLDENS";
 
-/// One covered list command: its golden-file stem and the argv prefix
-/// (without `--json`) that produces its list.
-struct Command {
-    name: &'static str,
-    args: &'static [&'static str],
-}
-
 /// List commands covered across plain and json. Each renders through
-/// `output::table::Table` for its non-`--json` form.
+/// `output::common::table::Table` for its non-`--json` form.
 const COMMANDS: &[Command] = &[
     Command {
         name: "tool_list",
@@ -95,6 +87,95 @@ const SEED_TASKS: &[(&str, &str, &str, &str)] = &[
         "feature",
     ),
 ];
+
+/// Every governed tool operation paired with its expected MCP advertisement placement.
+const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
+    ("orbit.attention", Placement::Advertised),
+    ("orbit.auto_task.delete", Placement::Unadvertised),
+    ("orbit.auto_task.reset", Placement::Unadvertised),
+    ("orbit.automation.clear_stall", Placement::Unadvertised),
+    ("orbit.command.exec", Placement::Advertised),
+    ("orbit.decision.digest", Placement::Advertised),
+    ("orbit.decision.plugin_raise", Placement::Unadvertised),
+    ("orbit.decision.submit", Placement::Advertised),
+    ("orbit.drain.claim.bind", Placement::Unadvertised),
+    ("orbit.drain.claim.effort", Placement::Unadvertised),
+    ("orbit.drain.claim.settle", Placement::Unadvertised),
+    ("orbit.drain.claims", Placement::Unadvertised),
+    ("orbit.drain.probe", Placement::Unadvertised),
+    ("orbit.drain.receipt.lookup", Placement::Unadvertised),
+    ("orbit.evolution.decline", Placement::Unadvertised),
+    ("orbit.experiment.abandon", Placement::Advertised),
+    ("orbit.experiment.assign", Placement::Advertised),
+    ("orbit.experiment.clone", Placement::Advertised),
+    ("orbit.experiment.conclude", Placement::Advertised),
+    ("orbit.experiment.create", Placement::Advertised),
+    ("orbit.experiment.delete", Placement::Unadvertised),
+    ("orbit.experiment.pause", Placement::Advertised),
+    ("orbit.experiment.resume", Placement::Advertised),
+    ("orbit.experiment.reweight", Placement::Advertised),
+    ("orbit.experiment.start", Placement::Advertised),
+    ("orbit.experiment.update", Placement::Advertised),
+    // Crew memory write and propose are run-bound: listed only by a server
+    // whose dispatch stamp names them, which only a dreaming run's has.
+    ("orbit.memory.propose", Placement::Advertised),
+    ("orbit.memory.write", Placement::Advertised),
+    // Listed only by a server that enables the opt-in `notice` toolset.
+    ("orbit.notice.close", Placement::Advertised),
+    ("orbit.notice.post", Placement::Advertised),
+    ("orbit.pipeline.invoke", Placement::Advertised),
+    // Listed only by a server that enables the opt-in `resident` toolset.
+    ("orbit.resident.checkpoint", Placement::Advertised),
+    ("orbit.resident.control", Placement::Advertised),
+    ("orbit.resident.grant", Placement::Advertised),
+    ("orbit.resident.relay", Placement::Advertised),
+    ("orbit.routine.control", Placement::Advertised),
+    // Script grants are reached via `orbit script grant|revoke`; phase 1
+    // registers no MCP tool for them, so the governed rows exist to make
+    // the names operator-only before any tool can be called.
+    ("orbit.script.grant", Placement::Unadvertised),
+    ("orbit.script.revoke", Placement::Unadvertised),
+    ("orbit.task.delete", Placement::Unadvertised),
+    // Field-level: `orbit.task.add`/`update` with `granted_tools` check it.
+    ("orbit.task.grant_tools", Placement::Unadvertised),
+    ("orbit.task.locks.release", Placement::Unadvertised),
+    ("orbit.task.locks.reserve", Placement::Unadvertised),
+    ("orbit.task.pull", Placement::Unadvertised),
+    ("orbit.task.reconcile_review", Placement::Advertised),
+    ("orbit.task.reject", Placement::Unadvertised),
+    ("orbit.task.repilot", Placement::Advertised),
+    ("orbit.task.requeue", Placement::Advertised),
+    ("orbit.task.resume_delivery", Placement::Advertised),
+    ("orbit.task.recover_claim", Placement::Advertised),
+    ("orbit.task.retry_handoff", Placement::Advertised),
+    ("orbit.task.revoke_handoff", Placement::Advertised),
+    ("orbit.task.review_reset", Placement::Advertised),
+    ("orbit.workflow.auto", Placement::Advertised),
+    ("orbit.workflow.land", Placement::Advertised),
+    ("orbit.workflow.refresh", Placement::Advertised),
+    ("orbit.workflow.run.list", Placement::Advertised),
+    ("orbit.workflow.run.observe", Placement::Advertised),
+    ("orbit.workflow.run.resume", Placement::Advertised),
+    ("orbit.workflow.run.show", Placement::Advertised),
+    ("orbit.workflow.ship", Placement::Advertised),
+    ("orbit.workspace.claim.release", Placement::Unadvertised),
+];
+
+/// One covered list command: its golden-file stem and the argv prefix
+/// (without `--json`) that produces its list.
+struct Command {
+    name: &'static str,
+    args: &'static [&'static str],
+}
+
+/// Whether MCP advertises a governed tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Placement {
+    /// Listed by `tools/list`.
+    Advertised,
+    /// Kept off MCP listing; reached via CLI or dashboard.
+    Unadvertised,
+}
 
 struct Fixture {
     _temp: TempDir,
@@ -296,20 +377,21 @@ fn task_pilot_json_flag_selects_structured_output() {
 
 /// Replace the two sources of run-to-run non-determinism a fresh workspace
 /// still carries once identity and geometry are pinned: wall-clock
-/// timestamps (`created_at`/`updated_at`, and the table's own
-/// `%Y-%m-%d %H:%M` formatting) and this test's own temp-directory paths
-/// (which `skill list --json` echoes back verbatim).
+/// timestamps (`created_at`/`updated_at`, and the CLI's short UTC forms:
+/// `HH:MM`, `MM-DD HH:MM` and `YYYY-MM-DD HH:MM`) and this test's own
+/// temp-directory paths (which `skill list --json` echoes back verbatim).
 fn redact(text: &str, home: &Path) -> String {
     static RFC3339: OnceLock<Regex> = OnceLock::new();
-    static SHORT_DATE: OnceLock<Regex> = OnceLock::new();
+    static SHORT_UTC: OnceLock<Regex> = OnceLock::new();
     let rfc3339 = RFC3339.get_or_init(|| {
         Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
             .expect("valid regex")
     });
-    let short_date = SHORT_DATE
-        .get_or_init(|| Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}").expect("valid regex"));
+    let short_utc = SHORT_UTC.get_or_init(|| {
+        Regex::new(r"\b(?:\d{4}-)?(?:\d{2}-\d{2} )?\d{2}:\d{2}\b").expect("valid regex")
+    });
     let text = rfc3339.replace_all(text, "<TIMESTAMP>");
-    let text = short_date.replace_all(&text, "<DATE>");
+    let text = short_utc.replace_all(&text, "<TIMESTAMP>");
     text.replace(&home.display().to_string(), "<HOME>")
 }
 
@@ -601,87 +683,6 @@ spec:
             + "\n";
     assert_golden("plugin_build_doctor.json", &actual);
 }
-
-/// Whether MCP advertises a governed tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Placement {
-    /// Listed by `tools/list`.
-    Advertised,
-    /// Kept off MCP listing; reached via CLI or dashboard.
-    Unadvertised,
-}
-
-/// Every governed tool operation paired with its expected MCP advertisement placement.
-const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
-    ("orbit.attention", Placement::Advertised),
-    ("orbit.auto_task.delete", Placement::Unadvertised),
-    ("orbit.auto_task.reset", Placement::Unadvertised),
-    ("orbit.automation.clear_stall", Placement::Unadvertised),
-    ("orbit.command.exec", Placement::Advertised),
-    ("orbit.decision.digest", Placement::Advertised),
-    ("orbit.decision.submit", Placement::Advertised),
-    ("orbit.drain.claim.bind", Placement::Unadvertised),
-    ("orbit.drain.claim.effort", Placement::Unadvertised),
-    ("orbit.drain.claim.settle", Placement::Unadvertised),
-    ("orbit.drain.claims", Placement::Unadvertised),
-    ("orbit.drain.probe", Placement::Unadvertised),
-    ("orbit.drain.receipt.lookup", Placement::Unadvertised),
-    ("orbit.evolution.decline", Placement::Unadvertised),
-    ("orbit.experiment.abandon", Placement::Advertised),
-    ("orbit.experiment.assign", Placement::Advertised),
-    ("orbit.experiment.clone", Placement::Advertised),
-    ("orbit.experiment.conclude", Placement::Advertised),
-    ("orbit.experiment.create", Placement::Advertised),
-    ("orbit.experiment.delete", Placement::Unadvertised),
-    ("orbit.experiment.pause", Placement::Advertised),
-    ("orbit.experiment.resume", Placement::Advertised),
-    ("orbit.experiment.reweight", Placement::Advertised),
-    ("orbit.experiment.start", Placement::Advertised),
-    ("orbit.experiment.update", Placement::Advertised),
-    // Crew memory write and propose are run-bound: listed only by a server
-    // whose dispatch stamp names them, which only a dreaming run's has.
-    ("orbit.memory.propose", Placement::Advertised),
-    ("orbit.memory.write", Placement::Advertised),
-    // Listed only by a server that enables the opt-in `notice` toolset.
-    ("orbit.notice.close", Placement::Advertised),
-    ("orbit.notice.post", Placement::Advertised),
-    ("orbit.pipeline.invoke", Placement::Advertised),
-    // Listed only by a server that enables the opt-in `resident` toolset.
-    ("orbit.resident.checkpoint", Placement::Advertised),
-    ("orbit.resident.control", Placement::Advertised),
-    ("orbit.resident.grant", Placement::Advertised),
-    ("orbit.resident.relay", Placement::Advertised),
-    ("orbit.routine.control", Placement::Advertised),
-    // Script grants are reached via `orbit script grant|revoke`; phase 1
-    // registers no MCP tool for them, so the governed rows exist to make
-    // the names operator-only before any tool can be called.
-    ("orbit.script.grant", Placement::Unadvertised),
-    ("orbit.script.revoke", Placement::Unadvertised),
-    ("orbit.task.delete", Placement::Unadvertised),
-    // Field-level: `orbit.task.add`/`update` with `granted_tools` check it.
-    ("orbit.task.grant_tools", Placement::Unadvertised),
-    ("orbit.task.locks.release", Placement::Unadvertised),
-    ("orbit.task.locks.reserve", Placement::Unadvertised),
-    ("orbit.task.pull", Placement::Unadvertised),
-    ("orbit.task.reconcile_review", Placement::Advertised),
-    ("orbit.task.reject", Placement::Unadvertised),
-    ("orbit.task.repilot", Placement::Advertised),
-    ("orbit.task.requeue", Placement::Advertised),
-    ("orbit.task.resume_delivery", Placement::Advertised),
-    ("orbit.task.recover_claim", Placement::Advertised),
-    ("orbit.task.retry_handoff", Placement::Advertised),
-    ("orbit.task.revoke_handoff", Placement::Advertised),
-    ("orbit.task.review_reset", Placement::Advertised),
-    ("orbit.workflow.auto", Placement::Advertised),
-    ("orbit.workflow.land", Placement::Advertised),
-    ("orbit.workflow.refresh", Placement::Advertised),
-    ("orbit.workflow.run.list", Placement::Advertised),
-    ("orbit.workflow.run.observe", Placement::Advertised),
-    ("orbit.workflow.run.resume", Placement::Advertised),
-    ("orbit.workflow.run.show", Placement::Advertised),
-    ("orbit.workflow.ship", Placement::Advertised),
-    ("orbit.workspace.claim.release", Placement::Unadvertised),
-];
 
 #[test]
 fn authorization_matrix_matches_live_registry() {

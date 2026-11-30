@@ -68,3 +68,89 @@ fn minimal_hold_note_is_clipped_and_legacy_json_notes_still_decode() {
         .with_decision(Some(TaskDecision::PrAutoFixBaseRed(minimal.clone())));
     assert_eq!(PrAutoFixBaseRed::from_entry(&typed), Some(minimal));
 }
+
+fn proven(checks: &[(&str, &str)], base: &str) -> PrAutoFixBaseRed {
+    let mut record = rich("x");
+    record.landed_base = Some(base.into());
+    record.checks = Some(
+        checks
+            .iter()
+            .map(|(name, signature)| {
+                json!({"failed_job": {"name": name}, "signature": signature,
+                    "base_commit": base})
+            })
+            .collect(),
+    );
+    record
+}
+
+#[test]
+fn a_hold_covers_only_the_failures_it_proved() {
+    let test = proven(&[("test", "broken_base")], "4d4b9eb");
+    let both = proven(
+        &[("lint", "broken_base"), ("test", "broken_base")],
+        "4d4b9eb",
+    );
+    assert!(both.covers_failures(&test), "a re-read of fewer red checks");
+    assert!(both.covers_failures(&both));
+    assert!(!test.covers_failures(&both), "a new red check is new proof");
+    assert!(
+        !test.covers_failures(&proven(&[("test", "another")], "4d4b9eb")),
+        "another signature is another proof"
+    );
+    assert!(
+        !test.covers_failures(&proven(&[("test", "broken_base")], "5e5e5e5")),
+        "another decisive commit is another proof"
+    );
+    let another = proven(&[("test", "another")], "4d4b9eb");
+    assert!(
+        test.same_hold(&another),
+        "the same hold still carries the new proof the ledger must retain"
+    );
+    let mut with_sibling = test.clone();
+    with_sibling.checks.as_mut().unwrap().push(json!({
+        "failed_job": {"name": "lint"}, "passing_job": {"name": "lint"},
+        "base_commit": "4d4b9eb", "fork_point_failed": true}));
+    assert!(
+        test.covers_failures(&with_sibling),
+        "a passing-base sibling proves no failure, so it is covered"
+    );
+    assert!(
+        with_sibling.covers_failures(&test),
+        "a passing entry is not a held proof either"
+    );
+    let minimal = PrAutoFixBaseRed::for_failed_head("a".repeat(40), "base_red".into());
+    assert!(
+        test.covers_failures(&minimal),
+        "a minimal hold proves nothing"
+    );
+    assert!(!minimal.covers_failures(&test));
+}
+
+#[test]
+fn note_names_only_checks_proven_red_and_minimal_records_still_decode() {
+    let mut mixed = proven(&[("lint", "broken_base")], "4d4b9eb");
+    mixed.checks.as_mut().unwrap().push(json!({
+        "failed_job": {"name": "test"}, "passing_job": {"name": "test"},
+        "base_commit": "4d4b9eb", "fork_point_failed": true}));
+    assert_eq!(mixed.failing_check_names(), ["lint"]);
+    assert!(mixed.retains_failure_evidence());
+    let note = mixed.history_note();
+    assert_eq!(
+        note,
+        "auto-fix held: 'lint' also red on base 4d4b9eb; waits for a green base"
+    );
+
+    let mut passing_only = mixed.clone();
+    passing_only.checks.as_mut().unwrap().remove(0);
+    assert!(!passing_only.retains_failure_evidence());
+    assert!(
+        !passing_only.history_note().contains("'test'"),
+        "{}",
+        passing_only.history_note()
+    );
+
+    let wire = json!({"failed_head": "a".repeat(40)});
+    let minimal: PrAutoFixBaseRed = serde_json::from_value(wire).unwrap();
+    assert!(minimal.failing_check_names().is_empty());
+}

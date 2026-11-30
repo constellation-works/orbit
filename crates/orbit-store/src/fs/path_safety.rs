@@ -1,8 +1,7 @@
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::identity::validate_workspace_partition_id;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 const ARTIFACT_BLOB_OUTSIDE_ROOT: &str = "resolves outside the task artifact directory";
 

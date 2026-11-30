@@ -1,0 +1,425 @@
+//! A resident continues an exact reviewed PR after a host-recorded quota hold.
+
+use orbit_common::{Env, GithubCoreQuotaHold};
+use orbit_core::app::resident;
+use orbit_core::runtime::JobRuns;
+use orbit_engine::PluginBrokerHandle;
+use orbit_store::contract::{JobRunStepParams, KeyedJobRunAdmission, TaskHistoryUpdateParams};
+use orbit_types::task::{
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskHistoryEntry,
+};
+use orbit_types::workflow::{
+    DeliveryRefusal, JobTargetType, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, REVIEW_GATE_ARTIFACT,
+    TASK_PR_PIPELINE_JOB,
+};
+
+use super::*;
+
+fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
+    let (mut f, checkout) = fixture_with_auto_fix(exercise_dispatch);
+    configure_review(&mut f, &checkout);
+    let calls = if exercise_dispatch {
+        super::prerequisite::prerequisite_forge(&f)
+    } else {
+        tail_forge(&f, "success")
+    };
+    // Probe answers are file-backed so the test needs no wall-clock wait.
+    let root = f._root.path();
+    std::fs::write(root.join("lost-read"), "").unwrap();
+    std::fs::write(root.join("quota-token"), "fixture-token").unwrap();
+    let gh = root.join("bin/gh");
+    let script = std::fs::read_to_string(&gh).unwrap().replacen(
+        "#!/bin/sh\n",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             'api rate_limit') exec cat '{}';;\n 'auth token') exec cat '{}';;\nesac\n",
+            root.join("capacity.json").display(),
+            root.join("quota-token").display(),
+        ),
+        1,
+    );
+    std::fs::write(gh, script).unwrap();
+    let env = Env::capture();
+    let env = Env::from_vars(
+        env.utf8_vars()
+            .filter(|(name, _)| !matches!(*name, "GH_HOST" | "GH_TOKEN" | "GITHUB_TOKEN")),
+    );
+    f.runtime = orbit_core::test_support::with_runtime_env(f.runtime.clone(), env.clone());
+    let host = orbit_core::test_support::EngineHost::new(&f.runtime);
+    let account = orbit_tools::github_quota::inherited_account_key(&env);
+    let now = u64::try_from(Utc::now().timestamp()).unwrap();
+    let refusal;
+    if exercise_dispatch {
+        use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
+        let store = GithubQuotaStore::new(root.join("quota-records"));
+        let policy = GithubQuotaPolicy::default();
+        store.record_throttle(
+            &policy,
+            &account,
+            github_quota::RESOURCE_CORE,
+            &orbit_common::ProviderReadThrottle {
+                reset_epoch_seconds: Some(now + 600),
+                principal: Some("user ID 42".into()),
+                ..Default::default()
+            },
+            now,
+        );
+        let (result, _) = github_quota::with_scoped_guard(store, policy, || run_tail(&f));
+        assert!(
+            matches!(
+                result,
+                Err(orbit_engine::DispatchError::DeliveryRefused {
+                    refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        refusal = DeliveryRefusal::ForgeObservationUnavailable;
+    } else {
+        refusal = DeliveryRefusal::MergeQuotaUnsent;
+        let proof = PrCompletionMutationUnsent {
+            attempt_id: "fixture-merge-attempt".into(),
+            run_id: f.source.run_id.clone(),
+            pr_number: "17".into(),
+            resource: "core".into(),
+            reset_epoch_seconds: now - 30,
+        };
+        let started_note = json!({
+            "operation": "merge",
+            "attempt_id": proof.attempt_id,
+            "run_id": proof.run_id,
+            "pr_number": proof.pr_number,
+        });
+        let started =
+            TaskHistoryEntry::new(Utc::now(), "system", PR_COMPLETION_MUTATION_STARTED_EVENT)
+                .with_note(Some(started_note.to_string()));
+        let unsent =
+            TaskHistoryEntry::new(Utc::now(), "system", PR_COMPLETION_MUTATION_UNSENT_EVENT)
+                .with_note(Some(serde_json::to_string(&proof).unwrap()));
+        f.runtime
+            .stores()
+            .task_history()
+            .update_task_history(
+                &f.task,
+                TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![started, unsent],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        host.completion_deadline(&f.source.run_id, "17", (now - 10) * 1000)
+            .unwrap();
+        assert!(
+            host.record_completion_core_quota_hold(
+                &f.source.run_id,
+                "complete_pr",
+                &GithubCoreQuotaHold {
+                    account,
+                    reset_epoch_seconds: proof.reset_epoch_seconds,
+                    fallback: Some(refusal),
+                },
+            )
+            .unwrap(),
+            "the completion host records an immutable, expired fixture hold"
+        );
+    }
+    host.complete_job_run_step(
+        &f.source.run_id,
+        &JobRunStepParams {
+            step_index: 10,
+            target_type: JobTargetType::Job,
+            target_id: TASK_PR_PIPELINE_JOB.into(),
+            state: JobRunState::Held,
+            started_at: Utc::now(),
+            finished_at: Utc::now(),
+            duration_ms: Some(1),
+            exit_code: None,
+            lock_wait_ms: None,
+            agent_response_json: None,
+            error_code: Some(refusal.error_code().into()),
+            error_message: Some("GitHub core quota fixture hold".into()),
+        },
+    )
+    .unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
+    f.source.state = JobRunState::Held;
+    f.source.finished_at = Some(Utc::now());
+    f.source.pid = None;
+    published_owner::save_run(&f, &f.source);
+    (f, calls)
+}
+
+fn capacity(f: &Fixture, remaining: u64) {
+    let reset = Utc::now().timestamp() + 600;
+    let resource = json!({"limit":5000,"remaining":remaining,"reset":reset});
+    std::fs::write(
+        f._root.path().join("capacity.json"),
+        json!({"resources":{"core":resource}}).to_string(),
+    )
+    .unwrap();
+}
+
+fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Result<Value, String> {
+    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::runtime::plugin::broker::{ForwardCallError, forward_call_with_status};
+    use orbit_types::task::TaskArtifact;
+
+    let workspace = f.runtime.workspace_id().unwrap();
+    let mandate = f
+        .runtime
+        .add_task(TaskAddParams {
+            title: format!("Recover unchanged completion ({label})"),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        })
+        .unwrap()
+        .id;
+    f.runtime
+        .update_task_as_human(
+            &mandate,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "resident/mandate.json",
+                    json!({
+                        "schema": "resident.mandate/v1",
+                        "goal": "Recover held completion",
+                        "exit_criteria": ["The preserved pull request completes"],
+                        "workspaces": [workspace],
+                        "watch": {"tasks": [f.task]},
+                        "crew": "fixture",
+                        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
+                    })
+                    .to_string(),
+                )],
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
+    crate::resident_cycle::call(
+        &f.runtime,
+        "orbit.resident.grant",
+        json!({"task_id":mandate,"add":rights,"workspaces":[workspace]}),
+        orbit_types::tool::McpCapability::Operator,
+    )
+    .unwrap();
+    let jobs = JobRuns::shared(f.runtime.sqlite_store().unwrap(), workspace.clone());
+    let KeyedJobRunAdmission::Admitted(run) = jobs
+        .insert_automation_job_run(
+            "resident_cycle_pipeline",
+            json!({"task_ids":[mandate]}),
+            label,
+        )
+        .unwrap()
+    else {
+        panic!("expected a new resident cycle");
+    };
+    resident::begin_resident_cycle(&f.runtime, &run.run_id, Utc::now()).unwrap();
+    let broker = crate::resident_cycle::resident_test_broker(&f.runtime, &mandate, &run.run_id);
+    let input = json!({
+        "id": f.task, "run_id": f.source.run_id, "workspace": workspace,
+        "diagnosis": "Check whether the original GitHub core quota hold cleared",
+    });
+    let cwd = std::env::current_dir().unwrap();
+    let call = || {
+        forward_call_with_status(
+            broker.socket_path(),
+            "orbit.task.resume_delivery",
+            input.clone(),
+            &cwd,
+            Some(&workspace),
+            "mcp",
+        )
+        .map_err(|error| match error {
+            ForwardCallError::CallerAudit(error) | ForwardCallError::BrokerAudit(error) => {
+                error.to_string()
+            }
+        })
+    };
+    let result = call();
+    if replay {
+        let refusal = call().unwrap_err();
+        assert!(refusal.contains("resident_recovery_limit"), "{refusal}");
+    }
+    resident::finish_resident_cycle(&f.runtime, &run.run_id).unwrap();
+    result
+}
+
+pub(crate) fn resident_resumes_expired_core_hold_once() {
+    let (mut f, calls) = held_fixture(false);
+    let source = f.source.run_id.clone();
+    let history = |fixture: &Fixture| {
+        fixture
+            .runtime
+            .get_task_artifact_manifest(&fixture.task)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.path == REVIEW_GATE_ARTIFACT)
+            .unwrap()
+    };
+    let original_review = history(&f);
+    let prefix = orbit_core::app::run::read_run_state(&f.runtime, &source)
+        .unwrap()
+        .unwrap();
+    let original_pr = std::fs::read(&f.answer).unwrap();
+
+    capacity(&f, 0);
+    let mut changed = prefix.clone();
+    changed.pipeline["validate"]["forged"] = json!(true);
+    orbit_core::app::run::write_run_state(&f.runtime, &source, &changed).unwrap();
+    let refusal = resident_call(&f, "edited-checkpoint", &["recover"], false).unwrap_err();
+    assert!(
+        refusal.contains("quota hold checkpoints changed"),
+        "{refusal}"
+    );
+    orbit_core::app::run::write_run_state(&f.runtime, &source, &prefix).unwrap();
+    for (label, rights, expected) in [
+        ("limited-right", &["refresh"][..], "resident_right_refused"),
+        (
+            "exhausted",
+            &["recover"][..],
+            "core quota remains exhausted",
+        ),
+        (
+            "unverifiable",
+            &["recover"][..],
+            "core quota remains exhausted",
+        ),
+        (
+            "changed-credential",
+            &["recover"][..],
+            "core quota remains exhausted",
+        ),
+        (
+            "moved-head",
+            &["recover"][..],
+            "provider PR identity changed",
+        ),
+    ] {
+        match label {
+            "unverifiable" => std::fs::write(f._root.path().join("capacity.json"), "{}").unwrap(),
+            "changed-credential" => {
+                capacity(&f, 2000);
+                std::fs::write(f._root.path().join("quota-token"), "another-fixture-token")
+                    .unwrap();
+            }
+            "moved-head" => {
+                std::fs::write(f._root.path().join("quota-token"), "fixture-token").unwrap();
+                let mut changed: Value = serde_json::from_slice(&original_pr).unwrap();
+                changed["headRefOid"] = json!(f.base);
+                std::fs::write(&f.answer, changed.to_string()).unwrap();
+            }
+            _ => {}
+        }
+        let refusal = resident_call(&f, label, rights, false).unwrap_err();
+        assert!(refusal.contains(expected), "{label}: {refusal}");
+    }
+    let jobs = JobRuns::shared(
+        f.runtime.sqlite_store().unwrap(),
+        f.runtime.workspace_id().unwrap(),
+    );
+    let children = || {
+        jobs.list_job_runs(TASK_PR_PIPELINE_JOB)
+            .unwrap()
+            .into_iter()
+            .filter(|run| run.retry_source_run_id.as_deref() == Some(&source))
+            .count()
+    };
+    assert_eq!(children(), 0);
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Review
+    );
+
+    std::fs::write(&f.answer, original_pr).unwrap();
+    let submission = resident_call(&f, "restored", &["recover"], true).unwrap();
+    assert_eq!(submission["retry_source_run_id"], source);
+    assert_eq!(submission["completion"], "done");
+    let refusal = resident_call(&f, "another-cycle", &["recover"], false).unwrap_err();
+    assert!(
+        refusal.contains("quota hold already has a resumed run"),
+        "{refusal}"
+    );
+    let run_id = submission["run_id"].as_str().unwrap();
+    f.wait(run_id);
+    f.start_actions(run_id);
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, run_id).unwrap();
+    let seeded = orbit_core::app::run::read_run_state(&f.runtime, run_id)
+        .unwrap()
+        .unwrap();
+    assert!(!seeded.completion_deadlines.contains_key("17"));
+    for step in [
+        "worktree",
+        "push",
+        "pr_open",
+        "validate",
+        "review_gate_settle",
+    ] {
+        assert_eq!(seeded.pipeline[step], prefix.pipeline[step], "{step}");
+    }
+    let (result, started) = run_tail_expect(&f, 1);
+    assert!(result.unwrap().success);
+    assert_eq!(started, ["complete_pr"]);
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Done
+    );
+    assert_eq!(history(&f), original_review);
+    assert_eq!(children(), 1);
+    let calls = std::fs::read_to_string(calls).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("/pulls/17/merge"))
+            .count(),
+        1
+    );
+    assert!(!calls.lines().any(|line| line.starts_with("pr create")));
+}
+
+pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
+    let (f, _) = held_fixture(true);
+    capacity(&f, 2000);
+    let refusal = resident_call(&f, "before-reset", &["recover"], false).unwrap_err();
+    assert!(
+        refusal.contains("core quota remains exhausted"),
+        "{refusal}"
+    );
+    let task = f.runtime.get_task(&f.task).unwrap();
+    let decision = DecisionRequest::new(
+        f.task.clone(),
+        DecisionGate::ReviewApproval,
+        vec![DecisionAnswer::plain(
+            "review",
+            "Decide on the candidate",
+            "Requires review",
+        )],
+        DecisionBinding::for_task(&task, None),
+        "human:fixture".into(),
+        Utc::now(),
+    );
+    f.runtime
+        .stores()
+        .task_history()
+        .update_task_history(
+            &f.task,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                append_history: vec![decision.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let refusal = resident_call(&f, "operator-only", &["recover"], false).unwrap_err();
+    assert!(
+        refusal.contains("resident_recovery_decision_refused"),
+        "{refusal}"
+    );
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Review
+    );
+}

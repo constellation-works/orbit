@@ -1,11 +1,12 @@
 //! A later authenticated prerequisite read fails after a successful PR-status read.
 use super::*;
+use orbit_engine::RunLifecycle;
 
 /// A BLOCKED pull request whose only failure is an optional check sends
 /// enabled auto-fix completion to the infrastructure prerequisite reads. The
 /// combined-status read fails once at the TLS handshake; the pull request is
 /// then mergeable on its next observation.
-fn prerequisite_forge(f: &Fixture) -> PathBuf {
+pub(super) fn prerequisite_forge(f: &Fixture) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let root = f._root.path();
     let calls = root.join("prerequisite-calls");
@@ -115,7 +116,9 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
     let (mut f, checkout) = fixture();
     configure_review(&mut f, &checkout);
     let calls = prerequisite_forge(&f);
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let receipts = f
         .runtime
         .get_task_artifact_manifest(&f.task)
@@ -182,7 +185,9 @@ pub(crate) fn later_prerequisite_read_failure_resumes_only_completion() {
         1,
         "one implementation publication; completion never pushes"
     );
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for (index, output) in &state.step_outputs {
         assert_eq!(after.step_output(*index), Some(output), "immutable prefix");
     }
@@ -234,7 +239,7 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
     use orbit_types::task::TaskHistoryEntry;
     let (f, _) = fixture();
     let calls = prerequisite_forge(&f);
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -247,6 +252,8 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
                     to_status: None,
                     operation_id: None,
                     decision: None,
+                    surface: None,
+                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -259,8 +266,7 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
     assert!(!requests.contains("/pulls/17/merge"), "{requests}");
     assert!(
         !matches!(
-            f.runtime
-                .read_run_state(&f.source.run_id)
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -394,7 +400,9 @@ fn assert_resumed_merge(
     token: &str,
     reread: bool,
 ) {
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let (outcome, _) = run_tail(f);
     let outcome = outcome.unwrap();
     assert!(outcome.success, "{outcome:?}");
@@ -452,7 +460,9 @@ fn assert_resumed_merge(
         1,
         "completion never pushes"
     );
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for (index, output) in &state.step_outputs {
         assert_eq!(after.step_output(*index), Some(output), "immutable prefix");
     }
@@ -495,6 +505,24 @@ pub(crate) fn transient_required_check_and_merge_capability_reads_resume_complet
     }
 }
 
+pub(crate) fn managed_rebase_required_check_outage_retries_completion() {
+    let (mut f, checkout) = fixture();
+    configure_review(&mut f, &checkout);
+    insert_managed_sync_recovery(&f);
+    let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    let calls = observation_forge(&f, "required", "tls");
+    assert_resumed_merge(&f, &checkout, calls, "isRequired(pullRequestNumber", false);
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after.rebase_recovery_checkpoints,
+        before.rebase_recovery_checkpoints
+    );
+}
+
 /// Auth, permission, permanent 4xx answers, and malformed provider bodies stay
 /// terminal on both prerequisite reads. None resumes completion or merges.
 pub(crate) fn permanent_required_check_and_merge_capability_answers_do_not_resume() {
@@ -526,8 +554,7 @@ pub(crate) fn permanent_required_check_and_merge_capability_answers_do_not_resum
         );
         assert!(
             !matches!(
-                f.runtime
-                    .read_run_state(&f.source.run_id)
+                orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                     .unwrap()
                     .unwrap()
                     .final_recovery

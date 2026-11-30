@@ -1,14 +1,13 @@
-use std::fs;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     TASK_ARTIFACT_FILES_DIR_NAME, TASK_ARTIFACTS_DIR_NAME, TASK_ENVELOPE_FILE_NAME,
     TASK_EVENTS_FILE_NAME,
 };
+use std::fs;
 use tempfile::TempDir;
 
 use super::super::write::write_bundle_atomically;
-use crate::repository::task::tests::test_support::{bundle_store, sample_bundle};
+use crate::boundary::tests::test_support::{bundle_store, sample_bundle};
 
 #[test]
 fn interrupted_bundle_publish_never_exposes_partial_final_directory() {

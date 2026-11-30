@@ -5,7 +5,7 @@
 use super::tool_support::{create_context_task, invalid_input_message};
 use orbit_common::test_env::ScopedEnv;
 use orbit_core::runtime::OrbitRuntime;
-use orbit_core::runtime::task::locks::lease::{self, LeasePolicy, install_test_lease_policy};
+use orbit_core::runtime::stored::locks::lease::{self, LeasePolicy, install_test_lease_policy};
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -72,7 +72,8 @@ fn enabled_runtime() -> (tempfile::TempDir, OrbitRuntime, PathBuf) {
 }
 
 fn request(runtime: &OrbitRuntime, input: Value) -> Value {
-    lease::request(runtime, input, None, Some("codex".into())).expect("lease request")
+    orbit_core::app::run::request_lease(runtime, input, None, Some("codex".into()))
+        .expect("lease request")
 }
 
 fn holder_ids(conflicts: &Value) -> Vec<(String, String)> {
@@ -90,12 +91,19 @@ fn holder_ids(conflicts: &Value) -> Vec<(String, String)> {
 }
 
 fn lease_audit_commands(runtime: &OrbitRuntime) -> Vec<String> {
-    runtime
-        .list_audit_events_with_kind(None, None, Some("lease".into()), None, None, 200)
-        .expect("list lease audit events")
-        .into_iter()
-        .map(|event| event.command)
-        .collect()
+    orbit_core::app::audit::list_audit_events_with_kind(
+        runtime,
+        None,
+        None,
+        Some("lease".into()),
+        None,
+        None,
+        200,
+    )
+    .expect("list lease audit events")
+    .into_iter()
+    .map(|event| event.command)
+    .collect()
 }
 
 /// Move a lease's `expires_at` into the past without ending it.
@@ -270,7 +278,7 @@ fn landed_facts_notify_only_matching_bases_once() {
     .history
     .update_task_history(
         &task.id,
-        orbit_store::contracts::TaskHistoryUpdateParams {
+        orbit_store::contract::TaskHistoryUpdateParams {
             actor: "fixture".into(),
             append_history: vec![orbit_types::task::TaskHistoryEntry {
                 at: chrono::Utc::now(),
@@ -284,6 +292,8 @@ fn landed_facts_notify_only_matching_bases_once() {
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         },
@@ -487,8 +497,13 @@ fn principal_class_policy_downgrades_hard_and_caps_priority() {
 
     {
         let _agent = caller_env(Some("claude"));
+        // The runtime classifies the caller from the Env it is built with.
+        let agent = orbit_core::test_support::with_runtime_env(
+            runtime.clone(),
+            orbit_common::Env::capture(),
+        );
         let downgraded = request(
-            &runtime,
+            &agent,
             json!({"principal": "alice/claude-code", "selectors": ["file:src/lib.rs"], "mode": "hard"}),
         );
         assert_eq!(downgraded["granted"], true, "{downgraded}");
@@ -507,9 +522,13 @@ fn principal_class_policy_downgrades_hard_and_caps_priority() {
             "{downgraded}"
         );
 
-        let message = invalid_input_message(lease::request(
-            &runtime,
-            json!({"principal": "alice/claude-code", "selectors": ["file:src/lib.rs"], "priority": "high"}),
+        let message = invalid_input_message(orbit_core::app::run::request_lease(
+            &agent,
+            json!({
+                "principal": "alice/claude-code",
+                "selectors": ["file:src/lib.rs"],
+                "priority": "high"
+            }),
             None,
             Some("codex".into()),
         ));
@@ -719,7 +738,7 @@ fn disabled_leases_refuse_every_operation() {
         let lease_id = json!({"lease_id": "lease-1"});
         let selectors = json!({"principal": "alice", "selectors": ["file:src/lib.rs"]});
         let results = [
-            lease::request(&runtime, selectors, None, None),
+            orbit_core::app::run::request_lease(&runtime, selectors, None, None),
             lease::renew(&runtime, lease_id.clone()),
             lease::release(&runtime, lease_id.clone(), None, None),
             lease::show(&runtime, lease_id),
@@ -914,8 +933,8 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
         "queued",
         "a lease never preempts an in-progress task"
     );
-    orbit_engine::RuntimeHost::apply_task_automation_update(
-        &runtime,
+    orbit_engine::RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
         orbit_engine::TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
@@ -960,7 +979,7 @@ fn expand_adds_free_paths_queues_blocked_ones_and_refuses_a_deadlock() {
     );
     let second_id = lease_id(&second);
     let expand = |lease_id: &str, selectors: Value| {
-        lease::expand(
+        orbit_core::app::run::expand_lease(
             &runtime,
             json!({"lease_id": lease_id, "selectors": selectors}),
             None,
@@ -1060,7 +1079,7 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
     );
     let ahead_id = lease_id(&ahead);
     let expand = |lease_id: &str, selectors: Value| {
-        lease::expand(
+        orbit_core::app::run::expand_lease(
             &runtime,
             json!({"lease_id": lease_id, "selectors": selectors}),
             None,
@@ -1093,8 +1112,8 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
         "no cycle exists before the grant"
     );
 
-    orbit_engine::RuntimeHost::apply_task_automation_update(
-        &runtime,
+    orbit_engine::RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
         orbit_engine::TaskAutomationUpdate {
             status: Some(TaskStatus::Done),

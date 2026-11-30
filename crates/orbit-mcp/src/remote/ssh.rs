@@ -1,12 +1,13 @@
 //! Shared SSH connection defaults for direct and federated MCP sessions.
 
-use std::fs;
-use std::path::Path;
-use std::process::Command;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text_volatile, create_private_dir_all};
 use orbit_common::fs::path::ssh_socket_dir;
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 
 /// `ConnectTimeout`: how long one TCP connect to a host may take.
 ///
@@ -17,6 +18,12 @@ use orbit_common::fs::path::ssh_socket_dir;
 /// still wins (first obtained value). A live `ControlMaster` socket makes no
 /// new connection, so warm calls are unaffected.
 const SSH_CONNECT_TIMEOUT_SECS: u64 = 5;
+
+/// Whether this SSH call shares a control connection.
+pub(crate) enum SshConnection {
+    Shared,
+    Dedicated,
+}
 
 /// Build a non-PTY transport, leaving the remote command and stdio to callers.
 ///
@@ -30,8 +37,8 @@ const SSH_CONNECT_TIMEOUT_SECS: u64 = 5;
 /// include is then a different path, the missing file is skipped, and these
 /// defaults, including the relative `%C` fallback, override an explicit
 /// opt-out. `~` has expanded from `HOME` for as long as `Include` has existed.
-pub(crate) fn ssh_command(target: &str) -> Result<Command, OrbitError> {
-    let sockets = ssh_socket_dir()?;
+pub(crate) fn ssh_command(target: &str, connection: SshConnection) -> Result<Command, OrbitError> {
+    let sockets = ssh_socket_dir(&orbit_common::Env::capture())?;
     prepare_socket_dir(&sockets).map_err(|error| {
         OrbitError::Io(format!(
             "prepare SSH socket directory '{}': {error}",
@@ -71,12 +78,14 @@ pub(crate) fn ssh_command(target: &str) -> Result<Command, OrbitError> {
         // so a relative hash also works with arbitrarily long home paths.
         command.current_dir(&sockets);
     }
-    command
-        .arg("-T")
-        .arg("-F")
-        .arg(config_file)
-        .arg("--")
-        .arg(target);
+    command.arg("-T").arg("-F").arg(config_file);
+    if matches!(connection, SshConnection::Dedicated) {
+        // This caller owns the connection and its local subprocesses.
+        command.args(["-S", "none", "-o", "ControlMaster=no"]);
+        #[cfg(unix)]
+        command.process_group(0);
+    }
+    command.arg("--").arg(target);
     Ok(command)
 }
 

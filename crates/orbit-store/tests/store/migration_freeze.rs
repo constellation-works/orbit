@@ -2,6 +2,7 @@
 //  This separate integration area guards legacy schema repair and actor data
 //  backfills; the schema golden covers the empty-database prefixes.
 
+
 fn migration_freeze_isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_MIGRATION_FREEZE_CHILD";
     if std::env::var(MARKER).as_deref() == Ok(test) {
@@ -197,9 +198,6 @@ fn actor_backfills_stamp_the_map_and_preserve_roles_and_current_rows() {
     }
 }
 
-#[path = "migration_freeze/ledger.rs"]
-mod ledger;
-
 #[test]
 fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
     if !migration_freeze_isolated(
@@ -207,7 +205,6 @@ fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
     ) {
         return;
     }
-    use orbit_store::contracts::ResourceUsageStoreBackend;
     let path = std::env::current_dir().unwrap().join("attribution.sqlite");
     drop(Store::open(&path).unwrap());
     let conn = Connection::open(&path).unwrap();
@@ -228,7 +225,7 @@ fn forecast_attribution_migrates_legacy_rows_and_reopens_idempotently() {
     let since = "2026-10-16T00:00:00Z".parse().unwrap();
     for _ in 0..2 {
         let store = Store::open(&path).unwrap();
-        let records = store.admission_forecasts(since).unwrap();
+        let records = store.read().unwrap().resource_usage().forecasts(since).unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].points[0].cpu_cores, 2.0);
         assert_eq!(records[0].baseline_cpu_cores, None);

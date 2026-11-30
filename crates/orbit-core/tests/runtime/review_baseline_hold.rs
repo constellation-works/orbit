@@ -10,9 +10,11 @@ use std::path::Path;
 
 use chrono::Utc;
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_core::{TaskComplexity, TaskStatus};
-use orbit_engine::{RuntimeHost, execute_deterministic_action};
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::execute_deterministic_action;
 use orbit_types::task::TaskDecision;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedFailures, BaselineRedHold, HostCandidateOverride,
     HostKnownRed, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, PipelineState,
@@ -149,10 +151,14 @@ fn settle_claim(fixture: &mut Fixture, command: &str, sources: &[&str]) -> Strin
 
 /// The admission snapshot's entry for the fixture's task.
 fn readiness(fixture: &Fixture) -> Value {
-    let readiness = fixture
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &fixture.runtime,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     readiness["tasks"]
         .as_array()
         .unwrap()
@@ -223,7 +229,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
 
     // The pipeline's failure handoff receives the typed refusal.
     let handoff = execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "pr_failure_handoff",
         &json!({}),
         &json!({
@@ -288,9 +294,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     );
 
     // The executor records the handoff as the run's failure activity.
-    let mut state = fixture
-        .runtime
-        .read_run_state(&run_id)
+    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
         .unwrap()
         .unwrap_or_else(|| {
             PipelineState::new(run_id.clone(), "task_pr_pipeline".into(), json!({}))
@@ -300,7 +304,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         "review_gate_settle".into(),
         handoff,
     );
-    fixture.runtime.write_run_state(&run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
 
     // The base turns green: the hold lifts, and the next delivery resumes
     // the kept candidate without implementing again.
@@ -316,13 +320,11 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         "baseline_red_hold",
         "a base where the check passes lifts the hold"
     );
-    let previous = fixture.runtime.show_job_run(&run_id).unwrap();
-    let next = fixture
-        .runtime
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
+    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -335,7 +337,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     fixture.input["job_run_id"] = json!(next.run_id);
     git(&fixture.repo, &["checkout", "--quiet", "--detach", &green]);
     let resumed = execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -366,7 +368,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         &["checkout", "--quiet", "-b", "resumed-final"],
     );
     let validated = execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_validate",
         &json!({}),
         &json!({
@@ -485,7 +487,7 @@ pub(super) fn held_on_red_base() -> (Fixture, BaselineRedHold) {
         failures: Default::default(),
     };
     let handoff = execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "pr_failure_handoff",
         &json!({}),
         &json!({
@@ -545,8 +547,7 @@ fn a_moved_base_never_runs_the_check_inside_a_snapshot() {
 
     let started = std::time::Instant::now();
     let entry = readiness(&fixture);
-    let backlog = fixture
-        .runtime
+    let backlog = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -892,7 +893,11 @@ fn a_selection_hold_lifts_only_on_a_tip_that_passes_the_selection() -> Outcome {
         &affected_check(false, ".", FAILS_BUILD),
         "base stops honouring the selection",
     );
-    match orbit_engine::baseline_hold_status(&fixture.runtime, &fixture.repo, &hold) {
+    match orbit_engine::baseline_hold_status(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &fixture.repo,
+        &hold,
+    ) {
         orbit_engine::BaselineHoldStatus::Holding(reason) => {
             assert!(reason.contains("not comparable"), "{reason}");
         }
@@ -904,7 +909,11 @@ fn a_selection_hold_lifts_only_on_a_tip_that_passes_the_selection() -> Outcome {
     );
     assert!(
         matches!(
-            orbit_engine::baseline_hold_status(&fixture.runtime, &fixture.repo, &hold),
+            orbit_engine::baseline_hold_status(
+                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+                &fixture.repo,
+                &hold
+            ),
             orbit_engine::BaselineHoldStatus::Lifted(_)
         ),
         "a tip that passes the held selection lifts the hold"
@@ -1648,11 +1657,16 @@ fn unavailable_nextest_rows_report_the_capability_and_take_no_pass_credit() {
         // Hang-guarded: a hung row is killed and fails here with the child's
         // output, instead of stalling until nextest's external termination.
         let output = orbit_common::test_env::run_child_test(&mut command, &table, logs.path());
-        orbit_common::test_env::assert_child_test_passed(
+        // The shimmed `cargo` forces a deliberate `SKIP: <row>: ... cargo-nextest ...`
+        // notice in the child; suppress only that deliberate line from outer stderr
+        // so the affected-test relay records only genuine host coverage gaps.
+        let expected_skip = format!("SKIP: {row}: ");
+        orbit_common::test_env::assert_child_test_passed_filtering(
             &table,
             output.status,
             &output.stdout,
             &output.stderr,
+            |line| !(line.starts_with(&expected_skip) && line.contains("cargo-nextest")),
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

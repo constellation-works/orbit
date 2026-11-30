@@ -1,15 +1,16 @@
 ---
 title: Automation Triggers — Design
 owner: codex
-last_updated: 2026-11-16
-last_validated: 2026-11-16
+created_date: 2026-09-05
+updated_date: 2026-11-28
+last_validated: 2026-11-28
 status: Draft
 feature: automation-triggers
 doc_role: design
 type: design
 summary: Proposed trigger contract for immutable delivery batches, separate coverage checkpoints, preparation freshness, and correlated failure triage.
 tags: [automation-triggers, scheduling, coverage, pilot, triage]
-paths: ["crates/orbit-core/src/application/routines/**", "crates/orbit-core/src/application/auto_tasks/**", "crates/orbit-store/src/contracts/**", "crates/orbit-types/src/workflow/**", "crates/orbit-core/src/adapter/engine_host/actions/**"]
+paths: ["crates/orbit-core/src/app/routine/**", "crates/orbit-core/src/app/auto_task/**", "crates/orbit-store/src/contract/**", "crates/orbit-types/src/workflow/**", "crates/orbit-core/src/adapter/engine_host/actions/**"]
 related_features: [routines, auto-tasks, review-gate, activity-job]
 related_artifacts: [ORB-11315, ORB-11314, ORB-11316]
 ---
@@ -392,6 +393,14 @@ holder, and prepare the free tasks; an all-held selection succeeds without
 agent work. A claimed member whose material changed between its claim and
 prepare is set aside as superseded on its own and claimed afresh, while its
 batch siblings are piloted.
+An operator may combine `repilot: true` with an `orbit.task.update` while a
+pilot run holds the task only when its description or acceptance criteria
+changed. The update saves the requested fields without submitting a duplicate
+run; freshness discovery selects the stale task after the current pilot
+finishes. A `context_files`-only, no-op or metadata-only update keeps the
+`PilotRunning` refusal. Selector edits do not reopen a clean assessment, so
+they cannot use this deferral; a direct `orbit.task.repilot` request likewise
+remains unavailable while the run holds the task.
 At pilot apply, a companion status-neutral fingerprint
 allows one fresh read and retry when only the task's status or a dependency's
 status changed. A dependency-only status change may then apply; a task that
@@ -406,7 +415,7 @@ prevents repeatedly edited work from starving other tasks.
 Pilot audits live in task artifacts `pilot/assessment-<operation-id>.json`.
 The single-line receipt comment carries the summary, artifact path and digest;
 readers resolve that reference and retain the legacy inline-JSON fallback.
-See [Task pilot — assessment persistence](../task-pilot/1_scope.md) for write
+See [Task pilot — assessment persistence](../task-pilot/2_design.md) for write
 ordering, evidence integrity and the mixed-version follower bridge.
 
 The prepare/apply domain boundary recomputes fingerprints and eligibility under
@@ -433,7 +442,8 @@ unresolved failed attempt, need an explicit operator request:
 `orbit task repilot <id>`, tool `orbit.task.recover` action `repilot`, task update `repilot: true`,
 or a decision option action `re_pilot`. The explicit legacy command
 `orbit run task-pilot <id>` remains supported. Pending/live pilot and delivery
-holders and owner authority guard explicit submission.
+holders and owner authority guard explicit submission, subject to the deferred
+meaning-edit behavior above.
 
 Description or acceptance-criteria edits invalidate the assessment for delivery.
 Shared admission fails closed (`pilot_assessment_stale`) and names its remedies:
@@ -553,7 +563,10 @@ separate grant; populated selectors or a successful wrapper are insufficient.
 
 A pilot warning finding (an unenforced prerequisite, a conflict, or a holding
 surface, utility or validation-tool warning) withholds a proposed task's
-promotion until an operator decides it. The `pilot_warnings_held` trigger and
+promotion. An unenforced prerequisite stops holding promotion automatically
+when its named task finishes or a dependency edge enforces it; any warnings
+that remain continue to hold promotion until an operator decides them. The
+`pilot_warnings_held` trigger and
 its seeded `pilot_warning_triage` routine are retired [ORB-22844]: a definition
 on the kind loads as retired and names the dashboard's Triage action
 (`POST /tasks/{id}/triage`), which still runs `escalation_triage_pipeline` for
@@ -728,25 +741,31 @@ and the idempotency receipt at one task-bundle boundary. `context_files` are
 optional for admission, but empty context holds no context lock. A
 single-slot local drain, an explicit ship and owner pull admit selector-free
 backlog tasks on the next pass. A local drain or discovery ship with more than
-one slot waits for an enabled task-pilot routine this host owns to prepare
-such a task (`awaiting_footprint`, bounded by the trigger's
-`max_wait_minutes + deadline_minutes` from the task's last change), then runs
-it only alone (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
-leaves the task without selectors ends the wait. An operator's `readiness-waived` tag
-waives the rule and the complexity gate: the task is admitted like ready work
-without the whole-tree reservation, holding no file lock unless it declares selectors, and counts as editing
-work in its wave ([decision](4_decisions.md#readiness-waived-is-an-operator-waiver-of-readiness-gaps))
-[ORB-25084]. A live pilot's preparation
-reservation or successful checkpoint still holds its tasks until that run
-settles.
-Local automatic admission rejects any
-still-unassessed task, including urgent security work, except
-one tagged exactly `no-diff-expected`, which is admitted without an assessment
-because an implementation lane sizes no diff for it [ORB-12118], and a backlog
-task an operator tagged `readiness-waived`, which is admitted with its
-configured or default crew [ORB-25084]; missing
-validation permission is a readiness blocker rather than a complexity or
-priority inference. The low/medium/hard examples in the activity contract are
+one slot waits for a task-pilot routine this host owns to prepare an unwaived
+task (`awaiting_footprint`, bounded by the trigger's
+`max_wait_minutes + deadline_minutes` from the task's last change). With a pilot
+enabled somewhere, an unwaived task runs only alone once no pilot here will
+supply selectors (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
+leaves the task without selectors ends the wait.
+
+The operator's `readiness-waived` tag or the absence of any enabled
+`preparation_eligible` routine waives the footprint rule and complexity gate.
+Admission gives selector-free work no file lock or whole-tree reservation, and
+counts it as editing work in its wave. Declared selectors still lock. Task
+readiness reports the waiver source, the write warning uses the same gap text,
+and the local drain records an `admitted_unprepared` history event for a task
+admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
+`orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
+report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
+multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
+preparation routine and `orbit routine enable` on the first print what changes for admission.
+A live pilot's preparation reservation or successful checkpoint still holds
+its tasks until that run settles.
+
+Local automatic admission withholds still-unassessed work unless
+`no-diff-expected` exempts it [ORB-12118] or a readiness waiver applies.
+Exempt and waived tasks use their configured or default crew. Missing
+validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
 For the routine example Core supplies a reserved `trigger_batch` input plus
@@ -907,6 +926,8 @@ to change; future implementation scope and changes to live defaults still requir
   still follow ordinary-failure handling.
 - [ORB-15191] — bounds how long multi-slot admission waits for a task pilot to prepare empty-context backlog work.
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
+- [ORB-30077] — designed the workspace-wide backlog waiver when the task pilot is off.
+- [ORB-30082] — implemented the waiver, task warnings and admission history.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.

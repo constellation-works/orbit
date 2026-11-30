@@ -1,7 +1,9 @@
 //! Durable admission for evidenced workflow infrastructure recovery.
-use crate::task::TaskHistoryEntry;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::task::TaskHistoryEntry;
 
 /// History event reserved before the single infrastructure mutation.
 pub const PR_INFRASTRUCTURE_RESERVED_EVENT: &str = "pr_infrastructure_reserved";

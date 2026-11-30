@@ -1,21 +1,15 @@
 //! A claimed leaf's known-red validation log at owner acceptance [ORB-15427].
 
-use std::collections::BTreeSet;
-
-use serde_json::json;
-
 use orbit_types::workflow::handoff::HandoffKnownRed;
 use orbit_types::workflow::{BaselineRedFailures, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation};
+use serde_json::json;
+use std::collections::BTreeSet;
 
 use super::*;
 
 /// The command whose log fails known red; the owner also requires `build`.
 const RED: &str = "test";
 const FAILURES: [&str; 2] = ["test suite::broken", "test suite::flaky"];
-
-fn failures(names: &[&str]) -> BTreeSet<String> {
-    names.iter().map(ToString::to_string).collect()
-}
 
 impl Delivery {
     /// Replace the handoff's [`RED`] log with one that failed with
@@ -123,6 +117,10 @@ impl Delivery {
             })
             .collect()
     }
+}
+
+fn failures(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(ToString::to_string).collect()
 }
 
 /// [ORB-15427] A claimed leaf's failing validation log is accepted only as

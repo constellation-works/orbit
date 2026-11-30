@@ -1,7 +1,16 @@
 //! Real held-slot admission through the public agent dispatch boundary.
-use super::*;
 use std::io::BufRead;
 use std::process::{Command, Stdio};
+
+use super::*;
+
+struct Holder(std::process::Child);
+impl Drop for Holder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 fn isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_BUILD_WAIT_FIXTURE";
@@ -28,14 +37,6 @@ fn isolated(test: &str) -> bool {
         output.stderr,
     );
     false
-}
-
-struct Holder(std::process::Child);
-impl Drop for Holder {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 fn held_slot(directory: &Path) -> Holder {

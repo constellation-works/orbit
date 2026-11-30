@@ -1,12 +1,12 @@
 //! Advisory reads of the Grok CLI account's billing window.
 
-use std::io::Read;
-use std::path::PathBuf;
-
+use orbit_common::env_vars;
 use orbit_exec::{
     EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process_streaming_stdout,
 };
 use serde_json::Value;
+use std::io::Read;
+use std::path::PathBuf;
 
 const BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const MAX_BYTES: u64 = 64 * 1024;
@@ -45,15 +45,15 @@ impl GrokUsageRequest {
                 return None;
             }
         }
-        let home = value("GROK_HOME")
+        let home = value(env_vars::GROK_HOME)
             .map(PathBuf::from)
-            .or_else(|| value("HOME").map(|home| PathBuf::from(home).join(".grok")))?;
+            .or_else(|| value(env_vars::HOME).map(|home| PathBuf::from(home).join(".grok")))?;
         // A relative root depends on the child's cwd, not the host's cwd.
         if !home.is_absolute() {
             return None;
         }
         let environment = [
-            "PATH",
+            env_vars::PATH,
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
             "HTTPS_PROXY",
@@ -71,7 +71,7 @@ impl GrokUsageRequest {
 
     /// Read only the existing CLI credential. Never refresh it, log it, put
     /// it in argv, follow redirects, or let an unavailable reading fail a run.
-    pub(super) fn read(&self) -> Option<Vec<u8>> {
+    pub(super) fn read(&self, process_env: &orbit_common::Env) -> Option<Vec<u8>> {
         let path = self.home.join("auth.json");
         if !path.metadata().ok()?.is_file() {
             return None;
@@ -131,17 +131,18 @@ impl GrokUsageRequest {
             environment_mode: EnvironmentMode::ClearAndSet(self.environment.clone()),
             debug: false,
         };
-        let (result, mut body) = run_process_streaming_stdout(&request, &NoSandbox, |stdout| {
-            let mut body = Vec::new();
-            stdout
-                .take(MAX_BYTES + 1)
-                .read_to_end(&mut body)
-                .map_err(|_| {
-                    orbit_common::OrbitError::Execution("read Grok billing".to_string())
-                })?;
-            Ok(body)
-        })
-        .ok()?;
+        let (result, mut body) =
+            run_process_streaming_stdout(process_env, &request, &NoSandbox, |stdout| {
+                let mut body = Vec::new();
+                stdout
+                    .take(MAX_BYTES + 1)
+                    .read_to_end(&mut body)
+                    .map_err(|_| {
+                        orbit_common::OrbitError::Execution("read Grok billing".to_string())
+                    })?;
+                Ok(body)
+            })
+            .ok()?;
         if !result.success || body.len() as u64 > MAX_BYTES || !body.ends_with(b"\n200") {
             return None;
         }

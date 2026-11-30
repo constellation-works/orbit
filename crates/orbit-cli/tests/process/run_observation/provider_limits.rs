@@ -1,13 +1,14 @@
 //! [ORB-14698] One seeded provider-limit store, read through every CLI
 //! surface: `run readiness` text and JSON, a pull drain's `run show` crew
 //! window, and the `doctor` and `doctor providers` provider-limits rows.
-use super::*;
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{TaskComplexity, TaskStatus, TaskType};
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};
 use toml_edit::{DocumentMut, value};
+
+use super::*;
 
 /// Claude crew `opus`, Gemini crew `gem` beside the fixture's Codex `sol`;
 /// the system and review lanes run as `opus`.
@@ -79,14 +80,14 @@ fn native_provider_usage_events_are_visible_in_readiness_and_weekly_pressure() {
     }
     let fixture = Fixture::init();
     configure_crews(&fixture);
-    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
-        orbit_core::runtime::OrbitRuntimeRoots {
+    let runtime =
+        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
             global_root: fixture.home.join(".orbit"),
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
-        },
-    )
-    .unwrap();
+        })
+        .map(orbit_core::composition::Opening::into_runtime)
+        .unwrap();
     for (provider, window, scope) in [
         ("grok", "weekly", None),
         ("antigravity", "gemini-weekly", Some("flash")),
@@ -161,14 +162,14 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         })
     })
     .unwrap();
-    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
-        orbit_core::runtime::OrbitRuntimeRoots {
+    let runtime =
+        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
             global_root: fixture.home.join(".orbit"),
             shared_root: fixture.work.join(".orbit"),
             local_root: fixture.work.join(".orbit"),
-        },
-    )
-    .unwrap();
+        })
+        .map(orbit_core::composition::Opening::into_runtime)
+        .unwrap();
     let reading_host = runtime.automation_machine_identity().unwrap();
     // Claude past the default 90% threshold, Codex well below it; Gemini
     // reports no usage at all.
@@ -279,7 +280,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         default_crew: Some("sol".into()),
         excluded: vec![],
     });
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
     let shown = fixture.json(&["run", "show", drain, "--no-reconcile", "--json"]);
     let window = &shown["crew_window"];
     let exclusion = window["excluded"]
@@ -381,20 +382,22 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
 
     // A seven-day ledger reading with a live reset still stays neutral.
     runtime
-        .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
-            agent_execution_id: None,
-            job_run_id: "pressure-ledger-fixture".into(),
-            account: None,
-            activity_id: "implement_one".into(),
-            agent: "grok".into(),
-            provider: Some("grok".into()),
-            model: None,
-            task_ids: Vec::new(),
-            trace: orbit_types::telemetry::InvocationTrace {
-                provider_cost_usd: Some(90.0),
-                ..Default::default()
+        .insert_invocation_trace_record(
+            &orbit_core::test_support::fixture_store::InvocationInsertParams {
+                agent_execution_id: None,
+                job_run_id: "pressure-ledger-fixture".into(),
+                account: None,
+                activity_id: "implement_one".into(),
+                agent: "grok".into(),
+                provider: Some("grok".into()),
+                model: None,
+                task_ids: Vec::new(),
+                trace: orbit_types::telemetry::InvocationTrace {
+                    provider_cost_usd: Some(90.0),
+                    ..Default::default()
+                },
             },
-        })
+        )
         .unwrap();
     // The same public snapshot adds pressure without changing the existing gate.
     let weekly = |provider, window: &str, used, remaining| {

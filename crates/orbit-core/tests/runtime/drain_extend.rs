@@ -5,10 +5,13 @@
 //! request is audited against the run with the old and new deadline.
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use orbit_core::application::job::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
-use orbit_core::{DrainWindowExtensionRequest, DrainWorkerLimitRequest, OrbitError, OrbitRuntime};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::{AuditEventFilter, JobRunStoreBackend};
+use orbit_common::OrbitError;
+use orbit_core::app::run::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
+use orbit_core::app::run::{DrainWindowExtensionRequest, DrainWorkerLimitRequest};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_store::contract::AuditEventFilter;
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ChildDispatch, JobRunState, PipelineState};
@@ -26,7 +29,7 @@ const WORKERS_COMPLETED_AUDIT: &str = "pipeline.run.workers.completed";
 struct Drains {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Drains {
@@ -37,7 +40,7 @@ impl Drains {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -77,9 +80,10 @@ impl Drains {
         run_id: &str,
         window: Duration,
         concurrency: Option<u32>,
-    ) -> Result<orbit_core::application::job::DrainWindowExtensionChange, OrbitError> {
-        self.runtime
-            .extend_drain_window(DrainWindowExtensionRequest {
+    ) -> Result<orbit_core::app::run::DrainWindowExtensionChange, OrbitError> {
+        orbit_core::app::run::extend_drain_window(
+            &self.runtime,
+            DrainWindowExtensionRequest {
                 run_id,
                 for_seconds: window.num_seconds() as u64,
                 max_active_leaf_runs: concurrency,
@@ -87,12 +91,13 @@ impl Drains {
                 actor: "operator",
                 source: "fixture",
                 claim_token: None,
-            })
+            },
+        )
     }
 
     /// The drain's own window answer for the deadline its loop echoes.
     fn window(&self, run_id: &str, echoed: DateTime<Utc>) -> Value {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "drain_window",
                 &json!({}),
@@ -103,7 +108,9 @@ impl Drains {
     }
 
     fn state(&self, run_id: &str) -> PipelineState {
-        self.runtime.read_run_state(run_id).unwrap().unwrap()
+        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+            .unwrap()
+            .unwrap()
     }
 
     /// Completion audits recorded against `run_id`, newest first.
@@ -113,18 +120,20 @@ impl Drains {
 
     /// Audit arguments for `tool_name` recorded against `run_id`, newest first.
     fn audits(&self, run_id: &str, tool_name: &str, status: AuditEventStatus) -> Vec<Value> {
-        self.runtime
-            .list_audit_events_filtered(&AuditEventFilter {
+        orbit_core::app::audit::list_audit_events_filtered(
+            &self.runtime,
+            &AuditEventFilter {
                 tool_name: Some(tool_name.to_string()),
                 status: Some(status),
                 job_run_id: Some(run_id.to_string()),
                 limit: 10,
                 ..AuditEventFilter::default()
-            })
-            .unwrap()
-            .iter()
-            .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
-            .collect()
+            },
+        )
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str(event.arguments_json.as_deref().unwrap()).unwrap())
+        .collect()
     }
 }
 
@@ -200,10 +209,14 @@ fn extending_a_pull_or_owner_drain_moves_the_deadline_its_window_reads_and_never
     }
 
     // Readiness reports the owner drain's extended deadline, not the stamp.
-    let readiness = drains
-        .runtime
-        .workspace_auto_readiness(&[], None, 10, &[])
-        .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &drains.runtime,
+        &[],
+        None,
+        10,
+        &[],
+    )
+    .unwrap();
     let extended = drains
         .jobs
         .list_job_runs(OWNER)
@@ -297,10 +310,14 @@ fn readiness_exposes_running_drain_task_slots_separately_from_leaf_capacity() {
         ));
     });
 
-    let readiness = drains
-        .runtime
-        .workspace_auto_readiness(&[], Some(15), 10, &[])
-        .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &drains.runtime,
+        &[],
+        Some(15),
+        10,
+        &[],
+    )
+    .unwrap();
     assert_eq!(readiness["capacity"]["drain_run_id"], drain);
     assert_eq!(readiness["capacity"]["max_active_leaf_runs"], 15);
     assert_eq!(readiness["capacity"]["drain_concurrency"], 2);
@@ -552,9 +569,9 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
 
     // Standalone resize pairing remains intact.
     let standalone = drains.running(PULL, 3600, Utc::now() + Duration::minutes(10), |_| {});
-    drains
-        .runtime
-        .set_drain_worker_limit(DrainWorkerLimitRequest {
+    orbit_core::app::run::set_drain_worker_limit(
+        &drains.runtime,
+        DrainWorkerLimitRequest {
             run_id: &standalone,
             max_active_leaf_runs: 4,
             expected_revision: None,
@@ -562,8 +579,9 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
             actor: "operator",
             source: "fixture",
             claim_token: None,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let requests = drains.audits(
         &standalone,
         WORKERS_REQUEST_AUDIT,

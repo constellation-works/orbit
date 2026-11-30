@@ -1,10 +1,9 @@
 //! Host-issued, workspace-bound application consent. No capability elevation.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// Consent record schema whose every scope is exact (`input`), unnamed and
 /// unlimited. Older binaries honor it, so the writer keeps emitting it for

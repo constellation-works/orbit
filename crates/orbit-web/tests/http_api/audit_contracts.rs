@@ -1,11 +1,14 @@
-use super::support::{Fixture, isolated};
 use axum::http::{StatusCode, header};
+use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{AutoTaskAddParams, TaskStatus};
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskType};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, JobRunState};
 use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::sync::Arc;
+
+use super::support::{Fixture, isolated};
 fn chore_params(name: &str) -> AutoTaskAddParams {
     AutoTaskAddParams {
         name: name.to_string(),
@@ -33,24 +36,56 @@ fn toggle_denies_a_caller_without_operator_capability() {
         "audit_contracts::toggle_denies_a_caller_without_operator_capability",
         || {
             let fixture = Fixture::new();
+            let params = chore_params("nightly");
+            let create_url = "/api/auto-tasks/create?workspace=ws_http_fixture";
+            let request = json!({
+                "name": params.name,
+                "description": params.description,
+                "schedule": params.schedule,
+                "template": params.template,
+                "dedupe": params.dedupe,
+                "enabled": false,
+            });
+            {
+                let operator = fixture.server(true);
+                let created = operator.send("POST", create_url, request.clone());
+                assert_eq!(created.status(), StatusCode::CREATED);
+                let saved = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                    .unwrap()
+                    .unwrap();
+                assert!(!saved.enabled);
+                assert_eq!(saved.schedule, params.schedule);
+                assert_eq!(saved.template, params.template);
+                assert_eq!(saved.description, params.description);
+                assert_eq!(saved.dedupe, params.dedupe);
+
+                let expected = orbit_core::app::auto_task::auto_task_add(&fixture.runtime, params)
+                    .unwrap_err();
+                let refused = operator.send("POST", create_url, request);
+                assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+                assert_eq!(
+                    refused.json::<Value>().unwrap()["error"],
+                    expected.to_string()
+                );
+                assert_eq!(
+                    orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
+                        .unwrap()
+                        .unwrap(),
+                    saved
+                );
+            }
             let server = fixture.server(false);
-            fixture
-                .runtime
-                .auto_task_add(chore_params("nightly"))
-                .expect("add");
             let response = server.send(
                 "POST",
                 "/api/auto-tasks/toggle?workspace=ws_http_fixture",
-                json!({"name":"nightly","expected_enabled":true,"enabled":false}),
+                json!({"name":"nightly","expected_enabled":false,"enabled":true}),
             );
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
             let json: Value = response.json().unwrap();
             assert_eq!(json["code"], "authorization_denied");
             assert_eq!(json["operation"], "auto_task.toggle");
             assert!(
-                fixture
-                    .runtime
-                    .auto_task_show("nightly")
+                !orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "nightly")
                     .unwrap()
                     .unwrap()
                     .enabled
@@ -86,7 +121,9 @@ fn require_localhost_origin_rejects_prefix_match() {
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::FORBIDDEN);
                 assert_eq!(
-                    fixture.runtime.show_job_run(&run.run_id).unwrap().state,
+                    orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
+                        .unwrap()
+                        .state,
                     JobRunState::Pending
                 );
             }
@@ -111,6 +148,117 @@ fn require_localhost_origin_rejects_forged_host_get_without_origin() {
             assert_eq!(
                 response.json::<Value>().unwrap()["error"],
                 "cross-origin requests not allowed"
+            );
+        },
+    );
+}
+
+#[test]
+fn dashboard_shell_and_assets_validate_host_and_origin() {
+    isolated(
+        "audit_contracts::dashboard_shell_and_assets_validate_host_and_origin",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.server(true);
+            // `origin` is `http://127.0.0.1:<port>`; the approved Host values reuse its port.
+            let authority = server.origin.trim_start_matches("http://").to_owned();
+            let port = authority.rsplit_once(':').unwrap().1.to_owned();
+            for route in ["/", "/static/app.js"] {
+                for host in [
+                    "attacker.example:7878",
+                    "localhost.evil.com",
+                    "localhost:not-a-port",
+                    "",
+                ] {
+                    let response = server
+                        .request("GET", route)
+                        .header("host", host)
+                        .send()
+                        .unwrap();
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::FORBIDDEN,
+                        "{route} with Host {host:?}"
+                    );
+                    assert_eq!(
+                        response.headers()["x-content-type-options"],
+                        "nosniff",
+                        "{route} with Host {host:?}"
+                    );
+                }
+                for (host, matching_origin, nonmatching_origin) in [
+                    (
+                        format!("127.0.0.1:{port}"),
+                        format!("http://127.0.0.1:{port}"),
+                        format!("http://localhost:{port}"),
+                    ),
+                    (
+                        format!("localhost:{port}"),
+                        format!("http://localhost:{port}"),
+                        format!("http://127.0.0.1:{port}"),
+                    ),
+                    (
+                        format!("[::1]:{port}"),
+                        format!("http://[::1]:{port}"),
+                        format!("http://localhost:{port}"),
+                    ),
+                ] {
+                    let response = server
+                        .request("GET", route)
+                        .header("host", &host)
+                        .send()
+                        .unwrap();
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::OK,
+                        "{route} with approved Host {host}"
+                    );
+                    let headers = response.headers();
+                    assert!(
+                        headers.contains_key(header::CONTENT_SECURITY_POLICY),
+                        "{route} keeps the dashboard CSP"
+                    );
+                    assert_eq!(headers[header::CACHE_CONTROL], "no-cache", "{route}");
+                    assert!(headers.contains_key(header::ETAG), "{route}");
+
+                    let response = server
+                        .request("GET", route)
+                        .header("host", &host)
+                        .header("origin", &matching_origin)
+                        .send()
+                        .unwrap();
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::OK,
+                        "{route} with approved Host {host} and matching Origin {matching_origin}"
+                    );
+
+                    for origin in ["null".to_owned(), nonmatching_origin] {
+                        let response = server
+                            .request("GET", route)
+                            .header("host", &host)
+                            .header("origin", &origin)
+                            .send()
+                            .unwrap();
+                        assert_eq!(
+                            response.status(),
+                            StatusCode::FORBIDDEN,
+                            "{route} with approved Host {host} and invalid or nonmatching Origin {origin}"
+                        );
+                    }
+                }
+            }
+            // reqwest always sends Host, so a request without one goes over a raw socket.
+            let mut stream = std::net::TcpStream::connect(&authority).unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            assert_eq!(
+                reply.split_whitespace().nth(1),
+                Some("403"),
+                "a request without Host is refused: {reply}"
             );
         },
     );
@@ -201,8 +349,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                     task_after_cancel.context_files,
                     vec!["file:src/candidate.rs".to_string()]
                 );
-                let policy = runtime
-                    .read_run_state(&run.run_id)
+                let policy = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
                     .expect("run state")
                     .and_then(|state| state.task_cancellation_policy)
                     .expect("durable cancellation policy");
@@ -276,6 +423,16 @@ fn dashboard_routes_emit_csp() {
         // CSS's inline tuple is the only registration not on its own line.
         routes.push("/static/dashboard.css");
         let expected = server.get("/").headers()[header::CONTENT_SECURITY_POLICY].clone();
+        let policy = expected.to_str().expect("dashboard CSP is visible ASCII");
+        // Structural safety guard: plugin iframe navigation must stay on the
+        // dashboard origin, or a sandboxed plugin page could load an external
+        // document without the frame controller tearing it down.
+        for directive in ["frame-src 'self'", "child-src 'self'"] {
+            assert!(
+                policy.contains(directive),
+                "dashboard CSP must contain `{directive}` so plugin iframe navigation to external origins fails closed"
+            );
+        }
         for route in routes {
             let response = server.get(route);
             assert_eq!(response.status(), StatusCode::OK, "{route}");
@@ -301,23 +458,26 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
             let drain = fixture.seed_run(
                 "jrun-web-local-drain",
                 "workspace_auto_pipeline",
-                orbit_core::JobRunState::Pending,
+                orbit_types::workflow::JobRunState::Pending,
             );
             let mut failed = fixture.seed_run(
                 "jrun-web-unstopped-child",
                 "task_auto_pipeline",
-                orbit_core::JobRunState::Running,
+                orbit_types::workflow::JobRunState::Running,
             );
             failed.pid = Some(server.pid());
             runtime
                 .sqlite_store()
                 .unwrap()
-                .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &failed, None)
+                .write(|tx| {
+                    tx.job_run()
+                        .put(&runtime.workspace_id().unwrap(), &failed, None)
+                })
                 .unwrap();
             let stopped = fixture.seed_run(
                 "jrun-web-stopped-child",
                 "task_auto_pipeline",
-                orbit_core::JobRunState::Pending,
+                orbit_types::workflow::JobRunState::Pending,
             );
             let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id, json!({}));
             for child in [&failed.run_id, &stopped.run_id] {
@@ -330,7 +490,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     Utc::now(),
                 ));
             }
-            runtime.write_run_state(&drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
             let response = server.send(
                 "POST",
                 &format!(
@@ -352,8 +512,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     .contains("could not confirm")
             );
             assert_eq!(
-                runtime
-                    .show_job_run(&failed.run_id)
+                orbit_core::app::run::show_job_run(&runtime, &failed.run_id)
                     .unwrap()
                     .state
                     .to_string(),

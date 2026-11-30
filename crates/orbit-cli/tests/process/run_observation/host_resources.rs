@@ -1,7 +1,8 @@
 //! Fresh CLI processes exercise the shared Mach baseline and its expiry.
-use super::{Fixture, isolated_run_observation};
 use serde_json::Value;
 use std::time::{Duration, Instant};
+
+use super::{Fixture, isolated_run_observation};
 
 fn readiness(fixture: &Fixture) -> Duration {
     let started = Instant::now();

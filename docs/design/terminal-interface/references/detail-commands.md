@@ -1,13 +1,13 @@
 ---
 type: design
 summary: "Reference: Detail Commands Behind Truncatable List Columns"
-last_updated: 2026-11-02
-last_validated: 2026-11-02
+last_updated: 2026-11-27
+last_validated: 2026-11-27
 ---
 
 # Reference: Detail Commands Behind Truncatable List Columns
 
-[specs/table-rendering.md §4](../specs/table-rendering.md) makes truncation a promise: a list command that can cut column *C* must have a named command that prints *C* in full for one record. This table records, for every list view rendered through `crates/orbit-cli/src/output/table.rs`, which columns can be truncated and where the whole value lives (ORB-10567).
+[specs/table-rendering.md §4](../specs/table-rendering.md) makes truncation a promise: a list command that can cut column *C* must have a named command that prints *C* in full for one record. This table records, for every list view rendered through `crates/orbit-cli/src/output/common/table.rs`, which columns can be truncated and where the whole value lives ([ORB-10567]).
 
 Only *flexible* columns are ever truncated — fixed columns render whole or are absent — so a view with no flexible column needs no detail counterpart. `--format json` / `--json` and plain output carry full values everywhere; human detail selectors below recover one record without terminal-width truncation.
 
@@ -63,6 +63,16 @@ Workspace doctor detail includes remediation and retains the selected check's
 failure exit status. `--check` cannot combine with `--problems` or repair flags.
 The selector chooses output after diagnostics run; it does not promise to run
 only that check or tool.
+
+The workspace doctor JSON document remains an array of check rows. Each row's
+lowercase `status` token is `error`, `warning`, `ok`, `info` or
+`skipped`; count `error` rows for failures and `warning` rows for warnings.
+NDJSON emits those rows in order followed by one
+`{"summary":{"failures":N,"warnings":N,"text":"..."}}` trailer. On a healthy or
+warning-only run neither JSON mode writes anything to stderr. When a check
+fails, both modes write the one-line count to stderr so the nonzero exit has a
+stated cause. This preserves the existing JSON array contract while giving
+NDJSON consumers direct numeric counts.
 
 Workspace doctor's full non-ok findings section already landed [ORB-14829].
 It remains available below the terminal table; `--check` also recovers ok/info

@@ -1,7 +1,3 @@
-use super::super::cleanup::{TRASH_DELETE_TIMEOUT_MS, remove_unregistered_directory};
-use super::super::path_is_registered;
-use super::paths::directory_bytes;
-use super::sweep::{NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport};
 use orbit_common::OrbitError;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness, process_is_alive};
 use orbit_types::workflow::JobRun;
@@ -10,8 +6,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::super::cleanup::{TRASH_DELETE_TIMEOUT_MS, remove_unregistered_directory};
+use super::super::path_is_registered;
+use super::paths::directory_bytes;
+use super::sweep::{NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport};
+
 const LEFTOVER_DETAIL: &str = "Git no longer listed this directory as a worktree: an earlier \
      removal failed partway. Removed the remains of the terminal run's worktree.";
+
+const TRASH_DETAIL: &str = "A timed-out worktree removal left a relocated trash directory. \
+     Removed the leftover directory.";
+
+pub(super) struct TrashDirectoryInfo {
+    pid: u32,
+    nanos: u128,
+}
 
 /// Whether a directory is what a failed `git worktree remove` leaves: Git
 /// has dropped its administrative entry, so the `.git` link is gone or names
@@ -77,14 +86,6 @@ pub(super) fn reclaim_failed_removal_leftover(
     report.action = "removed".to_string();
     report.detail = Some(LEFTOVER_DETAIL.to_string());
     Ok(report)
-}
-
-const TRASH_DETAIL: &str = "A timed-out worktree removal left a relocated trash directory. \
-     Removed the leftover directory.";
-
-pub(super) struct TrashDirectoryInfo {
-    pid: u32,
-    nanos: u128,
 }
 
 pub(super) fn parse_trash_directory(file_name: &str) -> Option<TrashDirectoryInfo> {

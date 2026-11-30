@@ -11,20 +11,18 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+use orbit_common::fs::generation::executable_generation;
+use orbit_common::test_env;
 use std::hash::{BuildHasher, RandomState};
 use std::net::SocketAddr;
 use std::path::Path;
-
-use crate::generation_fixture;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use tempfile::tempdir;
 
 use crate::bound_server::{Announcement, BoundServer};
+use crate::generation_fixture;
 use crate::web_fixture_io::{DeadlineStream, OPERATION_TIMEOUT, http_get};
-use std::time::{Duration, Instant};
-
-use orbit_common::fs::generation::executable_generation;
-use orbit_common::test_env;
-use tempfile::tempdir;
 
 #[test]
 fn a_replaced_dashboard_execs_the_installed_executable_and_keeps_serving() {

@@ -1,8 +1,9 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+//! Template context and `{{...}}` interpolation renderer for job steps; imports `orbit-common` only.
 
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub struct TemplateContext {

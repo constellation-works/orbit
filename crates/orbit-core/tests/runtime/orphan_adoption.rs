@@ -28,16 +28,18 @@ use std::sync::{Arc, Mutex};
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
 };
-use orbit_core::{OrbitRuntime, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::contracts::{
-    ExecutionClaimPhase, JobRunStepParams, JobRunStoreBackend, LocalPullPhase,
-};
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::{ExecutionClaimPhase, JobRunStepParams, LocalPullPhase};
 use orbit_tools::ToolContext;
 use orbit_types::task::ExternalRef;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     DeliveryRefusal, HeldFailure, JobRunState, JobTargetType, PipelineState,
 };
@@ -111,7 +113,8 @@ impl TaskPrForge for FakeForge {
         }
         if state.gh_blocker_reads.contains(&number) {
             drop(state);
-            return GhTaskPrForge.pull_request_blockers(_repo_root, number);
+            return GhTaskPrForge::new(&orbit_common::Env::capture())
+                .pull_request_blockers(_repo_root, number);
         }
         Ok(state.blockers.get(&number).cloned())
     }
@@ -133,7 +136,7 @@ struct Fixture {
     _root: TempDir,
     activities: std::path::PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     forge: FakeForge,
     probe: Arc<super::dispatch_admission::PressureProbe>,
 }
@@ -164,7 +167,7 @@ impl Fixture {
             .unwrap()
             .with_task_pr_forge(Arc::new(forge.clone()))
             .with_host_resource_probe(probe.clone());
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -210,7 +213,7 @@ impl Fixture {
             .insert_job_run("task_pr_pipeline", 1, Utc::now(), Some(input), None)
             .unwrap();
         self.stop_delivery(&run.run_id, &head, number, stop, code);
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task,
                 TaskAutomationUpdate {
@@ -357,7 +360,7 @@ impl Fixture {
 
     /// The drain's adoption step, as `workspace_auto_pipeline` runs it.
     fn pass(&self, drain: &str, completion: &str, auto_fix: bool) -> Value {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .run_deterministic(
                 "adopt_orphaned_deliveries",
                 &json!({}),
@@ -458,7 +461,9 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     let adopted = fx.pass(&drain, "done", true);
     assert_eq!(adopted["adopted"].as_array().unwrap().len(), 1, "{adopted}");
     let resumed = fx.retries(&run).pop().unwrap();
-    let state = fx.runtime.read_run_state(&resumed.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &resumed.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(
@@ -502,7 +507,7 @@ fn runs_that_no_longer_own_an_open_pull_request_are_left_alone() {
     // Its task moved on: an operator sent it back to the backlog.
     let (moved_task, moved, moved_head) = fx.dead_leaf(Some(22));
     fx.forge.open(22, &moved_head);
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &moved_task,
             TaskAutomationUpdate {

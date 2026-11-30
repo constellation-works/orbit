@@ -1,5 +1,7 @@
 //! Evidence emitted at the actual file mutation, including runtime-free init.
 
+use orbit_common::Env;
+use std::ffi::OsStr;
 use std::panic::Location;
 use std::path::Path;
 
@@ -11,6 +13,7 @@ pub(super) fn record_config_write(
     target: &Path,
     action: &str,
     servers: serde_json::Value,
+    env: &Env,
 ) {
     tracing::info!(
         target: "orbit::mcp_config",
@@ -20,8 +23,8 @@ pub(super) fn record_config_write(
         caller = %Location::caller(),
         action,
         pid = std::process::id(),
-        run_id = std::env::var("ORBIT_RUN_ID").ok().as_deref(),
-        activity_id = std::env::var("ORBIT_ACTIVITY_ID").ok().as_deref(),
+        run_id = env.orbit_run_id().and_then(OsStr::to_str),
+        activity_id = env.orbit_activity_id().and_then(OsStr::to_str),
         cwd = ?std::env::current_dir().ok(),
         args = ?std::env::args_os().collect::<Vec<_>>(),
         server_args = %servers,

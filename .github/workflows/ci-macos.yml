@@ -18,7 +18,7 @@ on:
 # run, while the newest commit always does. This bounds the queue on the two
 # macOS runners. A workflow_dispatch run instead gets a group per run, so a
 # deploy-candidate dispatch for a chosen SHA is never queued behind, replaced
-# or cancelled by later agent-main pushes (see docs/DEVELOPMENT.md, Hosted CI).
+# or cancelled by later agent-main pushes (see docs/development/hosted-ci.md).
 # Ordinary pushes keep the exact group below; no extra macOS push runs are added.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('run-{0}', github.run_id) || github.ref }}
@@ -238,7 +238,7 @@ jobs:
       - name: Run portable process-boundary tests
         run: |
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked update:: --test process
-          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cmd -p orbit-cli --locked --lib update::tests::converge::
+          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::update::tests::converge::
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked run_observation:: --test process
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked web_serve_handover:: --test process
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked mcp_roundtrip::upgrade:: --test mcp
@@ -250,8 +250,8 @@ jobs:
       - name: Run process identity and job-run owner tests
         run: |
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-common -p orbit-cli --locked --lib process::tests::identity -- --nocapture # check-ci-macos: darwin-only
-          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib application::job::run::tests::owner -- --nocapture
-          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib application::job::run::tests::actions -- --nocapture
+          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::run::record::tests::owner -- --nocapture
+          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::run::record::tests::actions -- --nocapture
 
       - name: Run macOS plugin fetch refusal
         run: python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --test runtime a_fetch_phase_is_refused_on_macos -- --nocapture # check-ci-macos: darwin-only

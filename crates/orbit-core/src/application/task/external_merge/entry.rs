@@ -1,14 +1,12 @@
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, TaskStatus};
 use std::cell::OnceCell;
 
-use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
-
-use crate::OrbitRuntime;
-use crate::application::task::TaskListFilter;
-use crate::application::task::TaskWorkspaceAutoPort;
-
-use super::model::{ExternalMergeSettlement, SETTLEABLE_STATUSES};
+use super::model::{BacklogDelivery, ExternalMergeSettlement, SETTLEABLE_STATUSES};
 use super::{candidate, refusal};
+use crate::OrbitRuntime;
+use crate::application::task::TaskWorkspaceAutoPort;
+use crate::application::task::{TaskJobPort, TaskListFilter};
 
 impl OrbitRuntime {
     /// Settle every task whose delivery PR is among the forge's most recently
@@ -18,7 +16,7 @@ impl OrbitRuntime {
         &self,
     ) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
         self.ensure_coordination_task_write_permitted()?;
-        let carried = self.live_leaf_task_ids()?;
+        let carried = crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?;
         let mut candidates = Vec::new();
         let mut claims_cache = None;
         for status in SETTLEABLE_STATUSES {
@@ -34,7 +32,7 @@ impl OrbitRuntime {
             return Ok(Vec::new());
         }
 
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let merged = forge.merged_pull_requests(&repo_root)?;
         let authors = OnceCell::new();
@@ -78,32 +76,32 @@ impl OrbitRuntime {
         actor: Option<&str>,
     ) -> Result<ExternalMergeSettlement, OrbitError> {
         self.ensure_coordination_task_write_permitted()?;
-        let carried = self.live_leaf_task_ids()?;
+        let carried = crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?;
         let task = self.get_task(id)?;
         let candidate = self
             .settlement_candidate(task, &carried)
             .map_err(|reason| refusal::refused(id, &reason))?;
 
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let mut fetched = Vec::new();
         for number in candidate.pr_numbers() {
             fetched.extend(forge.merged_pull_request(&repo_root, number)?);
         }
         let Some(landing) = self.delivery_merge(&candidate, &fetched, &OnceCell::new())? else {
-            let reason = match &candidate.revoked {
-                Some(revoked) => candidate::revoked_handoff_unmerged(
-                    &self
-                        .context
-                        .settings()
-                        .pr_settings()
-                        .conventions
-                        .branch_name,
+            let reason = match (&candidate.revoked, candidate.backlog_delivery) {
+                (Some(revoked), _) => candidate::revoked_handoff_unmerged(
+                    &self.settings().pr_settings().conventions.branch_name,
                     revoked,
                     fetched.first(),
                     id,
                 ),
-                None => format!(
+                (None, Some(BacklogDelivery::OwnerPublication(number))) => {
+                    format!(
+                        "pull request #{number} has no merge matching its preserved publication"
+                    )
+                }
+                (None, _) => format!(
                     "none of its delivery pull requests is merged into its target branch {}",
                     self.delivery_target_branch(&candidate.task)
                 ),
@@ -113,19 +111,42 @@ impl OrbitRuntime {
         self.write_settlement_as(&candidate, &landing, actor)
     }
 
+    pub(super) fn backlog_delivery(&self, task: &Task) -> Result<BacklogDelivery, OrbitError> {
+        // The indexed envelope is enough to skip owner runs without a recorded
+        // PR. The preservation check hydrates only tasks with a matching record.
+        if task.github_pr_number().is_some()
+            && let Some(number) =
+                crate::app::port::TaskJob(self).preserved_owner_settlement_pr(task)?
+        {
+            return Ok(BacklogDelivery::OwnerPublication(number));
+        }
+        if let Some(receipt) = self.handoff_receipt(task)?
+            && super::super::requeue::current_run_requeue_stands(
+                task,
+                &self.get_task_history(&task.id)?,
+            )
+            && self
+                .get_task(&task.id)?
+                .spec_digest_matches(&receipt.task_spec_digest)
+            && let Ok(number) = receipt.pull_request.parse()
+        {
+            return Ok(BacklogDelivery::FailureHandoff(number));
+        }
+        Err(OrbitError::InvalidInput(
+            "backlog task has no preserved delivery requeue".into(),
+        ))
+    }
+
     /// Tasks in `status` that external-merge settlement may consider.
     ///
     /// Backlog is the whole drain population, and a backlog task settles only
-    /// when a failure handoff preserved its run. Listing it through the index
+    /// when a requeue preserved its delivery. Listing it through the index
     /// envelopes avoids a bundle read per backlog task on every admission
-    /// pass; the body is read later, and only when that receipt exists.
+    /// pass; the body is read later, and only when preservation evidence exists.
     /// The other settleable statuses stay on the hydrated list: each is a
     /// task a run is already touching, and settlement reads fields the
     /// envelope does not carry.
-    fn settleable_tasks(
-        &self,
-        status: TaskStatus,
-    ) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
+    fn settleable_tasks(&self, status: TaskStatus) -> Result<Vec<Task>, OrbitError> {
         if status != TaskStatus::Backlog {
             return self.stores().tasks().list_tasks_filtered(
                 Some(status),

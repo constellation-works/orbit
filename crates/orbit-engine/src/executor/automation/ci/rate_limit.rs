@@ -13,11 +13,10 @@
 //! `<data root>/state/ci_failure_sweep/rate_limit.json`, so a sweep that
 //! starts before it reads nothing from GitHub and defers again.
 
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
-
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use super::super::read_throttle::{read_not_before, rfc3339_ms};
 use super::query::{AuthStatus, CiQueries, LogScope, RemoteBranchHeads, RunLog};

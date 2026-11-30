@@ -4,7 +4,7 @@
 //! This is the persisted shape only. The expression language, its schema,
 //! the load-time checker and the edge rules live in `orbit-automation`. Task
 //! and workspace conditions fire on the workspace owner; host and file scopes
-//! parse and are refused (`docs/design/condition-triggers/1_scope.md`).
+//! parse and are refused (`docs/design/condition-triggers/2_design.md`).
 
 use serde::{Deserialize, Serialize};
 
@@ -152,22 +152,6 @@ pub struct ConditionTrigger {
     /// File scope with `group_by: stem` only: the group's settle window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_settle_seconds: Option<u64>,
-}
-
-const fn default_fires_per_hour() -> u32 {
-    DEFAULT_CONDITION_FIRES_PER_HOUR
-}
-
-const fn default_fires_per_day() -> u32 {
-    DEFAULT_CONDITION_FIRES_PER_DAY
-}
-
-const fn default_max_matches() -> u32 {
-    DEFAULT_CONDITION_MAX_MATCHES
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
 }
 
 impl ConditionTrigger {
@@ -349,4 +333,20 @@ impl ScheduleGuard {
         }
         Ok(())
     }
+}
+
+const fn default_fires_per_hour() -> u32 {
+    DEFAULT_CONDITION_FIRES_PER_HOUR
+}
+
+const fn default_fires_per_day() -> u32 {
+    DEFAULT_CONDITION_FIRES_PER_DAY
+}
+
+const fn default_max_matches() -> u32 {
+    DEFAULT_CONDITION_MAX_MATCHES
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }

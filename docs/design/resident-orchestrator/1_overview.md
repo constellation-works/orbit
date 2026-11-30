@@ -1,17 +1,18 @@
 ---
 title: Resident Orchestrator — Overview
 owner: claude
-last_updated: 2026-11-08
-last_validated: 2026-11-20
+created_date: 2026-07-17
+updated_date: 2026-11-27
+last_validated: 2026-11-27
 status: Draft
 stage: building
-next: "Re-file the slice 10 pilot (ORB-21251 archived 2026-11-03, not done) once a bounded mandate with an operator authority grant and a manager session is ready"
+next: "Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready"
 feature: resident-orchestrator
 doc_role: overview
 type: design
 summary: "One manager session is the human's front door; each mandate gets a resident orchestrator that runs as bounded, checkpointed Orbit activity cycles on the existing clock, coordination only"
 tags: [resident-orchestrator, operator-attention, human-decision-channel, routines, fleet-notices]
-paths: ["crates/orbit-core/src/application/resident/**", "crates/orbit-core/assets/jobs/**", "crates/orbit-core/assets/activities/**", "crates/orbit-types/src/workflow/automation/members.rs"]
+paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**", "crates/orbit-core/assets/activities/**", "crates/orbit-types/src/workflow/automation/members.rs"]
 related_features: [routines, condition-triggers, activity-job, human-decision-channel, operator-attention, fleet-notices, mid-run-steering, decision-assistance]
 related_artifacts: [ORB-21229, ORB-12488, ORB-21164, ORB-21207, ORB-21178]
 ---
@@ -38,7 +39,7 @@ records that design, why it failed and how this one differs.
 
 ## 1. Motivation
 
-Today every orchestration mandate lives in an open interactive chat. ORB-21178 is an example: the
+Today every orchestration mandate lives in an open interactive chat. [ORB-21178] is an example: the
 scribe v2 delivery in ws_orbit-office. Orbit holds the durable record, the `[orchestration]`
 assignment task, but the loop that drives it is improvised in the chat:
 
@@ -54,11 +55,11 @@ opened."
 
 Two things push this into Orbit rather than into a constellation script. First, the parts already
 exist: the clock and routines ([routines](../routines/1_overview.md)), typed state triggers and
-condition triggers ([condition-triggers](../condition-triggers/1_scope.md)), the activity and job
+condition triggers ([condition-triggers](../condition-triggers/1_overview.md)), the activity and job
 machinery ([activity-job](../activity-job/1_overview.md)), the human decision channel
-([human-decision-channel](../human-decision-channel/1_scope.md)), fleet notices
-([fleet-notices](../fleet-notices/1_overview.md)) and `orbit attention`
-([operator-attention](../operator-attention/1_overview.md)). A resident is a composition of those,
+([human-decision-channel](../human-decision-channel/1_overview.md)), fleet notices
+([fleet-notices](../fleet-notices/1_overview.md), [ORB-21207]) and `orbit attention`
+([operator-attention](../operator-attention/1_overview.md), [ORB-21164]). A resident is a composition of those,
 plus a mandate record, a checkpoint contract and an authority boundary. Second, authority has to be
 enforced by core, not by a prompt: a resident that may dispatch but not merge must be unable to
 call the merge tool.
@@ -78,7 +79,7 @@ resident that quietly works around a gap hides it. The evolution loop
   workspaces, crew and cadence, held as a versioned artifact on an `[orchestration]` assignment
   task ([specs/mandate-and-authority.md](./specs/mandate-and-authority.md)).
 - **Authority** — the rights a mandate grants (`dispatch`, `promote`, `merge`, `plugin_upgrade`,
-  `refresh`)
+  `refresh`, `recover`, `promote_held`)
   over its covered workspaces. Only the human widens it; anyone may narrow it.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.

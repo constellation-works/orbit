@@ -1,11 +1,11 @@
+use clap::{Args, ValueEnum};
+use orbit_core::Core;
+use orbit_core::app::task::{self, Command, Outcome};
+use orbit_core::app::task::{ImportAction, ImportConflictPolicy};
+use serde_json::json;
 use std::path::PathBuf;
 
-use clap::{Args, ValueEnum};
-use orbit_core::OrbitRuntime;
-use orbit_core::application::task_bundle::migration::{ImportAction, ImportConflictPolicy};
-use serde_json::json;
-
-use crate::command::{CommandOut, Execute, Payload};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 /// `orbit task import` — import task bundles from a tar.zst archive.
 #[derive(Args)]
@@ -23,50 +23,17 @@ pub struct TaskImportArgs {
     pub on_conflict: ConflictArg,
 }
 
-/// CLI spelling of [`ImportConflictPolicy`].
-#[derive(Copy, Clone, Debug, ValueEnum)]
-pub enum ConflictArg {
-    /// Allocate a fresh local id for colliding tasks and rewrite references.
-    Renumber,
-    /// Leave the local task and drop the incoming one.
-    Skip,
-    /// Abort the whole import on the first collision.
-    Fail,
-    /// Trust the host that minted the id: replace a colliding task whose id
-    /// prefix is foreign, keep a colliding task under this host's prefix, and
-    /// never renumber. Safe to re-run.
-    OwnerWins,
-}
-
-impl From<ConflictArg> for ImportConflictPolicy {
-    fn from(value: ConflictArg) -> Self {
-        match value {
-            ConflictArg::Renumber => ImportConflictPolicy::Renumber,
-            ConflictArg::Skip => ImportConflictPolicy::Skip,
-            ConflictArg::Fail => ImportConflictPolicy::Fail,
-            ConflictArg::OwnerWins => ImportConflictPolicy::OwnerWins,
-        }
-    }
-}
-
-fn action_label(action: ImportAction) -> &'static str {
-    match action {
-        ImportAction::Kept => "kept",
-        ImportAction::Renumbered => "renumbered",
-        ImportAction::AlreadyPresent => "already-present",
-        ImportAction::SkippedConflict => "skipped",
-        ImportAction::Updated => "updated",
-        ImportAction::SkippedLocalOwned => "skipped-local-owned",
-    }
-}
-
-impl Execute for TaskImportArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let outcome = runtime.import_tasks(
-            &self.archive,
-            self.task_workspace.as_deref(),
-            self.on_conflict.into(),
-        )?;
+impl ExecuteCore for TaskImportArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let outcome = task::exec(
+            core,
+            Command::Import {
+                archive: self.archive,
+                task_workspace: self.task_workspace,
+                on_conflict: self.on_conflict.into(),
+            },
+        )
+        .and_then(Outcome::into_imported)?;
 
         let tasks: Vec<_> = outcome
             .tasks
@@ -113,5 +80,42 @@ impl Execute for TaskImportArgs {
             lines.push(format!("  id mapping written to {}", path.display()));
         }
         Ok(Payload::detail(doc, lines.join("\n")).into())
+    }
+}
+
+/// CLI spelling of [`ImportConflictPolicy`].
+#[derive(Copy, Clone, Debug, ValueEnum)]
+pub enum ConflictArg {
+    /// Allocate a fresh local id for colliding tasks and rewrite references.
+    Renumber,
+    /// Leave the local task and drop the incoming one.
+    Skip,
+    /// Abort the whole import on the first collision.
+    Fail,
+    /// Trust the host that minted the id: replace a colliding task whose id
+    /// prefix is foreign, keep a colliding task under this host's prefix, and
+    /// never renumber. Safe to re-run.
+    OwnerWins,
+}
+
+impl From<ConflictArg> for ImportConflictPolicy {
+    fn from(value: ConflictArg) -> Self {
+        match value {
+            ConflictArg::Renumber => ImportConflictPolicy::Renumber,
+            ConflictArg::Skip => ImportConflictPolicy::Skip,
+            ConflictArg::Fail => ImportConflictPolicy::Fail,
+            ConflictArg::OwnerWins => ImportConflictPolicy::OwnerWins,
+        }
+    }
+}
+
+fn action_label(action: ImportAction) -> &'static str {
+    match action {
+        ImportAction::Kept => "kept",
+        ImportAction::Renumbered => "renumbered",
+        ImportAction::AlreadyPresent => "already-present",
+        ImportAction::SkippedConflict => "skipped",
+        ImportAction::Updated => "updated",
+        ImportAction::SkippedLocalOwned => "skipped-local-owned",
     }
 }

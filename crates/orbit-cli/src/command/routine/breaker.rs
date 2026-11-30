@@ -1,24 +1,32 @@
-use std::path::Path;
-
-use crate::command::{CommandOut, Payload};
 use clap::{Args, Subcommand};
 use orbit_cmd::registry_routines::routine_statuses;
-use orbit_core::OrbitError;
-use orbit_core::application::routines::{
+use orbit_common::OrbitError;
+use orbit_core::app::routine::{
     RoutineBreakerAction, RoutineEditRefusal, control_listed_routine_breaker,
 };
 use serde_json::json;
+use std::path::Path;
+
+use crate::command::{CommandOut, Payload};
 
 #[derive(Args)]
 #[command(
     arg_required_else_help = true,
     subcommand_required = true,
-    after_help = "After 3 fires in a row fail with the same error class, the scheduler\n\
-                  stops firing the routine on this host. It tries one trial fire after a\n\
-                  backoff that grows each time a trial fails (15 minutes up to 4 hours),\n\
-                  or at the first tick after Orbit is upgraded; a successful trial\n\
-                  closes the breaker. Breakers are host-local, and every trip, trial,\n\
-                  reset and bypass is recorded (see `orbit routine show <name>`)."
+    after_help = "A tripped breaker stops the routine on this host until reset, a successful \
+                  trial, or one bypass. Breakers are host-local.\n\n\
+                  Examples:\n  \
+                  orbit routine breaker reset <name>\n  \
+                  orbit routine breaker bypass <name>",
+    after_long_help = "After repeated fires fail with the same error class, the scheduler \
+                       stops firing the routine on this host. A successful trial closes the \
+                       breaker. Breakers are host-local, and every trip, trial, reset and \
+                       bypass is recorded (`orbit routine show <name>`).\n\n\
+                       The trip count and the backoff: installed orbit-setup skill \
+                       `references/automation-scheduler.md`.\n\n\
+                       Examples:\n  \
+                       orbit routine breaker reset <name>\n  \
+                       orbit routine breaker bypass <name>"
 )]
 pub struct RoutineBreakerArgs {
     #[command(subcommand)]
@@ -66,15 +74,22 @@ impl RoutineBreakerArgs {
         // The shared routine selection; a breaker is host-local, so no source
         // workspace narrows it. A misspelt name is refused rather than
         // reported as not tripped.
-        let changed =
-            control_listed_routine_breaker(global_root, &report, &name, None, action, "human")?
-                .map_err(|refusal| match refusal {
-                    RoutineEditRefusal::NotFound { .. } => OrbitError::InvalidInput(format!(
-                        "no routine named '{name}' (see `orbit routine list`)"
-                    )),
-                    other => other.into(),
-                })?
-                .changed();
+        let changed = control_listed_routine_breaker(
+            orbit_core::app::workspace::store_opener(),
+            global_root,
+            &report,
+            &name,
+            None,
+            action,
+            "human",
+        )?
+        .map_err(|refusal| match refusal {
+            RoutineEditRefusal::NotFound { .. } => OrbitError::InvalidInput(format!(
+                "no routine named '{name}' (see `orbit routine list`)"
+            )),
+            other => other.into(),
+        })?
+        .changed();
         let text = match (action, changed) {
             (RoutineBreakerAction::Reset, true) => {
                 format!("reset the breaker of '{name}'; it fires as scheduled again")

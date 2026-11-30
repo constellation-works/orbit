@@ -23,6 +23,12 @@ Options:
       --tag <TAGS>
           Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected
 
+      --hold-reason <REASON>
+          Reason to keep the task out of automatic drains. Use with --hold-until
+
+      --hold-until <CONDITION>
+          Condition for releasing the hold. Use with --hold-reason
+
       --required-tools <REQUIRED_TOOLS>
           Exact canonical tool names the task adds to its agent activity baseline
 

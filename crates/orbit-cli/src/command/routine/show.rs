@@ -1,15 +1,16 @@
-use std::path::Path;
-
-use crate::command::{CommandOut, Payload};
 use clap::Args;
 use orbit_cmd::registry_routines::routine_statuses;
-use orbit_core::OrbitError;
-use orbit_core::application::routines::{
+use orbit_common::OrbitError;
+use orbit_core::app::routine::{
     FireField, OwnerOnlyRoutine, RetiredRoutine, RoutineField, RoutineStatusReport, project_fire,
     recent_fires, routine_breaker_events,
 };
 use orbit_types::workflow::automation::members::BatchMember;
 use serde_json::{Map, Value, json};
+use std::path::Path;
+
+use crate::command::{CommandOut, Payload};
+use crate::output::common::timestamp::short_utc_str;
 
 const RECENT_FIRE_LIMIT: usize = 10;
 const BREAKER_EVENT_LIMIT: usize = 10;
@@ -79,8 +80,10 @@ impl RoutineShowArgs {
                 self.name
             )));
         };
-        let fires = recent_fires(global_root, &self.name, RECENT_FIRE_LIMIT)?;
-        let breaker_events = routine_breaker_events(global_root, &self.name, BREAKER_EVENT_LIMIT)?;
+        let opener = orbit_core::app::workspace::store_opener();
+        let fires = recent_fires(opener, global_root, &self.name, RECENT_FIRE_LIMIT)?;
+        let breaker_events =
+            routine_breaker_events(opener, global_root, &self.name, BREAKER_EVENT_LIMIT)?;
         let definition = &status.routine.definition;
 
         let mut doc = Map::new();
@@ -163,8 +166,8 @@ impl RoutineShowArgs {
                 "Trigger: cron \"{}\" (missed_run: {})",
                 definition.trigger.cron,
                 match definition.trigger.missed_run {
-                    orbit_core::MissedRunPolicy::CatchUpOnce => "catch_up_once",
-                    orbit_core::MissedRunPolicy::Skip => "skip",
+                    orbit_types::workflow::MissedRunPolicy::CatchUpOnce => "catch_up_once",
+                    orbit_types::workflow::MissedRunPolicy::Skip => "skip",
                 }
             );
         }
@@ -182,8 +185,8 @@ impl RoutineShowArgs {
             definition.policy.retries.max,
             definition.policy.retries.backoff_minutes,
             match definition.policy.overlap {
-                orbit_core::OverlapPolicy::Forbid => "forbid",
-                orbit_core::OverlapPolicy::Allow => "allow",
+                orbit_types::workflow::OverlapPolicy::Forbid => "forbid",
+                orbit_types::workflow::OverlapPolicy::Allow => "allow",
             }
         );
         let _ = writeln!(
@@ -193,7 +196,7 @@ impl RoutineShowArgs {
             status
                 .paused_at
                 .as_deref()
-                .map(|at| format!("yes (since {at})"))
+                .map(|at| format!("yes (since {})", short_utc_str(at)))
                 .unwrap_or_else(|| "no".to_string())
         );
         let _ = writeln!(
@@ -207,7 +210,10 @@ impl RoutineShowArgs {
             let _ = writeln!(
                 out,
                 "Next due: {}",
-                status.next_due.as_deref().unwrap_or("unknown")
+                status
+                    .next_due
+                    .as_deref()
+                    .map_or_else(|| "unknown".to_string(), short_utc_str)
             );
         }
         if let Some(notice) = super::list::tripped_notice(status) {
@@ -234,7 +240,11 @@ impl RoutineShowArgs {
                 let _ = writeln!(
                     out,
                     "  [{}] {} by {}{}{}",
-                    event.event, event.at, event.actor, detail, run
+                    event.event,
+                    short_utc_str(&event.at),
+                    event.actor,
+                    detail,
+                    run
                 );
             }
         }
@@ -257,7 +267,7 @@ impl RoutineShowArgs {
                     out,
                     "  [{}] slot {} attempt {}{}{}",
                     fire.state.as_str(),
-                    fire.slot,
+                    short_utc_str(&fire.slot),
                     fire.attempt,
                     run,
                     detail

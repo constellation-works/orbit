@@ -56,6 +56,47 @@ fn storage_classification_keeps_each_layer_message() {
 }
 
 #[test]
+fn every_task_pilot_refusal_code_classifies_as_expected() {
+    use orbit_common::TaskPilotRefusalCode;
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::telemetry::incident::FailureClass;
+    use orbit_types::telemetry::incident::classify_failure;
+
+    // Adding a variant stops the match below from compiling. Add the new code
+    // to both the match and this list; the match cannot update the list itself.
+    let codes = [
+        TaskPilotRefusalCode::UnsupportedStatus,
+        TaskPilotRefusalCode::HumanCrew,
+        TaskPilotRefusalCode::AlreadyRunning,
+        TaskPilotRefusalCode::DeliveryRunning,
+        TaskPilotRefusalCode::ReplicaCheckout,
+        TaskPilotRefusalCode::NoDiffTask,
+    ];
+    for code in codes {
+        match code {
+            TaskPilotRefusalCode::UnsupportedStatus
+            | TaskPilotRefusalCode::HumanCrew
+            | TaskPilotRefusalCode::AlreadyRunning
+            | TaskPilotRefusalCode::DeliveryRunning
+            | TaskPilotRefusalCode::ReplicaCheckout
+            | TaskPilotRefusalCode::NoDiffTask => {}
+        }
+        // The audit row stores the rendered refusal, so classify that text.
+        let rendered =
+            OrbitError::task_pilot_refused(code, "task ORB-30519 was refused").to_string();
+        assert_eq!(
+            classify_failure(
+                "orbit.task.repilot",
+                AuditEventStatus::Failure,
+                Some(&rendered)
+            ),
+            FailureClass::Expected,
+            "a typed task-pilot refusal must classify as expected: {rendered}"
+        );
+    }
+}
+
+#[test]
 fn timeout_is_the_variant_not_the_words() {
     let timeout = OrbitError::ExecutionTimeout {
         timeout_ms: 5,
@@ -317,6 +358,52 @@ fn source_repair_reader_next_step_follows_the_cause_it_names() {
         shown.line,
         "source repair refused: pull request #12 is not open, or the forge cannot report its required checks. Requeue when the pull request is open and its required checks pass."
     );
+}
+
+/// A requeue cannot resume a conflicting pull request and a rework-field
+/// submit is refused on a state that takes none: each line names the source
+/// repair route that works, never a requeue that the conflict itself refuses.
+#[test]
+fn source_repair_reader_conflict_and_rework_lines_name_the_working_route() {
+    let conflict = "invalid input: source repair refused: pull request #17 conflicts with its \
+         base. Nothing was changed. A requeue cannot resume a conflicting pull request.";
+    let shown = orbit_common::source_repair_reader_text(conflict).expect("conflict refusal");
+    assert_eq!(
+        shown.line,
+        "source repair refused: pull request #17 conflicts with its base. Resolve the conflict with explicit source repair (inspect, then submit)."
+    );
+
+    let rework_conflict = "invalid input: source repair refused: pull request #17 conflicts with \
+         its base. Nothing was changed. Resolve the conflict with explicit source repair on run \
+         `jrun-1`: `orbit.run` action `resume` with `source_repair` action `inspect`, then \
+         `submit` with `request_key`, `diagnosis`, `unmet_acceptance`, and `policy_digest`.";
+    let shown =
+        orbit_common::source_repair_reader_text(rework_conflict).expect("rework conflict refusal");
+    assert_eq!(
+        shown.line,
+        "source repair refused: pull request #17 conflicts with its base. Resolve the conflict with explicit source repair (inspect, then submit with unmet_acceptance and policy_digest)."
+    );
+
+    let unavailable_conflict = "invalid input: source repair refused: pull request #17 conflicts \
+         with its base. Nothing was changed. A requeue cannot resume a conflicting pull request, \
+         and explicit source repair on run `jrun-1` is unavailable while this task is `blocked` \
+         for a `success` run.";
+    let shown = orbit_common::source_repair_reader_text(unavailable_conflict)
+        .expect("unavailable conflict refusal");
+    assert_eq!(
+        shown.line,
+        "source repair refused: pull request #17 conflicts with its base. Explicit source repair is unavailable in this state; discard the candidate to rerun fresh."
+    );
+
+    let rework = "job validation failed: source repair refused: publication rework fields do not \
+         authorize this source state; resubmit without unmet_acceptance and policy_digest, which \
+         apply only to a successful or kept inline publication";
+    let shown = orbit_common::source_repair_reader_text(rework).expect("rework refusal");
+    assert_eq!(
+        shown.line,
+        "source repair refused: publication rework fields do not authorize this source state. Resubmit without unmet_acceptance and policy_digest."
+    );
+    assert_eq!(shown.detail, rework);
 }
 
 /// A terminal record whose worker is not conclusively gone refuses with

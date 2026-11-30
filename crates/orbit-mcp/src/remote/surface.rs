@@ -1,12 +1,11 @@
 //! Canonical MCP definitions assembled from their owning registries.
 
+use orbit_types::tool::{McpToolDefinition, McpToolDefinitionError};
 use std::sync::{Arc, OnceLock};
 
-use orbit_types::tool::{McpToolDefinition, McpToolDefinitionError};
+static CANONICAL_DEFINITIONS: OnceLock<Arc<CanonicalDefinitions>> = OnceLock::new();
 
 type CanonicalDefinitions = Result<Arc<Vec<McpToolDefinition>>, McpToolDefinitionError>;
-
-static CANONICAL_DEFINITIONS: OnceLock<Arc<CanonicalDefinitions>> = OnceLock::new();
 
 pub fn canonical_mcp_tool_definitions() -> Result<Vec<McpToolDefinition>, McpToolDefinitionError> {
     cached_canonical_mcp_tool_definitions().map(|definitions| definitions.as_ref().clone())

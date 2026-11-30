@@ -8,51 +8,6 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 #[cfg(unix)]
 const PRIVATE_DIR_MODE: u32 = 0o700;
 
-/// Creates a directory tree for secret-bearing Orbit state.
-///
-/// On Unix, every directory this call creates is immediately restricted to the
-/// current user (`0o700`) instead of relying on the process umask. Existing
-/// directories are left unchanged so callers do not unexpectedly chmod a
-/// workspace root or home directory.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "non-Unix fallback for the private-directory helper; Unix uses an explicit owner-only mode"
-)]
-pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        create_private_dir_all_unix(path)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(path)
-    }
-}
-
-/// Creates one secret-bearing Orbit state directory without relying on umask.
-///
-/// Unlike [`create_private_dir_all`], this preserves [`fs::create_dir`]'s
-/// exclusive-create behavior and returns `AlreadyExists` for an existing path.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "non-Unix fallback for the private-directory helper; Unix uses an explicit owner-only mode"
-)]
-pub fn create_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-        let mut builder = fs::DirBuilder::new();
-        builder.mode(PRIVATE_DIR_MODE);
-        builder.create(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIR_MODE))
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir(path)
-    }
-}
-
 /// Why [`create_private_dir_chain`] refused a directory chain.
 #[derive(Debug)]
 pub enum PrivateDirError {
@@ -135,6 +90,51 @@ impl std::error::Error for PrivateDirError {
             Self::Io { source, .. } => Some(source),
             _ => None,
         }
+    }
+}
+
+/// Creates a directory tree for secret-bearing Orbit state.
+///
+/// On Unix, every directory this call creates is immediately restricted to the
+/// current user (`0o700`) instead of relying on the process umask. Existing
+/// directories are left unchanged so callers do not unexpectedly chmod a
+/// workspace root or home directory.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "non-Unix fallback for the private-directory helper; Unix uses an explicit owner-only mode"
+)]
+pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        create_private_dir_all_unix(path)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(path)
+    }
+}
+
+/// Creates one secret-bearing Orbit state directory without relying on umask.
+///
+/// Unlike [`create_private_dir_all`], this preserves [`fs::create_dir`]'s
+/// exclusive-create behavior and returns `AlreadyExists` for an existing path.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "non-Unix fallback for the private-directory helper; Unix uses an explicit owner-only mode"
+)]
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(PRIVATE_DIR_MODE);
+        builder.create(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIR_MODE))
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(path)
     }
 }
 
@@ -228,6 +228,7 @@ pub fn create_dir_symlink(src: &Path, dst: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(src, dst)
 }
 
+/// Create `dst` as a Windows directory symlink pointing to `src`.
 #[cfg(windows)]
 pub fn create_dir_symlink(src: &Path, dst: &Path) -> io::Result<()> {
     std::os::windows::fs::symlink_dir(src, dst)
@@ -248,11 +249,18 @@ pub(crate) fn open_private_file(path: &Path, options: &mut OpenOptions) -> io::R
 /// caller remains responsible for checking the opened descriptor's type and
 /// mapping errors into its domain-specific behavior.
 pub fn open_read_only_no_follow(path: &Path) -> io::Result<File> {
+    open_read_only_no_follow_with_path(path).map(|(file, _)| file)
+}
+
+/// Open `path` for read-only inspection without following its final component,
+/// returning both the opened descriptor and the validated canonical path.
+pub(crate) fn open_read_only_no_follow_with_path(path: &Path) -> io::Result<(File, PathBuf)> {
     let path = validated_private_file_path(path)?;
     let mut options = OpenOptions::new();
     options.read(true);
     apply_read_only_no_follow(&mut options);
-    options.open(&path)
+    let file = options.open(&path)?;
+    Ok((file, path))
 }
 
 /// Resolve a private file's parent before opening it and reject a final
@@ -270,7 +278,7 @@ fn validated_private_file_path(path: &Path) -> io::Result<PathBuf> {
             format!("path '{}' has no file name", path.display()),
         )
     })?;
-    let parent = path.parent().ok_or_else(|| {
+    let parent = crate::fs::path::parent_dir_or_current(path).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("path '{}' has no parent directory", path.display()),
@@ -278,6 +286,15 @@ fn validated_private_file_path(path: &Path) -> io::Result<PathBuf> {
     })?;
     let canonical_parent = fs::canonicalize(parent)?;
     let canonical_path = canonical_parent.join(file_name);
+    if !canonical_path.starts_with(&canonical_parent) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "private file path '{}' escapes its parent directory",
+                path.display()
+            ),
+        ));
+    }
 
     match fs::symlink_metadata(&canonical_path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {

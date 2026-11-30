@@ -10,16 +10,21 @@
 //! for a Linux `host_sandbox_test` the same way [ORB-14334]. The owner's
 //! validation PATH leads with a stand-in `cargo` that runs the candidate's
 //! `tests/host/<target>.sh`, so what a run proves is whatever that probe does.
+#![cfg(target_os = "linux")]
+
+mod owner_question;
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
-use orbit_core::TaskStatus;
-use orbit_core::application::review::{EVIDENCE_FULFILMENT_AUDIT, REVIEW_EVIDENCE_FULFILMENT_JOB};
-use orbit_engine::{RuntimeHost, execute_deterministic_action};
+use orbit_core::app::review::{EVIDENCE_FULFILMENT_AUDIT, REVIEW_EVIDENCE_FULFILMENT_JOB};
+use orbit_engine::RunLifecycle;
+use orbit_engine::execute_deterministic_action;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
@@ -52,7 +57,11 @@ fn seed_persisted_hold(fixture: &Fixture, hold: &ReviewEvidenceHold) {
     seed_runtime_hold(&fixture.runtime, &fixture.task_id, hold);
 }
 
-fn seed_runtime_hold(runtime: &orbit_core::OrbitRuntime, task_id: &str, hold: &ReviewEvidenceHold) {
+fn seed_runtime_hold(
+    runtime: &orbit_core::runtime::OrbitRuntime,
+    task_id: &str,
+    hold: &ReviewEvidenceHold,
+) {
     let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
     let bundle = registry
         .canonical_task_bundle_path(&runtime.workspace_id().unwrap(), task_id)
@@ -122,7 +131,7 @@ echo "codeql-rust-local: run directory: $run_dir" >&2
     )
 }
 
-fn git(fixture: &Fixture, args: &[&str]) -> String {
+pub(super) fn git(fixture: &Fixture, args: &[&str]) -> String {
     let mut command = crate::git_test_support::command();
     let output = command
         .args(args)
@@ -178,7 +187,7 @@ fn held(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
 
 /// A dispatched run's substitute worker stays alive until the test has run
 /// the step in process, so the supervisor never interrupts it as pending.
-fn install_substitute_worker(fixture: &Fixture) {
+pub(super) fn install_substitute_worker(fixture: &Fixture) {
     crate::worker_fixture::install(
         fixture._root.path().join("ran-{run_id}").as_path(),
         "created",
@@ -186,7 +195,7 @@ fn install_substitute_worker(fixture: &Fixture) {
 }
 
 /// The shipped job, with the free space its tick and step require replaced.
-fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
+pub(super) fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
     let mut job: serde_yaml::Value = serde_yaml::from_str(SHIPPED_JOB).unwrap();
     job["spec"]["default_input"]["min_free_mib"] = serde_yaml::Value::Number(tick_mib.into());
     if let Some(step_mib) = step_mib {
@@ -218,23 +227,24 @@ fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
 }
 
 /// Run a dispatched run's worker in process, then release its substitute.
-fn execute(fixture: &Fixture, run_id: &str) {
-    let executed = fixture.runtime.execute_pipeline_run_worker(run_id);
+pub(super) fn execute(fixture: &Fixture, run_id: &str) {
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, run_id);
     std::fs::write(fixture._root.path().join(format!("ran-{run_id}")), "").unwrap();
     executed.unwrap();
 }
 
 /// Dispatch through the tick, then run the dispatched worker in process.
-fn fulfil_once(fixture: &Fixture) -> (String, Value) {
-    let tick = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+pub(super) fn fulfil_once(fixture: &Fixture) -> (String, Value) {
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let (task_id, run_id) = tick.dispatched[0].clone();
     assert_eq!(task_id, fixture.task_id);
     execute(fixture, &run_id);
-    let state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     (run_id, state.pipeline["fulfil"].clone())
 }
 
@@ -252,7 +262,7 @@ fn stub_runs(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
+pub(super) fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
     fixture
         .runtime
         .get_task_artifact(&fixture.task_id, path)
@@ -261,29 +271,28 @@ fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
 }
 
 fn audit_rows(fixture: &Fixture) -> Vec<(AuditEventStatus, Value)> {
-    fixture
-        .runtime
-        .list_audit_events(
-            None,
-            Some(EVIDENCE_FULFILMENT_AUDIT.into()),
-            None,
-            None,
-            100,
+    orbit_core::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some(EVIDENCE_FULFILMENT_AUDIT.into()),
+        None,
+        None,
+        100,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|row| {
+        (
+            row.status,
+            serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap(),
         )
-        .unwrap()
-        .into_iter()
-        .map(|row| {
-            (
-                row.status,
-                serde_json::from_str(row.arguments_json.as_deref().unwrap()).unwrap(),
-            )
-        })
-        .collect()
+    })
+    .collect()
 }
 
 /// The event of the task's latest delivery decision: a status change, or a
 /// review decision that keeps the status.
-fn latest_decision(fixture: &Fixture) -> String {
+pub(super) fn latest_decision(fixture: &Fixture) -> String {
     fixture
         .runtime
         .get_task_history(&fixture.task_id)
@@ -329,10 +338,11 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
             "a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review",
             &probe.detail,
         );
-        let deferred = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         assert!(
             deferred
@@ -345,16 +355,14 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         return;
     }
 
-    let tick = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let run_id = tick.dispatched[0].1.clone();
-    let busy = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let busy =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(
         busy.dispatched.is_empty(),
         "one fulfilment runs at a time: {busy:?}"
@@ -362,12 +370,12 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
     execute(&fixture, &run_id);
 
     assert_eq!(
-        fixture.runtime.show_job_run(&run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
-    let output = fixture
-        .runtime
-        .read_run_state(&run_id)
+    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
         .unwrap()
         .unwrap()
         .pipeline["fulfil"]
@@ -419,10 +427,9 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         "the scratch checkout is removed"
     );
 
-    let after = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let after =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(after.dispatched.is_empty(), "{after:?}");
 }
 
@@ -455,10 +462,11 @@ fn an_incomplete_failed_or_unadmitted_run_leaves_the_hold_with_a_typed_reason() 
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].0, AuditEventStatus::Failure, "{reason}");
         assert_eq!(rows[0].1["reason"], reason);
-        let again = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let again = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(
             again.dispatched.is_empty(),
             "{reason} needs a new decision, not another run: {again:?}"
@@ -561,26 +569,25 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, AuditEventStatus::Failure);
     assert_eq!(rows[0].1["requeued"], true);
-    let again = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let again =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(again.dispatched.is_empty(), "{again:?}");
 
     // The task's next run resumes the held candidate for its implementer,
     // with the findings as the repair's output.
-    let next = fixture
-        .runtime
+    let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run(
             "task_pr_pipeline",
             1,
             Utc::now(),
-            fixture.runtime.show_job_run(&hold.run_id).unwrap().input,
+            orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+                .unwrap()
+                .input,
             None,
         )
         .unwrap();
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &fixture.task_id,
             orbit_engine::TaskAutomationUpdate {
@@ -594,7 +601,7 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
     git(&fixture, &["checkout", "--quiet", "--detach", "main"]);
     let base_sha = git(&fixture, &["rev-parse", "HEAD"]);
     let resumed = execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_resume",
         &json!({}),
         &json!({
@@ -657,22 +664,19 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
             // must be refused before any sandbox or CodeQL prerequisite.
             // Unlike a tick, this boundary check also runs on Linux hosts
             // where user namespaces are unavailable.
-            let run = fixture
-                .runtime
-                .submit_pipeline_run(
-                    REVIEW_EVIDENCE_FULFILMENT_JOB,
-                    json!({
-                        "task_id": fixture.task_id,
-                        "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                    }),
-                    None,
-                    Some("system"),
-                )
-                .unwrap();
+            let run = orbit_core::app::run::submit_pipeline_run(
+                &fixture.runtime,
+                REVIEW_EVIDENCE_FULFILMENT_JOB,
+                json!({
+                    "task_id": fixture.task_id,
+                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+                }),
+                None,
+                Some("system"),
+            )
+            .unwrap();
             execute(&fixture, &run.run_id);
-            let output = fixture
-                .runtime
-                .read_run_state(&run.run_id)
+            let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
                 .unwrap()
                 .unwrap()
                 .pipeline["fulfil"]
@@ -724,15 +728,13 @@ fn owner_fulfilment_refuses_colliding_persisted_paths_before_running() {
         other.artifact = second.into();
         hold.requirements.push(other);
         seed_persisted_hold(&fixture, &hold);
-        let run = fixture.runtime.submit_pipeline_run(
+        let run = orbit_core::app::run::submit_pipeline_run(&fixture.runtime,
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({"task_id": fixture.task_id, "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit)}),
             None, Some("system"),
         ).unwrap();
         execute(&fixture, &run.run_id);
-        let output = &fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = &orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"];
@@ -759,10 +761,9 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
     let (fixture, _) = held(Stub::Clean, CODEQL);
 
     configure_job(&fixture, UNREACHABLE_MIB, None);
-    let deferred = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let deferred =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(deferred.dispatched.is_empty(), "{deferred:?}");
     assert!(deferred.skipped.is_some(), "{deferred:?}");
 
@@ -776,10 +777,9 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
         );
         assert_eq!(output["retryable"], true, "{output}");
     }
-    let exhausted = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let exhausted =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(exhausted.dispatched.is_empty(), "{exhausted:?}");
     assert!(
         stub_runs(&fixture).is_empty(),
@@ -797,14 +797,16 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
     );
 }
 
-const HOST_TEST: &str = "cargo test -p orbit-exec --test probe -- probe";
-const HOST_EVIDENCE: &str = "evidence/host-sandbox-probe.json";
-const HOST_EVIDENCE_LOG: &str = "evidence/host-sandbox-probe.log.json";
+pub(super) const HOST_TEST: &str = "cargo test -p orbit-exec --test probe -- probe";
+
+pub(super) const HOST_EVIDENCE: &str = "evidence/host-sandbox-probe.json";
+
+pub(super) const HOST_EVIDENCE_LOG: &str = "evidence/host-sandbox-probe.log.json";
 /// What a sandbox-gated test prints inside an agent lane.
-const LANE_DEFERRAL: &str =
+pub(super) const LANE_DEFERRAL: &str =
     "DEFERRED: bubblewrap unavailable: probe: bwrap: No permissions to create new namespace";
 /// A probe that executes and reports libtest's summary, naming its `HEAD`.
-const PASSING_PROBE: &str = "set -e\n\
+pub(super) const PASSING_PROBE: &str = "set -e\n\
     echo \"ORBIT_HOST_PROBE_RAN $(git rev-parse HEAD)\"\n\
     echo 'test probe ... ok'\n\
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n";
@@ -816,10 +818,6 @@ const PASSING_PROBE: &str = "set -e\n\
 /// stand-in. The workspace branch then moves past the held commit.
 fn held_host(probe: &str, command: &str) -> (Fixture, ReviewEvidenceHold, tempfile::TempDir) {
     let bin = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let cargo = bin.path().join("cargo");
-    // `cargo test -p <package> --test <target> [filter] -- --nocapture`
-    std::fs::write(&cargo, "#!/bin/sh\nexec sh \"tests/host/$5.sh\"\n").unwrap();
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut fixture = Fixture::new_with_config(
         &[],
         &format!(
@@ -827,6 +825,28 @@ fn held_host(probe: &str, command: &str) -> (Fixture, ReviewEvidenceHold, tempfi
             bin.path().display()
         ),
     );
+    // Both test commands from the refusal cases record in one fixture-owned
+    // file outside the detached checkout. The record remains after cleanup.
+    for (name, script) in [
+        (
+            "cargo",
+            r#"#!/bin/sh
+printf '%s\n' "$PWD" >> "${0%/*}/host-invocations"
+exec sh "tests/host/$5.sh"
+"#,
+        ),
+        (
+            "make",
+            r#"#!/bin/sh
+printf '%s\n' "$PWD" >> "${0%/*}/host-invocations"
+exit 0
+"#,
+        ),
+    ] {
+        let command = bin.path().join(name);
+        std::fs::write(&command, script).unwrap();
+        std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     install_substitute_worker(&fixture);
     let script = fixture.repo.join("tests/host/probe.sh");
     std::fs::create_dir_all(script.parent().unwrap()).unwrap();
@@ -867,12 +887,40 @@ fn held_host(probe: &str, command: &str) -> (Fixture, ReviewEvidenceHold, tempfi
     (fixture, hold, bin)
 }
 
+fn host_invocation_log(bin: &tempfile::TempDir) -> PathBuf {
+    bin.path().join("host-invocations")
+}
+
+fn assert_host_invocation_from_removed_checkout(fixture: &Fixture, bin: &tempfile::TempDir) {
+    let records = std::fs::read_to_string(host_invocation_log(bin))
+        .expect("the fixture-owned invocation signal survives checkout cleanup");
+    let mut lines = records.lines();
+    let checkout = PathBuf::from(
+        lines
+            .next()
+            .expect("the command records its working directory"),
+    );
+    assert!(
+        lines.next().is_none(),
+        "one benign host command ran: {records:?}"
+    );
+    assert_ne!(
+        checkout, fixture.repo,
+        "the command ran from its detached checkout"
+    );
+    assert!(
+        !checkout.exists(),
+        "the detached checkout was removed while its fixture-owned signal remained: {}",
+        checkout.display()
+    );
+}
+
 /// A Linux owner whose host creates namespaces runs the held sandbox test at
 /// the held commit without an operator, attaches its result and log, and
 /// requeues review. Where namespaces are unavailable the tick stands down
 /// and the hold stays for an owner that can run it.
 fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_review() {
-    let (fixture, hold, _bin) = held_host(PASSING_PROBE, HOST_TEST);
+    let (fixture, hold, bin) = held_host(PASSING_PROBE, HOST_TEST);
     configure_job(&fixture, 1, None);
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
@@ -880,31 +928,29 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
             "a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_review",
             &probe.detail,
         );
-        let deferred = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         assert!(deferred.skipped.is_some(), "{deferred:?}");
         // Command admission precedes the host gate. Exercise the actual
         // owner pipeline even here: `-- probe` must reach that gate rather
         // than being refused as an argument, without running a host test.
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -917,6 +963,7 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
     let (run_id, output) = fulfil_once(&fixture);
     assert_eq!(output["fulfilled"], true, "{output}");
     assert_eq!(output["requeued"], true, "{output}");
+    assert_host_invocation_from_removed_checkout(&fixture, &bin);
     let evidence: ReviewExternalEvidence =
         serde_json::from_value(artifact(&fixture, HOST_EVIDENCE).expect("result attached"))
             .unwrap();
@@ -962,6 +1009,26 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
     );
 }
 
+/// The positive control runs only the admitted benign probe directly through
+/// the detached-checkout runner, so it does not depend on this host having
+/// Bubblewrap namespaces. Its fixture-owned invocation signal is still
+/// readable after the runner removes the checkout.
+fn a_fixture_owned_host_invocation_signal_survives_checkout_cleanup() {
+    let (fixture, hold, bin) = held_host(PASSING_PROBE, HOST_TEST);
+    let command = orbit_types::workflow::HostSandboxCommand::admit(HOST_TEST, &[]).unwrap();
+    let run = orbit_engine::review_gate::run_host_sandbox_test(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &fixture.repo,
+        &hold.candidate,
+        &command,
+        "fixture-owned-host-signal-positive-control",
+    )
+    .unwrap();
+    assert_eq!(run.exit_code, Some(0), "{}", run.output);
+    assert!(run.judgement.is_ok(), "{}", run.output);
+    assert_host_invocation_from_removed_checkout(&fixture, &bin);
+}
+
 /// A host run that executed nothing confined, or failed, is no evidence: its
 /// log is attached and the hold stays with a typed reason.
 fn a_host_sandbox_test_that_skips_or_fails_leaves_the_hold_with_a_typed_reason() {
@@ -1001,7 +1068,9 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
     ) {
         return;
     }
-    let touching = "touch \"$(git rev-parse --show-toplevel)/../owned\"\n";
+    // If accidentally run, the candidate probe writes only inside its
+    // disposable checkout. The independent invocation signal lives in `bin`.
+    let touching = "touch owned\n";
     for (command, reason) in [
         (
             "cargo test -p orbit-exec --test probe;touch owned",
@@ -1013,26 +1082,23 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
             "argument_not_allowed",
         ),
     ] {
-        let (fixture, hold, _bin) = held_host(touching, command);
+        let (fixture, hold, bin) = held_host(touching, command);
         configure_job(&fixture, 1, None);
         // Submit the owner workflow directly: unlike a tick, it reaches
         // admission on a host without namespaces too.
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -1047,6 +1113,10 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
             "{reason}: no host command was admitted: {log}"
         );
         assert_held_without(&fixture, HOST_EVIDENCE, reason);
+        assert!(
+            !host_invocation_log(&bin).exists(),
+            "{reason}: the refused command left the fixture-owned invocation signal"
+        );
         let rows = audit_rows(&fixture);
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].0, AuditEventStatus::Failure, "{reason}");
@@ -1054,9 +1124,9 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
     }
 }
 
-/// Published copy of the only script the built-in fulfilment runs, pinned to
-/// the release tag verified with this checkout.
-const PUBLISHED_CODEQL_SCRIPT: &str = "https://raw.githubusercontent.com/constellation-works/orbit/v0.49.0/scripts/codeql-rust-local.sh";
+/// Download documented by the shipped orbit-setup reference for the script
+/// the built-in fulfilment runs.
+const PUBLISHED_CODEQL_SCRIPT: &str = "https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh";
 
 /// A `codeql` command other than the admitted script is refused before
 /// anything runs. The activity output, its log and the task comment name the
@@ -1071,22 +1141,19 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     let command = "scripts/run-analysis.sh";
     let (fixture, hold) = held(Stub::Clean, command);
     configure_job(&fixture, 1, None);
-    let run = fixture
-        .runtime
-        .submit_pipeline_run(
-            REVIEW_EVIDENCE_FULFILMENT_JOB,
-            json!({
-                "task_id": fixture.task_id,
-                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-            }),
-            None,
-            Some("system"),
-        )
-        .unwrap();
+    let run = orbit_core::app::run::submit_pipeline_run(
+        &fixture.runtime,
+        REVIEW_EVIDENCE_FULFILMENT_JOB,
+        json!({
+            "task_id": fixture.task_id,
+            "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+        }),
+        None,
+        Some("system"),
+    )
+    .unwrap();
     execute(&fixture, &run.run_id);
-    let output = fixture
-        .runtime
-        .read_run_state(&run.run_id)
+    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
         .unwrap()
         .unwrap()
         .pipeline["fulfil"]
@@ -1095,7 +1162,7 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     assert_eq!(output["reason"], "command_not_allowed", "{output}");
     assert_eq!(output["retryable"], false, "{output}");
     let detail = output["detail"].as_str().unwrap();
-    assert_codeql_refusal_contract(detail);
+    assert_codeql_refusal_contract(detail, command);
     let log = artifact(&fixture, EVIDENCE_LOG).expect("the refusal's log is attached");
     assert_eq!(log["reason"], "command_not_allowed");
     assert_eq!(log["detail"].as_str(), Some(detail));
@@ -1113,6 +1180,11 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     assert!(
         comment.message.contains(PUBLISHED_CODEQL_SCRIPT),
         "the task comment names the published script: {}",
+        comment.message
+    );
+    assert!(
+        comment.message.contains(command),
+        "the task comment preserves the refused command: {}",
         comment.message
     );
 }
@@ -1214,7 +1286,13 @@ fn held_non_executable(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHol
     (fixture, hold)
 }
 
-fn assert_codeql_refusal_contract(detail: &str) {
+fn assert_codeql_refusal_contract(detail: &str, refused_command: &str) {
+    assert!(
+        detail.starts_with(&format!(
+            "`{refused_command}` is not an admitted CodeQL command:"
+        )),
+        "the refusal preserves the custom command: {detail}"
+    );
     assert!(
         detail.contains(PUBLISHED_CODEQL_SCRIPT),
         "the refusal names the published script, not only a source-tree path: {detail}"
@@ -1259,5 +1337,6 @@ crate::scenario_table!(
     owner_fulfilment_refuses_colliding_persisted_paths_before_running,
     fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_times,
     a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_review,
+    a_fixture_owned_host_invocation_signal_survives_checkout_cleanup,
     a_host_sandbox_test_that_skips_or_fails_leaves_the_hold_with_a_typed_reason
 );

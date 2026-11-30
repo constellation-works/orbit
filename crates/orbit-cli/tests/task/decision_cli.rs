@@ -1,14 +1,21 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
-
+use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{ActorIdentity, OrbitRuntime};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+use orbit_core::test_support::with_notice_post_time;
+use orbit_types::record::NoticeKind;
 use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskArtifact, TaskStatus,
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply, TaskArtifact,
+    TaskStatus,
 };
+use orbit_types::tool::{McpCapability, ToolSessionContext};
+use std::path::Path;
 
 use crate::isolated_cli_fixture::Fixture;
 
@@ -109,6 +116,110 @@ fn decision_cli_missing_request_has_structured_code() {
     }
 }
 
+#[test]
+fn decision_cli_filters_plugin_request_gate() {
+    if crate::isolated_test::run_in_child("decision_cli::decision_cli_filters_plugin_request_gate")
+    {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let (plugin_request_id, other_request_id) = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
+            .unwrap()
+            .with_actor(ActorIdentity::human("decision-fixture"));
+        let plugin_task = runtime
+            .add_task(TaskAddParams {
+                title: "Plugin object awaiting a decision".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            })
+            .unwrap();
+        let now = chrono::Utc::now();
+        let plugin_request = DecisionRequest::new(
+            plugin_task.id.clone(),
+            DecisionGate::PluginRequest,
+            vec![
+                DecisionAnswer::plain("approve", "Approve", "Apply the plugin action."),
+                DecisionAnswer::plain("reject", "Reject", "Leave the plugin object unchanged."),
+            ],
+            DecisionBinding::PluginObject {
+                plugin: "reviewer".into(),
+                subject: "object-123".into(),
+                revision: "r1".into(),
+                manifest_digest: "manifest-digest".into(),
+            },
+            "reviewer".into(),
+            now,
+        )
+        .with_plugin_apply(PluginApply {
+            plugin: "reviewer".into(),
+            subject: "object-123".into(),
+            tool: "reviewer.apply".into(),
+            manifest_digest: "manifest-digest".into(),
+            input: serde_json::json!({"decision": "approve"}),
+            revision: "r1".into(),
+            requested_by: Some("reviewer".into()),
+        });
+        let plugin_request_id = plugin_request.id.clone();
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &plugin_task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![plugin_request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let other_task = runtime
+            .add_task(TaskAddParams {
+                title: "Review awaiting a decision".into(),
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            })
+            .unwrap();
+        let other_request = DecisionRequest::new(
+            other_task.id.clone(),
+            DecisionGate::ReviewApproval,
+            DecisionGate::ReviewApproval.approval_answers(),
+            DecisionBinding::for_task(&other_task, None),
+            "reviewer".into(),
+            now,
+        );
+        let other_request_id = other_request.id.clone();
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(
+                &other_task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![other_request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        (plugin_request_id, other_request_id)
+    };
+
+    let listed = fixture.json(&["decision", "list", "--gate", "plugin_request", "--json"]);
+    assert_eq!(listed["count"], 1, "{listed}");
+    assert_eq!(listed["requests"][0]["id"], plugin_request_id, "{listed}");
+    assert_eq!(listed["requests"][0]["gate"], "plugin_request", "{listed}");
+    assert_ne!(listed["requests"][0]["id"], other_request_id, "{listed}");
+
+    let tool_input = serde_json::json!({"action": "list", "gate": "plugin_request"}).to_string();
+    let tool = fixture.json(&["tool", "run", "orbit.decision", "--input", &tool_input]);
+    assert_eq!(tool["count"], listed["count"], "{tool}");
+    assert_eq!(tool["requests"][0]["id"], plugin_request_id, "{tool}");
+}
+
 /// `orbit decision list|show|answer` over a raised block-triage request:
 /// the operator's answer lands as a human write, the task returns to
 /// backlog, the request reads answered, and a second answer is refused.
@@ -183,7 +294,7 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
             answer.as_object_mut().unwrap().remove("risk_tier");
         }
         entry.note = Some(legacy.to_string());
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -284,10 +395,24 @@ fn decision_cli_lists_shows_and_answers_a_raised_request() {
     let all = fixture.json(&["decision", "list", "--all", "--json"]);
     assert_eq!(all["requests"][0]["state"], "answered", "{all}");
 
-    fixture
-        .command(&["decision", "answer", &request_id, "1"])
+    // The operator re-answering is refused by the answered state, not by
+    // authorization.
+    let second = fixture
+        .command(&["decision", "answer", &request_id, "1", "--json"])
+        .env("ORBIT_OPERATOR", "1")
         .assert()
-        .failure();
+        .failure()
+        .get_output()
+        .clone();
+    let stderr = std::str::from_utf8(&second.stderr).expect("stderr is UTF-8");
+    let refusal_start = stderr
+        .rfind("\n{")
+        .map(|start| start + 1)
+        .or_else(|| stderr.starts_with('{').then_some(0))
+        .expect("stderr contains the JSON error after any debug logs");
+    let refusal: serde_json::Value =
+        serde_json::from_str(&stderr[refusal_start..]).expect("stderr ends with the JSON error");
+    assert_eq!(refusal["code"], "request_superseded", "{refusal}");
     // Answering is not a tool an agent session can call.
     fixture
         .command(&[
@@ -463,7 +588,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             chrono::Utc::now(),
         );
         let request_id = request.id.clone();
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -488,10 +613,15 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 None,
             )
             .expect("record the proposal comment");
-        runtime
-            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
-            .unwrap();
-        let token = runtime.mint_decision_token("email", &request_id).unwrap();
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
+        let token = task::mint_decision_token(&runtime, "email", &request_id).unwrap();
 
         // A second, still-outstanding request on its own blocked task:
         // the revoke check below submits its fresh token, so only a
@@ -537,7 +667,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
             chrono::Utc::now(),
         );
         let fresh_request_id = fresh_request.id.clone();
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &fresh_task.id,
                 TaskAutomationUpdate {
@@ -546,9 +676,7 @@ fn decision_channel_cli_registers_submits_and_revokes() {
                 },
             )
             .expect("record the fresh decision request");
-        let fresh_token = runtime
-            .mint_decision_token("email", &fresh_request_id)
-            .unwrap();
+        let fresh_token = task::mint_decision_token(&runtime, "email", &fresh_request_id).unwrap();
         (
             request_id,
             token,
@@ -764,9 +892,14 @@ fn decision_digest_cli_raises_and_refuses_agents() {
                 ..Default::default()
             })
             .unwrap();
-        runtime
-            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
-            .unwrap();
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
         task.id.to_string()
     };
 
@@ -956,7 +1089,11 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
     };
     let refused = format!(
         "{:?}",
-        runtime().run_job_v2_from_yaml(&repo.join("sweep.yaml"), serde_json::json!({}))
+        orbit_core::app::run::run_job_v2_from_yaml(
+            &runtime(),
+            &repo.join("sweep.yaml"),
+            serde_json::json!({})
+        )
     );
     assert!(refused.contains("grant_missing"), "{refused}");
 
@@ -1034,7 +1171,7 @@ fn attention_preserves_review_decisions_bound_to_nonempty_requirements() {
             "digest".into(),
             chrono::Utc::now(),
         );
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -1185,4 +1322,129 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
         "resident", "grant", &task_id, "--remove", "recover", "--json",
     ]);
     assert_eq!(held(&narrowed), serde_json::json!(["merge"]));
+}
+
+/// A digest whose only content is a standing notice lists the notice with
+/// its age in terminal output, and a disabled notice selection adds no
+/// section: the human renderer keeps every record `--json` carries.
+#[test]
+fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
+    if crate::isolated_test::run_in_child(
+        "decision_cli::decision_digest_cli_lists_standing_notices_in_terminal_output",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let base_config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    std::fs::write(
+        &config_path,
+        format!("{base_config}\n[decision_channel]\nenabled = true\n"),
+    )
+    .unwrap();
+
+    let title = "Standing notice awaiting the operator";
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
+            .unwrap()
+            .with_actor(ActorIdentity::human("decision-fixture"));
+        task::register_decision_channel(
+            &runtime,
+            "email",
+            "human:operator",
+            "decision-mail",
+            vec![],
+        )
+        .unwrap();
+        let caller = NoticeCaller {
+            session: ToolSessionContext {
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+            orchestrator: Some("sol".into()),
+            model: Some("codex".into()),
+            ..Default::default()
+        };
+        let opened = chrono::Utc::now() - chrono::Duration::hours(3);
+        with_notice_post_time(opened, || {
+            post_notice(
+                &runtime,
+                &caller,
+                NoticePostRequest {
+                    kind: NoticeKind::Warn,
+                    title: title.into(),
+                    body: None,
+                    scope: None,
+                    dedupe_key: Some("digest-cli-standing".into()),
+                    linked_task: None,
+                    close_on_linked_done: Some(false),
+                    evidence: Vec::new(),
+                    hosts: Vec::new(),
+                    expires_in_hours: None,
+                    expires_at: None,
+                },
+            )
+            .unwrap();
+        });
+    }
+
+    let digest_json: serde_json::Value = serde_json::from_slice(
+        &fixture
+            .command(&["decision", "digest", "--channel", "email", "--json"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let notices = digest_json["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{digest_json}");
+    let notice_id = notices[0]["id"].as_str().unwrap().to_string();
+
+    let human = String::from_utf8(
+        fixture
+            .command(&["decision", "digest", "--channel", "email"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(human.contains("Standing notices (1)"), "{human}");
+    assert!(human.contains(&notice_id), "{human}");
+    assert!(human.contains(title), "{human}");
+    assert!(human.contains("3h"), "the notice's age shows: {human}");
+
+    std::fs::write(
+        &config_path,
+        format!("{base_config}\n[decision_channel]\nenabled = true\nnotice_after = \"off\"\n"),
+    )
+    .unwrap();
+    let human = String::from_utf8(
+        fixture
+            .command(&["decision", "digest", "--channel", "email"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        !human.contains("Standing notices"),
+        "a disabled selection shows no notice section: {human}"
+    );
 }

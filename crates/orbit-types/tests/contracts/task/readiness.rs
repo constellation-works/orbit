@@ -1,13 +1,13 @@
 //! Combinatorial readiness rules: stage × no-diff tag × context files ×
 //! complexity, with severities, plus the statuses readiness does not describe.
 
-use orbit_types::task::{
-    NO_DIFF_EXPECTED_TAG, ReadinessGapCode, ReadinessSeverity, ReadinessStage, Task,
-    TaskComplexity, TaskStatus, readiness_gaps, task_readiness, task_readiness_json,
-};
-
 use ReadinessGapCode::{MissingContextFiles, UnassessedComplexity};
 use ReadinessSeverity::{Advisory, Blocking};
+use orbit_types::task::{
+    NO_DIFF_EXPECTED_TAG, ReadinessGapCode, ReadinessSeverity, ReadinessStage, Task,
+    TaskComplexity, TaskPilotState, TaskStatus, readiness_gaps, task_readiness,
+    task_readiness_json,
+};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()
@@ -41,13 +41,14 @@ fn gap_matrix_matches_the_approval_and_admission_rules() {
                     if !no_diff && !assessed {
                         expected.push((UnassessedComplexity, Blocking));
                     }
-                    let actual: Vec<_> = readiness_gaps(stage, &tags, &context, complexity)
-                        .into_iter()
-                        .map(|gap| {
-                            assert!(!gap.message.is_empty() && !gap.fix.is_empty());
-                            (gap.code, gap.severity)
-                        })
-                        .collect();
+                    let actual: Vec<_> =
+                        readiness_gaps(stage, &tags, &context, complexity, TaskPilotState::Enabled)
+                            .into_iter()
+                            .map(|gap| {
+                                assert!(!gap.message.is_empty() && !gap.fix.is_empty());
+                                (gap.code, gap.severity)
+                            })
+                            .collect();
                     assert_eq!(
                         actual, expected,
                         "{stage:?} no_diff={no_diff} context={context:?} complexity={complexity:?}"
@@ -78,12 +79,18 @@ fn readiness_is_reported_only_for_proposed_and_backlog_and_ready_ignores_advisor
         TaskStatus::Rejected,
     ] {
         task.status = status;
-        assert!(task_readiness(&task).is_none(), "{status}");
-        assert!(task_readiness_json(&task).is_none(), "{status}");
+        assert!(
+            task_readiness(&task, TaskPilotState::Enabled).is_none(),
+            "{status}"
+        );
+        assert!(
+            task_readiness_json(&task, TaskPilotState::Enabled).is_none(),
+            "{status}"
+        );
     }
 
     task.status = TaskStatus::Backlog;
-    let backlog = task_readiness(&task).expect("backlog readiness");
+    let backlog = task_readiness(&task, TaskPilotState::Enabled).expect("backlog readiness");
     assert!(
         backlog.ready(),
         "an advisory gap alone leaves the task ready"
@@ -91,7 +98,7 @@ fn readiness_is_reported_only_for_proposed_and_backlog_and_ready_ignores_advisor
     assert_eq!(backlog.gaps.len(), 1);
 
     task.status = TaskStatus::Proposed;
-    let json = task_readiness_json(&task).expect("proposed readiness");
+    let json = task_readiness_json(&task, TaskPilotState::Enabled).expect("proposed readiness");
     assert_eq!(json["ready"], false);
     assert_eq!(json["gaps"][0]["code"], "missing_context_files");
     assert_eq!(json["gaps"][0]["severity"], "blocking");

@@ -1,0 +1,534 @@
+#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+use std::ffi::OsStr;
+#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+
+use orbit_common::Env;
+use serde::Deserialize;
+
+use super::*;
+
+const PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS: u64 = 3600;
+const PIPELINE_WAIT_MAX_TIMEOUT_SECONDS: u64 = 86400;
+const PIPELINE_WAIT_DEFAULT_POLL_SECONDS: u64 = 5;
+pub(super) const PIPELINE_WAIT_MIN_POLL_SECONDS: u64 = 1;
+
+/// Worker processes this process's startup observers have reaped [ORB-16033].
+///
+/// A worker exits only after it has written its run's outcome, and the
+/// observer counts it only after reaping it and settling a run the exit left
+/// non-terminal (a cancelled run is the canceller's to settle, so its waits
+/// keep polling). The CLI or tool call that submitted a run owns that observer,
+/// so its wait sleeps here instead of on a bare timer and rereads durable
+/// state as soon as the worker is gone. A count change certifies nothing: the
+/// wait only rereads, and any exit wakes every wait in the process. A wait
+/// whose worker another process launched gets no wake and keeps its poll.
+static WORKER_EXITS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+#[cfg(feature = "test-support")]
+static OBSERVED_WORKER_EXITS: Mutex<Vec<(PathBuf, String, u32)>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "test-support")]
+static SPAWNED_WORKERS: Mutex<Vec<(PathBuf, String, u32)>> = Mutex::new(Vec::new());
+
+pub(crate) trait PipelineWaitClock {
+    fn elapsed(&self) -> Duration;
+    /// Sleep for up to `duration`, ending early once this process reaps a
+    /// worker after the `exits_seen` count of `worker_exits_seen`.
+    fn sleep(&self, duration: Duration, exits_seen: u64);
+}
+
+struct SystemPipelineWaitClock {
+    started_at: Instant,
+    /// Milliseconds the virtual clock has advanced. Absent unless
+    /// `ORBIT_TEST_PIPELINE_WAIT_VIRTUAL` is `1` in a debug build with the
+    /// `test-support` feature or in a unit-test binary.
+    #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+    virtual_millis: Option<AtomicU64>,
+}
+
+impl PipelineWaitClock for SystemPipelineWaitClock {
+    fn elapsed(&self) -> Duration {
+        #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+        if let Some(virtual_millis) = &self.virtual_millis {
+            return Duration::from_millis(virtual_millis.load(Ordering::Relaxed));
+        }
+        self.started_at.elapsed()
+    }
+
+    fn sleep(&self, duration: Duration, exits_seen: u64) {
+        #[cfg(feature = "test-support")]
+        if let Some(wait) = crate::runtime::pipeline_poll_wait_override() {
+            wait(duration);
+            return;
+        }
+        #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+        if let Some(virtual_millis) = &self.virtual_millis {
+            let added = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+            virtual_millis.fetch_add(added, Ordering::Relaxed);
+            return;
+        }
+        sleep_until_worker_exit(exits_seen, duration);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PipelineWaitResult {
+    pub results: Vec<PipelineWaitEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PipelineWaitEntry {
+    pub run_id: String,
+    /// An entry written without a status reads as `unknown`.
+    #[serde(default)]
+    pub status: PipelineWaitStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The status of one run in a pipeline wait answer.
+///
+/// Every [`JobRunState`], plus the wait's `timeout` projection onto a run its
+/// deadline left active and the readings a waiting parent records itself:
+/// `unknown` for an entry without a status and `unobserved` for a wait that
+/// failed outright. Each variant serializes to its own spelling, so a parsed
+/// answer reserializes unchanged. Any other text stays in [`Self::Other`] as
+/// written: a persisted entry is never coerced into a known status.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PipelineWaitStatus {
+    Pending,
+    Running,
+    Success,
+    /// Legacy spelling of [`Self::Success`], still read from synthetic skip
+    /// results and older wait JSON [ORB-12255].
+    Succeeded,
+    Failed,
+    Timeout,
+    Skipped,
+    Retrying,
+    Cancelled,
+    Interrupted,
+    Held,
+    #[default]
+    Unknown,
+    Unobserved,
+    Other(String),
+}
+
+impl PipelineWaitStatus {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Success => "success",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Timeout => "timeout",
+            Self::Skipped => "skipped",
+            Self::Retrying => "retrying",
+            Self::Cancelled => "cancelled",
+            Self::Interrupted => "interrupted",
+            Self::Held => "held",
+            Self::Unknown => "unknown",
+            Self::Unobserved => "unobserved",
+            Self::Other(status) => status,
+        }
+    }
+
+    /// The run succeeded, in either spelling.
+    pub fn is_success(&self) -> bool {
+        matches!(self, Self::Success | Self::Succeeded)
+    }
+
+    /// A child that ended `held` awaiting named evidence or a forge. It is
+    /// settled but neither a success nor a failure [ORB-14748].
+    pub fn is_held(&self) -> bool {
+        matches!(self, Self::Held)
+    }
+
+    /// The wait has a final answer for this run.
+    pub fn is_settled(&self) -> bool {
+        self.is_success()
+            || self.is_held()
+            || matches!(
+                self,
+                Self::Failed | Self::Timeout | Self::Cancelled | Self::Interrupted
+            )
+    }
+}
+
+impl From<&str> for PipelineWaitStatus {
+    fn from(status: &str) -> Self {
+        match status {
+            "pending" => Self::Pending,
+            "running" => Self::Running,
+            "success" => Self::Success,
+            "succeeded" => Self::Succeeded,
+            "failed" => Self::Failed,
+            "timeout" => Self::Timeout,
+            "skipped" => Self::Skipped,
+            "retrying" => Self::Retrying,
+            "cancelled" => Self::Cancelled,
+            "interrupted" => Self::Interrupted,
+            "held" => Self::Held,
+            "unknown" => Self::Unknown,
+            "unobserved" => Self::Unobserved,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<JobRunState> for PipelineWaitStatus {
+    fn from(state: JobRunState) -> Self {
+        match state {
+            JobRunState::Pending => Self::Pending,
+            JobRunState::Running => Self::Running,
+            JobRunState::Success => Self::Success,
+            JobRunState::Failed => Self::Failed,
+            JobRunState::Timeout => Self::Timeout,
+            JobRunState::Skipped => Self::Skipped,
+            JobRunState::Retrying => Self::Retrying,
+            JobRunState::Cancelled => Self::Cancelled,
+            JobRunState::Interrupted => Self::Interrupted,
+            JobRunState::Held => Self::Held,
+        }
+    }
+}
+
+impl std::fmt::Display for PipelineWaitStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for PipelineWaitStatus {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for PipelineWaitStatus {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let status = String::deserialize(deserializer)?;
+        Ok(Self::from(status.as_str()))
+    }
+}
+
+pub fn wait_pipeline_runs(
+    rt: &OrbitRuntime,
+    run_ids: &[String],
+    timeout_seconds: u64,
+    poll_interval_seconds: u64,
+    actor: Option<&str>,
+) -> Result<PipelineWaitResult, OrbitError> {
+    wait_pipeline_runs_with_clock(
+        rt,
+        run_ids,
+        timeout_seconds,
+        poll_interval_seconds,
+        actor,
+        &system_pipeline_wait_clock(rt.execution_env_policy().process_env()),
+    )
+}
+
+pub(crate) fn wait_pipeline_runs_with_clock(
+    rt: &OrbitRuntime,
+    run_ids: &[String],
+    timeout_seconds: u64,
+    poll_interval_seconds: u64,
+    actor: Option<&str>,
+    clock: &dyn PipelineWaitClock,
+) -> Result<PipelineWaitResult, OrbitError> {
+    let started_payload = json!({
+        "actor": actor,
+        "run_ids": run_ids,
+        "timeout_seconds": timeout_seconds,
+    });
+    crate::app::run::record_pipeline_audit(
+        rt,
+        "pipeline.wait.started",
+        None,
+        actor,
+        AuditEventStatus::Success,
+        started_payload,
+        None,
+    )?;
+
+    let timeout = Duration::from_secs(timeout_seconds);
+    let poll = Duration::from_secs(poll_interval_seconds.max(PIPELINE_WAIT_MIN_POLL_SECONDS));
+
+    loop {
+        let exits_seen = worker_exits_seen();
+        // One stale-run pass per poll tick; the cheap check then reads
+        // awaited states without repeating per-run owner probes.
+        crate::app::run::reconcile_stale_job_runs(rt, None)?;
+        if pipeline_wait_runs_settled(rt, run_ids)? {
+            let result = PipelineWaitResult {
+                results: collect_pipeline_wait_entries(rt, run_ids, false)?,
+            };
+            record_pipeline_wait_finished(rt, actor, &result)?;
+            return Ok(result);
+        }
+
+        let elapsed = clock.elapsed();
+        if elapsed >= timeout {
+            let result = PipelineWaitResult {
+                results: collect_pipeline_wait_entries(rt, run_ids, true)?,
+            };
+            record_pipeline_wait_finished(rt, actor, &result)?;
+            return Ok(result);
+        }
+
+        clock.sleep(poll.min(timeout.saturating_sub(elapsed)), exits_seen);
+    }
+}
+
+pub fn normalize_pipeline_wait_timeout(raw: Option<u64>) -> Result<u64, OrbitError> {
+    let timeout_seconds = raw.unwrap_or(PIPELINE_WAIT_DEFAULT_TIMEOUT_SECONDS);
+    if timeout_seconds > PIPELINE_WAIT_MAX_TIMEOUT_SECONDS {
+        return Err(OrbitError::InvalidInput(format!(
+            "`timeout_seconds` must be <= {PIPELINE_WAIT_MAX_TIMEOUT_SECONDS}"
+        )));
+    }
+    Ok(timeout_seconds)
+}
+
+pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
+    raw.unwrap_or(PIPELINE_WAIT_DEFAULT_POLL_SECONDS)
+        .max(PIPELINE_WAIT_MIN_POLL_SECONDS)
+}
+
+/// The cheap poll: whether every awaited run is settled, reading only
+/// each run's lifecycle state. A missing run hydrates as `failed` in
+/// [`collect_pipeline_wait_entries`], so it counts as settled.
+/// The full entry list is built once by the caller, when this returns
+/// true or the deadline passes.
+fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<bool, OrbitError> {
+    for run_id in run_ids {
+        let Some(state) = crate::app::run::get_job_run_state_backend(rt, run_id)? else {
+            continue;
+        };
+        if !PipelineWaitStatus::from(state).is_settled() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn collect_pipeline_wait_entries(
+    rt: &OrbitRuntime,
+    run_ids: &[String],
+    timeout_incomplete: bool,
+) -> Result<Vec<PipelineWaitEntry>, OrbitError> {
+    run_ids
+        .iter()
+        .map(|run_id| {
+            let run = match crate::app::run::get_job_run_backend(rt, run_id) {
+                Ok(Some(run)) => run,
+                Ok(None) => {
+                    return Ok(PipelineWaitEntry {
+                        run_id: run_id.clone(),
+                        status: PipelineWaitStatus::Failed,
+                        finished_at: None,
+                        duration_ms: None,
+                        pipeline: None,
+                        error: Some("unknown run".to_string()),
+                    });
+                }
+                Err(error) => return Err(error),
+            };
+
+            // A caller deadline projects an active run as timeout without
+            // changing its durable state. A durably timed-out run retains
+            // its own terminal evidence even when the deadline has passed.
+            let wait_incomplete = timeout_incomplete && !run.state.is_terminal();
+            let status = if wait_incomplete {
+                PipelineWaitStatus::Timeout
+            } else {
+                run.state.into()
+            };
+            let pipeline = if wait_incomplete {
+                None
+            } else {
+                crate::app::run::read_run_state(rt, run_id)?.map(|state| state.pipeline)
+            };
+            let error = if matches!(
+                run.state,
+                JobRunState::Failed
+                    | JobRunState::Timeout
+                    | JobRunState::Cancelled
+                    | JobRunState::Interrupted
+            ) {
+                let (code, message) = run
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|step| step.error_code.is_some() || step.error_message.is_some())
+                    .map(|step| (step.error_code.clone(), step.error_message.clone()))
+                    .unwrap_or((None, None));
+                match (code, message) {
+                    (Some(code), Some(message)) => Some(format!("{code}: {message}")),
+                    (Some(code), None) => Some(code),
+                    (None, Some(message)) => Some(message),
+                    (None, None) => None,
+                }
+            } else {
+                None
+            };
+            Ok(PipelineWaitEntry {
+                run_id: run_id.clone(),
+                status,
+                finished_at: run.finished_at.map(|value| value.to_rfc3339()),
+                duration_ms: run.duration_ms,
+                pipeline,
+                error,
+            })
+        })
+        .collect()
+}
+
+fn record_pipeline_wait_finished(
+    rt: &OrbitRuntime,
+    actor: Option<&str>,
+    result: &PipelineWaitResult,
+) -> Result<(), OrbitError> {
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut cancelled = 0usize;
+    let mut timeout = 0usize;
+    for entry in &result.results {
+        match entry.status {
+            PipelineWaitStatus::Success | PipelineWaitStatus::Succeeded => succeeded += 1,
+            PipelineWaitStatus::Failed => failed += 1,
+            PipelineWaitStatus::Cancelled => cancelled += 1,
+            PipelineWaitStatus::Timeout => timeout += 1,
+            _ => {}
+        }
+    }
+
+    crate::app::run::record_pipeline_audit(
+        rt,
+        "pipeline.wait.finished",
+        None,
+        actor,
+        AuditEventStatus::Success,
+        json!({
+            "actor": actor,
+            "results_summary": {
+                "succeeded": succeeded,
+                "failed": failed,
+                "cancelled": cancelled,
+                "timeout": timeout,
+            },
+        }),
+        None,
+    )
+}
+
+fn system_pipeline_wait_clock(env: &Env) -> SystemPipelineWaitClock {
+    #[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
+    let _ = env;
+    SystemPipelineWaitClock {
+        started_at: Instant::now(),
+        #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+        virtual_millis: match env
+            .orbit_test_pipeline_wait_virtual()
+            .and_then(OsStr::to_str)
+        {
+            Some("1") => Some(AtomicU64::new(0)),
+            _ => None,
+        },
+    }
+}
+
+/// The reaped-worker count. A wait reads it before each snapshot, so an exit
+/// announced after that read, even before the sleep starts, cuts the sleep short.
+pub(super) fn worker_exits_seen() -> u64 {
+    *WORKER_EXITS
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Wake every wait in this process to reread durable run state.
+pub(super) fn announce_worker_exit() {
+    let (exits, changed) = &WORKER_EXITS;
+    let mut count = exits.lock().unwrap_or_else(PoisonError::into_inner);
+    *count = count.wrapping_add(1);
+    drop(count);
+    changed.notify_all();
+}
+
+/// Record that the startup observer for `run_id` finished all of its
+/// post-reap work (test support only; production builds keep no record).
+#[cfg(feature = "test-support")]
+pub(super) fn record_worker_exit(workspace: &Path, run_id: &str, worker_pid: u32) {
+    OBSERVED_WORKER_EXITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((workspace.to_path_buf(), run_id.to_string(), worker_pid));
+}
+
+/// Whether this workspace's startup observer for `run_id` and `worker_pid`
+/// has finished all of its post-reap work in this process. Run IDs are
+/// workspace-local, and two observers of the same run can own different
+/// workers. Only recorded under `test-support`.
+#[cfg(feature = "test-support")]
+pub fn pipeline_worker_observer_completed(workspace: &Path, run_id: &str, worker_pid: u32) -> bool {
+    OBSERVED_WORKER_EXITS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|(observed_workspace, observed_run, observed_pid)| {
+            observed_workspace == workspace && observed_run == run_id && *observed_pid == worker_pid
+        })
+}
+
+/// Record that a worker for `run_id` was launched and handed to its startup
+/// observer (test support only). The parent publishes the record once the
+/// observer owns the child. The child runs independently of that publication,
+/// so its identity handshake may land before or after it; the record does not
+/// wait for the handshake. The observer reaps the worker, so a fixture that
+/// owns the launch can wait for its exit.
+#[cfg(feature = "test-support")]
+pub(super) fn record_worker_spawn(workspace: &Path, run_id: &str, worker_pid: u32) {
+    SPAWNED_WORKERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push((workspace.to_path_buf(), run_id.to_string(), worker_pid));
+}
+
+/// Every `(run_id, worker_pid)` launched for this workspace in this process,
+/// including launches whose worker has not yet identified itself. Only
+/// recorded under `test-support`.
+#[cfg(feature = "test-support")]
+pub fn pipeline_workers_spawned(workspace: &Path) -> Vec<(String, u32)> {
+    SPAWNED_WORKERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(observed_workspace, _, _)| observed_workspace == workspace)
+        .map(|(_, run, pid)| (run.clone(), *pid))
+        .collect()
+}
+
+/// Sleep for up to `duration` while the count still equals `exits_seen`.
+/// Spurious condvar wakeups resume the sleep; only a count change or the
+/// timeout ends it, so a missed wake costs at most the poll interval.
+pub(super) fn sleep_until_worker_exit(exits_seen: u64, duration: Duration) {
+    let (exits, changed) = &WORKER_EXITS;
+    let count = exits.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(
+        changed
+            .wait_timeout_while(count, duration, |count| *count == exits_seen)
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+}

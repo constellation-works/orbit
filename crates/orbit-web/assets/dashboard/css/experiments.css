@@ -84,7 +84,7 @@
 .ex-warnings { display: flex; flex-wrap: wrap; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
 .ex-warning, .ex-healthy {
   display: inline-flex; align-items: center; gap: var(--space-6); min-height: 26px; padding: 0 var(--space-12) 0 var(--space-8);
-  border: 1px solid rgba(242, 196, 109, 0.3); border-radius: var(--radius-pill); background: rgba(242, 196, 109, 0.06);
+  border: 1px solid color-mix(in srgb, var(--warn-fg) 30%, transparent); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--warn-fg) 6%, transparent);
   font: var(--text-sm) var(--font-sans);
 }
 .ex-healthy { padding-left: var(--space-12); border-color: var(--hair); background: none; color: var(--fg-dim); }
@@ -112,7 +112,7 @@
   margin-left: auto; padding: 0 var(--space-8); min-height: 22px; display: inline-flex; align-items: center;
   border-radius: var(--radius-pill); border: 1px solid var(--border-strong); color: var(--fg-dim); font: var(--text-sm) var(--font-mono);
 }
-.ex-arm-verdict-winner, .ex-arm-verdict-winner-concluded { color: var(--state-success); border-color: rgba(99, 210, 151, 0.4); font-weight: 600; }
+.ex-arm-verdict-winner, .ex-arm-verdict-winner-concluded { color: var(--state-success); border-color: color-mix(in srgb, var(--state-success) 40%, transparent); font-weight: 600; }
 
 /* Forest plot. */
 .ex-forest { display: flex; flex-direction: column; gap: var(--space-14); }
@@ -229,7 +229,7 @@
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 7; box-sizing: border-box; width: 360px;
   display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-14);
   border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-elev);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 .ex-conclude-fields { display: grid; gap: var(--space-10); }
 .ex-conclude-field { display: grid; gap: var(--space-4); color: var(--fg-dim); font: var(--text-sm) var(--font-sans); }

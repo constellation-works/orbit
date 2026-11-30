@@ -1,5 +1,4 @@
 //! Exact publication predicates and bounded evidence for refused provider reads.
-use std::{path::Path, time::Duration};
 
 use chrono::{DateTime, Utc};
 use orbit_common::{OrbitError, SourceRepairAuthorityRefusal, security::release::sha256_hex};
@@ -12,6 +11,7 @@ use orbit_types::{
     workflow::{JobRunState, SourceRepairBinding},
 };
 use serde_json::{Value, json};
+use std::{path::Path, time::Duration};
 
 use super::super::pr_answers::identity;
 use super::super::{
@@ -22,7 +22,9 @@ use super::super::{
     remote_probe::{exact_remote_ref_sha, fixed_wait, remote_ref_output},
 };
 use super::read_pr_status;
-use crate::context::{RuntimeHost, TaskAutomationUpdate};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 // `mismatches` and its projections live in `pr_answers::identity`. This
 // re-export keeps `pr::source_identity::mismatches` compiling for concurrently
@@ -30,8 +32,11 @@ use crate::context::{RuntimeHost, TaskAutomationUpdate};
 pub(in crate::executor::automation::vcs) use identity::mismatches;
 
 const OBSERVED: &str = "source_repair_publication_observed";
+
 const REFUSED: &str = "source_repair_publication_refused";
+
 const MAX_REREADS: u64 = 3;
+
 const POLL_SECONDS: u64 = 5;
 
 /// Append-only reservations survive action retries and interruption between
@@ -45,7 +50,7 @@ struct Settling {
 }
 
 impl Settling {
-    fn load<H: RuntimeHost + ?Sized>(host: &H, task: &str, run: &str) -> Result<Self, OrbitError> {
+    fn load<H: RunLifecycle + ?Sized>(host: &H, task: &str, run: &str) -> Result<Self, OrbitError> {
         let mut budget = Self::default();
         for entry in host.get_task_history(task)? {
             if entry.by != "system" || entry.event != OBSERVED {
@@ -76,9 +81,26 @@ impl Settling {
     }
 }
 
+// Deserialize the authenticated checkpoint once, before projecting its fields.
+// Arbitrary diagnostic fields remain raw only at this observation boundary.
+#[derive(serde::Deserialize)]
+struct PushCheckpoint {
+    phase: PublicationPushCheckpoint,
+    branch: String,
+    local_sha: String,
+    #[serde(default)]
+    remote_sha_before: Value,
+    #[serde(default)]
+    force_with_lease: Value,
+    #[serde(default)]
+    decision: Value,
+}
+
 /// Only authenticated replacement metadata can settle. Every observation,
 /// including convergence, reapplies authority, identity and merge predicates.
-pub(super) fn verify_publication<H: RuntimeHost + ?Sized>(
+pub(super) fn verify_publication<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     context: &HandoffContext,
     binding: &SourceRepairBinding,
@@ -93,7 +115,11 @@ pub(super) fn verify_publication<H: RuntimeHost + ?Sized>(
         let started_at = Utc::now();
         let read = read_pr_status(host, &context.workspace_path, &binding.pull_request);
         // Keep the existing ordering: compare with HEAD read after the provider.
-        let published = git_output(&context.workspace_path, &["rev-parse", "HEAD"])?;
+        let published = git_output(
+            &host.process_env(),
+            &context.workspace_path,
+            &["rev-parse", "HEAD"],
+        )?;
         let published_head = published.trim();
         let push = successful_push(host, &context.batch_id, binding, published_head)?;
         let mut differences = match &read {
@@ -148,6 +174,7 @@ pub(super) fn verify_publication<H: RuntimeHost + ?Sized>(
         if (stale && head_only) || budget.rereads > 0 && differences.is_empty() {
             let reference = format!("refs/heads/{}", binding.branch);
             let probe = remote_ref_output(
+                &host.process_env(),
                 Path::new(&context.workspace_path),
                 &["ls-remote", "origin", &reference],
                 "source repair publication",
@@ -164,8 +191,13 @@ pub(super) fn verify_publication<H: RuntimeHost + ?Sized>(
             if remote["sha"].as_str() != Some(published_head) {
                 differences.push(json!({"field":"remote_branch", "expected":identity::redacted_bounded_text(published_head), "observed":remote}));
             }
-            let branch = git_output(&context.workspace_path, &["branch", "--show-current"])?;
+            let branch = git_output(
+                &host.process_env(),
+                &context.workspace_path,
+                &["branch", "--show-current"],
+            )?;
             let origin = git_output(
+                &host.process_env(),
                 &context.workspace_path,
                 &["config", "--get", "remote.origin.url"],
             )?;
@@ -271,7 +303,7 @@ fn replacement_previous<'a>(push: &'a PublicationPushProof, head: &str) -> Optio
     .then_some(previous)
 }
 
-fn record_observation<H: RuntimeHost + ?Sized>(
+fn record_observation<H: RunLifecycle + ?Sized>(
     host: &H,
     binding: &SourceRepairBinding,
     at: DateTime<Utc>,
@@ -326,26 +358,11 @@ fn admission_evidence(binding: &SourceRepairBinding) -> Result<Value, OrbitError
     Ok(Value::Object(admission))
 }
 
-// Deserialize the authenticated checkpoint once, before projecting its fields.
-// Arbitrary diagnostic fields remain raw only at this observation boundary.
-#[derive(serde::Deserialize)]
-struct PushCheckpoint {
-    phase: PublicationPushCheckpoint,
-    branch: String,
-    local_sha: String,
-    #[serde(default)]
-    remote_sha_before: Value,
-    #[serde(default)]
-    force_with_lease: Value,
-    #[serde(default)]
-    decision: Value,
-}
-
 /// A checkpoint is evidence only when this run's successful step output agrees
 /// with its named pipeline checkpoint and the exact branch/published head.
 /// Missing or unreadable provenance is recorded as unconfirmed, never invented
 /// from the caller's input or the PR answer. This does not authorize a push.
-fn successful_push<H: RuntimeHost + ?Sized>(
+fn successful_push<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
     binding: &SourceRepairBinding,

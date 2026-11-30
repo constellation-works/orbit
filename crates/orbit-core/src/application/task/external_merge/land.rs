@@ -7,12 +7,12 @@
 //! already merged settles without another request, so a retry after a lost reply
 //! never merges twice.
 
-use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_types::task::{Task, TaskStatus};
 use serde::Serialize;
+use std::time::{Duration, Instant};
 
+use super::candidate::Candidate;
 use crate::OrbitRuntime;
 use crate::application::task::{TaskReviewPort, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
@@ -31,13 +31,6 @@ const MERGEABILITY_UNKNOWN_BUDGET: Duration = Duration::from_secs(90);
 /// Backoff before each further read, in seconds. The last read uses whatever
 /// of [`MERGEABILITY_UNKNOWN_BUDGET`] remains after these steps.
 const MERGEABILITY_UNKNOWN_BACKOFF_SECS: [u64; 4] = [5, 10, 20, 40];
-
-/// Debug-build tests set this to `virtual` so the budget advances without
-/// sleeping. Release builds ignore it, so a production binary cannot skip
-/// the wait.
-const MERGEABILITY_WAIT_TEST_ENV: &str = "ORBIT_TEST_MERGEABILITY_WAIT";
-
-use super::candidate::Candidate;
 
 /// The audit step a merge requested through `orbit.workflow.land` names.
 const LAND_TOOL_MERGE_STEP: &str = "workflow.land";
@@ -134,28 +127,6 @@ impl DeliveryMergeOutcome {
     }
 }
 
-pub(super) fn landing_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
-    OrbitError::PolicyDenied(format!(
-        "{TASK_LANDING_REFUSED}: task '{id}' did not land: {reason}"
-    ))
-}
-
-/// Refuse landing when `observed_base` does not match the `expected_base`
-/// established during candidate selection.
-pub(super) fn ensure_delivery_target_branch(
-    number: u64,
-    observed_base: Option<&str>,
-    expected_base: &str,
-) -> Result<(), String> {
-    if observed_base == Some(expected_base) {
-        return Ok(());
-    }
-    Err(format!(
-        "pull request #{number} targets {}, not its delivery target branch {expected_base}",
-        observed_base.unwrap_or("no branch")
-    ))
-}
-
 impl OrbitRuntime {
     /// The PRs Orbit recorded for `task` that are still open.
     pub(crate) fn open_recorded_pull_requests(&self, task: &Task) -> Result<Vec<u64>, OrbitError> {
@@ -163,7 +134,7 @@ impl OrbitRuntime {
         if recorded.is_empty() {
             return Ok(Vec::new());
         }
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let mut open = Vec::new();
         for number in recorded {
@@ -190,7 +161,7 @@ impl OrbitRuntime {
                 format_args!("it is '{}'; only a task in review lands", task.status),
             ));
         }
-        let carried = self.live_leaf_task_ids()?;
+        let carried = crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?;
         let candidate = self
             .settlement_candidate(task, &carried)
             .map_err(|reason| landing_refused(id, reason))?;
@@ -263,13 +234,16 @@ impl OrbitRuntime {
     }
 
     /// Refuse anything that would prevent a blocked handoff from settling after merge.
-    pub(in crate::application::task) fn preflight_handoff_landing(
+    pub(crate) fn preflight_handoff_landing(
         &self,
         task: &Task,
         pull: &crate::runtime::task_pr_forge::HandoffLandingPullRequest,
     ) -> Result<(), OrbitError> {
         let candidate = self
-            .settlement_candidate(task.clone(), &self.live_leaf_task_ids()?)
+            .settlement_candidate(
+                task.clone(),
+                &crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?,
+            )
             .map_err(|reason| landing_refused(&task.id, reason))?;
         if candidate.revoked.is_some() {
             return Err(landing_refused(
@@ -278,15 +252,10 @@ impl OrbitRuntime {
             ));
         }
         let pr = &pull.blockers.pull;
-        let authors = self.settlement_authors(&self.context.paths().repo_root);
+        let authors = self.settlement_authors(&self.paths().repo_root);
         if !candidate.pr_numbers().contains(&pr.number)
             || !orbit_types::task::names_task_delivery_pull_request(
-                &self
-                    .context
-                    .settings()
-                    .pr_settings()
-                    .conventions
-                    .branch_name,
+                &self.settings().pr_settings().conventions.branch_name,
                 &pr.head_branch,
                 &pr.body,
                 &task.id,
@@ -317,14 +286,9 @@ impl OrbitRuntime {
         candidate: &Candidate,
     ) -> Result<OpenDelivery, OrbitError> {
         let id = candidate.task.id.as_str();
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
-        let branches = &self
-            .context
-            .settings()
-            .pr_settings()
-            .conventions
-            .branch_name;
+        let branches = &self.settings().pr_settings().conventions.branch_name;
         let mut open = Vec::new();
         for number in candidate.pr_numbers() {
             if let Some(pull) = forge.open_pull_request(&repo_root, number)? {
@@ -390,9 +354,10 @@ impl OrbitRuntime {
         require_passed_check: bool,
         attribution: &super::PullRequestMergeAttribution<'_>,
     ) -> Result<DeliveryMergeOutcome, OrbitError> {
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
-        let blockers = match await_known_merge_blockers(number, forge, &repo_root)? {
+        let env = self.execution_env_policy().process_env();
+        let blockers = match await_known_merge_blockers(number, forge, &repo_root, env)? {
             KnownMergeBlockers::Ready(blockers) => blockers,
             KnownMergeBlockers::Unavailable(reason) => {
                 return Ok(DeliveryMergeOutcome::BlockersUnavailable { reason });
@@ -405,7 +370,11 @@ impl OrbitRuntime {
             return Ok(DeliveryMergeOutcome::Conflicting);
         }
         let task = self.get_task(id)?;
-        if !self.handoff_landing_review_ready(&task, Some(&blockers.head_sha), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&blockers.head_sha),
+            None,
+        )? {
             return Ok(DeliveryMergeOutcome::ReviewNotSettled);
         }
         let refreshed_head =
@@ -427,6 +396,7 @@ impl OrbitRuntime {
             return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason });
         }
         let message = orbit_engine::compose_squash_merge_message(
+            self.env(),
             &repo_root,
             std::slice::from_ref(&task),
             self.pr_config(),
@@ -476,6 +446,28 @@ enum KnownMergeBlockers {
     Unavailable(String),
 }
 
+pub(super) fn landing_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::PolicyDenied(format!(
+        "{TASK_LANDING_REFUSED}: task '{id}' did not land: {reason}"
+    ))
+}
+
+/// Refuse landing when `observed_base` does not match the `expected_base`
+/// established during candidate selection.
+pub(super) fn ensure_delivery_target_branch(
+    number: u64,
+    observed_base: Option<&str>,
+    expected_base: &str,
+) -> Result<(), String> {
+    if observed_base == Some(expected_base) {
+        return Ok(());
+    }
+    Err(format!(
+        "pull request #{number} targets {}, not its delivery target branch {expected_base}",
+        observed_base.unwrap_or("no branch")
+    ))
+}
+
 /// Read what holds `number` back, waiting out GitHub's `UNKNOWN` mergeability
 /// window. A conflict, a closed pull request and any other forge error return
 /// on the first read.
@@ -483,9 +475,10 @@ fn await_known_merge_blockers(
     number: u64,
     forge: &dyn TaskPrForge,
     repo_root: &std::path::Path,
+    env: &orbit_common::Env,
 ) -> Result<KnownMergeBlockers, OrbitError> {
     let started = Instant::now();
-    let mut virtual_elapsed = mergeability_wait_is_virtual().then_some(Duration::ZERO);
+    let mut virtual_elapsed = mergeability_wait_is_virtual(env).then_some(Duration::ZERO);
     let mut attempt = 0_u32;
     loop {
         match forge.pull_request_blockers(repo_root, number) {
@@ -537,6 +530,12 @@ fn mergeability_backoff(attempt: u32, remaining: Duration) -> Duration {
     Duration::from_secs(step).min(remaining)
 }
 
-fn mergeability_wait_is_virtual() -> bool {
-    cfg!(debug_assertions) && std::env::var(MERGEABILITY_WAIT_TEST_ENV).as_deref() == Ok("virtual")
+#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
+fn mergeability_wait_is_virtual(env: &Env) -> bool {
+    env.orbit_test_mergeability_wait() == Some(std::ffi::OsStr::new("virtual"))
+}
+
+#[cfg(not(all(debug_assertions, any(test, feature = "test-support"))))]
+fn mergeability_wait_is_virtual(_env: &Env) -> bool {
+    false
 }

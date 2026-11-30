@@ -1,10 +1,9 @@
 //! Redaction of tracing fields before they reach a log writer.
 
-use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::observability::logging::RedactingFields;
 use orbit_common::test_env::scoped;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 use tracing_subscriber::fmt::MakeWriter;
 
 use crate::{debug_string_body, json_string_body};

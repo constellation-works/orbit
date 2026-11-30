@@ -6,14 +6,13 @@
 //! inside the registered checkout must still validate context selectors
 //! against that checkout — never against `parent(<orbit-root>)`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use assert_cmd::Command as AssertCommand;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 /// One registered checkout sharing an Orbit data directory outside the repo.

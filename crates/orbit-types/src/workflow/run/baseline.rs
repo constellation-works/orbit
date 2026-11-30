@@ -26,11 +26,13 @@
 //! task and the pull request record those tests as known red
 //! ([`KnownRedValidation`]).
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::diagnostic;
 use super::failure_classification_text;
 use crate::identity::lower_hex;
 use crate::task::{TaskDecision, TaskHistoryEntry};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// Error code of a required validation failure the base shares.
 pub const BASELINE_RED_ERROR_CODE: &str = "baseline_red";
@@ -55,14 +57,31 @@ pub const KNOWN_RED_VALIDATION_EVENT: &str = "known_red_validation";
 /// The marker a [`KnownRedValidation`] note starts with.
 pub const KNOWN_RED_MARKER: &str = "[known_red]";
 
-/// Whether a step failure says its required validation is red on the base.
-#[must_use]
-pub fn is_baseline_red_failure(error_code: Option<&str>, message: Option<&str>) -> bool {
-    error_code == Some(BASELINE_RED_ERROR_CODE)
-        || message.is_some_and(|message| {
-            failure_classification_text(message).contains(BASELINE_RED_MARKER)
-        })
-}
+/// Most failure identities a hold displays; the rest are counted and hashed.
+const MAX_BASELINE_RED_FAILURES: usize = 20;
+/// Lines of output a hold keeps when the base run names no failure.
+const BASELINE_RED_TAIL_LINES: usize = 5;
+/// Longest failure identity or output line a hold keeps, in bytes.
+const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
+/// Failures the one-line description names before counting the rest.
+const DESCRIBED_FAILURES: usize = 5;
+
+/// Line prefixes of the bookkeeping a guard runner prints after its findings:
+/// the `ci-guardrails-phase:` timing records, make's recipe-exit footer
+/// (`make: *** [Makefile:9: target] Error 1`) and make's parallel-run notice
+/// (`make: *** Waiting for unfinished jobs....`). The tail skips them so it
+/// ends on the failing guard's output [ORB-30432]. Make's other `make: ***`
+/// lines (`No rule to make target`, `missing separator`) are the failure
+/// itself and stay. The recipe-exit footer stays too when it is the only
+/// diagnostic: a silent failed recipe prints nothing else [ORB-30536].
+const TAIL_BOOKKEEPING_PREFIXES: [&str; 3] = [
+    "ci-guardrails-phase:",
+    MAKE_RECIPE_FOOTER_PREFIX,
+    "make: *** Waiting for unfinished jobs",
+];
+
+/// Start of make's recipe-exit footer (`make: *** [Makefile:9: target] Error 1`).
+const MAKE_RECIPE_FOOTER_PREFIX: &str = "make: *** [";
 
 /// Which base a required command failed on, and the command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,15 +111,6 @@ pub struct BaselineRedHold {
     pub failures: BaselineRedFailures,
 }
 
-/// Most failure identities a hold displays; the rest are counted and hashed.
-const MAX_BASELINE_RED_FAILURES: usize = 20;
-/// Lines of output a hold keeps when the base run names no failure.
-const BASELINE_RED_TAIL_LINES: usize = 5;
-/// Longest failure identity or output line a hold keeps, in bytes.
-const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
-/// Failures the one-line description names before counting the rest.
-const DESCRIBED_FAILURES: usize = 5;
-
 /// What a red base run named as failing, bounded so the persisted hold stays
 /// small [ORB-15374].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,14 +128,14 @@ pub struct BaselineRedFailures {
     /// Identities the run named beyond those kept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The last non-blank lines of the output, at most 5, kept only when it
-    /// names no failure.
+    /// The last non-blank output lines, at most 5, kept only when it names no
+    /// failure. Trailing guard phase records and make's recipe-error footer
+    /// are omitted when another line in the five-line tail is diagnostic.
+    /// A colonless `FAIL` header counts as diagnostic; ordinary progress and
+    /// GNU Make directory banners do not. Otherwise the footer stays, taking
+    /// a slot in the five-line limit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tail: Vec<String>,
-}
-
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 impl BaselineRedFailures {
@@ -193,7 +203,13 @@ impl BaselineRedFailures {
                 .identities
                 .iter()
                 .take(DESCRIBED_FAILURES)
-                .map(|identity| format!("`{}`", identity.strip_prefix("test ").unwrap_or(identity)))
+                .map(|identity| {
+                    let display = identity.strip_prefix("test ").unwrap_or(identity);
+                    format!(
+                        "`{}`",
+                        diagnostic::neutralize_control_plane_markers(display)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             let more = self.identities.len().saturating_sub(DESCRIBED_FAILURES) + self.omitted;
@@ -208,58 +224,12 @@ impl BaselineRedFailures {
                 "no failing test named; the output ends {}",
                 self.tail
                     .iter()
-                    .map(|line| format!("`{line}`"))
+                    .map(|line| format!("`{}`", diagnostic::neutralize_control_plane_markers(line)))
                     .collect::<Vec<_>>()
                     .join(" / ")
             )
         })
     }
-}
-
-/// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output`, color
-/// codes dropped and each line bounded.
-fn output_tail(output: &str) -> Vec<String> {
-    let lines = output
-        .lines()
-        .map(|line| strip_ansi(line).trim().to_string())
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>();
-    lines[lines.len().saturating_sub(BASELINE_RED_TAIL_LINES)..]
-        .iter()
-        .map(|line| bounded_line(line))
-        .collect()
-}
-
-/// `text` without its ANSI escape sequences (`ESC [ ... <letter>`).
-fn strip_ansi(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\u{1b}' {
-            out.push(ch);
-            continue;
-        }
-        if chars.next() == Some('[') {
-            for next in chars.by_ref() {
-                if next.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        }
-    }
-    out
-}
-
-/// `line` cut to [`MAX_BASELINE_RED_LINE_BYTES`] on a character boundary.
-fn bounded_line(line: &str) -> String {
-    if line.len() <= MAX_BASELINE_RED_LINE_BYTES {
-        return line.to_string();
-    }
-    let mut cut = MAX_BASELINE_RED_LINE_BYTES;
-    while !line.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    format!("{}…", &line[..cut])
 }
 
 impl BaselineRedHold {
@@ -417,4 +387,120 @@ impl KnownRedValidation {
         }
         lines
     }
+}
+
+/// Whether a step failure says its required validation is red on the base.
+#[must_use]
+pub fn is_baseline_red_failure(error_code: Option<&str>, message: Option<&str>) -> bool {
+    error_code == Some(BASELINE_RED_ERROR_CODE)
+        || message.is_some_and(|message| {
+            failure_classification_text(message).contains(BASELINE_RED_MARKER)
+        })
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// Whether `line` is trailing bookkeeping, not a finding.
+fn is_tail_bookkeeping(line: &str) -> bool {
+    TAIL_BOOKKEEPING_PREFIXES
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// Whether `line` reads as a diagnostic (`tool: message`, `FAIL ...`)
+/// rather than progress text such as `checking prerequisites` or GNU Make's
+/// entering/leaving directory banners.
+fn is_tail_diagnostic(line: &str) -> bool {
+    (line.contains(": ") && !is_make_directory_banner(line))
+        || line == "FAIL"
+        || line.starts_with("FAIL ")
+}
+
+/// Whether `line` is a GNU Make entering/leaving directory progress banner.
+fn is_make_directory_banner(line: &str) -> bool {
+    let Some((program, message)) = line.split_once(": ") else {
+        return false;
+    };
+    let is_make = ["make", "gmake"].iter().any(|name| {
+        program == *name
+            || program
+                .strip_prefix(name)
+                .and_then(|suffix| suffix.strip_prefix('['))
+                .and_then(|depth| depth.strip_suffix(']'))
+                .is_some_and(|depth| {
+                    !depth.is_empty() && depth.chars().all(|ch| ch.is_ascii_digit())
+                })
+    });
+    is_make
+        && (message.starts_with("Entering directory ") || message.starts_with("Leaving directory "))
+}
+
+/// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output` without
+/// the trailing bookkeeping of [`TAIL_BOOKKEEPING_PREFIXES`], color codes
+/// dropped and each line bounded. Make's recipe-exit footer stays when no
+/// other kept line is a diagnostic, so a silent failed recipe still names its
+/// target and exit status, taking one of the five slots even after progress or
+/// directory banners. A diagnostic in the last five findings, including a
+/// colonless `FAIL` header, outranks the footer. Output made only of
+/// bookkeeping keeps its unfiltered tail.
+fn output_tail(output: &str) -> Vec<String> {
+    let all = output
+        .lines()
+        .map(|line| strip_ansi(line).trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>();
+    let mut findings = all
+        .iter()
+        .filter(|line| !is_tail_bookkeeping(line))
+        .cloned()
+        .collect::<Vec<_>>();
+    let retained = &findings[findings.len().saturating_sub(BASELINE_RED_TAIL_LINES)..];
+    if !findings.is_empty() && !retained.iter().any(|line| is_tail_diagnostic(line)) {
+        findings = all
+            .iter()
+            .filter(|line| {
+                line.starts_with(MAKE_RECIPE_FOOTER_PREFIX) || !is_tail_bookkeeping(line)
+            })
+            .cloned()
+            .collect();
+    }
+    let lines = if findings.is_empty() { all } else { findings };
+    lines[lines.len().saturating_sub(BASELINE_RED_TAIL_LINES)..]
+        .iter()
+        .map(|line| bounded_line(&diagnostic::neutralize_control_plane_markers(line)))
+        .collect()
+}
+
+/// `text` without its ANSI escape sequences (`ESC [ ... <letter>`).
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        if chars.next() == Some('[') {
+            for next in chars.by_ref() {
+                if next.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `line` cut to [`MAX_BASELINE_RED_LINE_BYTES`] on a character boundary.
+fn bounded_line(line: &str) -> String {
+    if line.len() <= MAX_BASELINE_RED_LINE_BYTES {
+        return line.to_string();
+    }
+    let mut cut = MAX_BASELINE_RED_LINE_BYTES;
+    while !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &line[..cut])
 }

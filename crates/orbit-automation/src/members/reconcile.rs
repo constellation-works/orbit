@@ -1,19 +1,20 @@
 //! Settle the in-flight member attempt against Core's outcome.
 
+use chrono::{DateTime, Duration, Utc};
+use orbit_store::Store;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::{members::*, *};
+use std::collections::BTreeSet;
+
 use super::admission::{fit_failed, retire_attempt};
 use super::evaluate::member_state;
 use super::{MemberAdmission, MemberHost, MemberOutcome};
 use crate::AutomationError;
 use crate::checkpoint::commit;
 use crate::delivery::digest;
-use chrono::{DateTime, Duration, Utc};
-use orbit_store::contracts::AutomationStoreBackend;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
-use std::collections::BTreeSet;
 
 pub(super) fn reconcile(
-    store: &dyn AutomationStoreBackend,
+    store: &Store,
     host: &dyn MemberHost,
     state: AutomationState,
     now: DateTime<Utc>,
@@ -285,7 +286,7 @@ fn release_superseded(
 /// checkpoint that won the generation fence proves no retry or run can still
 /// claim that attempt; a lost race keeps it, and what it retained, intact.
 fn commit_retiring(
-    store: &dyn AutomationStoreBackend,
+    store: &Store,
     host: &dyn MemberHost,
     state: &AutomationState,
     next: AutomationState,

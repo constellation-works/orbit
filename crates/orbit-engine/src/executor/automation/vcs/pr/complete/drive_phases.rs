@@ -4,22 +4,20 @@
 //! phases; hold, wait and merge state lives on [`PollDriver`] and is mutated
 //! inside one phase at a time.
 
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed};
 use serde_json::Value;
-
-use crate::context::RuntimeHost;
+use std::path::Path;
+use std::time::Duration;
 
 use super::super::super::completion_hold::CompletionHoldCheck;
 use super::super::super::remote_probe::fixed_wait as sleep;
 use super::super::answers::{PullRequestStatus, read_pr_status, read_pr_status_before};
 use super::super::auto_fix::{
-    self, AutoFix, BlockedStopReason, BlockedVerdict, CiRerunRecovery, blocked_verdict,
-    defer_throttled_read, hold_auto_fix_stop, owed_read_wait, red_base_wait, stopped,
+    self, AutoFix, AutoFixPull, BlockedStopReason, BlockedVerdict, CiRerunRecovery,
+    blocked_verdict, defer_throttled_read, hold_auto_fix_stop, owed_read_wait, red_base_wait,
+    stopped,
 };
 use super::super::delivery::{
     BlockedCheckWait, DeliveryPin, PrMergeState, UnreportedChecks, checked_pr_state,
@@ -34,6 +32,10 @@ use super::drive::Delivery;
 use super::inherited_refresh::RerunFailureStep;
 use super::mutation::{checked_required_check_observation_failure, observation_failure};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_wait_timeout};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::input::input_string_field;
 
 /// One observed poll: the PR status and the state derived from it.
 pub(super) struct ObservedPoll {
@@ -74,7 +76,7 @@ pub(super) enum RedBaseStep {
 }
 
 /// Mutable poll state shared by the phases, owned by one driver.
-pub(super) struct PollDriver<'a, H: RuntimeHost + ?Sized> {
+pub(super) struct PollDriver<'a, H: ?Sized> {
     pub(super) host: &'a H,
     pub(super) input: &'a Value,
     pub(super) workspace_path: &'a str,
@@ -94,7 +96,11 @@ pub(super) struct PollDriver<'a, H: RuntimeHost + ?Sized> {
     pub(super) head_lag: HeadLag,
     pub(super) base_candidate: Option<HandoffCandidate>,
     pub(super) base_adopted: bool,
+    /// An exact audit trail and clean merge history already established the
+    /// candidate. A prior CI-emission reservation describes the old head.
+    pub(super) audited_refresh_adopted: bool,
     pub(super) reviewed_head_sha: Option<String>,
+    pub(super) exact_review_required: bool,
     pub(super) watch_only: bool,
     pub(super) unsettled_polls: u32,
     pub(super) unreported: UnreportedChecks,
@@ -115,7 +121,13 @@ pub(super) struct PollDriver<'a, H: RuntimeHost + ?Sized> {
     pub(super) hold_cleared_candidate: Option<String>,
 }
 
-impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
+impl<H: ?Sized> PollDriver<'_, H> {
+    /// Whether this completion invocation already sent a merge or auto-merge
+    /// request to the forge (distinct from local rebases/branch refreshes).
+    pub(super) fn merge_mutated(&self) -> bool {
+        self.merge_requested || self.auto_merge_requested
+    }
+
     /// Re-evaluate `completion.hold` against the actual candidate that
     /// would reach a merge request [ORB-23445]. Repairs adopted or
     /// published before the loop, local repairs, base/conflict refreshes
@@ -127,7 +139,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
     pub(super) fn completion_hold_for_candidate(
         &mut self,
         candidate: Option<&str>,
-    ) -> Result<Option<Delivery>, OrbitError> {
+    ) -> Result<Option<Delivery>, OrbitError>
+    where
+        H: RuntimeHostProcessEnvironment,
+    {
         let Some(check) = &self.hold_check else {
             return Ok(None);
         };
@@ -135,8 +150,9 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
             return Ok(None);
         }
         let hold = check.evaluate(
+            &self.host.process_env(),
             Path::new(self.workspace_path),
-            super::super::super::super::input::input_string_field(self.input, "base").as_deref(),
+            input_string_field(self.input, "base").as_deref(),
             super::super::super::super::input::input_string_field(self.input, "base_sync")
                 .as_deref()
                 == Some("local"),
@@ -157,7 +173,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         &self,
         auto_fix: &AutoFix,
         deferred: &super::super::super::checks::DeferredLogRead,
-    ) -> Result<(), OrbitError> {
+    ) -> Result<(), OrbitError>
+    where
+        H: RunLifecycle,
+    {
         let wait_ms = defer_throttled_read(
             self.host,
             auto_fix,
@@ -177,14 +196,19 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         auto_fix: &AutoFix,
         status: &PullRequestStatus,
         failed: &[(Option<String>, String)],
-    ) -> Result<RedBaseStep, OrbitError> {
+    ) -> Result<RedBaseStep, OrbitError>
+    where
+        H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment,
+    {
         let reason = match red_base_wait(
             self.host,
-            auto_fix,
-            self.input,
-            self.workspace_path,
-            self.pr_number,
-            status,
+            AutoFixPull {
+                auto_fix,
+                input: self.input,
+                workspace_path: self.workspace_path,
+                pr_number: self.pr_number,
+                status,
+            },
             failed,
             self.observation_budget,
         ) {
@@ -194,20 +218,30 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                 return Ok(RedBaseStep::Deferred);
             }
         };
-        let Some(reason) = reason else {
+        let Some((reason, evidence)) = reason else {
             return Ok(RedBaseStep::Clear);
         };
-        auto_fix::record_base_red(
-            self.host,
-            auto_fix,
-            &PrAutoFixBaseRed::for_failed_head(
-                status
-                    .head_sha
-                    .clone()
-                    .ok_or_else(|| stopped(self.pr_number, "missing failed head"))?,
-                reason.clone(),
-            ),
-        )?;
+        let mut record = evidence.unwrap_or(PrAutoFixBaseRed::for_failed_head(
+            status
+                .head_sha
+                .clone()
+                .ok_or_else(|| stopped(self.pr_number, "missing failed head"))?,
+            reason.clone(),
+        ));
+        if record.landed_base.is_none()
+            && let Some(base) = input_string_field(self.input, "base")
+            && let Ok((_, branch, tip)) = auto_fix::resolve_base(
+                self.host,
+                Path::new(self.workspace_path),
+                self.input,
+                &base,
+                None,
+            )
+        {
+            record.landed_base = Some(tip);
+            record.base_branch = Some(branch);
+        }
+        auto_fix::record_base_red(self.host, auto_fix, &record)?;
         Ok(RedBaseStep::Red(reason))
     }
 
@@ -231,30 +265,29 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         ))
     }
 
-    /// Run the poll loop until a phase delivers or fails.
-    pub(super) fn run(mut self) -> Result<Delivery, OrbitError> {
-        loop {
-            let mut observed = match self.observe_poll()? {
-                ObserveFlow::ContinuePoll => continue,
-                ObserveFlow::Ready(observed) => *observed,
-            };
-            match self.recover_blocked_checks(&mut observed)? {
-                RecoveryFlow::ContinuePoll => continue,
-                RecoveryFlow::Ready => {}
-            }
-            self.recover_absent_check_runs(&observed)?;
-            match self.dispatch_state(observed)? {
-                DispatchFlow::ContinuePoll => continue,
-                DispatchFlow::Deliver(delivery) => return Ok(*delivery),
-                DispatchFlow::WaitPoll(base_red_reason) => {
-                    self.wait_for_next_poll(base_red_reason.as_deref())?
-                }
-            }
+    /// Phase 3: act on the classified merge state.
+    pub(super) fn wait_for_next_poll(
+        &mut self,
+        base_red_reason: Option<&str>,
+    ) -> Result<(), OrbitError> {
+        if let Some(error) = self.expired(base_red_reason) {
+            return Err(error);
         }
+        let remaining_seconds = self.max_wait_seconds.saturating_sub(self.waited_seconds);
+        let sleep_seconds = self.poll_interval_seconds.min(remaining_seconds);
+        sleep(Duration::from_secs(sleep_seconds));
+        self.waited_seconds = self.waited_seconds.saturating_add(sleep_seconds);
+        if let Some(error) = self.expired(base_red_reason) {
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Phase 1: read the PR, pin its candidate and classify its merge state.
-    fn observe_poll(&mut self) -> Result<ObserveFlow, OrbitError> {
+    fn observe_poll(&mut self) -> Result<ObserveFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
@@ -273,13 +306,14 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         // Every flag is set immediately before a `continue` or at the end of
         // an iteration, so this covers every read made in the iteration.
         // Durable write-ahead provenance covers mutations inside it.
-        let mutated = self.merge_requested
-            || self.auto_merge_requested
+        let merge_mutated = self.merge_mutated();
+        let mutated = merge_mutated
             || self.conflict_refresh_attempted
             || self.landed_refresh_attempted
             || self.inherited_refresh_attempted;
         self.mutated = mutated;
-        let observed = |error| observation_failure(host, input, mutated, observation_budget, error);
+        let observed =
+            |error| observation_failure(host, input, merge_mutated, observation_budget, error);
         let status = if max_wait_seconds == 0 {
             read_pr_status(host, Path::new(workspace_path), pr_number)
         } else {
@@ -310,6 +344,7 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         }
         let mut state = classify_pr_state(&status);
         let mut base_refresh_wait = false;
+        self.adopt_audited_refresh(&status);
         if let Some(auto_fix) = auto_fix {
             self.pin.ensure_candidate_identity(&status, pr_number)?;
             // [ORB-26860] A reserved, verified base-only refresh of the
@@ -327,23 +362,28 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
             }
             if self.base_candidate.is_none() {
                 self.base_candidate = super::super::super::base::refresh::owner_candidate(
+                    &self.host.process_env(),
                     Path::new(workspace_path),
                     input,
                     &self.pin,
                     &status,
                 )?;
             }
-            if let Some(candidate) = &self.base_candidate {
+            if !self.audited_refresh_adopted
+                && let Some(candidate) = &self.base_candidate
+            {
                 match super::super::super::base::refresh::recover(
                     host,
-                    Path::new(workspace_path),
-                    &auto_fix.task_ids,
-                    &auto_fix.run_id,
-                    candidate,
+                    crate::executor::automation::vcs::base::refresh::BaseRefreshOwner {
+                        workspace: Path::new(workspace_path),
+                        tasks: &auto_fix.task_ids,
+                        execution: &auto_fix.run_id,
+                        candidate,
+                        handoff_id: None,
+                    },
                     &status,
                     completion_deadline_ms,
                     false,
-                    None,
                 )
                 .map_err(observed)?
                 {
@@ -386,7 +426,7 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                 return Ok(ObserveFlow::ContinuePoll);
             }
             self.pin.ensure_pinned_candidate(&status, pr_number)?;
-            if !self.base_adopted {
+            if self.exact_review_required || !self.base_adopted {
                 ensure_pr_head_is_reviewed(&status, pr_number, self.reviewed_head_sha.as_deref())?;
             }
         }
@@ -409,7 +449,7 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                 checked_required_check_observation_failure(
                     host,
                     input,
-                    mutated,
+                    merge_mutated,
                     observation_budget,
                     error,
                 )
@@ -446,14 +486,16 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         {
             match super::super::super::base::refresh::recover(
                 host,
-                Path::new(workspace_path),
-                &auto_fix.task_ids,
-                &auto_fix.run_id,
-                candidate,
+                crate::executor::automation::vcs::base::refresh::BaseRefreshOwner {
+                    workspace: Path::new(workspace_path),
+                    tasks: &auto_fix.task_ids,
+                    execution: &auto_fix.run_id,
+                    candidate,
+                    handoff_id: None,
+                },
                 &status,
                 completion_deadline_ms,
                 true,
-                None,
             )
             .map_err(observed)?
             {
@@ -501,7 +543,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
     fn recover_blocked_checks(
         &mut self,
         observed_poll: &mut ObservedPoll,
-    ) -> Result<RecoveryFlow, OrbitError> {
+    ) -> Result<RecoveryFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment,
+    {
         let host = self.host;
         let input = self.input;
         let workspace_path = self.workspace_path;
@@ -509,8 +554,9 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         let auto_fix = self.auto_fix;
         let completion_deadline_ms = self.completion_deadline_ms;
         let observation_budget = self.observation_budget;
-        let mutated = self.mutated;
-        let observed = |error| observation_failure(host, input, mutated, observation_budget, error);
+        let merge_mutated = self.merge_mutated();
+        let observed =
+            |error| observation_failure(host, input, merge_mutated, observation_budget, error);
         let status = &observed_poll.status;
         let pending_required = observed_poll.pending_required;
         let base_refresh_wait = observed_poll.infrastructure_wait;
@@ -565,12 +611,15 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
                     Some(reason) => Ok(CiRerunRecovery::NoEditRerunFailed(reason)),
                     None => super::super::auto_fix::recover_ci_rerun(
                         host,
-                        auto_fix,
-                        input,
-                        workspace_path,
-                        pr_number,
-                        status,
+                        AutoFixPull {
+                            auto_fix,
+                            input,
+                            workspace_path,
+                            pr_number,
+                            status,
+                        },
                         completion_deadline_ms,
+                        true,
                         &mut *self.diagnostic,
                     ),
                 };
@@ -738,7 +787,10 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
     /// the forge started no workflow run and no required check run for, or
     /// hold once that re-trigger produced none. A workflow run in any state
     /// keeps the ordinary wait [ORB-24457].
-    fn recover_absent_check_runs(&mut self, observed: &ObservedPoll) -> Result<(), OrbitError> {
+    fn recover_absent_check_runs(&mut self, observed: &ObservedPoll) -> Result<(), OrbitError>
+    where
+        H: RunLifecycle + HostEnvironment,
+    {
         let absent = !observed.infrastructure_wait
             && !self.auto_merge_requested
             && !self.merge_requested
@@ -769,21 +821,28 @@ impl<H: RuntimeHost + ?Sized> PollDriver<'_, H> {
         )
     }
 
-    /// Phase 3: act on the classified merge state.
-    pub(super) fn wait_for_next_poll(
-        &mut self,
-        base_red_reason: Option<&str>,
-    ) -> Result<(), OrbitError> {
-        if let Some(error) = self.expired(base_red_reason) {
-            return Err(error);
+    /// Run the poll loop until a phase delivers or fails.
+    pub(super) fn run(mut self) -> Result<Delivery, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + RuntimeHostProcessEnvironment,
+    {
+        loop {
+            let mut observed = match self.observe_poll()? {
+                ObserveFlow::ContinuePoll => continue,
+                ObserveFlow::Ready(observed) => *observed,
+            };
+            match self.recover_blocked_checks(&mut observed)? {
+                RecoveryFlow::ContinuePoll => continue,
+                RecoveryFlow::Ready => {}
+            }
+            self.recover_absent_check_runs(&observed)?;
+            match self.dispatch_state(observed)? {
+                DispatchFlow::ContinuePoll => continue,
+                DispatchFlow::Deliver(delivery) => return Ok(*delivery),
+                DispatchFlow::WaitPoll(base_red_reason) => {
+                    self.wait_for_next_poll(base_red_reason.as_deref())?
+                }
+            }
         }
-        let remaining_seconds = self.max_wait_seconds.saturating_sub(self.waited_seconds);
-        let sleep_seconds = self.poll_interval_seconds.min(remaining_seconds);
-        sleep(Duration::from_secs(sleep_seconds));
-        self.waited_seconds = self.waited_seconds.saturating_add(sleep_seconds);
-        if let Some(error) = self.expired(base_red_reason) {
-            return Err(error);
-        }
-        Ok(())
     }
 }

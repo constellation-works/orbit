@@ -15,6 +15,14 @@ pub const SOURCE_REPAIR_RESERVED: &str = "source_repair_reserved";
 /// Append-only link to the one admitted repair run.
 pub const SOURCE_REPAIR_LINKED: &str = "source_repair_linked";
 
+/// Evidence that an admitted repair applied its bound retained edits: names
+/// the request, the source run, the patch digest and the successor run.
+pub const SOURCE_REPAIR_RETAINED_PATCH_APPLIED: &str = "source_repair_retained_patch_applied";
+
+/// Fresh authorization of an unbound reservation after correcting its plan.
+/// The original reservation and its budget charge remain immutable.
+pub const SOURCE_REPAIR_RECONCILED: &str = "source_repair_reconciled";
+
 /// Observed immutable source and current task scope the operator authorizes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +64,12 @@ pub struct SourceRepairBinding {
     /// where `candidate_head_sha` is preserved when it is not on `origin/<branch>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub candidate_ref: Option<String>,
+    /// Uncommitted edits the stopped source's final recovery left in its
+    /// retained checkout, which the operator adopts explicitly. The successor
+    /// applies these exact bytes over the candidate head. Absent unless the
+    /// operator asked inspection to bind them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_patch: Option<SourceRepairRetainedPatch>,
 }
 
 impl SourceRepairBinding {
@@ -64,6 +78,21 @@ impl SourceRepairBinding {
     pub fn candidate_head(&self) -> &str {
         self.candidate_head_sha.as_deref().unwrap_or(&self.head_sha)
     }
+}
+
+/// Retained final-recovery edits, read from the source's own checkout.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRepairRetainedPatch {
+    /// SHA-256 of the exact binary patch bytes.
+    pub sha256: String,
+    /// Patch length in bytes.
+    pub bytes: u64,
+    /// The retained checkout's `HEAD`, which the patch applies to; always the
+    /// binding's candidate head.
+    pub base_sha: String,
+    /// Changed tracked paths, in `git status` order.
+    pub paths: Vec<String>,
 }
 
 /// Exact original checkpoint owner of a resumed source, bound immutably.
@@ -117,6 +146,14 @@ impl SourceRepairAdmission {
     }
 }
 
+/// Append-only proof of the original consent and the separately authorized plan.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRepairReconciliation {
+    pub reservation: SourceRepairAdmission,
+    pub authorization: SourceRepairAdmission,
+}
+
 /// Read every durable reservation, refusing unreadable history rather than
 /// refunding its budget. Callers serialize access with the owning task lock.
 pub fn source_repair_reservations(
@@ -127,18 +164,6 @@ pub fn source_repair_reservations(
         .filter(|entry| entry.event == SOURCE_REPAIR_RESERVED)
         .map(|entry| serde_json::from_str(entry.note.as_deref().unwrap_or_default()))
         .collect()
-}
-
-/// Fresh authorization of an unbound reservation after correcting its plan.
-/// The original reservation and its budget charge remain immutable.
-pub const SOURCE_REPAIR_RECONCILED: &str = "source_repair_reconciled";
-
-/// Append-only proof of the original consent and the separately authorized plan.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SourceRepairReconciliation {
-    pub reservation: SourceRepairAdmission,
-    pub authorization: SourceRepairAdmission,
 }
 
 /// Resolve each reservation's sole effective authorization without changing its

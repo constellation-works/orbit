@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
+use std::collections::HashMap;
 
 use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::ollama::ollama_cli::OllamaCliTransport;
@@ -8,7 +8,7 @@ use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
 use crate::types::{AgentInvocationSpec, AgentRequest};
 
 const RUNTIME_KEY: &str = "ollama";
-const REQUIRED_ENV_VARS: &[&str] = &["HOME", "PATH"];
+const REQUIRED_ENV_VARS: &[&str] = &[env_vars::HOME, env_vars::PATH];
 
 pub(crate) struct OllamaRuntime {
     command: String,

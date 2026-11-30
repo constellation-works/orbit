@@ -1,8 +1,7 @@
 use orbit_common::OrbitError;
 
+use super::task::{enter_isolated_child, test_runtime};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
-
-use super::{enter_isolated_child, test_runtime};
 
 /// Fault injection: the crew provenance write after the insert fails once.
 /// The insert has committed, so every create must report that task,
@@ -239,7 +238,7 @@ fn filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift() {
         .expect_err("the default classification of an unclassified tool is mutating");
     assert_unliftable_refusal(&refused.to_string(), "orbit.task.show");
 
-    let _classification = crate::application::job::set_grant_classification_override(
+    let _classification = crate::app::run::set_grant_classification_override(
         "orbit.task.show",
         orbit_common::governance::authorization::ToolGrantClassification {
             grantability: orbit_common::governance::authorization::ToolGrantability::Grantable,

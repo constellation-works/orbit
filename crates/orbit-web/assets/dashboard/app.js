@@ -1,12 +1,13 @@
 // Orbit dashboard — terminal-dark, manually refreshed SPA.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { captureWorkspaceVisit, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, syncNodes, makeRowDisclosure, enableRovingRows, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatAge, formatDateTime, formatClock, getClockZone, setClockZone, zoneName, truncate, setBadgeDescription } from './js/common.js';
+import { captureWorkspaceVisit, requestPanel, runPanelPoll, resetPanel, onWorkspaceChange, getWorkspaceRevision, el, fetchJson, fetchDashboardChrome, listItems, syncNodes, makeRowDisclosure, enableRovingRows, positiveIntParam, getWorkspace, setWorkspace, getSelectedWorkspaces, setSelectedWorkspaces, workspaceFilterIds, getRememberedWorkspace, rememberWorkspace, ALL_WORKSPACES_TOKEN, isAggregateLinked, isOwnedWorkspace, ownedWorkspaces, setUnownedReplicas, getUnownedReplicas, setMultiWorkspace, setWorkspaceNames, isAggregateView, renderPanelPlaceholder, getWindow, persistScopeToUrl, setScopeChangeListener, syncWindowSelectors, toolsWindowFor, TOOLS_WINDOWS, wireWindowSelector, getHost, getHostRevision, setHostSwitchHandler, withHost, withWorkspace, formatAge, formatDateTime, formatClock, getClockZone, setClockZone, zoneName, truncate, setBadgeDescription, setRailCountText } from './js/common.js';
 import { taskPilotWarningsFilter, buildChips, buildTasksHash, buildTasksFilterHash, applyTasksHashQuery, cacheCrewPayload, copyTaskIdWithNotice, refreshChips, refreshPinnedTask, renderTasks, syncTaskControls, wireQuickFilter, wireTaskPane } from './js/tasks.js';
 import { dropAggregateCrewsForOtherHosts, loadAggregateCrews } from './js/task-crew.js';
 import * as globalSearch from './js/global-search.js';
 import { initTaskCreate } from './js/task-create.js';
 import { FRICTION_STATUSES, paintFrictionDetail } from './js/friction-detail.js';
+import { decisionRoute, fetchAndRenderDecisions, initDecisionHistory, setDecisionSelection } from './js/decision-history.js';
 import { applyAuditHashQuery, buildAuditChips, buildAuditHash, effectiveAuditWindow, fetchAndRenderAudit, renderAuditSummary, syncAuditControls, wireAuditSearch, } from './js/audit.js';
 import { applyCodebaseHashQuery, buildCodebaseHash, fetchAndRenderCodebase, wireCodebaseControls } from './js/codebase.js';
 import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/scoreboard.js';
@@ -24,7 +25,7 @@ import {
   fetchAndRenderExperiments, placeholdExperimentsAggregate, setExperimentId, experimentsRoute, onExperimentTabPick,
 } from './js/experiments.js';
 import { getIncidentClass, getIncidentWindow } from './js/incidents.js';
-import { destinationLabel, initRouter, initTabs as iT, navigateToRun as nTR, recordRoutedHref, returnFromRunDetail, runDetailBackLabel, scopeRouteHash, setActiveTab as sAT, setRunDetailSubtab, } from './js/router.js';
+import { destinationLabel, initRouter, initTabs as iT, navigateToRun as nTR, recordRoutedHref, returnFromRunDetail, runDetailBackLabel, scopeRouteHash, setActiveTab as sAT, setRunDetailSubtab, syncPluginsRailState, } from './js/router.js';
 import { initRuns, jobRunsQuery, runsQueryKey, mergeRunsWithFriction, renderRuns, runIsCancellable, buildCancelRunButton, buildReplayRunButton } from './js/runs.js';
 import { fetchAndRenderAutoDrainPane, fetchAndRenderOperations, fetchAndRenderJobs, initOperations, peekJobFailures, peekRoutineFailures, startFleetIndicatorRefresh } from './js/operations.js';
 import { onDrainReadinessChange } from './js/drain-waits.js';
@@ -33,12 +34,13 @@ import { taskState } from './js/task-shared.js';
 import { primeTaskDetail, taskDetailSnapshot } from './js/task-data.js';
 import { TASK_SECTION_STEP, taskDispatchIdentity } from './js/task-shared.js';
 import { primeTaskRuns, taskRunsTabActive } from './js/task-detail.js';
-import { fetchAndRenderHosts, resetHostsView, initFleetView } from './js/hosts.js';
+import { fetchAndRenderHosts, resetHostsView, initFleetView, setFleetTab } from './js/hosts.js';
 import { fetchAndRenderConfig, getConfigSubtab, initConfig, setConfigSubtab } from './js/config.js';
 import { applyPushedHostResources, fetchAndRenderHostResources, initHostResources } from './js/host-resources.js';
 import { changeStreamLive, onChange, onChangeStreamLive, startChangeStream } from './js/change-stream.js';
 import { refreshDashboardNow, reschedulePolling, setStreamCoverage } from './js/polling.js';
-import { fetchAndRenderPlugins } from './js/plugins.js';
+import { fetchAndRenderPlugins, initPlugins, syncPluginTabs } from './js/plugins.js';
+import { getActivePluginPage, initPluginPage, leavePluginPageView, setPluginPageRoute } from './js/plugin-page.js';
 import { fetchAndRenderLeaseLandings, fetchAndRenderLeases, syncLeasesRailItem } from './js/leases.js';
 import { fetchAndRenderNoticeBanner, fetchAndRenderNotices } from './js/notices.js';
 import { fetchAndRenderResidents, setResidentDetailId } from './js/operations-residents.js';
@@ -334,12 +336,19 @@ function routerContext() {
     // The friction on screen is owned here; the router reads and sets it.
     setFrictionSelection,
     frictionRoute,
+    // The decision request on screen is owned by decision-history.js.
+    setDecisionSelection,
+    decisionRoute,
     getOperationsSubtab: () => activeOperationsSubtab,
     setOperationsSubtab: (v) => { activeOperationsSubtab = v; },
     // ORB-12724: the Config sub-view is owned by config.js, which needs it to
     // decide which endpoint a refresh reads; the router only routes to it.
     getConfigSubtab,
     setConfigSubtab,
+    getPluginPage: getActivePluginPage,
+    setPluginPageRoute,
+    leavePluginPageView,
+    syncPluginTabs,
     getRunId: getActiveRunId,
     setRunId: setActiveRunId,
     getRunSubtab: getActiveRunSubtab,
@@ -412,8 +421,20 @@ function loadMoreRuns() {
   return fetchAndRenderRuns();
 }
 
+function historyWorkspace() {
+  return new URLSearchParams(window.location.search).get("history_workspace") || "";
+}
+
+function clearHistoryWorkspace() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("history_workspace")) return;
+  url.searchParams.delete("history_workspace");
+  history.replaceState(history.state, "", url);
+}
+
 function runsContext() {
   return {
+    getHistoryWorkspace: historyWorkspace,
     navigateToRun: nTR,
     fetchAndRenderRuns,
     fetchAndRenderRunDetail,
@@ -952,7 +973,10 @@ function tasksListPath(base, loaded, detailId = null, includeRuns = false) {
     .filter(([, limit]) => limit !== TASK_SECTION_STEP)
     .map(([status, limit]) => `${status}:${limit}`);
   if (limits.length) sp.set("status_limit", limits.join(","));
-  if (detailId) sp.set("detail", detailId);
+  if (detailId) {
+    sp.set("detail", detailId);
+    sp.set("detail_candidate", "true");
+  }
   if (includeRuns) sp.set("detail_runs", "true");
   return `${base}?${sp}`;
 }
@@ -1182,8 +1206,6 @@ async function initWorkspaceSelector() {
   // response check above, so scope chips can safely offer aggregate selection.
   setMultiWorkspace(dashboardWorkspaces.length > 1);
   if (dashboardWorkspaces.length <= 1) {
-    const railWorkspace = $("rail-workspace");
-    if (railWorkspace) railWorkspace.replaceChildren();
     const hadFilter = workspaceFilterIds().length > 0;
     // setWorkspace no longer clears a leftover aggregate filter, and a host
     // with one board has nowhere to narrow.
@@ -1202,7 +1224,8 @@ async function initWorkspaceSelector() {
       setWorkspace(null);
       persistScopeToUrl();
     }
-    return true; // single mode: selected implicitly, no selector needed
+    buildWorkspaceSelector();
+    return true;
   }
 
   // A shareable URL (including explicit All workspaces) wins. Otherwise
@@ -1285,11 +1308,17 @@ async function initWorkspaceSelector() {
 }
 
 function buildWorkspaceSelector() {
+  const host = $("rail-workspace");
+  if (!host) return;
+  host.classList.toggle("single-workspace", dashboardWorkspaces.length === 1);
+  host.replaceChildren();
+  if (dashboardWorkspaces.length === 0) return;
+
   const select = el("select", { class: "workspace-select", title: "Workspace", "aria-label": "Workspace" });
   select.id = "workspace-select";
   const allOption = el("option", { text: "All workspaces" });
   allOption.value = "";
-  select.appendChild(allOption);
+  if (dashboardWorkspaces.length > 1) select.appendChild(allOption);
 
   const current = getWorkspace() || "";
   for (const ws of dashboardWorkspaces) {
@@ -1302,8 +1331,10 @@ function buildWorkspaceSelector() {
     select.appendChild(option);
   }
   if (!current) allOption.selected = true;
+  select.title = select.selectedOptions[0]?.textContent || "Workspace";
 
   select.addEventListener("change", () => {
+    clearHistoryWorkspace();
     setWorkspace(select.value);
     rememberWorkspace();
     persistScopeToUrl();
@@ -1318,13 +1349,7 @@ function buildWorkspaceSelector() {
   note.setAttribute("aria-hidden", "true");
   note.title = "Reliability ignores the selected workspace";
 
-  // ORB-10972: the selector moved from the header meta cluster into the rail
-  // foot, beside the connection line. Same element, same id, same listeners.
-  const host = $("rail-workspace");
-  if (!host) return;
-  host.innerHTML = "";
-  host.appendChild(select);
-  host.appendChild(note);
+  host.append(select, note);
 }
 
 // A native select keeps its own value, so a scope change made elsewhere (the
@@ -1332,7 +1357,10 @@ function buildWorkspaceSelector() {
 // module load, so rebuilding the select adds no listener.
 onWorkspaceChange(() => {
   const select = $("workspace-select");
-  if (select) select.value = getWorkspace() || "";
+  if (!select) return;
+  const value = getWorkspace() || "";
+  if (value || select.options.length > 1) select.value = value;
+  if (!select.classList.contains("scope-ignored")) select.title = select.selectedOptions[0]?.textContent || "Workspace";
 });
 
 // Whether this refresh makes the Tasks page's slow reads: always off the Tasks
@@ -1501,7 +1529,8 @@ function activeRefreshJobs({ poll = false } = {}) {
   }
 
   if (activeTab === "knowledge") {
-    add("Knowledge › Frictions", fetchAndRenderFrictions());
+    if (activeKnowledgeSubtab === "decisions") add("Knowledge › Decisions", fetchAndRenderDecisions());
+    else add("Knowledge › Frictions", fetchAndRenderFrictions());
     return jobs;
   }
 
@@ -1538,7 +1567,7 @@ function activeRefreshJobs({ poll = false } = {}) {
       renderRunDetailEmpty("No run selected.");
       return jobs;
     }
-    if (aggregate) {
+    if (aggregate && !historyWorkspace()) {
       renderRunDetailEmpty("Select a workspace to view this run.");
       return jobs;
     }
@@ -1589,7 +1618,8 @@ function activeRefreshJobs({ poll = false } = {}) {
 }
 
 function fetchAndRenderRuns() {
-  const requestedAggregate = isAggregateView();
+  const replica = historyWorkspace();
+  const requestedAggregate = !replica && isAggregateView();
   // Stable scope: a filter or window change must not wipe the panel, or the
   // segment the operator just clicked stays on the previous choice until the
   // response arrives. Stale responses are still dropped by request identity.
@@ -1601,12 +1631,12 @@ function fetchAndRenderRuns() {
         unavailable: Array.isArray(payload && payload.unavailable) ? payload.unavailable : [],
       }))
     : Promise.all([
-        fetchJson(`/api/job-runs?${query}`),
+        fetchJson(`/api/job-runs?${query}${replica ? `&workspace=${encodeURIComponent(replica)}` : ""}`),
         // Friction only annotates runs: a failed read leaves them listed with the
         // friction columns marked unavailable (null), never as zero.
-        fetchJson(`/api/diagnostics/friction?limit=${DIAG_LIMIT}`).catch(() => null),
+        fetchJson(`/api/diagnostics/friction?limit=${DIAG_LIMIT}${replica ? `&workspace=${encodeURIComponent(replica)}` : ""}`).catch(() => null),
       ]).then(([payload, frictionRows]) => ({
-        runs: listItems(payload), frictionRows, meta: payload, unavailable: [],
+        runs: replica ? listItems(payload).map(run => ({ ...run, workspace_id: replica })) : listItems(payload), frictionRows, meta: payload, unavailable: [],
       })), ({ runs, frictionRows, meta, unavailable }) => {
     lastRuns = mergeRunsWithFriction(runs, frictionRows);
     lastRunsMeta = meta && typeof meta === "object" ? { ...meta, runsQuery: signature } : meta;
@@ -1622,7 +1652,7 @@ function fetchJobsInFlight(request) {
   return request.then((payload) => {
     if (revision !== getWorkspaceRevision() || sequence !== jobsInFlightSequence) return;
     const count = Number.isFinite(payload.total) ? payload.total : listItems(payload).length;
-    setRailCount("rail-count-jobs", count, false, "Pending and running job runs, not tasks. One task is several pipeline runs. Independent of the History window and filters.", formatJobsRailCount);
+    setRailCount("rail-count-jobs", count, false, "Pending and running job runs, not tasks. One task is several pipeline runs. Independent of the History window and filters.");
   });
 }
 
@@ -1726,14 +1756,21 @@ function wireChangeStream() {
   });
 }
 
+function runDetailPath(path) {
+  const replica = historyWorkspace();
+  if (!replica) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(replica)}`;
+}
+
 function fetchAndRenderRunDetail() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("detail");
   setActiveRunDetailError(null);
   renderRunSteps();
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`).then((data) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}`)).then((data) => {
     if (!runDetailFetchCurrent("detail", token)) return;
+    if (historyWorkspace() && data?.run) data.run.workspace_id = historyWorkspace();
     setActiveRunDetail(data);
     renderRunDetailMeta();
     renderRunKnowledge();
@@ -1762,7 +1799,7 @@ function fetchAndRenderRunEvents(offset = getActiveRunEventsOffset()) {
   const token = beginRunDetailFetch("events");
   setActiveRunEventsLoading(true);
   renderRunEvents();
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/events?tail=true&offset=${offset}&limit=${RUN_EVENTS_LIMIT}`).then((events) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/events?tail=true&offset=${offset}&limit=${RUN_EVENTS_LIMIT}`)).then((events) => {
     if (!runDetailFetchCurrent("events", token)) return;
     setActiveRunEvents(events);
     completeRunDetailFetch("events", token);
@@ -1781,7 +1818,7 @@ function fetchAndRenderRunRetries() {
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("retries");
   // One extra row detects truncation without scanning an unbounded history.
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/events?kind=step_retry&offset=0&limit=${RUN_RETRIES_LIMIT + 1}`).then((events) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/events?kind=step_retry&offset=0&limit=${RUN_RETRIES_LIMIT + 1}`)).then((events) => {
     if (!runDetailFetchCurrent("retries", token)) return;
     setActiveRunRetries(events);
     completeRunDetailFetch("retries", token);
@@ -1799,7 +1836,7 @@ function fetchAndRenderRunLogs() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("logs");
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/logs?limit=${RUN_EVENTS_LIMIT}`).then((logs) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/logs?limit=${RUN_EVENTS_LIMIT}`)).then((logs) => {
     if (!runDetailFetchCurrent("logs", token)) return;
     setActiveRunLogs(logs);
     completeRunDetailFetch("logs", token);
@@ -1876,11 +1913,14 @@ async function fetchAndRenderFrictions() {
 // blocked colour so a failure count is legible from any tab without opening
 // the tab it belongs to. Every value here comes from a fetch the dashboard
 // already makes — this adds no endpoint.
-function setRailCount(id, value, alert = false, title = "", format = formatBigInt) {
+function setRailCount(id, value, alert = false, title = "") {
   const node = $(id);
   if (!node) return;
   const empty = value == null || value === 0;
-  node.textContent = empty ? "" : format(value);
+  node.textContent = empty ? "" : formatBigInt(value);
+  if (!empty && id === "rail-count-jobs") {
+    setRailCountText(node, `${formatBigInt(value)} ${value === 1 ? "run" : "runs"}`, formatBigInt(value));
+  }
   node.classList.toggle("alert", Boolean(alert) && !empty);
   setBadgeDescription(node, empty ? "" : title);
 }
@@ -1889,12 +1929,6 @@ function formatBigInt(n) {
   if (n == null) return "-";
   if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
-}
-
-// The Jobs badge counts pipeline runs (a task has one run per leg), so the
-// unit is on the badge. Other rail counts keep their own labels.
-function formatJobsRailCount(n) {
-  return `${formatBigInt(n)} ${n === 1 ? "run" : "runs"}`;
 }
 
 // The connection line's visible success text is only the refresh time; the
@@ -1986,6 +2020,7 @@ function selectHost(name, { fromHistory = false } = {}) {
   if (changed) workspacesWanted = true;
   if (fromHistory) return;
   if (changed) {
+    clearHistoryWorkspace();
     persistScopeToUrl();
     // Exiting a host invalidates any Events exact-ID hash bound to that host.
     // Rewrite the Events hash in place so the address matches the cleared state.
@@ -2105,6 +2140,12 @@ wireFrictionSearch();
 wireFrictionStatusFilter();
 wireFrictionResponsiveDetail();
 wireFrictionPagination();
+initDecisionHistory({
+  isActive: () => activeTab === "knowledge" && activeKnowledgeSubtab === "decisions",
+  openTask: openTaskFromKnowledge,
+  openRoute: (route) => sAT(route),
+  recordRoutedHref,
+});
 resolveTaskById = globalSearch.initGlobalSearch({
   workspaces: () => dashboardWorkspaces,
   workspaceChanged: () => buildWorkspaceSelector(),
@@ -2157,6 +2198,7 @@ setScopeChangeListener(() => {
   refreshDashboard();
 });
 function selectFleetScope(host, workspace) {
+  clearHistoryWorkspace();
   const changed = chooseHost(host);
   if (changed) workspacesWanted = true;
   setWorkspace(workspace);
@@ -2170,11 +2212,17 @@ function selectFleetScope(host, workspace) {
 initOperations({ getTab: () => activeTab, selectFleetScope, getWorkspaces: () => dashboardWorkspaces, getOperationsSubtab: () => activeOperationsSubtab });
 initConfig();
 initFleetView({ selectScope: selectFleetScope });
+initPluginPage({
+  onRefresh: () => fetchAndRenderPlugins().catch((e) => console.error("Failed to fetch plugins", e)),
+  onQueryReplaced: recordRoutedHref,
+});
+initPlugins({ onTabsChange: syncPluginsRailState });
 
 initRuns(runsContext());
 initRunDetail(runDetailContext());
 const rctx = routerContext();
 rctx.resetFleetView = resetHostsView;
+rctx.setFleetTab = setFleetTab;
 initRouter(rctx);
 // Resolve the host, then its workspaces, before the router fires its first
 // refresh so the initial fetches carry the right scope (top-level await;
@@ -2183,6 +2231,9 @@ initRouter(rctx);
 await initHostSwitcher({ select: selectHost });
 workspacesWanted = true;
 await ensureHostScope();
+// Discovery may select an owned board; later scope changes leave the linked
+// replica history, while Back/Forward restores the address for that visit.
+onWorkspaceChange(() => { if (!workspaceRebuild) clearHistoryWorkspace(); });
 persistScopeToUrl();
 syncWindowSelectors();
 // Opened once the scope is resolved, so a workspace named in the URL does not

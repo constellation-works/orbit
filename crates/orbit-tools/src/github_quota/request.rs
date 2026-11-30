@@ -1,13 +1,48 @@
 //! What a `gh` request spends, whose quota it spends, and the rate-limit
 //! endpoint read that refreshes the record.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::time::Instant;
+#[cfg(any(test, feature = "test-support"))]
+mod simulated_probe {
+    use orbit_exec::{ExecRequest, ExecutionResult};
+    use std::{cell::RefCell, rc::Rc};
+    type Observer = Rc<dyn Fn(&ExecRequest)>;
+    thread_local! { static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) }; }
+    pub(super) fn with<T>(observe: impl Fn(&ExecRequest) + 'static, body: impl FnOnce() -> T) -> T {
+        struct Reset(Option<Observer>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                OBSERVER.with(|slot| {
+                    slot.replace(self.0.take());
+                });
+            }
+        }
+        let _reset = Reset(OBSERVER.with(|slot| slot.replace(Some(Rc::new(observe)))));
+        body()
+    }
+    /// The timed-out result of an observed probe, or `None` when no fixture is
+    /// armed and the probe must run for real.
+    pub(super) fn fire(request: &ExecRequest) -> Option<ExecutionResult> {
+        let observer = OBSERVER.with(|slot| slot.borrow().clone())?;
+        observer(request);
+        Some(ExecutionResult {
+            success: false,
+            timed_out: true,
+            stdout: String::new(),
+            stderr: String::new(),
+            exit_code: None,
+            duration_ms: request.timeout_ms.unwrap_or(0),
+            output: None,
+        })
+    }
+}
 
+use orbit_common::env_vars;
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
 
 use super::store::{ObservedQuota, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer};
 
@@ -52,10 +87,13 @@ fn is_endpoint(arg: &str, endpoint: &str) -> bool {
 /// the host name and a truncated SHA-256 of the token from the request's
 /// environment, or of the config location `gh` reads its stored login from.
 /// The credential itself never reaches the record.
-pub(crate) fn request_account(request: &ExecRequest) -> String {
+pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) -> String {
     let lookup = |name: &str| -> Option<String> {
         let value = match &request.environment_mode {
-            EnvironmentMode::Inherit => std::env::var(name).ok(),
+            EnvironmentMode::Inherit => env
+                .var(name)
+                .and_then(std::ffi::OsStr::to_str)
+                .map(ToOwned::to_owned),
             EnvironmentMode::ClearAndSet(pairs) => pairs
                 .iter()
                 .find(|(key, _)| key == name)
@@ -63,7 +101,7 @@ pub(crate) fn request_account(request: &ExecRequest) -> String {
         };
         value.filter(|value| !value.trim().is_empty())
     };
-    let host = lookup("GH_HOST").unwrap_or_else(|| "github.com".to_string());
+    let host = lookup(env_vars::GH_HOST).unwrap_or_else(|| "github.com".to_string());
     let host = host
         .to_ascii_lowercase()
         .chars()
@@ -77,22 +115,22 @@ pub(crate) fn request_account(request: &ExecRequest) -> String {
         .take(64)
         .collect::<String>();
     let token_names: &[&str] = if host == "github.com" {
-        &["GH_TOKEN", "GITHUB_TOKEN"]
+        &[env_vars::GH_TOKEN, env_vars::GITHUB_TOKEN]
     } else {
         &[
-            "GH_ENTERPRISE_TOKEN",
-            "GITHUB_ENTERPRISE_TOKEN",
-            "GH_TOKEN",
-            "GITHUB_TOKEN",
+            env_vars::GH_ENTERPRISE_TOKEN,
+            env_vars::GITHUB_ENTERPRISE_TOKEN,
+            env_vars::GH_TOKEN,
+            env_vars::GITHUB_TOKEN,
         ]
     };
     let credential = token_names
         .iter()
         .find_map(|name| lookup(name))
         .map(|token| format!("token:{token}"))
-        .or_else(|| lookup("GH_CONFIG_DIR").map(|dir| format!("config:{dir}")))
-        .or_else(|| lookup("XDG_CONFIG_HOME").map(|dir| format!("xdg:{dir}")))
-        .or_else(|| lookup("HOME").map(|dir| format!("home:{dir}")))
+        .or_else(|| lookup(env_vars::GH_CONFIG_DIR).map(|dir| format!("config:{dir}")))
+        .or_else(|| lookup(env_vars::XDG_CONFIG_HOME).map(|dir| format!("xdg:{dir}")))
+        .or_else(|| lookup(env_vars::HOME).map(|dir| format!("home:{dir}")))
         .unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(host.as_bytes());
@@ -104,6 +142,58 @@ pub(crate) fn request_account(request: &ExecRequest) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     format!("{host}-{fingerprint}")
+}
+
+/// Pin an authenticated GitHub.com request to the credential the host uses.
+/// A quota-store key based on a config directory alone cannot detect a change
+/// of login in that directory.
+pub(super) fn authenticated_core_request(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> Option<(String, ExecRequest)> {
+    let EnvironmentMode::ClearAndSet(environment) = &request.environment_mode else {
+        return None;
+    };
+    let value = |name: &str| {
+        environment
+            .iter()
+            .find(|(key, value)| key == name && !value.trim().is_empty())
+            .map(|(_, value)| value.as_str())
+    };
+    if value(env_vars::GH_HOST).is_some_and(|host| !host.eq_ignore_ascii_case("github.com")) {
+        return None;
+    }
+    let mut pinned = request.clone();
+    let EnvironmentMode::ClearAndSet(pinned_environment) = &mut pinned.environment_mode else {
+        return None;
+    };
+    if value(env_vars::GH_TOKEN)
+        .or_else(|| value(env_vars::GITHUB_TOKEN))
+        .is_none()
+    {
+        let timeout = deadline.map_or(REFRESH_TIMEOUT_MS, super::remaining_millis);
+        if timeout == 0 {
+            return None;
+        }
+        let token_request = ExecRequest {
+            args: ["auth", "token", "--hostname", "github.com"]
+                .map(str::to_string)
+                .to_vec(),
+            timeout_ms: Some(timeout.min(REFRESH_TIMEOUT_MS)),
+            ..request.clone()
+        };
+        let result = run_process(env, &token_request, &NoSandbox).ok()?;
+        let token = result.stdout.trim();
+        if !result.success || token.is_empty() || token.chars().any(char::is_whitespace) {
+            return None;
+        }
+        pinned_environment.retain(|(key, _)| key != env_vars::GH_TOKEN);
+        pinned_environment.push((env_vars::GH_TOKEN.into(), token.into()));
+    }
+    pinned_environment.retain(|(key, _)| key != env_vars::GH_HOST);
+    pinned_environment.push((env_vars::GH_HOST.into(), "github.com".into()));
+    Some((request_account(env, &pinned), pinned))
 }
 
 /// Build the `gh api rate_limit` probe request for `request`, bounded by
@@ -134,7 +224,11 @@ pub(crate) fn rate_limit_probe_request(request: &ExecRequest) -> Option<ExecRequ
 ///
 /// With a `deadline`, the probe gets what is left of it when the read starts,
 /// not `request`'s original budget; an expired deadline skips the read.
-pub(crate) fn read_rate_limit(request: &ExecRequest, deadline: Option<Instant>) -> RateLimitAnswer {
+pub(crate) fn read_rate_limit(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> RateLimitAnswer {
     let remaining;
     let request = match deadline {
         Some(deadline) => {
@@ -164,10 +258,10 @@ pub(crate) fn read_rate_limit(request: &ExecRequest, deadline: Option<Instant>) 
             }
             Ok(timed_out)
         }
-        None => run_process(&probe, &NoSandbox),
+        None => run_process(env, &probe, &NoSandbox),
     };
     #[cfg(not(any(test, feature = "test-support")))]
-    let run = run_process(&probe, &NoSandbox);
+    let run = run_process(env, &probe, &NoSandbox);
     match run {
         Ok(result) if result.success => parse_rate_limit(&result.stdout),
         // The caller's deadline, not the endpoint, ended the read.
@@ -196,41 +290,6 @@ pub fn with_simulated_clipped_probe<T>(
     body: impl FnOnce() -> T,
 ) -> T {
     simulated_probe::with(observe, || super::store::with_fixed_clock(body))
-}
-
-#[cfg(any(test, feature = "test-support"))]
-mod simulated_probe {
-    use orbit_exec::{ExecRequest, ExecutionResult};
-    use std::{cell::RefCell, rc::Rc};
-    type Observer = Rc<dyn Fn(&ExecRequest)>;
-    thread_local! { static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) }; }
-    pub(super) fn with<T>(observe: impl Fn(&ExecRequest) + 'static, body: impl FnOnce() -> T) -> T {
-        struct Reset(Option<Observer>);
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                OBSERVER.with(|slot| {
-                    slot.replace(self.0.take());
-                });
-            }
-        }
-        let _reset = Reset(OBSERVER.with(|slot| slot.replace(Some(Rc::new(observe)))));
-        body()
-    }
-    /// The timed-out result of an observed probe, or `None` when no fixture is
-    /// armed and the probe must run for real.
-    pub(super) fn fire(request: &ExecRequest) -> Option<ExecutionResult> {
-        let observer = OBSERVER.with(|slot| slot.borrow().clone())?;
-        observer(request);
-        Some(ExecutionResult {
-            success: false,
-            timed_out: true,
-            stdout: String::new(),
-            stderr: String::new(),
-            exit_code: None,
-            duration_ms: request.timeout_ms.unwrap_or(0),
-            output: None,
-        })
-    }
 }
 
 /// The tracked resources of a `GET /rate_limit` body. Anything else, and an

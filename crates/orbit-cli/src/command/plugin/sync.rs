@@ -1,9 +1,10 @@
 use clap::Args;
-use orbit_core::OrbitRuntime;
+use orbit_core::Core;
+use orbit_core::app::plugin::{Command, Outcome, exec};
 use serde_json::json;
 
-use crate::command::{CommandOut, Execute, Payload};
-use crate::output::color::Domain;
+use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::color::Domain;
 
 #[derive(Args)]
 pub struct PluginSyncArgs {
@@ -16,9 +17,18 @@ pub struct PluginSyncArgs {
     pub grants: Vec<String>,
 }
 
-impl Execute for PluginSyncArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let outcomes = runtime.sync_plugins(self.dry_run, &self.grants)?;
+impl ExecuteCore for PluginSyncArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Outcome::Synced(outcomes) = exec(
+            core,
+            Command::Sync {
+                dry_run: self.dry_run,
+                grants: self.grants,
+            },
+        )?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
         let records = outcomes
             .iter()
             .map(|outcome| {
@@ -30,7 +40,7 @@ impl Execute for PluginSyncArgs {
             })
             .collect::<Vec<_>>();
 
-        use crate::output::table::{Column, Table};
+        use crate::output::common::table::{Column, Table};
         use comfy_table::Cell;
         let mut table = Table::new(vec![
             Column::new("PLUGIN").fixed(),
@@ -41,7 +51,7 @@ impl Execute for PluginSyncArgs {
         for outcome in &outcomes {
             table.add_row(vec![
                 Cell::new(&outcome.name),
-                crate::output::color::cell(outcome.status.as_str(), Domain::JobState),
+                crate::output::common::color::cell(outcome.status.as_str(), Domain::JobState),
                 Cell::new(&outcome.message),
             ]);
         }

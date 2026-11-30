@@ -1,15 +1,16 @@
 ---
 title: Resident Orchestrator — Design
 owner: claude
-last_updated: 2026-11-22
-last_validated: 2026-11-08
+created_date: 2026-07-17
+updated_date: 2026-11-27
+last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
 doc_role: design
 type: design
 summary: "Roles, mandate and authority, resident lifecycle and fires, the bounded cycle, the manager channel, notices, escalation, widening metrics, migration and pilot, and the evolution loop"
 tags: [resident-orchestrator]
-paths: ["crates/orbit-core/src/application/resident/**", "crates/orbit-core/assets/jobs/**", "crates/orbit-core/assets/activities/**", "crates/orbit-types/src/workflow/automation/members.rs", "crates/orbit-types/src/task/decision/request/**"]
+paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**", "crates/orbit-core/assets/activities/**", "crates/orbit-types/src/workflow/automation/members.rs", "crates/orbit-types/src/task/decision/request/**"]
 related_features: [routines, condition-triggers, activity-job, human-decision-channel, operator-attention, fleet-notices, mid-run-steering, decision-assistance, granted-tools]
 related_artifacts: [ORB-21229, ORB-21263, ORB-26833]
 ---
@@ -23,7 +24,7 @@ of [ORB-21229]. Slices 1–9 ([ORB-21242] to [ORB-21250]) have landed, slice 3 (
 [manager-channel](./specs/manager-channel.md) and
 [evolution-ledger](./specs/evolution-ledger.md). The question → section map:
 
-| Question in ORB-21229 | Answered in |
+| Question in [ORB-21229] | Answered in |
 |---|---|
 | 1. The resident's lifecycle | [§4](#4-lifecycle) |
 | 2. The checkpoint and resume contract | [§5](#5-the-cycle), [checkpoint-contract](./specs/checkpoint-contract.md) |
@@ -85,24 +86,33 @@ when it hands off, `done` with an execution summary. A resident never moves its 
 Authority answers one question per action: may this resident do this, here, now? Core answers it,
 not the prompt.
 
-- **Rights.** `dispatch` (start or requeue leaf runs and drains), `promote` (move a `proposed` task
-  to `backlog`, where the drain can admit it), `merge` (land a reviewed PR), `plugin_upgrade`
-  (install or upgrade a workspace plugin), `refresh` (merge the base tip into a held or review
-  delivery PR and start its required checks, when the merge is conflict-free), and `recover`
-  (start a review-only recovery of a stopped delivery's preserved candidate). Task-pilot assessment
+- **Rights.** `dispatch` (start or requeue leaf runs and drains), `promote` (move an ordinary
+  `proposed` task to `backlog`, where the drain can admit it), `merge` (land a reviewed PR),
+  `plugin_upgrade` (a recognized right with no cycle tool: no resident cycle installs or upgrades
+  a workspace plugin), `refresh` (merge the base tip into
+  a held or review delivery PR and start its required checks, when the merge is conflict-free),
+  `recover` (when the workspace requires before-PR or before-landing review, start a recovery
+  leaf that may make the needed source changes to a stopped delivery's preserved candidate and
+  submits it to the normal PR pipeline with review as the completion target; fresh validation
+  and review run where their gates apply, subject to normal light-delivery exemptions; handoff
+  remains at review), and
+  `promote_held` (move an eligible `no-auto-approve` proposal to `backlog` with a current clean
+  pilot). Task-pilot assessment
   is a separate gate: it can assess
-  eligible `proposed` or `backlog` tasks. Reading, commenting, filing `proposed` tasks, filing
+  eligible `proposed` or `backlog` tasks. Reading (including `orbit.attention` runtime attention
+  for covered workspaces [ORB-25254]), commenting, filing `proposed` tasks, filing
   friction records in the mandate's own workspace, updating friction records in any covered
-  workspace (without moving them via `rehome_to`), and checkpointing need no right. Anything not
+  workspace (without moving them via `rehome_to`) [ORB-26833], and checkpointing need no right. Anything not
   listed (releases, tags, publishing, host changes, config edits, secrets) is not grantable to a
   resident in v1.
 - **Scope.** A list of covered workspaces. A tool call naming a workspace outside the list is
   refused. Friction updates and delivery recovery may also write in another covered workspace on
   the same host; every other write stays in the mandate's own workspace.
 - **Enforcement.** The cycle's tool grant is computed from the authority at cycle start and frozen
-  for the cycle, like a dispatched attempt's [granted tools](../granted-tools/1_scope.md). A right the
+  for the cycle, like a dispatched attempt's [granted tools](../granted-tools/1_overview.md). A right the
   mandate lacks is a tool the cycle cannot call; a workspace outside scope fails the call in core.
-  Core also refuses `resident.*` writes whose cycle id is not the mandate's live cycle.
+  Exercising a resident right on an operator-only operation requires the run's authenticated
+  resident broker [ORB-26169]. Core also refuses `resident.*` writes whose cycle id is not the mandate's live cycle.
 - **Who widens.** Only the human. The operator at a native terminal writes a grant directly
   (`orbit resident grant`); any MCP session, even one served `--operator`, counts as a relay. The
   manager, which is an agent session, submits the same input and gets a
@@ -129,19 +139,36 @@ not the prompt.
 ### 3.1 Recover a preserved delivery
 
 With `recover`, the cycle calls `orbit.task.recover` action `resume_delivery` for a blocked
-task and its exact stopped, failed or held delivery run. The host authenticates the published
-candidate, records the cycle's action key, and admits a separate recovery leaf. The leaf
-continues the preserved changes on the current base and updates the same PR through Orbit's
-ordinary publication gates. It runs current candidate validation and review, and returns the
-task for handoff. The cycle acts through Orbit tools from a read-only checkout. The recovery
-leaf makes all source changes. Landing a changed head still requires `land` under `merge`,
-with review evidence and branch protection checks current on that head.
+task and its exact stopped, failed or held delivery run. A task still in review is admitted
+too when the forge reports that run's published pull request conflicting with its base on the
+exact published head; waiting never clears a conflict, and the leaf reconciles it. The host authenticates the published
+candidate, records the cycle's action key, and admits a separate recovery leaf when the
+workspace requires before-PR or before-landing review. The leaf continues the preserved
+changes on the current base, makes all source changes it needs, and updates the same PR through
+Orbit's ordinary publication pipeline with review as the completion target. That pipeline
+runs fresh candidate validation and review where their gates apply; normal light-delivery
+exemptions may make either gate not applicable. The task still returns at review for handoff.
+The cycle acts through Orbit tools from a read-only checkout. Landing a changed head remains a
+separate `land` action under `merge`; applicable landing gates and branch protection still
+govern it.
 
-The operator retains decision answers, claim recovery, review resets and reconciliation, handoff
-retry and revocation, and general source-repair submission and reconciliation. An open
-final-recovery request permits recovery only when every offered answer is explicitly routine or
-reversible and the request requires no separate human action. Other open requests, unknown risk
-and irreversible options hold recovery. Starting a leaf never records a decision answer.
+The same `resume_delivery` action can continue a held PR completion whose only
+failure was a host-recorded exhaustion of GitHub's core quota. The task stays in
+review while the run is held. After the recorded reset, the host checks fresh
+core capacity for the same credential, the unchanged PR and head, and the
+original validation and exact-head review. It resumes the original completion
+from its checkpoints. Open decisions still require the operator, and replay
+cannot start another completion of that hold.
+
+The operator retains decision answers (except a qualifying final-recovery triage answer under
+`answer_triage`), claim recovery (except bounded recovery of an abandoned claim in a mandate's
+own workspace by a live cycle holding `recover`; see
+[Claim recovery](specs/mandate-and-authority.md#claim-recovery)), review resets and reconciliation, handoff
+retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
+block-triage request raised by final recovery permits recovery only when it has at least one answer,
+requires no human action, and both the request and every answer have routine or reversible risk.
+No answer may have an archive, reject or land action, even if its risk is reversible. Other open
+requests hold recovery. Starting a leaf never records a decision answer.
 
 A cycle can attempt one recovery. A task can reserve one resident recovery per rolling 24 hours
 across all mandates. Each reservation permits at most 120 minutes of agent slot time, using one
@@ -189,6 +216,11 @@ workspace and marks it due when:
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
 the heartbeat; minimum 5 min) and no cycle is live.
 
+A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
+cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
+entry point can record an `unchanged` checkpoint and return without starting a model cycle.
+The configured heartbeat is not a maximum interval between model cycles.
+
 The wake digest is a hash over the facts that can change what a cycle should do:
 
 | Event | Observed from |
@@ -207,7 +239,7 @@ revision.
 Waiting costs one store read per mandate per tick and starts no agent. That is what "waiting is a
 cheap no-op" means here.
 
-Why a typed kind and not a [condition trigger](../condition-triggers/1_scope.md)? A condition fires
+Why a typed kind and not a [condition trigger](../condition-triggers/1_overview.md)? A condition fires
 once per subject edge of a predicate. A resident needs "anything in this set changed since my last
 checkpoint", with the checkpoint as the cursor, plus a heartbeat and a floor. That is one
 observation rule, not an expression. Workspaces may still add condition-triggered routines that call
@@ -216,16 +248,19 @@ observation rule, not an expression. Workspaces may still add condition-triggere
 ### 4.3 Cadence floor
 
 The floor bounds cost when there is something to react to. It defaults to the heartbeat
-([ORB-25105]), so an unprompted mandate runs once per heartbeat whatever happens, and a manager sets
-a lower floor only when the operator asks for faster reaction. The floor cannot go below the clock
-cadence or 5 min. A busy mandate whose qualifying changes arrive on every tick runs once per floor
-interval and sees all accumulated changes together.
+([ORB-25105]), so the heartbeat makes a mandate due for a check at that interval even when nothing
+changed. A heartbeat-only check with an unchanged watched baseline can record an `unchanged`
+checkpoint without starting a model cycle. A manager sets a lower floor only when the operator asks
+for faster reaction. The floor cannot go below the clock cadence or 5 min. A busy mandate whose
+qualifying changes arrive on every tick starts one model cycle per floor interval and sees all
+accumulated changes together.
 
-Expected cycles per hour at steady state (STD-08 R1): a mandate with a 20-minute heartbeat and no
-qualifying change runs 3 cycles an hour (60 / heartbeat), however busy the workspace is, because
-drain churn on the tasks it acted on is not a qualifying change; a planned next wake can bring the
-next cycle forward to the floor, so with an explicit 5-minute floor the ceiling is 12 an hour, and
-only while the resident keeps planning early wakes or qualifying changes keep arriving.
+Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
+unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
+without starting model cycles. Drain churn on tasks it acted on is not a qualifying change. A planned
+next wake or a qualifying change can start a model cycle sooner, subject to the floor; with an
+explicit 5-minute floor the ceiling is 12 model cycles an hour, only while the resident keeps
+planning early wakes or qualifying changes keep arriving.
 
 ### 4.4 Ending
 
@@ -236,13 +271,13 @@ with `outcome: ended` and the reason:
   is checkable (all watched tasks `done`, for example). The resident writes an execution summary
   and a `handoff` checkpoint; `resident_finalize` moves the assignment to `review` and the human
   closes it.
-- **deadline passed**. The resident stops dispatching and writes the same handoff.
+- **deadline passed**. The owner sweep stops the mandate and hands the assignment to review. When no cycle is live, the summary carries the last recorded checkpoint notes and blocking requests, or says no state was recorded. A live cycle may checkpoint and finalize, but cannot exercise delivery rights after the deadline.
 - **human stop** (`orbit resident control stop`, through the manager or directly). The stop then
   hands the assignment to `review`.
 - **takeover**. The human or an interactive session takes the mandate; firing stops until `release`
   ([§6](#6-the-manager--resident-channel)).
 
-Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen grant, completes,
+Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen grant subject to the current deadline, completes,
 checkpoints (or receives a synthesized checkpoint from `resident_finalize`), and exits at the next
 cycle boundary, within at most one agent budget.
 
@@ -262,7 +297,7 @@ A cycle is one run of `resident_cycle_pipeline`, a catalog job with three phases
 
 1. **`resident_observe`** (deterministic). Takes the cycle lease (a fenced lease keyed by the
    mandate; a held lease defers the fire). Loads the mandate, effective authority, the latest full checkpoint
-   and up to four earlier summaries, open requests and their answers, the wake reasons and their facts, the
+   and up to four earlier summaries (both skip heartbeat `unchanged` records; [checkpoint contract](specs/checkpoint-contract.md#resume)), open requests and their answers, the wake reasons and their facts, the
    notices in scope, and the workspace's standing goals. Computes the cycle's tool grant
    ([§3](#3-authority)), narrowed to observe-only when a maintenance notice is open
    ([§7](#7-notices)). If the previous cycle has no checkpoint, it marks this cycle a **recovery
@@ -320,7 +355,7 @@ bounded by one floor interval. Recovery cost is measured ([§9](#9-metrics-that-
 actions with keys and results, decisions taken with their class and reversibility, open requests,
 cost events, delta-only `notes` of at most 600 characters for the next cycle, the next planned wake, and the outcome. The
 `resident.request` and `resident.answer` shapes cover escalated questions and manager relays. An
-expired provider conversation reconstructs from the mandate, the authority, the latest full checkpoint and bounded earlier summaries,
+expired provider conversation reconstructs from the mandate, the authority, the latest full checkpoint and bounded earlier summaries (the brief's selection, which skips `unchanged` heartbeat records),
 open requests with answers, wake events and notices: the same brief every cycle gets. Continuity, a
 resumed conversation, is an adapter that adds context and never changes correctness. Full schemas:
 [specs/checkpoint-contract.md](./specs/checkpoint-contract.md).
@@ -364,8 +399,10 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   them do not wake it again. Size (STD-08 R1): about 300 bytes of fixed items plus about 40 bytes
   per open task the resident acted on and per open notice, on each grant and settled entry, so a
   resident tending 20 open tasks adds about 1.1 KB to the assignment's history per cycle, 26 KB over
-  24 cycles. Only the due check reads it (a person sees it as a history note); neither the
-  brief nor the agent sees it;
+  24 cycles. The due check decodes both maps into a resident wake observation with typed task
+  keys and classes. It compares legacy suffix bytes exactly, including suffixes from older
+  records. The grant in the cycle brief, the settlement history, and the digest use the
+  original sorted string-map format;
 - the **reasons**: `first_cycle`; `digest_changed` when, against the baseline of the last
   checkpoint's cycle, an item present in both changed, a new item needs attention (a task the
   resident acted on that is `blocked` or in `review`, a notice opening, any other new key), or an
@@ -399,7 +436,7 @@ publishes the live cycle and records a `resident_cycle_granted` history entry: t
 (`rights`, `workspaces`, `observe_only`, `narrowed_by`, `recovery_of`, `digest`, `reasons`). An open
 maintenance notice in a covered workspace (or the global scope) empties the rights with
 `narrowed_by: notice:<id>`; a passed deadline does the same with `narrowed_by: deadline`. An
-unreadable notice store narrows too. The brief carries the mandate, the grant, the latest full checkpoint and up to four earlier summaries, open requests, comments since the last cycle, the wake, the notices (title and body as
+unreadable notice store narrows too. The brief carries the mandate, the grant, the latest full checkpoint and up to four earlier summaries (both skipping heartbeat `unchanged` records), open requests, comments since the last cycle, the wake, the notices (title and body as
 `untrusted_*`), and for a recovery cycle the dead cycle's ledger rows. Standing goals and the skill
 reference arrive with [ORB-21250]. Observe also makes a detached managed checkout of the registered
 workspace's current `HEAD` for this cycle (with Git's parallel checkout workers, which write the
@@ -435,6 +472,12 @@ to `review` (`resident_handoff_by_checkpoint`): it hands off with a checkpoint
 through native `orbit task lint --restore-pruned`. Context maintenance has no resident right;
 operator restoration outside a cycle is unchanged.
 
+The provider envelope uses the live grant recorded for the dispatched run [ORB-27590]. A grant with delivery
+rights advertises the corresponding `orbit.workflow` and `orbit.task.recover` families and
+supplies them in the nested MCP toolset stamp. Expired and observe-only cycles contribute no
+delivery families.
+Individual actions still pass through the activity policy and Core's tool guard.
+
 **Action ledger.** Each admitted write (except the checkpoint itself) is keyed
 `resident:<mandate>:<cycle>:<n>`, numbered under the assignment's write lock. A `resident_action`
 history row with phase `started` precedes the call, and a row with `ok`, `failed` or `refused`
@@ -452,9 +495,12 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   resident when the pipeline blocks the task or files a repair task it watches.
 - Info notices and a notice's edits that keep its status do not wake (§7 says any notice change
   does); they still reach the brief.
-- Writes other than `orbit.friction` action `update` from a resident run that this workspace's runtime does not hold (a cycle run in another
-  catalog workspace) are refused as `resident_scope_refused`: cross-workspace task writes through another
-  workspace's MCP server are not supported in this slice. `orbit.friction` action `update` in a covered workspace on the same host records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to` or `move` are refused as `resident_tool_refused`.
+- Cross-workspace writes through another workspace's MCP server are limited to `orbit.friction`
+  action `update` and brokered `orbit.task.recover` action `resume_delivery`. Delivery recovery may
+  target one covered workspace on the same host; every other such write is refused as
+  `resident_scope_refused`. `orbit.friction` action `update` in a covered workspace on the same host
+  records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to`
+  or `move` are refused as `resident_tool_refused`.
 - `plugin_upgrade` maps to no builtin tool yet; `orbit.task.update` with `approve` or `force`
   and `orbit.resident.grant` are refused to a cycle. `orbit.notice.close` is admitted only for
   notices posted by the mandate's own cycles in its own workspace; a cycle cannot post a
@@ -550,9 +596,10 @@ cycle. The resident design adds rules on top; the notice record and poster class
 
 - **Who posts.** Both, under the existing poster classes. The manager posts as `orchestrator` (or as
   `operator` when the session holds operator authority): `maintenance` and `global` notices, and the
-  human's broadcasts. A resident cycle is a run-bound session, so it posts as `agent`: only
-  `workspace`-scope `incident` or `info` notices, about what it observed, with a linked task or
-  evidence, for at most 24 hours ([notice-authority](../fleet-notices/specs/notice-authority.md)).
+  human's broadcasts. A resident cycle is a run-bound session, so it posts as `agent`: one live
+  `info` status-line notice per mandate (excluded from the `max_open_per_resident` blocker cap [ORB-25095],
+  [ORB-27591]), and `workspace`-scope `incident` or `info` notices, about what it observed, with a
+  linked task or evidence, for at most 24 hours ([notice-authority](../fleet-notices/specs/notice-authority.md)).
   That is enough for "the review gate refuses every candidate, fix ORB-N in flight", and keeps
   residents from broadcasting fleet-wide instructions. No new poster class.
 - **Reacting to a maintenance notice.** While a `maintenance` notice is open in a covered workspace,
@@ -600,7 +647,7 @@ and `spend` always escalate, and `routine` and `reversible` go through the rubri
 For a decision outside those classes the resident estimates, in its checkpoint:
 
 - **P(wrong)**, as a bucket (low, medium, high), raised one step when there is no precedent (no
-  matching decision in the workspace decision corpus, [workspace-agent-corpus](../workspace-agent-corpus/1_scope.md))
+  matching decision in the [workspace decision corpus](../../agents/corpus/INDEX.md))
   and when this category has a recorded reversal in the window ([§9](#9-metrics-that-gate-widening)).
 - **Remaining rework**: how much work follows the choice before anyone would notice it was wrong,
   counted as the leaf tasks it would dispatch or block (from relations) times their complexity
@@ -625,7 +672,8 @@ with the recommended option, the residents are over-asking.
 ### 8.3 How a resident escalates
 
 It composes existing tools. The resident files a human-crew task in the assignment's workspace,
-`related_to` the assignment and `blocked_by`-linked from any work it must wait for, and raises a
+`related_to` the assignment and `blocked_by`-linked from any work it must wait for (and routes any
+security/policy choice on a machine-owned repair task onto a related human-crew task [ORB-25507]), and raises a
 multiple-choice decision on it with `orbit.decision` action `raise`: two to four options, one recommended,
 each with a `risk_tier`. The human's answer completes that task, which unblocks the dependents and
 changes the resident's wake digest. Agent-raised requests are already deduplicated and capped per
@@ -850,11 +898,11 @@ Proposals that the slices confirm:
 |---|---|
 | Mandate, authority, checkpoint and evolution shapes | `crates/orbit-types/src/workflow/resident/` and `crates/orbit-types/src/record/evolution.rs` |
 | `resident_authority` gate | `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
-| `resident_due` kind and observation | `StateTriggerKind` in `crates/orbit-types/src/workflow/automation/members.rs`; observation beside the existing rules in `crates/orbit-core/src/application/automation/members/member_host/observation.rs` |
-| Grants, control, relay, checkpoint, metrics, digest | `crates/orbit-core/src/application/resident/` |
+| `resident_due` kind and observation | `StateTriggerKind` in `crates/orbit-types/src/workflow/automation/members.rs`; observation beside the existing rules in `crates/orbit-core/src/app/automation/members/member_host/observation.rs` |
+| Grants, control, relay, checkpoint, metrics, digest | `crates/orbit-core/src/app/resident/` |
 | Cycle job and activities | a new `resident_cycle_pipeline` job under `crates/orbit-core/assets/jobs/` and `resident_*` activities under `crates/orbit-core/assets/activities/` |
 | Seeded routines | `crates/orbit-core/assets/routines/` (disabled) |
-| Dashboard Residents view | `crates/orbit-web/src/api/residents.rs` and `crates/orbit-web/assets/dashboard/js/operations-residents.js`; one-action creation in `crates/orbit-core/src/application/resident/create.rs` |
+| Dashboard Residents view | `crates/orbit-web/src/api/residents.rs` and `crates/orbit-web/assets/dashboard/js/operations-residents.js`; one-action creation in `crates/orbit-core/src/app/resident/create.rs` |
 | `resident` toolset, `manager` and `resident` MCP roles | `crates/orbit-types/src/tool/mcp_toolset.rs` |
 | `resident_stalled` attention kind | the attention item kinds of [ORB-21168] |
 | Skill references | `crates/orbit-core/assets/skills/orbit/references/` |
@@ -891,8 +939,10 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
   ([notice-authority](../fleet-notices/specs/notice-authority.md) records the same limit).
 - **The wake digest can miss a relevant change.** Anything outside the watched set (an unrelated task
   that starts touching the same files, say), and any change that keeps a task it acted on in the same
-  state class, shows up only at the planned wake or the heartbeat. A short heartbeat costs cycles; a
-  long one costs latency. Workspaces can add condition-triggered wakes.
+  state class, does not change the wake digest. A heartbeat-only due check with an unchanged watched
+  baseline may write an unchanged checkpoint without starting a model cycle, so the heartbeat does
+  not guarantee those changes are examined. A shorter heartbeat adds due-check and checkpoint work;
+  a longer one delays the next due check. Workspaces can add condition-triggered wakes.
 - **The escalation rubric is a heuristic.** Its numbers are guesses until the pilot measures them. The
   fixed classes carry the safety; the rubric only trades question load against rework.
 - **Self-reported costs.** Cost events are what the agent says it spent. The pass ranks by recurrence
@@ -901,9 +951,11 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
   stepping in is recorded whether or not the resident noticed.
 - **Same-owner restriction.** v1 residents cover only workspaces owned by their own host. Cross-owner
   mandates wait for federated writes.
-- **More automation on the owner host.** Each active resident costs one agent run per change or
-  heartbeat. Ten residents at a 2 h heartbeat cost at least 120 runs a day, before change-driven
-  cycles. The cadence floor and observe-only cycles bound it, and the cost is visible in the metrics.
+- **More automation on the owner host.** Each active resident's heartbeat can produce a due check.
+  When heartbeat is the only due reason and the watched baseline is unchanged, the check can write an
+  unchanged checkpoint without starting a model cycle. Ten residents with unchanged watched
+  baselines at a 2 h heartbeat can write up to 120 such checkpoints a day; qualifying changes may
+  start model cycles subject to the cadence floor. Cycle costs are visible in the metrics.
 - **Checkpoint comments grow the assignment's history.** A long mandate accumulates hundreds of
   checkpoints. The brief includes only the latest full checkpoint and four summaries, but the
   dashboard's comment view gets noisy. A collapsed rendering is a dashboard follow-up.
@@ -928,8 +980,16 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 - [ORB-21263] — MCP roles: the manager and resident surfaces
 - [ORB-21649] — the dashboard Residents view and how a dashboard widening is authorized
 - [ORB-21642] — fixed `orbit resident metrics --baseline` failing on a baseline task in another workspace
+- [ORB-22808] — removed decision assistance and model-answered categories; fixed evolution window and decline-suppression defaults behind deprecation warnings
 - [ORB-22844] — removed the evolution pass routine, job and proposal filing; the ledger and manager digest stay
+- [ORB-25095] — added one live `info` status-line notice per resident and warning notices for operator asks
 - [ORB-25105] — wake only on changes the mandate acts on, honour the planned next wake, default the floor to the heartbeat
+- [ORB-25254] — let live resident cycles read runtime attention for covered workspaces
+- [ORB-25507] — routed resident policy escalations on machine-owned repairs through a related human-crew task
+- [ORB-25960] — counted only mandates with a valid `resident/mandate.json` over their active span in `orbit resident metrics`
+- [ORB-26169] — required the run's authenticated resident broker for right-gated exemptions on operator-only operations
 - [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without `rehome_to`
+- [ORB-27590] — stamped `orbit.workflow` and `orbit.task.recover` in the cycle's nested MCP toolset when holding delivery rights
+- [ORB-27591] — excluded the resident's mandatory status-line notice key from the `max_open_per_resident` warning cap
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

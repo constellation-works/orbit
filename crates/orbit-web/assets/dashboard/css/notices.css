@@ -97,6 +97,7 @@
 .notice-title {
   display: block;
   color: var(--fg);
+  font-size: var(--text-md);
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -154,7 +155,12 @@
 
 /* The open notice sits under the row, inside the dock's width. */
 .notice-detail { padding: var(--space-2) var(--space-12) var(--space-14); min-width: 0; }
-.notice-body, .notice-ended-text { margin: 0 0 var(--space-10); max-width: 72ch; overflow-wrap: anywhere; }
+.notice-body, .notice-ended-text {
+  margin: 0 0 var(--space-10);
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
 .notice-body { color: var(--fg-soft); white-space: pre-wrap; line-height: 1.5; }
 .notice-ended-text { color: var(--fg-dim); }
 .notice-ended-text::first-letter { text-transform: uppercase; }
@@ -193,7 +199,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.notice-post::backdrop { background: rgb(0 0 0 / 0.6); }
+.notice-post::backdrop { background: var(--scrim); }
 .notice-post h3 { margin: 0 0 var(--space-12); font-size: var(--text-lg); }
 .notice-post form { display: grid; gap: var(--space-6); min-width: 0; }
 .notice-post label, .notice-post legend, .notice-post summary { font-size: var(--text-sm); color: var(--fg-dim); }

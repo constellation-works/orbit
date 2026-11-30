@@ -1,16 +1,17 @@
 //! `GET /api/workspaces` and the workspace ownership and path helpers the
 //! aggregate endpoints share.
 
-use std::path::Path;
-
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_core::app::run::Command as RunCommand;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::blocking;
 use super::fan_out::fan_out;
 use crate::state::DashboardState;
+use crate::state::run_read;
 
 /// `GET /api/workspaces` — list every workspace the dashboard can serve, with
 /// the currently-selected default flagged.
@@ -37,7 +38,7 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
     // reflect the same generation (add/remove/rebind observed atomically).
     let pinned = state.pin();
     let default = pinned.default_workspace();
-    let home = orbit_common::fs::path::home_dir().ok();
+    let home = orbit_common::fs::path::home_dir(&orbit_core::app::host::composition_env()).ok();
     let entries = pinned.entries();
     // `lease_enabled` lets the dashboard hide its Leases destination where
     // leases are off; null when the workspace's runtime can't be opened, so an
@@ -48,13 +49,13 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
             return None;
         }
         let runtime = pinned.runtime_for(&entry.id).ok()?;
-        Some(runtime.leases_enabled())
+        run_read(&runtime, RunCommand::leases_enabled()).ok()
     });
     entries
         .iter()
         .zip(lease_enabled)
         .map(|(entry, lease_enabled)| {
-            json!({
+            let mut workspace = json!({
                 "id": entry.id,
                 "creation_binding": super::super::tasks::create::binding_token(entry),
                 "name": entry.name,
@@ -65,7 +66,11 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
                 "lease_enabled": lease_enabled,
                 "checkout_role": entry.checkout_role.map(|role| role.as_str()),
                 "owner_machine_id": entry.owner_machine_id,
-            })
+            });
+            if let Some(remote) = &entry.git_remote {
+                workspace["git_remote"] = json!(remote);
+            }
+            workspace
         })
         .collect()
 }

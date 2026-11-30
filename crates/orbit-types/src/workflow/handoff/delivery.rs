@@ -1,9 +1,9 @@
 //! Delivery evidence of a handoff: the candidate, its review, the task handoff
 //! with its validation records, and the owner's completion authorization.
-use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::workflow::{ReviewTiming, ReviewVerdict, automation::SourceRevision};
 

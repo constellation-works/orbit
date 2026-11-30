@@ -7,13 +7,12 @@
 //! `orbit workspace sync`, leaves the operator's own definitions alone, names
 //! what it created, and clears the doctor error the gap caused.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::tempdir;
 
 use crate::git_repo;

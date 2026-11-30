@@ -9,9 +9,13 @@
 //! written after the agent started [ORB-19338]. The compiled plans are pinned
 //! by the sandbox goldens; this checks the resolution through the public
 //! runtime API.
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
-use orbit_core::OrbitRuntime;
-use orbit_engine::RuntimeHost;
+use orbit_core::adapter::engine_host::EngineHost;
+#[cfg(target_os = "linux")]
+use orbit_core::app::task;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 
 #[test]
@@ -81,7 +85,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
         );
         return;
     }
-    let home = orbit_common::fs::path::home_dir().expect("home");
+    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture()).expect("home");
     std::env::set_current_dir(&home).expect("fixture cwd");
     let root = tempfile::tempdir_in(&home).expect("tempdir");
     let global = root.path().join("relocated/orbit-global");
@@ -117,7 +121,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     for provider in ["claude", "codex"] {
         seed_executor(&runtime, provider, sandbox);
         for fs_profile in [None, Some("reviewer")] {
-            let resolved = runtime
+            let resolved = EngineHost::new(&runtime)
                 .resolve_executor_sandbox(provider, fs_profile, Some(&worktree))
                 .unwrap_or_else(|error| panic!("{provider} sandbox must resolve: {error}"))
                 .unwrap_or_else(|| panic!("{provider} must resolve a sandbox"));
@@ -151,7 +155,8 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                 use std::os::unix::net::{UnixListener, UnixStream};
                 use std::process::Stdio;
 
-                let sockets = orbit_common::fs::path::ssh_socket_dir().expect("socket directory");
+                let sockets = orbit_common::fs::path::ssh_socket_dir(&orbit_common::Env::capture())
+                    .expect("socket directory");
                 let sockets = sockets
                     .canonicalize()
                     .expect("host pre-creates socket directory");
@@ -196,15 +201,18 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                         })
                         .collect();
                     let mut plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
+                        &orbit_common::Env::capture(),
                         &profile,
-                        probe_binary.to_str().expect("UTF-8 probe"),
-                        &[
-                            "--exact".to_string(),
-                            TEST.to_string(),
-                            "--nocapture".to_string(),
-                        ],
-                        Some(&worktree),
-                        resolved.managed_worktree,
+                        &orbit_exec::LinuxBwrapCommand {
+                            program: probe_binary.to_str().expect("UTF-8 probe"),
+                            args: &[
+                                "--exact".to_string(),
+                                TEST.to_string(),
+                                "--nocapture".to_string(),
+                            ],
+                            cwd: Some(&worktree),
+                            managed_worktree: resolved.managed_worktree,
+                        },
                         authority,
                         Some(&linux_mask),
                     )
@@ -239,14 +247,14 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                     // Register through the operator path while the agent
                     // runs: the store and its staged write land on the host.
                     registrations += 1;
-                    runtime
-                        .register_decision_channel(
-                            &format!("mask-{registrations}"),
-                            "human:operator",
-                            "decision-mail",
-                            vec!["ops@example.com".to_string()],
-                        )
-                        .expect("register a channel after launch");
+                    task::register_decision_channel(
+                        &runtime,
+                        &format!("mask-{registrations}"),
+                        "human:operator",
+                        "decision-mail",
+                        vec!["ops@example.com".to_string()],
+                    )
+                    .expect("register a channel after launch");
                     assert!(
                         std::fs::read_to_string(decision_store.join("channels.json"))
                             .expect("host store")
@@ -287,8 +295,12 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                 profile
                     .modify
                     .push(format!("{}/**", decision_store.display()));
-                let mut sbpl = orbit_exec::compile_macos_sandbox_profile(&profile, provider)
-                    .expect("compile profile");
+                let mut sbpl = orbit_exec::compile_macos_sandbox_profile(
+                    &orbit_common::Env::capture(),
+                    &profile,
+                    provider,
+                )
+                .expect("compile profile");
                 orbit_exec::append_macos_subpath_mask(&mut sbpl, &mask.targets);
                 orbit_exec::append_macos_file_mask(&mut sbpl, &mask.files);
                 let store = orbit_exec::physical_with_missing_tail(&decision_store);

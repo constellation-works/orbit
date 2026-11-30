@@ -1,7 +1,8 @@
 ---
 title: Task Publication — Vision
 owner: codex
-last_updated: 2026-11-04
+created_date: 2026-08-29
+updated_date: 2026-11-04
 last_validated: 2026-11-04
 status: Draft
 feature: task-publication
@@ -9,7 +10,7 @@ doc_role: vision
 type: design
 summary: Evolution gates for private task-publication repositories, authority transfer, aggregation, and bounded retention.
 tags: [task-publication, task-artifacts, backup, git, multi-host]
-paths: ["crates/orbit-store/src/workflow/task/**", "crates/orbit-registry/**"]
+paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-registry/**"]
 related_features: [task-publication, task-artifacts, remote-access, federated-mcp, host-registry]
 related_artifacts: [ORB-11068, ORB-11077]
 ---
@@ -123,7 +124,7 @@ authority merely because a machine can clone or push.
 - [Task Artifacts design](../task-artifacts/2_design.md)
 - [Remote Access design](../remote-access/2_design.md)
 - [Federated MCP design](../federated-mcp/2_design.md)
-- [State and backup runbook](../../runbooks/state-and-backup.md)
+- [State and backup runbook](../../runbooks/RB-17-state-and-backup.md)
 - [Owner Failover overview](../owner-failover/1_overview.md) (proposed)
 
 **External**

@@ -25,7 +25,7 @@ orbit routine disable <name>        # disable a routine; enable reverses it
 orbit routine pause <name>          # this machine only, not in the file; resume clears it
 ```
 
-`orbit workspace init` seeds the shipped definitions. The `worktree-gc` and `task-pilot` routines and a dormant experiment memory routine start enabled, and the rest start disabled, including the `host-health` auto-task. A seeded routine is named `<stem>-<workspace>`; `orbit routine list` prints the names. `orbit workspace sync` refreshes a seeded file without turning a routine on. It does turn off a `host-health` auto-task that no operator has configured; `orbit auto-task toggle host-health on` turns it on and keeps it on.
+`orbit workspace init` seeds the shipped definitions. The `worktree-gc` and `task-pilot` routines start enabled, and the rest start disabled, including the `host-health` auto-task. A seeded routine is named `<stem>-<workspace>`; `orbit routine list` prints the names. `orbit workspace sync` refreshes a seeded file without turning a routine on. It does turn off a `host-health` auto-task that no operator has configured; `orbit auto-task toggle host-health on` turns it on and keeps it on.
 
 A replica checkout schedules only a cron routine whose target is the worktree-GC or store-GC job. A delivery, state or condition trigger stays with the owner, even on those jobs.
 
@@ -303,6 +303,11 @@ policy:
     backoff_minutes: 2
 ```
 
+`job:weekly_report_pipeline` is a placeholder: replace it with a name from `orbit job list`, or add a
+job you wrote to the workspace's job catalog first. A target missing from a successfully loaded
+catalog fails to load unless it names a known retired job, which is reported as retired. Definitions
+from inactive plugins are skipped and shown as inactive.
+
 A cron routine runs on every machine that has this checkout registered as an owner and the clock on.
 
 | Field | Default | Meaning |
@@ -315,7 +320,7 @@ A cron routine runs on every machine that has this checkout registered as an own
 | `policy.retries.max` | `0` | Re-dispatches after the first fire fails. |
 | `policy.retries.backoff_minutes` | `2` | Minutes before a re-dispatch. At most 10080. |
 
-A `hosts:` key is retired: the file loads, and the key is ignored with a warning. `orbit doctor` warns when an enabled routine's last success is older than three times its schedule interval. After three fires in a row fail with the same error class, this host stops firing that routine until a successful trial or an operator reset closes the breaker; see [Recover a tripped routine](/how-to/recurring-work/#recover-a-tripped-routine). `orbit clock tick --dry-run --verbose` prints the decision for every routine and auto-task without dispatching any of them. It is not write-free: it still persists the validation status of registered checkouts and opens the host's scheduler store, creating or migrating it when needed.
+A `hosts:` key is retired: the file loads, and the key is ignored with a warning. `orbit doctor` warns when an enabled cron routine's last success is older than three times its schedule interval. After three fires in a row fail with the same error class, this host stops firing that routine until a successful trial or an operator reset closes the breaker; see [Recover a tripped routine](/how-to/recurring-work/#recover-a-tripped-routine). `orbit clock tick --dry-run --verbose` prints the decision for every routine and auto-task without dispatching any of them. It is not write-free: it still persists the validation status of registered checkouts and opens the host's scheduler store, creating or migrating it when needed.
 
 ### One trigger
 
@@ -335,7 +340,7 @@ A `hosts:` key is retired: the file loads, and the key is ignored with a warning
 
 ### State triggers
 
-A state trigger watches tasks, waits out a debounce and starts its job. Only `owner_machine` evaluates it.
+A state trigger watches for members of its `kind` (tasks, resident mandates or warn notices), waits out a debounce and starts the job that `kind` names. Only `owner_machine` evaluates it.
 
 | Field | Meaning |
 |---|---|
@@ -353,8 +358,13 @@ A state trigger watches tasks, waits out a debounce and starts its job. Only `ow
 |---|---|---|
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
-| `decision_requested` | `job:decision_request_pipeline` | Tasks with an open decision request that has not been notified. |
+| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
+| `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
+
+`decision_requested` is implemented: a routine of this kind observes each open decision request while the decision channel is on, and nothing while it is off. Its target, `job:decision_request_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release. Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs. A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
+
+`notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release. Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs. A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
 
 A routine that targets a removed job is also skipped as retired. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Do not add a second routine of the same kind: each enabled routine fires.
 

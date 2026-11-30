@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use orbit_core::OrbitRuntime;
-use orbit_core::application::job::SubmissionKind;
-use orbit_core::application::routines::{pause_routine, resume_routine};
+use orbit_core::app::routine::{pause_routine, resume_routine};
+use orbit_core::app::run::SubmissionKind;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::ExecutionLocation;
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ const MACHINE: &str = "fixture-machine";
 const ROUTINE: &str = "task-pilot-repo";
 
 /// The workspace's state-triggered task pilot, as `orbit init` seeds it.
-fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
+pub(crate) fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
     let routines = repo.join(".orbit/routines");
     std::fs::create_dir_all(&routines).unwrap();
     let routine = json!({
@@ -35,11 +35,11 @@ fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
 /// The drain-start warning, after asserting that the pass, run show and
 /// readiness of the live drain all carry the same one, or none.
 fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
-    let start = runtime
-        .submission_notices(SubmissionKind::Drain)
-        .task_pilot_warning;
+    let start =
+        orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).task_pilot_warning;
     if let Some(warning) = &start {
-        let lines = runtime.submission_notices(SubmissionKind::Drain).warnings();
+        let lines =
+            orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).warnings();
         assert_eq!(
             lines.iter().filter(|line| *line == warning).count(),
             1,
@@ -49,9 +49,9 @@ fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
     classify(runtime, drain);
     let shown = as_operator(runtime, "orbit.workflow.run.show", json!({"id": drain}));
     let recorded = &shown["drain_last_pass"]["task_pilot_warning"];
-    let readiness = runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, &[], None, 50, &[])
+            .unwrap();
     let expected = start.as_ref().map_or(Value::Null, |warning| json!(warning));
     assert_eq!(*recorded, expected, "the pass records it: {shown:#}");
     assert_eq!(
@@ -83,8 +83,7 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     names_workspace_and_machine(&missing);
     assert!(missing.contains("orbit workspace sync"), "{missing}");
     assert_eq!(
-        runtime
-            .submission_notices(SubmissionKind::PullDrain)
+        orbit_core::app::run::submission_notices(&runtime, SubmissionKind::PullDrain)
             .task_pilot_warning,
         None
     );
@@ -108,7 +107,15 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     );
 
     write_pilot(&repo, MACHINE, true);
-    assert!(pause_routine(&runtime.global_root(), ROUTINE, "fixture").unwrap());
+    assert!(
+        pause_routine(
+            orbit_core::composition::store_opener(),
+            &runtime.global_root(),
+            ROUTINE,
+            "fixture"
+        )
+        .unwrap()
+    );
     let paused = observed(&runtime, &drain).expect("a paused pilot warns");
     names_workspace_and_machine(&paused);
     assert!(
@@ -116,7 +123,14 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
         "{paused}"
     );
 
-    assert!(resume_routine(&runtime.global_root(), ROUTINE).unwrap());
+    assert!(
+        resume_routine(
+            orbit_core::composition::store_opener(),
+            &runtime.global_root(),
+            ROUTINE
+        )
+        .unwrap()
+    );
     assert_eq!(
         observed(&runtime, &drain),
         None,

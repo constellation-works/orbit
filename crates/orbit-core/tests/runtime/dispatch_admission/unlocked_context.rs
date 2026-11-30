@@ -6,9 +6,10 @@
 //! that declares only matching paths still locks them, the build and CI
 //! definitions keep locking, and `[]` restores the lock on every entry.
 
-use orbit_core::{OrbitRuntime, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
+use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -34,7 +35,7 @@ fn task(runtime: &OrbitRuntime, title: &str, status: TaskStatus, files: &[&str])
 
 fn wave(runtime: &OrbitRuntime) -> Value {
     let drain = running_run(runtime, "workspace_auto_pipeline", json!({}));
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -82,9 +83,9 @@ fn shared_markdown_beside_distinct_code_admits_both_and_stays_in_context() {
         json!([first, second]),
         "a shared Markdown file must not serialize the wave: {wave:#}"
     );
-    let readiness = runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
+            .unwrap();
     for id in [&first, &second] {
         let ready = readiness_task(&readiness, id);
         assert_eq!(ready["eligible"], true, "{ready}");
@@ -110,8 +111,8 @@ fn shared_markdown_beside_distinct_code_admits_both_and_stays_in_context() {
         "the first reservation holds no Markdown: {grant}"
     );
 
-    let envelope = RuntimeHost::task_context_for_agent_input(
-        &runtime,
+    let envelope = Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "jrun-envelope",
         "implement",
         &json!({"task_id": first}),

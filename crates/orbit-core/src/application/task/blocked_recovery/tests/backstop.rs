@@ -2,14 +2,11 @@
 //! decision per block episode, human suppression, the concurrency bound, and
 //! the escalation of a recovery run that ended without a decision.
 
-use std::path::Path;
-
-use crate::git_test_support::run as run_git;
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_engine::{
-    RuntimeHost, TaskAutomationUpdate, blocked_workflow_failure_update,
-    blocked_workflow_interruption_update,
+    TaskAutomationUpdate, blocked_workflow_failure_update, blocked_workflow_interruption_update,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_store::{JobRunStepParams, TaskReservationReleaseReason};
@@ -19,17 +16,23 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::tempdir;
 
 use super::super::MAX_ACTIVE_BLOCKED_RECOVERIES;
 use super::super::input::BlockedRecoveryTick;
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::blocked_recovery::ATTRIBUTION_SLACK_MS;
-use crate::application::task::tests::{assert_isolated_child, enter_isolated_child};
+use crate::application::task::tests::task::{assert_isolated_child, enter_isolated_child};
 use crate::application::task::{
     BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, BlockedRecoveryPreparation,
     EpisodeDisposition, FinalRecoveryOutcome, FinalRecoveryRecord, TaskAddParams, TaskUpdateParams,
 };
+use crate::git_test_support::run as run_git;
+
+const EDITED_PLAN: &str = "1) fix the fixture by hand 2) requeue";
 
 /// A runtime whose repository has one commit on `main` and whose
 /// `workflow.purpose_crews.final_recovery` is `pool`.
@@ -122,6 +125,7 @@ fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark run running");
     runtime
+        .engine_host()
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -155,6 +159,7 @@ fn block_by_failed_run(runtime: &OrbitRuntime, task: &Task) -> String {
 
 fn block_with(runtime: &OrbitRuntime, task: &Task, update: TaskAutomationUpdate) {
     runtime
+        .engine_host()
         .apply_task_automation_update(&task.id, update)
         .expect("block task");
 }
@@ -178,15 +183,15 @@ fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
         jobs.mark_job_run_running(run_id, Utc::now(), std::process::id())
             .expect("mark run running");
     }
-    runtime
-        .finalize_job_run_with_reservation_cleanup(
-            run_id,
-            state,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .expect("finalize run");
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        runtime,
+        run_id,
+        state,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("finalize run");
 }
 
 /// One tick whose submissions are recorded as queued recovery runs instead of
@@ -418,8 +423,6 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
     );
 }
 
-const EDITED_PLAN: &str = "1) fix the fixture by hand 2) requeue";
-
 /// ORB-14228: modern field edits have attributed semantic history. Exercise
 /// the dashboard's human surface rather than relying on the process actor.
 #[test]
@@ -588,7 +591,10 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     // Report the kernel-only deferral in the outer harness too: the recovery
     // assertions still run in the isolated child, whose successful output is captured.
     #[cfg(target_os = "macos")]
-    let _ = orbit_exec::macos_sandbox_test_guard("recovery agent kernel launch");
+    let _ = orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "recovery agent kernel launch",
+    );
     if !enter_isolated_child(
         module_path!(),
         "a_recovery_applies_one_decision_recorded_with_its_run_id",
@@ -652,6 +658,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         };
         crate::application::test_support::seed_executor(&runtime, "claude", Some(kind));
         let sandbox = runtime
+            .engine_host()
             .resolve_executor_sandbox("claude", None, Some(&prepared.checkout))
             .expect("resolve recovery sandbox")
             .expect("native sandbox");
@@ -701,6 +708,7 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
             orbit_exec::prepare_linux_bwrap_write_grants(&sandbox.fs_profile, &prepared.checkout)
                 .expect("prepare the same write anchors as the agent launcher");
             let mut plan = orbit_exec::compile_linux_bwrap_argv(
+                &orbit_common::Env::capture(),
                 &sandbox.fs_profile,
                 "/bin/sh",
                 &args,
@@ -727,8 +735,13 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
                         stderr: Stdio::piped(),
                     })
                     .expect("spawn the recovery agent step");
-                let outcome = orbit_exec::supervise_child(child, Some(30_000), None)
-                    .expect("bounded recovery agent step");
+                let outcome = orbit_exec::supervise_child(
+                    &orbit_common::Env::capture(),
+                    child,
+                    Some(30_000),
+                    None,
+                )
+                .expect("bounded recovery agent step");
                 assert!(outcome.result.success, "agent step: {:?}", outcome.result);
                 guard
                     .verify(Some(&scratch))
@@ -748,10 +761,16 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
         }
         #[cfg(target_os = "macos")]
         {
-            let profile_text =
-                orbit_exec::compile_macos_sandbox_profile(&sandbox.fs_profile, "claude")
-                    .expect("compile the effective recovery sandbox");
-            if orbit_exec::macos_sandbox_test_guard("recovery agent kernel launch") {
+            let profile_text = orbit_exec::compile_macos_sandbox_profile(
+                &orbit_common::Env::capture(),
+                &sandbox.fs_profile,
+                "claude",
+            )
+            .expect("compile the effective recovery sandbox");
+            if orbit_exec::macos_sandbox_test_guard(
+                &orbit_common::Env::capture(),
+                "recovery agent kernel launch",
+            ) {
                 let child =
                     orbit_exec::spawn_under_macos_sandbox(orbit_exec::MacosSandboxSpawnRequest {
                         profile_text: &profile_text,
@@ -765,8 +784,13 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
                         inherited_fds: &[],
                     })
                     .expect("spawn the recovery agent step");
-                let outcome = orbit_exec::supervise_child(child, Some(30_000), None)
-                    .expect("bounded recovery agent step");
+                let outcome = orbit_exec::supervise_child(
+                    &orbit_common::Env::capture(),
+                    child,
+                    Some(30_000),
+                    None,
+                )
+                .expect("bounded recovery agent step");
                 assert!(outcome.result.success, "agent step: {:?}", outcome.result);
             }
         }
@@ -1046,8 +1070,8 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     init_workspace_at_root(
         &runtime.global_root(),
         InitOptions {
-            global_only: true,
             refresh_defaults: true,
+            global_only: true,
             ..Default::default()
         },
     )
@@ -1063,12 +1087,13 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // uncommitted files.
     let task = in_progress_task(&runtime, "Worker lost mid-implementation");
     let failed_run_id = block_by_failed_run(&runtime, &task);
-    let failed_run = runtime
-        .get_job_run_backend(&failed_run_id)
+    let failed_run = crate::app::run::get_job_run_backend(&runtime, &failed_run_id)
         .expect("read failed run")
         .expect("failed run");
     let worktree =
-        orbit_engine::run_worktree_paths(&repo, &failed_run).expect("worktree")[0].clone();
+        orbit_engine::run_worktree_paths(&orbit_common::Env::capture(), &repo, &failed_run)
+            .expect("worktree")[0]
+            .clone();
     let target = worktree.to_string_lossy().to_string();
     let added = run_git(
         &repo,
@@ -1111,11 +1136,9 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
 
     let (_, inputs) = tick(&runtime);
     assert_eq!(inputs.len(), 1);
-    let job = runtime
-        .show_job_catalog_entry(BLOCKED_TASK_RECOVERY_JOB)
+    let job = crate::app::run::show_job_catalog_entry(&runtime, BLOCKED_TASK_RECOVERY_JOB)
         .expect("shipped recovery job");
-    let recovery = runtime
-        .run_job_v2_from_yaml(&job.path, inputs[0].clone())
+    let recovery = crate::app::run::run_job_v2_from_yaml(&runtime, &job.path, inputs[0].clone())
         .expect("run the recovery pipeline");
     assert!(recovery.success, "{recovery:#?}");
 
@@ -1166,8 +1189,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // The ask, with the candidate it names, lives in the decision request.
     let comment = format!(
         "{comment}\n{}",
-        runtime
-            .list_decision_requests(None, Some(&task.id), false)
+        task::list_decision_requests(&runtime, None, Some(&task.id), false)
             .expect("decision requests")
             .iter()
             .filter_map(|request| request.human_action.as_deref())

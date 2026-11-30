@@ -16,11 +16,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_core::application::job::{fold_run_incidents, job_run_to_json};
+use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::contracts::{JobRunStepParams, JobRunStoreBackend};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::JobRunStepParams;
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, JobRun, JobRunState, JobTargetType, PipelineState,
@@ -35,7 +39,7 @@ struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
     repo: PathBuf,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Fixture {
@@ -74,7 +78,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -105,7 +109,7 @@ impl Fixture {
     fn execute(&self, run_id: &str) -> JobRun {
         // The worker reports an unsuccessful run as an error; the stored run
         // is what callers read.
-        let _ = self.runtime.execute_pipeline_run_worker(run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(&self.runtime, run_id);
         self.stored(run_id)
     }
 
@@ -177,7 +181,7 @@ impl Fixture {
 
     /// Move `task` in progress under `run_id`, as admission does.
     fn couple(&self, task: &str, run_id: &str) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 TaskAutomationUpdate {
@@ -304,7 +308,7 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 fn a_cancelled_leaf_cancels_the_gate_and_auto_parents_that_wait_on_it() {
     let fixture = Fixture::new();
     let leaf = fixture.queued(json!({}));
-    fixture.runtime.cancel_job_run(&leaf).unwrap();
+    orbit_core::app::run::cancel_job_run(&fixture.runtime, &leaf).unwrap();
     assert_eq!(fixture.stored(&leaf).state, JobRunState::Cancelled);
 
     let gate = fixture.guard(None, json!([{ "status": "cancelled", "run_id": leaf }]));
@@ -565,7 +569,7 @@ fn mcp_shows_a_finished_runs_recorded_steps_with_their_provenance() {
 // The control transaction lands after the old root-cause reader took its
 // snapshot, or just before the transactional writer acquires its snapshot.
 fn root_cause_preserves_interleaved_control_and_backlog_policy() {
-    use orbit_store::contracts::TaskReservationReleaseReason;
+    use orbit_store::contract::TaskReservationReleaseReason;
     use orbit_tools::ToolContext;
     use orbit_types::workflow::{ChildDispatch, TaskCancellationPolicy};
 
@@ -598,7 +602,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
             .unwrap();
         },
         || {
-            fixture.runtime.run_deterministic(
+            orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
             "pipeline_success_guard", &json!({}),
             &json!({"run_id": parent, "results": [{"status": "failed", "run_id": leaf.run_id}]}),
             ToolContext::default(),
@@ -612,16 +616,15 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     assert_eq!(state.child_dispatches.len(), 1);
     assert!(!state.task_cancellation_policy.as_ref().unwrap().block);
 
-    fixture
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &parent,
-            JobRunState::Cancelled,
-            Utc::now(),
-            None,
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &fixture.runtime,
+        &parent,
+        JobRunState::Cancelled,
+        Utc::now(),
+        None,
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
     assert_eq!(
         fixture.runtime.get_task(&task).unwrap().status,
         TaskStatus::Backlog
@@ -629,7 +632,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
 
     // Missing parent state must not replace the child's failure with a
     // persistence error: root-cause propagation is deliberately best effort.
-    let result = fixture.runtime.run_deterministic(
+    let result = orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
         "pipeline_success_guard", &json!({}),
         &json!({"run_id": "missing-parent", "results": [{"status": "failed", "run_id": leaf.run_id}]}),
         ToolContext::default(),
@@ -642,7 +645,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
         "UPDATE job_run_states SET pipeline_state_json = 'invalid-json' WHERE workspace_id = ?1 AND run_id = ?2",
         rusqlite::params![fixture.runtime.workspace_id().unwrap(), corrupt],
     ).unwrap();
-    let result = fixture.runtime.run_deterministic(
+    let result = orbit_core::test_support::EngineHost::new(&fixture.runtime).run_deterministic(
         "pipeline_success_guard",
         &json!({}),
         &json!({"run_id": corrupt, "results": [{"status": "failed", "run_id": leaf.run_id}]}),
@@ -661,7 +664,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
 fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     use orbit_core::application::task::EpisodeDisposition;
     use orbit_engine::blocked_workflow_failure_update;
-    use orbit_store::contracts::TaskReservationReleaseReason;
+    use orbit_store::contract::TaskReservationReleaseReason;
 
     let fixture = Fixture::new();
     let held_task = fixture.task();
@@ -695,16 +698,15 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
             },
         )
         .unwrap();
-    fixture
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &held_run,
-            JobRunState::Held,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &fixture.runtime,
+        &held_run,
+        JobRunState::Held,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
 
     assert_eq!(
         fixture.runtime.get_task(&held_task).unwrap().status,
@@ -723,8 +725,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     assert!(note.contains("error_code=owner_signoff_required"), "{note}");
 
     let failed_task = fixture.task();
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .apply_task_automation_update(
             &failed_task,
             blocked_workflow_failure_update(

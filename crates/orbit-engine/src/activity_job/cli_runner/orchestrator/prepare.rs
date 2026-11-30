@@ -1,19 +1,29 @@
 //! Admission, tool context, source checkout and sandbox preparation that run
 //! before a provider subprocess is built.
 
-use std::path::{Path, PathBuf};
-
 use orbit_tools::ToolContext;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use super::super::super::dispatcher::{DispatchError, ResolvedSandbox};
 use super::super::super::workspace::resolve_subprocess_cwd;
 use super::super::inspection::SourceInspection;
 use super::super::spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
 use super::super::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
-use crate::context::RuntimeHost;
+use crate::context::{Dispatch, Recovery};
+
+/// The checkout a provider runs in: the assigned source cwd, or the
+/// temporary checkout of a source inspection with its rebound inputs.
+pub(super) struct SourceCheckout {
+    pub(super) source_cwd: Option<PathBuf>,
+    pub(super) inspection: Option<SourceInspection>,
+    pub(super) inspection_input: Option<Value>,
+    pub(super) inspection_task_ctx: Option<Value>,
+    pub(super) subprocess_cwd: Option<PathBuf>,
+    pub(super) subprocess_cwd_string: Option<String>,
+}
 
 /// Trusted-host invocations have been removed. Keep refusing legacy assets
 /// rather than allowing a stored admission to authorize a new process.
@@ -58,7 +68,7 @@ pub(super) fn require_conflict_recovery_target(
 
 /// The activity's tool context, attributed to this provider and model.
 pub(super) fn activity_tool_context(
-    host: &dyn RuntimeHost,
+    host: &(impl Recovery + ?Sized),
     spec: &AgentLoopSpec,
     run_id: &str,
     fs_profile: Option<&str>,
@@ -76,29 +86,20 @@ pub(super) fn activity_tool_context(
     tool_ctx
 }
 
-/// The checkout a provider runs in: the assigned source cwd, or the
-/// temporary checkout of a source inspection with its rebound inputs.
-pub(super) struct SourceCheckout {
-    pub(super) source_cwd: Option<PathBuf>,
-    pub(super) inspection: Option<SourceInspection>,
-    pub(super) inspection_input: Option<Value>,
-    pub(super) inspection_task_ctx: Option<Value>,
-    pub(super) subprocess_cwd: Option<PathBuf>,
-    pub(super) subprocess_cwd_string: Option<String>,
-}
-
 /// Resolve the subprocess cwd before sandbox compilation so the host can
 /// re-allow the active worktree subpath after the policy deny rules. The
 /// sandbox's `denyModify .orbit/**` rule otherwise blocks every non-codex
 /// provider from writing inside its own jrun worktree. See T20260508-17.
 pub(super) fn prepare_source_checkout(
+    process_env: &orbit_common::Env,
     input: &Value,
     task_ctx: Option<&Value>,
     workspace_root: Option<&Path>,
     fs_profile: Option<&str>,
 ) -> Result<SourceCheckout, DispatchError> {
     let source_cwd = resolve_subprocess_cwd(input, task_ctx, workspace_root)?;
-    let inspection = SourceInspection::from_input(input, source_cwd.as_deref(), fs_profile)?;
+    let inspection =
+        SourceInspection::from_input(process_env, input, source_cwd.as_deref(), fs_profile)?;
     let inspection_input = inspection
         .as_ref()
         .map(|snapshot| snapshot.bind_input(input));
@@ -124,12 +125,21 @@ pub(super) fn prepare_source_checkout(
 
 /// Resolve the activity's ordinary executor sandbox.
 pub(super) fn resolve_dispatch_sandbox(
-    host: &dyn RuntimeHost,
+    host: &(impl Dispatch + ?Sized),
+    activity_name: &str,
     provider: &str,
     fs_profile: Option<&str>,
     subprocess_cwd: Option<&Path>,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
     host.resolve_executor_sandbox(provider, fs_profile, subprocess_cwd)
+        .map_err(|error| match error {
+            DispatchError::GitObjectLinkEscape(_)
+                if activity_name != orbit_types::workflow::TASK_PILOT_ACTIVITY =>
+            {
+                DispatchError::CliInvocationPermanent(error.to_string())
+            }
+            other => other,
+        })
 }
 
 /// Prepare the resolved sandbox for spawn under the executor's fallback policy.

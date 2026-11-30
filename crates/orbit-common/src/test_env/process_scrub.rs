@@ -4,26 +4,7 @@ use super::INHERITED_AUTHORITY_ENV;
 
 /// Set by the scrub so a test process re-executed by a scrubbed parent keeps
 /// the variables its parent set on purpose.
-pub const SCRUBBED_MARKER_ENV: &str = "ORBIT_TEST_ENV_SCRUBBED";
-
-/// Remove every [`INHERITED_AUTHORITY_ENV`] variable from this process, once.
-///
-/// Called by [`isolate_test_process!`](crate::isolate_test_process) before
-/// `main`, while the process is single-threaded. A child that a scrubbed test
-/// re-executes inherits [`SCRUBBED_MARKER_ENV`] and is left alone, so a
-/// variable the parent exported for the child on purpose reaches its body.
-pub fn scrub_inherited_authority() {
-    if std::env::var_os(SCRUBBED_MARKER_ENV).is_some() {
-        return;
-    }
-    // SAFETY: runs from a pre-`main` initializer, before any thread exists.
-    unsafe {
-        for name in INHERITED_AUTHORITY_ENV {
-            std::env::remove_var(name);
-        }
-        std::env::set_var(SCRUBBED_MARKER_ENV, "1");
-    }
-}
+pub use crate::env_vars::ORBIT_TEST_ENV_SCRUBBED as SCRUBBED_MARKER_ENV;
 
 /// Run [`scrub_inherited_authority`] before `main` in the current test binary.
 ///
@@ -51,4 +32,23 @@ macro_rules! isolate_test_process {
             static SCRUB_AT_LOAD: extern "C" fn() = scrub;
         };
     };
+}
+
+/// Remove every [`INHERITED_AUTHORITY_ENV`] variable from this process, once.
+///
+/// Called by [`isolate_test_process!`](crate::isolate_test_process) before
+/// `main`, while the process is single-threaded. A child that a scrubbed test
+/// re-executes inherits [`SCRUBBED_MARKER_ENV`] and is left alone, so a
+/// variable the parent exported for the child on purpose reaches its body.
+pub fn scrub_inherited_authority() {
+    if crate::Env::capture().get(SCRUBBED_MARKER_ENV).is_some() {
+        return;
+    }
+    // SAFETY: runs from a pre-`main` initializer, before any thread exists.
+    unsafe {
+        for name in INHERITED_AUTHORITY_ENV {
+            crate::env::remove_process_var(name);
+        }
+        crate::env::set_process_var(SCRUBBED_MARKER_ENV, "1");
+    }
 }

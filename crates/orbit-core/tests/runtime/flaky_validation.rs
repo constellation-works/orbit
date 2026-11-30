@@ -1,9 +1,9 @@
 //! Real runtime persistence of flaky signatures and task history.
 
-use orbit_core::OrbitRuntime;
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::FrictionListFilter;
-use orbit_store::friction_store::FrictionStore;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
+use orbit_engine::ReviewGate;
+use orbit_store::contract::FrictionListFilter;
 use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{FLAKY_VALIDATION_EVENT, FlakyValidation};
 use serde_json::json;
@@ -70,7 +70,12 @@ fn flaky_signatures_are_filed_once_across_runs_and_tasks() {
         let id = task["id"].as_str().unwrap();
         record.run_id = format!("jrun-{index}");
         for _ in 0..2 {
-            RuntimeHost::record_flaky_validation(&runtime, id, &record).unwrap();
+            ReviewGate::record_flaky_validation(
+                &orbit_core::test_support::EngineHost::new(&runtime),
+                id,
+                &record,
+            )
+            .unwrap();
         }
         let history = runtime.get_task_history(id).unwrap();
         let observed = history

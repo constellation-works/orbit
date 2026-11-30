@@ -26,8 +26,6 @@
 //! same holds and searches open tasks before filing, so it finds the repair
 //! task the tick filed first.
 
-use std::collections::HashMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
@@ -36,6 +34,7 @@ use orbit_types::task::{
     TaskStatus, TaskType,
 };
 use orbit_types::workflow::BaselineRedHold;
+use std::collections::HashMap;
 
 use super::{TaskAddParams, TaskRecordUpdateParams};
 use crate::OrbitRuntime;

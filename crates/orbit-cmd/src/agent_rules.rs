@@ -7,10 +7,9 @@
 //! replace only the content between the markers; content outside is
 //! byte-preserved.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
+use std::path::{Path, PathBuf};
 
 /// Asset block embedded at compile time. The asset contains the marker pair
 /// literally so a read-render-write round-trip is byte-stable when the asset
@@ -38,6 +37,14 @@ pub struct InjectionOutcome {
 #[derive(Debug, Clone)]
 pub struct InjectAgentRulesResult {
     pub outcomes: Vec<InjectionOutcome>,
+}
+
+/// A target's outcome, with the content it should hold once written.
+struct PlannedWrite {
+    path: PathBuf,
+    action: InjectionAction,
+    /// `None` when the file already holds the block and needs no write.
+    next: Option<String>,
 }
 
 /// Inject (or refresh) the Orbit rules block into `CLAUDE.md` and `AGENTS.md`
@@ -92,14 +99,6 @@ pub fn inject_agent_rules(workspace_root: &Path) -> Result<InjectAgentRulesResul
         });
     }
     Ok(InjectAgentRulesResult { outcomes })
-}
-
-/// A target's outcome, with the content it should hold once written.
-struct PlannedWrite {
-    path: PathBuf,
-    action: InjectionAction,
-    /// `None` when the file already holds the block and needs no write.
-    next: Option<String>,
 }
 
 /// Normalize the template to a single trailing newline so the file produced

@@ -1,5 +1,5 @@
 //! The read-only `github.*` tools from inside a real Bubblewrap agent sandbox
-//! (design `docs/design/plugins/2_agent_call_broker.md` §3, §4.4).
+//! (design `docs/design/plugins/specs/agent-call-broker.md` §3, §4.4).
 //!
 //! The sandbox is compiled the way a managed launch compiles it, so it masks
 //! `~/.config/gh` and the plugin trees, and the agent's environment comes from
@@ -8,22 +8,51 @@
 #![cfg(target_os = "linux")]
 #![allow(missing_docs, clippy::expect_used, clippy::unwrap_used)]
 
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
+use orbit_core::test_support::fixture_engine::HostEnvironment;
+use orbit_core::test_support::fixture_engine::PluginBrokerRun;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_exec::{LinuxBwrapMask, LinuxBwrapSpawnRequest};
+use orbit_tools::plugin::BrokeredCaller;
+use orbit_types::policy::ResolvedFsProfile;
+use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use orbit_core::OrbitRuntime;
-use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
-use orbit_engine::{PluginBrokerRun, RuntimeHost};
-use orbit_exec::{LinuxBwrapMask, LinuxBwrapSpawnRequest};
-use orbit_tools::plugin::BrokeredCaller;
-use orbit_types::policy::ResolvedFsProfile;
-use serde_json::Value;
-
 const CHILD: &str = "ORBIT_GITHUB_BROKER_FIXTURE";
 /// A host token the agent's environment must not carry.
 const HOST_TOKEN: &str = "ghp_host_token_never_in_the_sandbox";
+
+/// Needs the host account's config, like the real `gh`: without
+/// `~/.config/gh/hosts.yml` it prints the login prompt.
+const GH_STUB: &str = concat!(
+    "#!/bin/sh\n",
+    "[ -f \"$HOME/.config/gh/hosts.yml\" ] || ",
+    "{ echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }\n",
+    "printf '[{\"databaseId\":7,\"number\":3,\"workflowName\":\"CI\",",
+    "\"displayTitle\":\"fixture\",\"status\":\"completed\",\"conclusion\":\"success\",",
+    "\"event\":\"push\",\"headBranch\":\"main\",\"headSha\":\"abc123\",",
+    "\"url\":\"https://example.invalid/run/7\"}]\\n'\n",
+);
+
+const PROVIDER: &str = r#"import json, os, subprocess, sys
+orbit = sys.argv[1]
+def run(argv):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+    report = {'code': result.returncode, 'stderr': result.stderr}
+    if result.returncode == 0:
+        report['output'] = json.loads(result.stdout)
+    return report
+print(json.dumps({
+    'gh_config_visible': os.path.exists(os.path.expanduser('~/.config/gh/hosts.yml')),
+    'tokens': sorted(name for name in ('GH_TOKEN', 'GITHUB_TOKEN') if name in os.environ),
+    'direct_gh': run(['gh', 'run', 'list']),
+    'tool': run([orbit, 'tool', 'run', 'github.run.list', '--input', '{}']),
+}))
+"#;
 
 #[test]
 fn github_reads_from_a_confined_worker_run_on_the_host() {
@@ -161,23 +190,27 @@ fn sandbox_fixture() {
     let provider = root.join("provider.py");
     fs::write(&provider, PROVIDER).expect("sandbox provider");
     let plan = orbit_exec::compile_linux_bwrap_argv_with_authority(
+        &orbit_common::Env::capture(),
         &profile,
-        "/usr/bin/python3",
-        &[
-            provider.display().to_string(),
-            env!("CARGO_BIN_EXE_orbit").to_string(),
-        ],
-        Some(&work),
-        false,
+        &orbit_exec::LinuxBwrapCommand {
+            program: "/usr/bin/python3",
+            args: &[
+                provider.display().to_string(),
+                env!("CARGO_BIN_EXE_orbit").to_string(),
+            ],
+            cwd: Some(&work),
+            managed_worktree: false,
+        },
         Vec::new(),
         Some(&mask),
     )
     .expect("compile the agent sandbox");
-    let broker = runtime
+    let broker = orbit_core::test_support::EngineHost::new(&runtime)
         .start_plugin_broker(&run)
         .expect("start broker")
         .expect("Unix broker");
-    let mut env = runtime.agent_subprocess_environment(&[]);
+    let mut env =
+        orbit_core::test_support::EngineHost::new(&runtime).agent_subprocess_environment(&[]);
     env.push((
         "ORBIT_PLUGIN_BROKER".to_string(),
         broker.socket_path().display().to_string(),
@@ -195,9 +228,10 @@ fn sandbox_fixture() {
         .bind_sandbox(child.id())
         .expect("authenticate sandbox namespace");
     // supervise_child bounds the test and tears down the provider's descendants.
-    let output = orbit_exec::supervise_child(child, Some(60_000), None)
-        .expect("supervise sandbox")
-        .result;
+    let output =
+        orbit_exec::supervise_child(&orbit_common::Env::capture(), child, Some(60_000), None)
+            .expect("supervise sandbox")
+            .result;
     drop(broker);
     assert!(
         output.success,
@@ -225,9 +259,15 @@ fn sandbox_fixture() {
         "the brokered call returns what the host call does"
     );
 
-    let rows = runtime
-        .list_audit_events(None, Some("github.run.list".to_string()), None, None, 10)
-        .expect("audit events");
+    let rows = orbit_core::app::audit::list_audit_events(
+        &runtime,
+        None,
+        Some("github.run.list".to_string()),
+        None,
+        None,
+        10,
+    )
+    .expect("audit events");
     assert_eq!(
         rows.len(),
         2,
@@ -237,26 +277,3 @@ fn sandbox_fixture() {
     assert_eq!(brokered_rows.len(), 1, "{rows:?}");
     assert_eq!(brokered_rows[0].task_id.as_deref(), Some("TST-GH"));
 }
-
-/// Needs the host account's config, like the real `gh`: without
-/// `~/.config/gh/hosts.yml` it prints the login prompt.
-const GH_STUB: &str = r#"#!/bin/sh
-[ -f "$HOME/.config/gh/hosts.yml" ] || { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }
-printf '[{"databaseId":7,"number":3,"workflowName":"CI","displayTitle":"fixture","status":"completed","conclusion":"success","event":"push","headBranch":"main","headSha":"abc123","url":"https://example.invalid/run/7"}]\n'
-"#;
-
-const PROVIDER: &str = r#"import json, os, subprocess, sys
-orbit = sys.argv[1]
-def run(argv):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    report = {'code': result.returncode, 'stderr': result.stderr}
-    if result.returncode == 0:
-        report['output'] = json.loads(result.stdout)
-    return report
-print(json.dumps({
-    'gh_config_visible': os.path.exists(os.path.expanduser('~/.config/gh/hosts.yml')),
-    'tokens': sorted(name for name in ('GH_TOKEN', 'GITHUB_TOKEN') if name in os.environ),
-    'direct_gh': run(['gh', 'run', 'list']),
-    'tool': run([orbit, 'tool', 'run', 'github.run.list', '--input', '{}']),
-}))
-"#;

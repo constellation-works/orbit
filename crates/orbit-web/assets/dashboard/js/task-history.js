@@ -117,16 +117,33 @@ function historyStructured(entry, parsed) {
   return decision && typeof decision === "object" ? decision : null;
 }
 
+// Mirrors `history_note_summary` in `orbit-types` (the CLI's `orbit task show`):
+// only these human-oriented fields are eligible, so schema ids, run and
+// operation ids and digests never reach the collapsed row. Change both together.
+const HISTORY_SUMMARY_TEXT_FIELDS = [
+  "summary", "disposition", "verdict", "blocker", "detail", "tool", "phase", "ref", "outcome", "status", "code",
+];
+const HISTORY_SUMMARY_MAX_CHARS = 75;
+
+// Words of a field that are neither a `sha256` digest nor a 32+ character hex run.
+function historySummaryWords(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .split(/\s+/)
+    .filter((word) => word && !word.toLowerCase().includes("sha256")
+      && !word.split(/[^0-9a-fA-F]/).some((part) => part.length >= 32))
+    .join(" ");
+}
+
 function historyJsonSummary(data) {
   if (Array.isArray(data)) return historyCountLabel(data.length, "item");
-  const pairs = Object.entries(data)
-    .filter(([, value]) => value == null || typeof value !== "object")
-    .slice(0, 2)
-    .map(([key, value]) => {
-      const text = String(value);
-      return `${key}: ${text.length > 40 ? `${text.slice(0, 40)}…` : text}`;
-    });
-  return pairs.length ? pairs.join(" · ") : historyCountLabel(Object.keys(data).length, "field");
+  const parts = HISTORY_SUMMARY_TEXT_FIELDS.map((key) => historySummaryWords(data[key])).filter(Boolean);
+  const classification = historySummaryWords(data.classification);
+  if (classification) parts.push(`classification=${classification}`);
+  if (Number.isInteger(data.attempts) && data.attempts >= 0) parts.push(`attempts=${data.attempts}`);
+  const summary = parts.length ? parts.join(" · ") : "structured note";
+  const chars = Array.from(summary);
+  return chars.length > HISTORY_SUMMARY_MAX_CHARS ? `${chars.slice(0, HISTORY_SUMMARY_MAX_CHARS).join("")}…` : summary;
 }
 
 // The sentence after the actor, as `{ parts, note, fallback }`. `note` is the
@@ -188,6 +205,13 @@ function describeHistoryEntry(entry, parsed, data) {
   }
 }
 
+function historyProvenanceText(entry) {
+  const surface = typeof entry.surface === "string" ? entry.surface.trim() : "";
+  const caller = typeof entry.caller === "string" ? entry.caller.trim() : "";
+  if (surface && caller) return `${surface} · ${caller}`;
+  return surface || caller || "";
+}
+
 // Consecutive entries of one event carrying an identical payload, recorded by
 // different actors within a few seconds, are one group.
 function groupHistoryEntries(entries) {
@@ -199,6 +223,8 @@ function groupHistoryEntries(entries) {
       && last.entry.event === item.entry.event
       && last.entry.from_status === item.entry.from_status
       && last.entry.to_status === item.entry.to_status
+      && last.entry.surface === item.entry.surface
+      && last.entry.caller === item.entry.caller
       && item.parsed.text !== ""
       && last.parsed.text === item.parsed.text
       && !group.items.some((member) => member.entry.by === item.entry.by)
@@ -220,11 +246,14 @@ function historyValueNode(value) {
 
 function buildHistoryDetails(group, data, id) {
   const first = group.items[0];
+  const entry = first.entry;
   const list = el("dl", { class: "history-kv" });
   const add = (key, valueNode) => {
     list.appendChild(el("dt", { text: key }));
     list.appendChild(el("dd", {}, [valueNode]));
   };
+  if (entry.surface) add("surface", historyValueNode(entry.surface));
+  if (entry.caller) add("caller", historyValueNode(entry.caller));
   if (data && !Array.isArray(data)) {
     for (const [key, value] of Object.entries(data)) add(key, historyValueNode(value));
   } else if (data) {
@@ -272,6 +301,14 @@ function buildHistoryRow(task, group, expandedKeys) {
 
   // A payload shows as a short summary; its fields wait in the details panel.
   const body = el("div", { class: "history-main" }, [sentence]);
+  const provenance = historyProvenanceText(entry);
+  if (provenance) {
+    body.appendChild(el("span", {
+      class: "badge mono history-provenance",
+      "data-tone": "muted",
+      text: provenance,
+    }));
+  }
   const note = described.note !== undefined ? described.note : (data ? "" : first.parsed.text);
   if (data && !described.summarized) {
     body.appendChild(el("span", { class: "history-summary", text: historyJsonSummary(data) }));
@@ -292,7 +329,7 @@ function buildHistoryRow(task, group, expandedKeys) {
   const content = el("div", { class: "history-content" }, [head]);
   row.appendChild(content);
 
-  const expandable = Boolean(data) || group.items.length > 1;
+  const expandable = Boolean(data) || Boolean(entry.caller) || group.items.length > 1;
   if (expandable) {
     const key = `${task.id}:${first.index}`;
     const id = `history-${task.id}-${first.index}`.replace(/[^\w-]/g, "-");

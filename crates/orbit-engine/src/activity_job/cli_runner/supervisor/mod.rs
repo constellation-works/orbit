@@ -46,9 +46,6 @@ mod stall;
 #[cfg(feature = "test-support")]
 mod test_support;
 
-#[cfg(feature = "test-support")]
-pub use test_support::with_cli_supervision_clock;
-
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -57,6 +54,9 @@ pub(super) use spawn::{
     ProgressReporter, SpawnTraceContext, SpawnWithTimeoutRequest, StoppedDescendantReporter,
     spawn_for_supervision, spawn_with_timeout,
 };
+
+#[cfg(feature = "test-support")]
+pub use test_support::with_cli_supervision_clock;
 
 /// Default wall-clock timeout when `AgentLoopSpec::wall_clock_timeout_seconds`
 /// is zero. Matches §7.6 guidance: CLI subprocesses must have a mandatory

@@ -3,7 +3,8 @@
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use orbit_core::{InvocationQuery, InvocationRecord};
+use orbit_core::app::audit::{InvocationQuery, InvocationRecord};
+use orbit_core::app::run::Command as RunCommand;
 use serde_json::{Value, json};
 
 use super::super::{
@@ -11,35 +12,7 @@ use super::super::{
     map_runtime_error, month_bounds_utc,
 };
 use crate::state::Ws;
-
-pub(in crate::api) async fn list_diagnostics_metrics(
-    Ws(runtime): Ws,
-    Query(q): Query<DiagnosticsQuery>,
-) -> Response {
-    let range = match DiagnosticsRange::from_query(&q, true) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
-    let limit = bounded_limit(q.limit, HISTORY_DEFAULT_LIMIT);
-    match super::super::blocking("diagnostics metrics", move || {
-        if limit == 0 {
-            return Ok(json!([]));
-        }
-        // Limit within this workspace before projecting invocation rows.
-        let records = runtime.workspace_invocation_records(InvocationQuery {
-            since: range.since,
-            until: Some(range.until),
-            limit,
-            ..InvocationQuery::default()
-        })?;
-        Ok(Value::Array(diagnostics_metrics_values(records)))
-    })
-    .await
-    {
-        Ok(value) => Json(value).into_response(),
-        Err(response) => *response,
-    }
-}
+use crate::state::run_read;
 
 /// Time window selected by `month` or `since` for diagnostics queries.
 pub(super) struct DiagnosticsRange {
@@ -52,9 +25,9 @@ impl DiagnosticsRange {
     pub(super) fn from_query(
         q: &DiagnosticsQuery,
         default_month: bool,
-    ) -> Result<Self, orbit_core::OrbitError> {
+    ) -> Result<Self, orbit_common::OrbitError> {
         if q.since.is_some() && q.month.is_some() {
-            return Err(orbit_core::OrbitError::InvalidInput(
+            return Err(orbit_common::OrbitError::InvalidInput(
                 "supply either since or month, not both".to_string(),
             ));
         }
@@ -92,6 +65,38 @@ impl DiagnosticsRange {
 
     pub(super) fn contains(&self, ts: DateTime<Utc>) -> bool {
         self.since.is_none_or(|since| ts >= since) && ts <= self.until
+    }
+}
+
+pub(in crate::api) async fn list_diagnostics_metrics(
+    Ws(runtime): Ws,
+    Query(q): Query<DiagnosticsQuery>,
+) -> Response {
+    let range = match DiagnosticsRange::from_query(&q, true) {
+        Ok(range) => range,
+        Err(error) => return map_runtime_error(error),
+    };
+    let limit = bounded_limit(q.limit, HISTORY_DEFAULT_LIMIT);
+    match super::super::blocking("diagnostics metrics", move || {
+        if limit == 0 {
+            return Ok(json!([]));
+        }
+        // Limit within this workspace before projecting invocation rows.
+        let records = run_read(
+            &runtime,
+            RunCommand::invocations(InvocationQuery {
+                since: range.since,
+                until: Some(range.until),
+                limit,
+                ..InvocationQuery::default()
+            }),
+        )?;
+        Ok(Value::Array(diagnostics_metrics_values(records)))
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
     }
 }
 

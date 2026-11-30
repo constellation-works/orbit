@@ -6,10 +6,9 @@
 //! sandbox masked. The registered `github.run.logs` tool runs here against a
 //! stand-in `gh` in an isolated child, with its own `ORBIT_ROOT`.
 
-use std::path::Path;
-
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
+use std::path::Path;
 use tempfile::TempDir;
 
 const MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_CHILD";
@@ -110,7 +109,10 @@ fn a_cached_log_keeps_no_secret_the_redactor_removes() {
         registry
             .execute(
                 "github.run.logs",
-                &ToolContext::default(),
+                &ToolContext {
+                    env: orbit_common::Env::capture(),
+                    ..ToolContext::default()
+                },
                 json!({"run": "123", "job": "9", "scope": "all", "repo": "acme/orbit"}),
             )
             .unwrap()
@@ -207,7 +209,10 @@ fn a_rerun_between_metadata_and_download_never_crosses_attempt_keys() {
         registry
             .execute(
                 "github.run.logs",
-                &ToolContext::default(),
+                &ToolContext {
+                    env: orbit_common::Env::capture(),
+                    ..ToolContext::default()
+                },
                 json!({"run": run, "scope": "all", "repo": "acme/orbit"}),
             )
             .unwrap()

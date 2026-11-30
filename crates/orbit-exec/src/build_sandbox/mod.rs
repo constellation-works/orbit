@@ -1,5 +1,5 @@
 //! The plugin build profile: the sandbox an install-time `spec.build` phase
-//! runs under (`docs/design/plugins/3_install_time_build.md` §3.2–§3.4).
+//! runs under (`docs/design/plugins/specs/install-time-build.md` §3.2–§3.4).
 //!
 //! It is neither the agent profile (host readable, writes confined) nor the
 //! backend profile (grants from the manifest). Reads are denied by default:
@@ -29,11 +29,10 @@ mod script_macos_inputs;
 mod script_roots;
 mod supervise;
 
+use orbit_common::OrbitError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
 
 pub use linux::compile_linux_build_argv;
 pub use macos::compile_macos_build_profile;
@@ -154,6 +153,7 @@ pub fn probe_build_sandbox(fetch: bool) -> Result<BuildSandboxProbe, String> {
 /// The caller probes first; a profile that cannot be applied here is an
 /// error, never a weaker run.
 pub fn run_build_phase(
+    env: &orbit_common::Env,
     request: &BuildPhaseRequest<'_>,
     log: &mut BuildLog,
 ) -> Result<BuildPhaseEnd, OrbitError> {
@@ -174,17 +174,17 @@ pub fn run_build_phase(
     }
     #[cfg(target_os = "linux")]
     {
-        let (command, guard) = linux::command(request)?;
+        let (command, guard) = linux::command(env, request)?;
         supervise::run(command, guard, request, log)
     }
     #[cfg(target_os = "macos")]
     {
-        let command = macos::command(request)?;
+        let command = macos::command(env, request)?;
         supervise::run(command, (), request, log)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = log;
+        let _ = (env, log);
         Err(OrbitError::PolicyDenied(
             "plugin builds run only on Linux and macOS".to_string(),
         ))
@@ -193,9 +193,9 @@ pub fn run_build_phase(
 
 /// Credential denies apply even when a credential lives under the fixed
 /// system runtime rather than one of the declared toolchain roots.
-fn credential_denies(home: Option<&OsStr>) -> Vec<(PathBuf, bool)> {
-    let cargo_home = std::env::var_os("CARGO_HOME");
-    crate::credential_paths::credential_read_denies(home, cargo_home.as_deref())
+fn credential_denies(env: &orbit_common::Env, home: Option<&OsStr>) -> Vec<(PathBuf, bool)> {
+    let cargo_home = env.cargo_home();
+    crate::credential_paths::credential_read_denies(home, cargo_home)
         .into_iter()
         .map(|deny| (deny.path, deny.file))
         .collect()

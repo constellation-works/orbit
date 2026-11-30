@@ -1,14 +1,14 @@
 use clap::{Args, Subcommand};
-use orbit_core::OrbitRuntime;
-
-use crate::command::browser_kit::BrowserKitCommand;
-use crate::command::{CommandOut, Execute};
+use orbit_common::Env;
+use orbit_core::Core;
 
 use super::get::ConfigGetArgs;
 use super::keys::ConfigKeysArgs;
 use super::path::ConfigPathArgs;
 use super::set::ConfigSetArgs;
 use super::show::ConfigShowArgs;
+use crate::command::browser_kit::BrowserKitCommand;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(about = "Show or update Orbit configuration")]
@@ -17,9 +17,9 @@ pub struct ConfigCommand {
     pub command: ConfigSubcommand,
 }
 
-impl Execute for ConfigCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        self.command.execute(runtime)
+impl ConfigCommand {
+    pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+        self.command.execute_with_env(core, env)
     }
 }
 
@@ -40,15 +40,15 @@ pub enum ConfigSubcommand {
     BrowserKit(BrowserKitCommand),
 }
 
-impl Execute for ConfigSubcommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl ConfigSubcommand {
+    fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
         match self {
-            ConfigSubcommand::Show(args) => args.execute(runtime),
-            ConfigSubcommand::Get(args) => args.execute(runtime),
-            ConfigSubcommand::Set(args) => args.execute(runtime),
-            ConfigSubcommand::Keys(args) => args.execute(runtime),
-            ConfigSubcommand::Path(args) => args.execute(runtime),
-            ConfigSubcommand::BrowserKit(command) => command.execute_without_runtime(),
+            ConfigSubcommand::Show(args) => args.execute(core),
+            ConfigSubcommand::Get(args) => args.execute(core),
+            ConfigSubcommand::Set(args) => args.execute_with_env(core, env),
+            ConfigSubcommand::Keys(args) => args.execute(core),
+            ConfigSubcommand::Path(args) => args.execute(core),
+            ConfigSubcommand::BrowserKit(command) => command.execute_without_runtime(env),
         }
     }
 }

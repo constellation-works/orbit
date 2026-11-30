@@ -63,11 +63,13 @@
 //! task's history, which is the owner's, so none of that is consulted here.
 //! A candidate absent from this object store is fetched from `origin` — from
 //! the durable ref its leaf carried it to (`durable_ref`), else its branch.
-//! The claimed implementer always runs, because the handoff carries its
-//! summary: a clean apply is `resumed_repaired` with trigger `implementation`
-//! for a partial implementation, otherwise `continuation`
-//! (or `review` when the before-PR review refused it), and the leaf's own
-//! validation judges the result. [ORB-15314] When that claim's leaf was
+//! The claimed implementer runs, because the handoff carries its summary: a
+//! clean apply is `resumed_repaired` with trigger `implementation` for a
+//! partial implementation, otherwise `continuation` (or `review` when the
+//! before-PR review refused it), and the leaf's own validation judges the
+//! result. The claim does not carry the earlier implementer's deferred
+//! sandbox record, so even a completion stop must run the implementer again.
+//! [ORB-15314] When that claim's leaf was
 //! stopped inside a review, the candidate also names the reviewer's kept
 //! partial-repair commit on its head: that commit is squash-merged in the
 //! head's place once it is proven to be that run's repair on that head, and
@@ -113,10 +115,13 @@ mod adopt;
 mod apply;
 mod lookup;
 
-pub(in crate::executor::automation) use lookup::candidate_resume;
+mod retained_patch;
+pub(super) mod source_repair;
 
-use orbit_store::contracts::InterruptedReview;
+use orbit_store::contract::InterruptedReview;
 use serde_json::Value;
+
+pub(in crate::executor::automation) use lookup::candidate_resume;
 
 /// The settlement step whose failure is the review's verdict on the
 /// candidate, not a fault: the repair starts from its findings.
@@ -170,6 +175,7 @@ const COMPLETED_IMPLEMENTATION_STEPS: &[&str] = &[
     "complete_tasks",
     "complete_one",
 ];
+
 /// Largest failure output handed to the implementer; the tail is kept, where
 /// compilers and test runners report.
 const MAX_REPAIR_OUTPUT_BYTES: usize = 32 * 1024;
@@ -270,5 +276,3 @@ enum Outcome {
     Held,
     Repair(Value),
 }
-
-pub(super) mod source_repair;

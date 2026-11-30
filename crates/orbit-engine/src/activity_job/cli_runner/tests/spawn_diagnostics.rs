@@ -1,7 +1,6 @@
-use std::ffi::OsStr;
-
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::ExecutorSandboxKind;
+use std::ffi::OsStr;
 
 use crate::activity_job::cli_runner::spawn_diagnostics::macos_keychain_auth_diagnostic_with;
 use crate::activity_job::dispatcher::ResolvedSandbox;

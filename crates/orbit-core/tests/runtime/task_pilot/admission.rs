@@ -1,16 +1,15 @@
 //! Applied findings hold directly filed backlog tasks across the real drain,
 //! ship-selection and readiness boundaries, with assessment-scoped decisions.
 
-use orbit_core::application::task::{
-    DecisionSubmitCaller, DecisionSubmitParams, TaskAddParams, TaskUpdateParams,
-};
-use orbit_core::{Task, TaskComplexity, TaskPriority, TaskStatus};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::TaskHistoryUpdateParams;
+use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_engine::RunLifecycle;
+use orbit_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::{
     DecisionGate, DecisionRequest, DecisionRequestState, PilotAdmissionVerdict, TaskArtifact,
     TaskComment, TaskDecision, TaskHistoryEntry,
 };
+use orbit_types::task::{Task, TaskComplexity, TaskPriority, TaskStatus};
 use serde_json::json;
 
 use super::Workspace;
@@ -19,7 +18,7 @@ fn backlog_task(workspace: &Workspace) -> Task {
     task_at_status(workspace, TaskStatus::Backlog)
 }
 
-fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
+pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     hu_by(workspace, task, params, "human:fixture");
 }
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
@@ -28,7 +27,12 @@ fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str)
         .update_task_as_human(&task.id, params, by.into())
         .unwrap();
 }
-fn hu_err(workspace: &Workspace, task: &Task, params: TaskUpdateParams) -> orbit_core::OrbitError {
+
+fn hu_err(
+    workspace: &Workspace,
+    task: &Task,
+    params: TaskUpdateParams,
+) -> orbit_common::OrbitError {
     workspace
         .runtime
         .update_task_as_human(&task.id, params, "human:fixture".into())
@@ -48,7 +52,7 @@ fn human_comment_err(
     workspace: &Workspace,
     task: &Task,
     comment: String,
-) -> orbit_core::OrbitError {
+) -> orbit_common::OrbitError {
     hu_err(
         workspace,
         task,
@@ -134,16 +138,24 @@ fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
 }
 fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
     assert_eq!(
-        RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
-            .unwrap()
-            .status,
+        RunLifecycle::admit_task_for_workflow(
+            &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+            &task.id,
+            "worktree_setup"
+        )
+        .unwrap()
+        .status,
         TaskStatus::InProgress
     );
 }
 fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
-    RuntimeHost::admit_task_for_workflow(&workspace.runtime, &task.id, "worktree_setup")
-        .unwrap_err()
-        .to_string()
+    RunLifecycle::admit_task_for_workflow(
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
+        &task.id,
+        "worktree_setup",
+    )
+    .unwrap_err()
+    .to_string()
 }
 fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUpdateParams) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
@@ -190,6 +202,8 @@ fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, op
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         },
@@ -201,22 +215,22 @@ fn answer_req(
     answer: &str,
     note: Option<String>,
 ) -> DecisionRequest {
-    workspace
-        .runtime
-        .answer_decision_request_as_human(
-            request_id,
-            answer,
-            note,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .unwrap()
+    task::answer_decision_request_as_human(
+        &workspace.runtime,
+        request_id,
+        answer,
+        note,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .unwrap()
 }
 fn assert_answered(request: &DecisionRequest, answer: &str) {
     assert_eq!(request.state, DecisionRequestState::Answered);
     assert_eq!(request.resolution.as_ref().unwrap().answer_id, answer);
 }
-fn to_backlog(workspace: &Workspace, task: &Task) {
+
+pub(super) fn to_backlog(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
         task,
@@ -283,17 +297,16 @@ fn answer_req_refused(
     note: Option<String>,
     msg: &'static str,
 ) -> String {
-    workspace
-        .runtime
-        .answer_decision_request_as_human(
-            request_id,
-            answer,
-            note,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .expect_err(msg)
-        .to_string()
+    task::answer_decision_request_as_human(
+        &workspace.runtime,
+        request_id,
+        answer,
+        note,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .expect_err(msg)
+    .to_string()
 }
 fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
     hu(
@@ -374,14 +387,15 @@ fn last_comment_record(workspace: &Workspace, task: &Task) -> serde_json::Value 
     serde_json::from_str(comments.last().unwrap().message.split_once('\n').unwrap().1).unwrap()
 }
 fn channel_token(workspace: &Workspace, request_id: &str) -> String {
-    workspace
-        .runtime
-        .register_decision_channel("email", "human:fixture", "decision-mail", vec![])
-        .unwrap();
-    workspace
-        .runtime
-        .mint_decision_token("email", request_id)
-        .unwrap()
+    task::register_decision_channel(
+        &workspace.runtime,
+        "email",
+        "human:fixture",
+        "decision-mail",
+        vec![],
+    )
+    .unwrap();
+    task::mint_decision_token(&workspace.runtime, "email", request_id).unwrap()
 }
 fn fresh_backlog() -> (Workspace, Task) {
     let workspace = Workspace::new();
@@ -404,7 +418,7 @@ fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
     );
 }
 
-fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
+pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
     workspace
         .runtime
         .add_task(TaskAddParams {
@@ -426,7 +440,7 @@ fn assess(workspace: &Workspace, task: &Task, finding: Option<&str>) {
     assess_disposition(workspace, task, finding, "selectors");
 }
 
-fn assess_disposition(
+pub(super) fn assess_disposition(
     workspace: &Workspace,
     task: &Task,
     finding: Option<&str>,
@@ -493,12 +507,10 @@ fn host_operational_holds_human_approved_work_until_a_current_operator_decision(
     for decision in ["approve-anyway", "clear", "evaluated"] {
         let workspace = Workspace::new();
         let task = task_at_status(&workspace, TaskStatus::Proposed);
-        // Even a no-diff task needs an operator decision for this disposition.
         hu(
             &workspace,
             &task,
             TaskUpdateParams {
-                tags: Some(vec!["no-diff-expected".into()]),
                 comment: Some(format!(
                     "task-pilot-admission: {decision}\nA prior decision cannot release a future assessment."
                 )),
@@ -673,6 +685,8 @@ fn legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         },
     );
     assert_admission(&workspace, &task, Some("host_operational_handoff"));
@@ -697,7 +711,7 @@ fn legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again
     );
 }
 
-fn assert_admission(workspace: &Workspace, task: &Task, reason: Option<&str>) {
+pub(super) fn assert_admission(workspace: &Workspace, task: &Task, reason: Option<&str>) {
     for input in [json!({}), json!({"task_ids": [task.id]})] {
         let output = workspace.action("list_backlog_tasks", input);
         if let Some(reason) = reason {
@@ -727,10 +741,14 @@ fn assert_admission(workspace: &Workspace, task: &Task, reason: Option<&str>) {
         },
         "{wave}"
     );
-    let readiness = workspace
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &workspace.runtime,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     let entry = readiness["tasks"]
         .as_array()
         .unwrap()
@@ -786,6 +804,77 @@ fn human_pilot_decisions_release_only_the_current_assessment() {
             assess(&workspace, &task, Some(field));
             assert_admission(&workspace, &task, Some(reason));
         }
+    }
+}
+
+/// A pilot that applied a partial file selector and could not read the
+/// evidence that bounds the footprint. Apply stamps the host marker.
+fn assess_unresolved_footprint(workspace: &Workspace, task: &Task) {
+    assess_with(
+        workspace,
+        task,
+        None,
+        "selectors",
+        json!({
+            "confidence": "medium",
+            "evidence_gaps": [
+                "predecessor ledger artifact unreadable under the pilot's read authority"
+            ],
+            "utility_warnings": [{
+                "text": "Footprint unresolved: the predecessor ledger was unread.",
+                "holds_promotion": true,
+            }],
+        }),
+    );
+}
+
+fn an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision() {
+    let (workspace, task) = fresh_backlog();
+    assert_admission(&workspace, &task, None);
+    assess_unresolved_footprint(&workspace, &task);
+    assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
+
+    // An advisory warning alone is not the marker and holds nothing.
+    assess_with(
+        &workspace,
+        &task,
+        None,
+        "selectors",
+        json!({"utility_warnings": [{
+            "text": "Optional adjacent cleanup outside this task.",
+            "holds_promotion": false,
+        }]}),
+    );
+    assert_admission(&workspace, &task, None);
+
+    // A newer assessment with a bounded file-plus-directory footprint
+    // replaces the holding receipt.
+    assess_unresolved_footprint(&workspace, &task);
+    assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
+    workspace.commit_file("docs/guide.md", "guide\n", "add guide");
+    assess_with(
+        &workspace,
+        &task,
+        None,
+        "selectors",
+        json!({"context_files_after": ["file:README.md", "dir:docs"]}),
+    );
+    assert_admission(&workspace, &task, None);
+}
+
+fn an_operator_decision_releases_only_the_current_unresolved_footprint() {
+    for decision in ["approve-anyway", "clear"] {
+        let (workspace, task) = fresh_backlog();
+        let comment = format!("task-pilot-admission: {decision}\nReviewed the footprint.");
+        // A decision made before the assessment cannot release a future one.
+        human_comment(&workspace, &task, comment.clone());
+        assess_unresolved_footprint(&workspace, &task);
+        agent_comment(&workspace, &task, comment.clone());
+        assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
+        human_comment(&workspace, &task, comment);
+        assert_admission(&workspace, &task, None);
+        assess_unresolved_footprint(&workspace, &task);
+        assert_admission(&workspace, &task, Some("pilot_footprint_unresolved"));
     }
 }
 
@@ -851,9 +940,12 @@ fn human_approved_validation_task_with_tools(
 fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decision() {
     for decision in ["evaluated", "approve-anyway", "clear"] {
         let mut workspace = Workspace::new();
-        workspace.runtime = workspace
-            .runtime
-            .with_actor(orbit_core::ActorIdentity::human("human:fixture"));
+        workspace.runtime =
+            workspace
+                .runtime
+                .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                    "human:fixture",
+                ));
         let task = human_approved_validation_task_with_tools(
             &workspace,
             "Run the live evaluation with `orbit.pipeline.invoke`.",
@@ -1343,10 +1435,7 @@ pub(super) fn append_history(workspace: &Workspace, task: &Task, entry: TaskHist
 }
 
 fn decision_requests(workspace: &Workspace, task: &Task) -> Vec<DecisionRequest> {
-    workspace
-        .runtime
-        .get_task_decision_requests(&task.id)
-        .unwrap()
+    task::get_task_decision_requests(&workspace.runtime, &task.id).unwrap()
 }
 
 fn decision_channel_workspace() -> Workspace {
@@ -1459,16 +1548,15 @@ fn an_evaluated_answer_still_listed_on_an_older_request_is_refused() {
     );
     let comments_before = task_comments(&workspace, &task);
     let history_before = hist(&workspace, &task);
-    let refused = workspace
-        .runtime
-        .answer_decision_request_as_human(
-            &request_id,
-            "evaluated",
-            None,
-            "human:fixture".into(),
-            Some("dashboard".into()),
-        )
-        .expect_err("evaluated does not resolve a duplicate hold");
+    let refused = task::answer_decision_request_as_human(
+        &workspace.runtime,
+        &request_id,
+        "evaluated",
+        None,
+        "human:fixture".into(),
+        Some("dashboard".into()),
+    )
+    .expect_err("evaluated does not resolve a duplicate hold");
     let message = refused.to_string();
     assert!(
         message.contains("answer_not_applicable") && message.contains("nothing was applied"),
@@ -1728,10 +1816,8 @@ fn submit_pilot_answer(
     request_id: &str,
     token: &str,
     caller: DecisionSubmitCaller,
-) -> Result<DecisionRequest, orbit_core::OrbitError> {
-    workspace
-        .runtime
-        .submit_decision_via_channel(DecisionSubmitParams {
+) -> Result<DecisionRequest, orbit_common::OrbitError> {
+    task::submit_decision_via_channel(&workspace.runtime, DecisionSubmitParams {
             channel: "email".into(),
             request_id: request_id.into(),
             answer_id: "approve_anyway".into(),
@@ -1995,13 +2081,24 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
 /// locks and readiness gaps still keep the task waiting.
 fn no_pilot_keeps_every_other_admission_rule() {
     let workspace = Workspace::new();
+    let routines = workspace.repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        serde_yaml::to_string(&super::pilot_routine()).unwrap(),
+    )
+    .unwrap();
     let task = stale_backlog_task(&workspace);
     set_tags(&workspace, &task, &["no-pilot"]);
     let readiness_reason = |task: &Task| {
-        let readiness = workspace
-            .runtime
-            .workspace_auto_readiness(&[], None, 50, &[])
-            .unwrap();
+        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            &workspace.runtime,
+            &[],
+            None,
+            50,
+            &[],
+        )
+        .unwrap();
         let entry = readiness["tasks"]
             .as_array()
             .unwrap()
@@ -2085,7 +2182,9 @@ crate::scenario_table!(
     legacy_host_operational_receipt_is_backfilled_once_and_tracks_its_material,
     legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again,
     latest_pilot_finding_holds_backlog_until_a_clear_assessment,
-    human_pilot_decisions_release_only_the_current_assessment
+    human_pilot_decisions_release_only_the_current_assessment,
+    an_unresolved_footprint_holds_a_backlog_task_until_a_bounded_assessment_or_decision,
+    an_operator_decision_releases_only_the_current_unresolved_footprint
 );
 
 crate::scenario_table!(

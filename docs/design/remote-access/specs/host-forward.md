@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Orbit Web host forward — another registered host's dashboard API through this one"
-last_validated: 2026-11-14
+last_validated: 2026-11-29
 tags: [remote-access, host-registry]
 ---
 
@@ -16,6 +16,7 @@ tags: [remote-access, host-registry]
 | Route | Meaning |
 |---|---|
 | `GET HEAD POST PUT PATCH DELETE /api/on/:host/*rest` | Forward to `/api/<rest>` on `:host` |
+| `GET HEAD POST PUT PATCH DELETE /api/on-id/:host/*rest` | Forward by exact machine ID only |
 | `GET /api/hosts/:host/connection` | The host's connection state, opening its tunnel if needed |
 
 Axum's `GET` route also serves `HEAD`; only the methods above are routed, so
@@ -23,20 +24,27 @@ Axum's `GET` route also serves `HEAD`; only the methods above are routed, so
 
 `:host` resolves like CLI `<host>` against the serving host's last valid host file: a registered name (case-insensitive) or a `machine_id`. The serving host's own name or `machine_id` is answered by the local router with no tunnel.
 
+The `on-id` route matches only an exact `machine_id`, including for the local host; a removed ID returns `unknown_host` even if another host has that name. Fleet uses it for pull starts and their run polling. Both routes apply the same authorization, path and tunnel checks.
+
 ## Order of checks
 
 Each step runs before the next, and every refusal happens before any SSH process starts:
 
 1. The router's origin guard (Host and Origin, as for every `/api` route).
 2. An unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) without the operator session: 403 `authorization_denied` naming the governed dashboard operation `host.forward`. Nothing is sent.
-3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too.
+3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` or `on-id/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
 4. Host resolution: an unregistered host is 404 `unknown_host`. A host file that fails to load is reported with its own code.
 
 ## Forwarding
 
 - The method, the still-encoded path, the query string (verbatim) and the body are passed through.
 - Request headers sent: `Accept`, `Accept-Encoding`, `Content-Type`, `Last-Event-ID`. `Host` and `Origin` are set to the remote's own loopback authority (`localhost:<remote-port>`), so the remote's origin guard admits the request as same-origin. Cookies and other headers are not sent.
-- Response headers returned: `Content-Type`, `Content-Encoding`, `Vary`, `Content-Disposition`, `Content-Security-Policy`, `Cache-Control`, and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). An artifact therefore keeps its sandbox CSP and attachment disposition. Hop-by-hop headers are dropped, and the serving dashboard's own security and `nosniff` headers still apply.
+- Response headers returned from the remote: `Content-Encoding`, `Vary`, `Cache-Control`, and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). Hop-by-hop headers are dropped.
+- Local response policy. The remote's identity check authenticates the destination, not its bytes, so the serving dashboard decides on its own what a forwarded response may do in a browser, whatever the remote sent or omitted:
+  - `Content-Security-Policy: sandbox; default-src 'none'` and `X-Content-Type-Options: nosniff` are always set. The remote's CSP is never forwarded.
+  - A response whose `Content-Type` is inline-safe keeps the remote's `Content-Type` and `Content-Disposition`. Inline-safe is `text/event-stream` and the shared artifact allowlist the local artifact route uses (JSON, TOML, YAML, CSV, plain text, and PNG, JPEG, GIF and WebP images), compared case-insensitively without parameters.
+  - Any other response, including HTML, SVG, XML, an unknown type and a missing `Content-Type`, is delivered as `Content-Type: application/octet-stream` with `Content-Disposition: attachment`. The bytes pass unchanged; the browser downloads them instead of rendering them on the dashboard's origin.
+  - An artifact from a remote therefore downloads under the same sandbox policy as a local one, and JSON, event streams and safe artifacts work as before.
 - The remote status and decoded payload are preserved. Already-encoded bodies pass through unchanged; identity JSON may be gzip-encoded on the browser leg. Bodies are streamed, never buffered.
 - One loopback HTTP/1.1 connection per request, to the tunnel's local port.
 
@@ -98,5 +106,7 @@ Every host field comes from the identity read that opened the tunnel; this route
 ## Authority
 
 The forward carries the serving dashboard's authority to every registered host its SSH identity can reach. An operator session on the serving dashboard can act as operator on each of those hosts, because a host spawned for it is started with `--operator`. A dashboard already running on the remote keeps its own capability. Without the operator session, only safe methods are forwarded. The remote's own authorization still applies to every request ([4_decisions.md](../4_decisions.md#forward-dashboard-requests-to-registered-hosts)).
+
+A forwarded replica registration passes two gates: `host.forward` here before any SSH process starts, and `workspace.register` on the target's own session, which holds the operator capability only when the forward spawned it for an operator session. The target writes the registration's `dashboard.operations` row, naming the caller this dashboard forwarded in `x-orbit-web-caller`.
 
 `hosts.toml` is unchanged: schema version 1, no new fields.

@@ -2,9 +2,13 @@
 //! the public clock and HTTP forecast boundaries.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::StoredBacklogForecast;
 use orbit_core::application::task::TaskAddParams;
-use orbit_store::contracts::{InvocationInsertParams, TaskHistoryUpdateParams};
+use orbit_core::test_support::fixture_store;
+use orbit_core::test_support::fixture_store::contract::StoredBacklogForecast;
+use orbit_core::test_support::fixture_store::contract::{
+    InvocationInsertParams, TaskHistoryUpdateParams,
+};
+use orbit_core::unit::backlog_forecast::{backlog_forecasts, record_backlog_forecast};
 use orbit_types::task::{TaskComment, TaskComplexity, TaskEnvelopeV2, TaskEventRowV2, TaskStatus};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::{Value, json};
@@ -13,38 +17,59 @@ use super::support::{Fixture, isolated, json_ok};
 
 pub(super) const ENDPOINT: &str = "/api/diagnostics/backlog_forecast?workspace=ws_http_fixture";
 
+/// The furthest apart two back-to-back forecast scans may be. Each live
+/// forecast builds its own riskiness model from a fresh wall-clock scan, so
+/// the two `observed_through` instants differ by the requests' own compute
+/// time — one second across the F2026-11-097 CI run. The semantic remainder
+/// must still match exactly, so this bound only recognizes same-test scans;
+/// it matches the cross-scan skew the
+/// `forecast_riskiness_preserves_observation_timestamps` regression allows.
+const NO_ARRIVALS_SCAN_SKEW_SECONDS: i64 = 3600;
+
 struct ForecastWorkspace<'a>(&'a Fixture);
 
-impl orbit_core::application::routines::loader::RoutineWorkspaceProvider for ForecastWorkspace<'_> {
+impl orbit_core::app::routine::RoutineWorkspaceProvider for ForecastWorkspace<'_> {
     fn discover_workspaces(
         &self,
         _: &std::path::Path,
-    ) -> Result<
-        orbit_core::application::routines::loader::DiscoveredWorkspaces,
-        orbit_core::OrbitError,
-    > {
+    ) -> Result<orbit_core::app::routine::DiscoveredWorkspaces, orbit_common::OrbitError> {
         let registry = orbit_registry::workspace_registry::load_registry_from(
             &orbit_registry::workspace_registry::registry_path_for(&self.0.global),
         )?;
         // Deliberately include even a replica in entries: the write boundary
         // must defend ownership as well as production discovery's partition.
-        Ok(
-            orbit_core::application::routines::loader::DiscoveredWorkspaces {
-                entries: vec![(registry.workspaces[0].clone(), self.0.runtime.clone())],
-                ..Default::default()
-            },
-        )
+        Ok(orbit_core::app::routine::DiscoveredWorkspaces {
+            entries: vec![(registry.workspaces[0].clone(), self.0.runtime.clone())],
+            ..Default::default()
+        })
     }
+}
+
+/// One riskiness observation window read from a forecast prediction.
+struct RiskinessScanWindow {
+    since: DateTime<Utc>,
+    observed_through: DateTime<Utc>,
+    window_days: u64,
+}
+
+fn enable_preparation_routine(fixture: &Fixture) {
+    let routines = fixture.work.join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        "schemaVersion: 1\nname: fixture-pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: fixture-machine\n    branch: main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\npolicy:\n  timeout_minutes: 90\n  overlap: forbid\n  retries: { max: 1, backoff_minutes: 5 }\n",
+    )
+    .unwrap();
 }
 
 pub(super) fn forecast_tick(fixture: &Fixture, now: DateTime<Utc>, dry_run: bool) {
     let outcome = orbit_core::test_support::run_sweep_at(
         &fixture.global,
-        orbit_core::application::routines::SweepOptions {
+        orbit_core::app::routine::SweepOptions {
             dry_run,
             ..Default::default()
         },
-        orbit_core::application::routines::RoutineMachineIdentity {
+        orbit_core::app::routine::RoutineMachineIdentity {
             machine_id: "forecast-fixture".into(),
             machine_name: "forecast-fixture".into(),
         },
@@ -66,7 +91,7 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
             completed(&fixture, now - Duration::days(1));
             forecast_tick(&fixture, now, false);
             assert!(
-                fixture.runtime.backlog_forecasts(10).unwrap().is_empty(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
                 "empty backlog"
             );
 
@@ -80,11 +105,11 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
                 .unwrap();
             forecast_tick(&fixture, now, true);
             assert!(
-                fixture.runtime.backlog_forecasts(10).unwrap().is_empty(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
                 "dry run"
             );
             forecast_tick(&fixture, now, false);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(
                 rows.len(),
                 1,
@@ -143,9 +168,9 @@ fn clock_records_canonical_forecasts_without_endpoint_reads() {
                 predictions[0]["predicted_start_hours"]
             );
             forecast_tick(&fixture, now + Duration::minutes(59), false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap().len(), 1);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
             forecast_tick(&fixture, now + Duration::minutes(60), false);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(
                 rows[0].forecast_at.timestamp_micros(),
@@ -172,7 +197,7 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
                 .unwrap();
             forecast_tick(&fixture, now, false);
             assert!(
-                fixture.runtime.backlog_forecasts(10).unwrap().is_empty(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
                 "no delivery history"
             );
             completed(&fixture, now - Duration::days(1));
@@ -195,12 +220,12 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
                             "CREATE TRIGGER refuse_forecast BEFORE INSERT ON backlog_forecasts
                              BEGIN SELECT RAISE(ABORT, 'fixture forecast write refused'); END;",
                         )
-                        .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
             forecast_tick(&fixture, now, false);
-            assert!(fixture.runtime.backlog_forecasts(10).unwrap().is_empty());
+            assert!(backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty());
             let log = std::fs::read_to_string(&log_path).unwrap();
             assert!(
                 log.contains("fixture forecast write refused"),
@@ -213,7 +238,7 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
                 .with_transaction(|tx| {
                     tx.connection()
                         .execute_batch("DROP TRIGGER refuse_forecast;")
-                        .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -222,12 +247,12 @@ fn clock_forecast_skips_replica_and_missing_history_and_contains_write_failure()
             let server = fixture.server(false);
             assert_eq!(json_ok(server.get(ENDPOINT))["stored"]["recorded"], true);
             forecast_tick(&fixture, Utc::now(), false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap().len(), 1);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
             drop(server);
             let fixture = fixture.into_replica("hm_forecast_owner");
             forecast_tick(&fixture, now + Duration::hours(2), false);
             assert_eq!(
-                fixture.runtime.backlog_forecasts(10).unwrap().len(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().len(),
                 1,
                 "replica cannot fill a free slot"
             );
@@ -245,7 +270,7 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             one_hour_history(&fixture);
             forecast_tick(&fixture, now, false);
             assert!(
-                fixture.runtime.backlog_forecasts(10).unwrap().is_empty(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
                 "no forecastable work yet"
             );
 
@@ -259,11 +284,11 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
                 .unwrap();
             forecast_tick(&fixture, now, true);
             assert!(
-                fixture.runtime.backlog_forecasts(10).unwrap().is_empty(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().is_empty(),
                 "dry run"
             );
             forecast_tick(&fixture, now, false);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(
                 rows.len(),
                 1,
@@ -280,14 +305,14 @@ fn clock_records_blocked_only_cohort_without_endpoint_reads() {
             drop(server);
 
             forecast_tick(&fixture, now + Duration::minutes(59), false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap().len(), 1);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
             forecast_tick(&fixture, now + Duration::minutes(60), false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap().len(), 2);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 2);
 
             let fixture = fixture.into_replica("hm_forecast_owner");
             forecast_tick(&fixture, now + Duration::hours(2), false);
             assert_eq!(
-                fixture.runtime.backlog_forecasts(10).unwrap().len(),
+                backlog_forecasts(&fixture.runtime, 10).unwrap().len(),
                 2,
                 "replica cannot fill a free slot"
             );
@@ -320,7 +345,7 @@ fn default_read_serves_the_fresh_snapshot_and_other_reads_compute_live() {
             let first = json_ok(server.get(ENDPOINT));
             assert_eq!(first["served_from"], "live");
             assert_eq!(first["stored"]["recorded"], true);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(rows.len(), 1);
 
             let served = json_ok(server.get(ENDPOINT));
@@ -343,7 +368,7 @@ fn default_read_serves_the_fresh_snapshot_and_other_reads_compute_live() {
             // Refresh keeps the hourly throttle and never replaces the row.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["stored"]["recorded"], false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap(), rows);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
             assert_eq!(
                 server.get(&format!("{ENDPOINT}&refresh=yes")).status(),
                 axum::http::StatusCode::BAD_REQUEST
@@ -389,7 +414,7 @@ fn stale_and_legacy_rows_compute_live_and_stay_readable() {
                         .execute_batch(
                             "UPDATE backlog_forecasts SET result_json = json_remove(result_json, '$.snapshot');",
                         )
-                        .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                        .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -401,21 +426,19 @@ fn stale_and_legacy_rows_compute_live_and_stay_readable() {
                 legacy["calibration"]["forecasts"].as_array().unwrap().len(),
                 1
             );
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap().len(), 1);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap().len(), 1);
         },
     );
 }
 
-pub(super) fn history(
-    fixture: &Fixture,
-) -> std::sync::Arc<dyn orbit_store::contracts::TaskHistoryStoreBackend> {
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
+pub(super) fn history(fixture: &Fixture) -> fixture_store::TaskHistoryRepository {
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
         ),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    fixture_store::compose::workspace_coordinated_backends(
         registry,
         fixture.runtime.workspace_id().unwrap(),
         fixture.runtime.sqlite_store().unwrap(),
@@ -446,47 +469,7 @@ fn completed_delivery(
     usd: Option<f64>,
     hours: u64,
 ) -> String {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
-            title: "Historical delivery".into(),
-            complexity,
-            status: Some(TaskStatus::Done),
-            ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
-            &fixture.runtime.global_root(),
-        ),
-    )
-    .unwrap();
-    let bundle = registry
-        .find_task_binding(&id)
-        .unwrap()
-        .unwrap()
-        .canonical_path;
-    // Rewind the canonical records too: opening the HTTP server refreshes
-    // the index from task.yaml, so dating only the projection is insufficient.
-    let envelope_path = bundle.join("task.yaml");
-    let mut envelope: TaskEnvelopeV2 =
-        serde_yaml::from_str(&std::fs::read_to_string(&envelope_path).unwrap()).unwrap();
-    envelope.created_at = at - Duration::hours(1);
-    envelope.updated_at = at;
-    std::fs::write(&envelope_path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
-    let events_path = bundle.join("events.jsonl");
-    let events = std::fs::read_to_string(&events_path)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            let mut event: TaskEventRowV2 = serde_json::from_str(line).unwrap();
-            event.at = at;
-            serde_json::to_string(&event).unwrap() + "\n"
-        })
-        .collect::<String>();
-    std::fs::write(events_path, events).unwrap();
+    let id = dated_done_task(fixture, at, complexity, &[], &[]);
     fixture
         .runtime
         .insert_invocation_trace_record(&InvocationInsertParams {
@@ -519,10 +502,85 @@ fn completed_delivery(
                     "UPDATE invocations SET ts = ?1 WHERE job_run_id = ?2",
                     (at.to_rfc3339(), format!("delivery-{id}")),
                 )
-                .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
             Ok(())
         })
         .unwrap();
+    id
+}
+
+fn dated_done_task(
+    fixture: &Fixture,
+    at: DateTime<Utc>,
+    complexity: TaskComplexity,
+    tags: &[&str],
+    transitions: &[(&str, TaskStatus, TaskStatus)],
+) -> String {
+    let id = fixture
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Historical delivery".into(),
+            complexity,
+            tags: tags.iter().map(|tag| (*tag).into()).collect(),
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        })
+        .unwrap()
+        .id
+        .to_string();
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
+            &fixture.runtime.global_root(),
+        ),
+    )
+    .unwrap();
+    let bundle = registry
+        .find_task_binding(&id)
+        .unwrap()
+        .unwrap()
+        .canonical_path;
+    // Rewind the canonical records too: opening the HTTP server refreshes
+    // the index from task.yaml, so dating only the projection is insufficient.
+    let envelope_path = bundle.join("task.yaml");
+    let mut envelope: TaskEnvelopeV2 =
+        serde_yaml::from_str(&std::fs::read_to_string(&envelope_path).unwrap()).unwrap();
+    envelope.created_at = at - Duration::hours(1);
+    envelope.updated_at = at;
+    std::fs::write(&envelope_path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+    let events_path = bundle.join("events.jsonl");
+    let original = std::fs::read_to_string(&events_path).unwrap();
+    let mut events: Vec<TaskEventRowV2> = original
+        .lines()
+        .map(|line| {
+            let mut event: TaskEventRowV2 = serde_json::from_str(line).unwrap();
+            event.at = at;
+            event
+        })
+        .collect();
+    if let Some((_, start, _)) = transitions.first() {
+        events[0].to_status = Some(*start);
+        events[0].at = envelope.created_at;
+    }
+    for (index, (kind, from, to)) in transitions.iter().enumerate() {
+        let mut event = events[0].clone();
+        event.event_id = format!("fixture-transition-{id}-{index}");
+        event.at = at - Duration::minutes((transitions.len() - index - 1) as i64);
+        event.event_type = (*kind).into();
+        event.by = match *kind {
+            "pulled_by" => "hm_forecast_follower",
+            "started" => "human:fixture",
+            _ => "system",
+        }
+        .into();
+        event.from_status = Some(*from);
+        event.to_status = Some(*to);
+        events.push(event);
+    }
+    let events: String = events
+        .iter()
+        .map(|event| serde_json::to_string(event).unwrap() + "\n")
+        .collect();
+    std::fs::write(events_path, events).unwrap();
     let index = rusqlite::Connection::open(fixture.global.join("tasks/index.sqlite")).unwrap();
     assert_eq!(index.execute(
         "UPDATE task_bundle_index SET created_at = ?1, updated_at = ?2, terminal_month = ?3 WHERE task_id = ?4",
@@ -555,8 +613,8 @@ pub(super) fn comment_on_task(fixture: &Fixture, id: &str) {
 }
 
 fn remove_history(fixture: &Fixture, id: &str) {
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
         ),
     )
@@ -567,6 +625,135 @@ fn remove_history(fixture: &Fixture, id: &str) {
         .unwrap()
         .canonical_path;
     std::fs::remove_file(bundle.join("events.jsonl")).unwrap();
+}
+
+#[test]
+fn calibration_explains_done_tasks_without_measured_usage() {
+    isolated(
+        "backlog_forecast::calibration_explains_done_tasks_without_measured_usage",
+        || {
+            use TaskStatus::{Backlog, Blocked, Done, InProgress, Review};
+
+            let fixture = Fixture::new();
+            let forecast_at = Utc::now() - Duration::days(91);
+            let done_at = forecast_at + Duration::hours(3);
+            let task = |tags: &[&str], transitions: &[(&str, TaskStatus, TaskStatus)]| {
+                dated_done_task(&fixture, done_at, TaskComplexity::Medium, tags, transitions)
+            };
+            let blocked = task(
+                &[],
+                &[
+                    ("pulled_by", Backlog, InProgress),
+                    ("claim_failed", InProgress, Blocked),
+                    ("updated", Blocked, Review),
+                    ("updated", Review, Done),
+                ],
+            );
+            let follower = task(
+                &[],
+                &[
+                    ("pulled_by", Backlog, InProgress),
+                    ("claim_handed_off", InProgress, Review),
+                    ("landing_completed", Review, Done),
+                ],
+            );
+            let resident = task(&["resident"], &[]);
+            let interactive = task(
+                &[],
+                &[
+                    ("started", Backlog, InProgress),
+                    ("updated", InProgress, Review),
+                    ("updated", Review, Done),
+                ],
+            );
+            let unknown = task(&[], &[]);
+            let quantiles = json!({"p50": 1.0, "p90": 4.0});
+            let result = json!({
+                "time_to_drain_hours": quantiles, "tokens": quantiles, "usd": quantiles,
+                "pre_regression_baseline": {"time_to_drain_hours": quantiles},
+            });
+            for (at, ids) in [
+                (
+                    forecast_at - Duration::hours(1),
+                    vec![&blocked, &follower, &resident, &interactive, &unknown],
+                ),
+                (forecast_at, vec![&blocked]),
+            ] {
+                let tasks: Vec<_> = ids
+                    .into_iter()
+                    .map(|id| json!({
+                        "id": id, "complexity": "medium",
+                        "forecast": {"work_hours": quantiles, "tokens": quantiles, "usd": quantiles},
+                    }))
+                    .collect();
+                assert!(
+                    record_backlog_forecast(
+                        &fixture.runtime,
+                        StoredBacklogForecast {
+                            workspace_id: String::new(),
+                            forecast_at: at,
+                            model_version: 23,
+                            inputs_json: "{}".into(),
+                            result_json: result.to_string(),
+                            tasks_json: json!(tasks).to_string(),
+                        },
+                        Duration::zero()
+                    )
+                    .unwrap()
+                );
+            }
+
+            let server = fixture.server(false);
+            let response = json_ok(server.get(ENDPOINT));
+            let calibration = &response["calibration"];
+            assert_eq!(calibration["mature_forecasts"], 2);
+            let mixed = &calibration["forecasts"][1];
+            assert_eq!(mixed["tasks"], 5);
+            assert_eq!(mixed["excluded"]["no_delivery"], 5);
+            assert_eq!(
+                mixed["excluded"]["no_delivery_reasons"],
+                json!({
+                    "follower_claim": 1, "resident": 1, "resolved_outside_drain": 2, "unknown": 1,
+                })
+            );
+            assert_eq!(calibration["excluded"]["no_delivery"], 6);
+            assert_eq!(
+                calibration["excluded"]["no_delivery_reasons"],
+                json!({
+                    "follower_claim": 1, "resident": 1, "resolved_outside_drain": 3, "unknown": 1,
+                })
+            );
+
+            let row = &calibration["forecasts"][0];
+            assert_eq!(row["tasks"], 1);
+            assert_eq!(row["excluded"]["no_delivery"], 1);
+            assert_eq!(
+                row["excluded"]["no_delivery_reasons"]["resolved_outside_drain"],
+                1
+            );
+            assert_eq!(row["settled"], true);
+            assert_eq!(row["provisional"], false);
+            assert_eq!(row["actual"]["drained"], true);
+            assert_eq!(row["actual"]["time_to_drain_hours"], 3.0);
+            assert_eq!(row["actual"]["tokens"], Value::Null);
+            assert_eq!(row["actual"]["usd"], Value::Null);
+            assert_eq!(row["scored_whole"], false);
+            assert_eq!(row["residual"]["time_to_drain_hours"], Value::Null);
+            let model = &calibration["by_model_version"][0];
+            assert_eq!(model["forecast_level"]["settled"], 0);
+            assert_eq!(
+                model["forecast_level"]["pre_regression_baseline"]["time_to_drain_hours"]["n"],
+                0
+            );
+            for metric in ["time_to_drain_hours", "tokens", "usd"] {
+                assert_eq!(model["forecast_level"]["adjusted"][metric]["n"], 0);
+            }
+            for metric in ["hours", "tokens", "usd"] {
+                assert_eq!(row["residual"][metric], json!({"n": 0, "median": null}));
+                assert_eq!(model["task_level"][metric]["n"], 0);
+            }
+        },
+    );
 }
 
 #[test]
@@ -581,24 +768,23 @@ fn terminal_comments_preserve_completion_history_and_calibration() {
             let old = completed(&fixture, now - Duration::days(40));
             let quantiles = json!({"p50": 1.0, "p90": 2.0});
             assert!(
-                fixture
-                    .runtime
-                    .record_backlog_forecast(
-                        StoredBacklogForecast {
-                            workspace_id: String::new(),
-                            forecast_at: done_at - Duration::hours(1),
-                            model_version: 1,
-                            inputs_json: "{}".into(),
-                            result_json: json!({"time_to_drain_hours": quantiles}).to_string(),
-                            tasks_json: json!([{
-                                "id": recent, "complexity": "medium",
-                                "forecast": {"hours": quantiles},
-                            }])
-                            .to_string(),
-                        },
-                        Duration::minutes(60)
-                    )
-                    .unwrap()
+                record_backlog_forecast(
+                    &fixture.runtime,
+                    StoredBacklogForecast {
+                        workspace_id: String::new(),
+                        forecast_at: done_at - Duration::hours(1),
+                        model_version: 1,
+                        inputs_json: "{}".into(),
+                        result_json: json!({"time_to_drain_hours": quantiles}).to_string(),
+                        tasks_json: json!([{
+                            "id": recent, "complexity": "medium",
+                            "forecast": {"hours": quantiles},
+                        }])
+                        .to_string(),
+                    },
+                    Duration::minutes(60)
+                )
+                .unwrap()
             );
 
             let server = fixture.server(false);
@@ -854,7 +1040,7 @@ fn thin_metric_support_is_disclosed_and_counted() {
             assert_eq!(forecast["coverage"]["uncosted"], 0);
             assert_eq!(forecast["coverage"]["uncovered_model"], 0);
             assert_eq!(forecast["inputs"]["min_metric_samples"], 5);
-            let stored = fixture.runtime.backlog_forecasts(10).unwrap();
+            let stored = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(stored.len(), 1);
             let stored_tasks: Value = serde_json::from_str(&stored[0].tasks_json).unwrap();
             let stored_row = stored_tasks
@@ -1126,22 +1312,6 @@ fn arrivals_draining_before_the_generation_bound_stay_complete() {
     );
 }
 
-/// The furthest apart two back-to-back forecast scans may be. Each live
-/// forecast builds its own riskiness model from a fresh wall-clock scan, so
-/// the two `observed_through` instants differ by the requests' own compute
-/// time — one second across the F2026-11-097 CI run. The semantic remainder
-/// must still match exactly, so this bound only recognizes same-test scans;
-/// it matches the cross-scan skew the
-/// `forecast_riskiness_preserves_observation_timestamps` regression allows.
-const NO_ARRIVALS_SCAN_SKEW_SECONDS: i64 = 3600;
-
-/// One riskiness observation window read from a forecast prediction.
-struct RiskinessScanWindow {
-    since: DateTime<Utc>,
-    observed_through: DateTime<Utc>,
-    window_days: u64,
-}
-
 /// Validate every `task_predictions[].riskiness` observation window in
 /// `forecast` and remove `since`/`observed_through` from it, returning the
 /// removed windows. The windows keep their exact RFC3339 instants (never
@@ -1355,7 +1525,7 @@ pub(super) fn retimestamp_invocation(fixture: &Fixture, id: &str, at: DateTime<U
                     "UPDATE invocations SET ts = ?1 WHERE job_run_id = ?2",
                     (at.to_rfc3339(), format!("delivery-{id}")),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -1505,6 +1675,7 @@ fn overlapping_locks_serialize_and_unknown_footprints_run_alone() {
                 ),
             ] {
                 let fixture = Fixture::new();
+                enable_preparation_routine(&fixture);
                 one_hour_history(&fixture);
                 for (index, (files, tags)) in tasks.iter().enumerate() {
                     backlog_task(&fixture, &format!("{case} {index}"), files, tags, &[]);

@@ -16,9 +16,11 @@
 //! first.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::run::ShipMode;
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_core::{OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus};
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
@@ -157,7 +159,7 @@ impl Fixture {
                 plan: "1. Deliver it.".into(),
                 complexity,
                 context_files: vec![format!("file:{name}")],
-                task_type: Some(orbit_core::TaskType::Chore),
+                task_type: Some(orbit_types::task::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(ToOwned::to_owned),
@@ -184,7 +186,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = self.runtime();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -195,9 +197,14 @@ impl Fixture {
             .unwrap();
         jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
-        let replay = runtime
-            .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
-            .unwrap();
+        let replay = orbit_core::app::run::submit_replay_run(
+            &runtime,
+            &source.run_id,
+            None,
+            None,
+            JobRunTrigger::dashboard(),
+        )
+        .unwrap();
         jobs.get_job_run(&replay.run_id)
             .unwrap()
             .unwrap()
@@ -238,8 +245,8 @@ fn read_example_week(fx: &Fixture) {
     fx.week("codex", 0.0, Duration::days(7));
 }
 
-/// Criterion 1: unset, `static`, and `usage_pressure` at strength 0 record
-/// the selection exactly as before, whatever the readings, and never
+/// Criterion 1: unset and `static` selection record the choice exactly as
+/// before, whatever the readings, and never
 /// re-draw or rewrite a task's assigned crew. A task with no pool assignment
 /// records the crew its admission drew [ORB-19416].
 fn static_selection_draws_and_records_as_before() {

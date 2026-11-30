@@ -16,7 +16,7 @@
 //! partial download never reaches this module: bytes arrive only after the
 //! stream ended cleanly.
 //!
-//! Limits (see `docs/CONFIG.md`, "GitHub run-log cache"): the cache directory
+//! Limits (see `docs/config/13-operations.md`, "GitHub run-log cache"): the cache directory
 //! holds at most [`DEFAULT_MAX_TOTAL_BYTES`] and an entry lives at most
 //! [`DEFAULT_MAX_AGE`] from the moment it was written. Every store removes
 //! entries past either bound, oldest first, and a lookup removes the entry it
@@ -38,13 +38,12 @@
 //! prepared ([`remove_legacy_github_run_log_cache`]). Any failure to read or
 //! write the cache is a miss, never a read error.
 
+use orbit_common::security::redaction::redact_all;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-use orbit_common::security::redaction::redact_all;
-use sha2::{Digest, Sha256};
 
 use crate::github_run_log_cache::{GITHUB_RUN_LOG_CACHE_DIR, remove_legacy_github_run_log_cache};
 
@@ -143,40 +142,6 @@ impl RedactedLog {
     }
 }
 
-/// `line` with the bytes between its common prefix and suffix with
-/// `redacted` overwritten by `*`, cut at character boundaries. A line that is
-/// not UTF-8 is masked whole, its line break kept.
-fn mask_changed_span(line: &[u8], redacted: &str) -> Vec<u8> {
-    let Ok(text) = std::str::from_utf8(line) else {
-        return line
-            .iter()
-            .map(|byte| if *byte == b'\n' { b'\n' } else { b'*' })
-            .collect();
-    };
-    let (source, redacted) = (text.as_bytes(), redacted.as_bytes());
-    let mut start = source
-        .iter()
-        .zip(redacted)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let suffix = source[start..]
-        .iter()
-        .rev()
-        .zip(redacted[start..].iter().rev())
-        .take_while(|(left, right)| left == right)
-        .count();
-    let mut end = source.len() - suffix;
-    while !text.is_char_boundary(start) {
-        start -= 1;
-    }
-    while !text.is_char_boundary(end) {
-        end += 1;
-    }
-    let mut masked = line.to_vec();
-    masked[start..end].fill(b'*');
-    masked
-}
-
 /// A bounded directory of completed logs.
 #[derive(Debug, Clone)]
 pub(crate) struct LogCache {
@@ -197,10 +162,10 @@ impl LogCache {
     /// The default cache under the Orbit data root: `ORBIT_ROOT` when set,
     /// else the machine-global `~/.orbit`. `None` when neither resolves, which
     /// leaves reads uncached.
-    pub(crate) fn in_data_root() -> Option<Self> {
-        let root = match std::env::var("ORBIT_ROOT") {
-            Ok(root) if !root.trim().is_empty() => PathBuf::from(root),
-            _ => orbit_common::fs::path::global_orbit_dir().ok()?,
+    pub(crate) fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
+        let root = match env.orbit_root().and_then(std::ffi::OsStr::to_str) {
+            Some(root) if !root.trim().is_empty() => PathBuf::from(root),
+            _ => orbit_common::fs::path::global_orbit_dir(env).ok()?,
         };
         Some(Self::in_root(&root))
     }
@@ -357,6 +322,40 @@ impl LogCache {
             }
         }
     }
+}
+
+/// `line` with the bytes between its common prefix and suffix with
+/// `redacted` overwritten by `*`, cut at character boundaries. A line that is
+/// not UTF-8 is masked whole, its line break kept.
+fn mask_changed_span(line: &[u8], redacted: &str) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(line) else {
+        return line
+            .iter()
+            .map(|byte| if *byte == b'\n' { b'\n' } else { b'*' })
+            .collect();
+    };
+    let (source, redacted) = (text.as_bytes(), redacted.as_bytes());
+    let mut start = source
+        .iter()
+        .zip(redacted)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = source[start..]
+        .iter()
+        .rev()
+        .zip(redacted[start..].iter().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut end = source.len() - suffix;
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    let mut masked = line.to_vec();
+    masked[start..end].fill(b'*');
+    masked
 }
 
 /// Whether two metadata snapshots describe the same file, not merely the same

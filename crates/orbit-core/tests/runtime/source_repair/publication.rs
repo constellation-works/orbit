@@ -1,7 +1,8 @@
 //! Publication through the real private provider adapter and public runtime.
 use super::fixture::{Fixture, git};
 use orbit_common::security::release::sha256_hex;
-use orbit_engine::{RuntimeHost, execute_deterministic_action};
+use orbit_engine::execute_deterministic_action;
+use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
 use orbit_types::{
     task::{
         PublicationProofValue, PublicationSettlingDecision, PublicationSettlingObservation,
@@ -49,10 +50,12 @@ fn same_pr_publication_retains_each_refused_observation() {
         Some(repaired_head.as_str())
     );
     let push_hash = sha256_hex(pushed.to_string().as_bytes());
-    let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
     state.record_pipeline_output("push", pushed);
-    f.runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(repaired_head);
     // gh pr view serializes GraphQL fields. A REST provisional merge SHA is
@@ -126,7 +129,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         drop(stderr);
         std::fs::write(&f.answer, &response).unwrap();
         let error = execute_deterministic_action(
-            &f.runtime,
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
             &json!({}),
             &input,
@@ -240,9 +243,9 @@ fn same_pr_publication_retains_each_refused_observation() {
             }
             _ => unreachable!(),
         }
-        f.runtime.write_run_state(id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
         let error = execute_deterministic_action(
-            &f.runtime,
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
             &json!({}),
             &input,
@@ -265,15 +268,25 @@ fn same_pr_publication_retains_each_refused_observation() {
             "{case}: unauthenticated push provenance is not invented"
         );
     }
-    f.runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     let comments = f.runtime.get_task_comments(&f.task).unwrap();
+    let operation_id = format!("pr-handoff-failed:{id}:automation.vcs.pr.lookup");
+    let handoff_comments: Vec<_> = comments
+        .iter()
+        .filter(|comment| comment.message.starts_with("Pull request handoff failed"))
+        .collect();
     assert_eq!(
-        comments
-            .iter()
-            .filter(|comment| comment.message.starts_with("pr handoff failed"))
-            .count(),
+        handoff_comments.len(),
         1,
         "per-read evidence survives the existing one-comment-per-phase handoff contract"
+    );
+    let comment = handoff_comments[0];
+    assert_eq!(comment.operation_id.as_deref(), Some(operation_id.as_str()));
+    assert_eq!(comment.message.lines().count(), 1);
+    assert!(
+        comment
+            .message
+            .contains(&format!("orbit run show {id} --json"))
     );
     std::fs::write(&f.answer, answer.to_string()).unwrap();
     assert_eq!(
@@ -334,10 +347,12 @@ impl Publication {
         assert_eq!(pushed["remote_sha_before"], f.head);
         assert_eq!(pushed["local_sha"], candidate);
         assert_eq!(pushed["force_with_lease"], true);
-        let mut state = f.runtime.read_run_state(&id).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+            .unwrap()
+            .unwrap();
         state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
         state.record_pipeline_output("push", pushed);
-        f.runtime.write_run_state(&id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &id, &state).unwrap();
 
         let old: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
         let mut current = old.clone();
@@ -370,7 +385,7 @@ impl Publication {
 
     fn open(&self) -> Result<Value, orbit_common::OrbitError> {
         execute_deterministic_action(
-            &self.f.runtime,
+            &orbit_core::test_support::EngineHost::new(&self.f.runtime),
             "pr_open",
             &json!({}),
             &self.input,
@@ -409,7 +424,9 @@ impl Publication {
 
     fn unchanged(&self, state: &orbit_types::workflow::PipelineState) {
         assert_eq!(
-            self.f.runtime.read_run_state(&self.id).unwrap().unwrap(),
+            orbit_core::app::run::read_run_state(&self.f.runtime, &self.id)
+                .unwrap()
+                .unwrap(),
             *state,
             "settling never rewrites pipeline receipts"
         );
@@ -600,7 +617,7 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
             }
             _ => unreachable!(),
         }
-        p.f.runtime.write_run_state(&p.id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&p.f.runtime, &p.id, &state).unwrap();
         std::fs::write(&p.f.answer, answer.to_string()).unwrap();
         orbit_engine::test_support::with_vcs_retry_wait(
             |_| panic!("unconfirmed or foreign heads never wait"),
@@ -779,19 +796,21 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                             .unwrap();
                     }
                     "hostile_authority" => {
-                        let mut run = runtime.get_job_run(&id).unwrap().unwrap();
+                        let mut run = orbit_core::test_support::EngineHost::new(&runtime)
+                            .get_job_run(&id)
+                            .unwrap()
+                            .unwrap();
                         run.input.as_mut().unwrap()["__source_repair"]["binding"]["schema_version"] =
                             json!(format!("private-password{}", "x".repeat(20_000)));
                         runtime
                             .sqlite_store()
                             .unwrap()
-                            .upsert_job_run_for_workspace(
-                                &runtime.workspace_id().unwrap(),
-                                &run,
-                                None,
-                            )
+                            .write(|tx| {
+                                tx.job_run()
+                                    .put(&runtime.workspace_id().unwrap(), &run, None)
+                            })
                             .unwrap();
-                        let raw = runtime
+                        let raw = orbit_core::test_support::EngineHost::new(&runtime)
                             .source_repair_admission(&id)
                             .unwrap_err()
                             .to_string();
@@ -799,7 +818,7 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                         assert!(raw.len() > 16_384);
                     }
                     "owner" => {
-                        runtime
+                        orbit_core::test_support::EngineHost::new(&runtime)
                             .apply_task_automation_update(
                                 &task,
                                 orbit_engine::TaskAutomationUpdate {
@@ -810,15 +829,19 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                             .unwrap();
                     }
                     "push_proof" => {
-                        let mut state = runtime.read_run_state(&id).unwrap().unwrap();
+                        let mut state = orbit_core::app::run::read_run_state(&runtime, &id)
+                            .unwrap()
+                            .unwrap();
                         state.step_states.insert(4, JobRunState::Failed);
-                        runtime.write_run_state(&id, &state).unwrap();
+                        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
                     }
                     "changed_proof" => {
-                        let mut state = runtime.read_run_state(&id).unwrap().unwrap();
+                        let mut state = orbit_core::app::run::read_run_state(&runtime, &id)
+                            .unwrap()
+                            .unwrap();
                         state.pipeline["push"]["remote_sha_before"] = json!("a".repeat(40));
                         state.step_outputs.insert(4, state.pipeline["push"].clone());
-                        runtime.write_run_state(&id, &state).unwrap();
+                        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
                     }
                     "local_branch" => {
                         git(&checkout, &["checkout", "-q", "--detach"]);
@@ -957,7 +980,7 @@ fn publication_history_replays_legacy_notes_and_typed_decisions() {
         let note = json!({"schema_version":1,"run_id":p.id,"published_head":p.candidate,
             "successful_push":proof,"settling":{"reserved_delay_seconds":5,"decision":"waiting"}});
         let append = |entry| {
-            p.f.runtime
+            orbit_core::test_support::EngineHost::new(&p.f.runtime)
                 .apply_task_automation_update(
                     &p.f.task,
                     orbit_engine::TaskAutomationUpdate {
@@ -1073,7 +1096,7 @@ fn publication_history_refuses_unreadable_reservations_without_note_fallback() {
             )),
             _ => unreachable!(),
         };
-        p.f.runtime
+        orbit_core::test_support::EngineHost::new(&p.f.runtime)
             .apply_task_automation_update(
                 &p.f.task,
                 orbit_engine::TaskAutomationUpdate {
@@ -1086,6 +1109,8 @@ fn publication_history_refuses_unreadable_reservations_without_note_fallback() {
                         to_status: None,
                         operation_id: None,
                         decision,
+                        surface: None,
+                        caller: None,
                     }],
                     ..Default::default()
                 },
@@ -1125,8 +1150,8 @@ fn publication_history_refuses_unreadable_reservations_without_note_fallback() {
 fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
     let p = Publication::with_worker(|f, run, checkout| {
         let as_run = |input: Value| {
-            RuntimeHost::run_tool_with_context(
-                &f.runtime,
+            HostEnvironment::run_tool_with_context(
+                &orbit_core::test_support::EngineHost::new(&f.runtime),
                 "orbit.task.update",
                 input,
                 orbit_tools::ToolContext {

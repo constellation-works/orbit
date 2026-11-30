@@ -1,15 +1,16 @@
 ---
 title: Crew Memory — Design
 owner: claude
-last_updated: 2026-11-21
+created_date: 2026-11-08
+updated_date: 2026-11-27
 last_validated: 2026-11-09
 status: Accepted
 feature: crew-memory
 doc_role: design
 type: design
-summary: "Proposed design for crew memory: per-model spaces in the owner store, delivered as data through a new experiment overlay surface captured in the admission receipt, rewritten weekly by score-blind dreaming tasks, with a reviewed global memory and a memory-on vs memory-off experiment that decides adoption."
+summary: "Accepted, now parked design for experimental per-model memory: owner-store spaces delivered through a memory experiment overlay and rewritten by score-blind dreaming runs only during an active memory experiment; external user surfaces and the default routine were retired after a no-difference readout."
 tags: [crew-memory, experiments, agent-scorecards, auto-tasks]
-paths: ["crates/orbit-core/src/application/crew_memory/**", "crates/orbit-core/src/application/experiment/**", "crates/orbit-engine/src/activity_job/cli_runner/**"]
+paths: ["crates/orbit-core/src/app/crew_memory/**", "crates/orbit-core/src/app/experiment/**", "crates/orbit-engine/src/activity_job/cli_runner/**"]
 related_features: [experiments, agent-scorecards, auto-tasks, routines, task-artifacts]
 related_artifacts: [ORB-23105, ORB-23113, ORB-23114, ORB-23115, ORB-23116, ORB-23066, ORB-10736, ORB-23644]
 ---
@@ -39,7 +40,7 @@ Crew memory is off by default, and the gate is structural, not just a setting:
 
 ## 2. Memory Key
 
-The key is the **model** a scorecard row reports. A scorecard row is (crew, model) ([agent scorecards §2](../agent-scorecards/2_design.md#2-ranking-unit)). Crews of one model, such as `opus` and `opus@medium`, which `resolve_crew` and `same_crew_family` in `crates/orbit-types/src/identity/agent_pair.rs` treat as one family, share a key. The run's recorded `crew_model` (`record_run_crew_from_input`, `crates/orbit-runtime/src/engine/crew/run_input.rs`) is the source. A run with no recorded model gets no memory, never a guessed one. That is the same rule that makes the scorecards show `model unknown`.
+The key is the **model** a scorecard row reports. A scorecard row is (crew, model) ([agent scorecards §2](../agent-scorecards/2_design.md#2-ranking-unit)). Crews of one model, such as `opus` and `opus@medium`, which `resolve_crew` and `same_crew_family` in `crates/orbit-types/src/identity/agent_pair.rs` treat as one family, share a key. The run's recorded `crew_model` (`record_run_crew_from_input`, `crates/orbit-runtime/src/run/engine/crew/run_input.rs`) is the source. A run with no recorded model gets no memory, never a guessed one. That is the same rule that makes the scorecards show `model unknown`.
 
 Why model rather than crew: [Memory is keyed by model, not crew](./4_decisions.md#memory-is-keyed-by-model-not-crew).
 
@@ -51,7 +52,7 @@ Memory is operational data in the owner's store. The host's single SQLite store 
 |---|---|
 | `crew_memory_revisions` | workspace id, key (a model id, or `global`), revision number, files (path → content JSON), content digest, evidence task ids, writer (run id and crew, or operator), reason, created at. Append-only. |
 | `crew_memory_proposals` | workspace id, id, proposing key, proposing run, text, evidence task ids, status (`open`, `accepted`, `rejected`, `withdrawn`), decided by and at, decision reason, created at |
-| `crew_memory_events` | Append-only audit: write refused (with the rule), revision written, proposal opened, accepted, rejected or expired, operator reset or copy |
+| `crew_memory_events` | Append-only audit: write refused (with the rule), revision written, proposal opened, dreaming mint, skip and `no_revision` (§6). Rows for proposals accepted, rejected or expired and for operator reset or copy were written before 2026-11-21; nothing writes those actions now. |
 
 A space's current content is its newest revision. Nothing is edited in place, so a readout can recover what any run received from the digest that run recorded (§5). The export command that rendered spaces to `global.md` and `<model>/<file>.md` was removed with the operator surface on 2026-11-21. See [Memory lives in the owner store and reaches followers through the admission receipt](./4_decisions.md#memory-lives-in-the-owner-store-and-reaches-followers-through-the-admission-receipt).
 
@@ -71,7 +72,7 @@ The lint is lexical and imperfect (§11). The structural defences are that a mod
 
 ### 5.1 The surface
 
-A new `ExperimentOverlay` surface sits alongside `instructions`, `skills`, `tools`, `crew` and `config` (`crates/orbit-core/src/application/experiment/definition.rs`):
+A new `ExperimentOverlay` surface sits alongside `instructions`, `skills`, `tools`, `crew` and `config` (`crates/orbit-core/src/app/experiment/definition.rs`):
 
 ```toml
 [arms.memory.overlay.memory]
@@ -85,7 +86,7 @@ The `instructions` surface can't express this. It names one repository file per 
 
 1. **Assignment** is unchanged. The arm is drawn at the task's first delivery admission on the owner, before the crew draw.
 2. **Resolution comes after the crew draw.** For a run whose task is in a memory arm and whose activity's role is in `roles`, the owner takes the drawn crew's model key. It reads that key's newest revision and, if `global`, the global's newest revision, renders the block (§5.3) and computes its digest. A review run in a memory arm with `review` in `roles` resolves the *reviewer* crew's key, not the implementer's.
-3. **Capture.** The rendered block, both revision numbers and the digest go into the admission receipt's `experiments: CapturedExperiments` (`crates/orbit-store/src/contracts/task/coordination/admission.rs`), next to the captured instruction and skill overlays, under the same byte-budget rule. A follower applies what the claim carries. A claim in a memory arm without the capture is refused, as with other experiment captures. The followers hold no memory tables.
+3. **Capture.** The rendered block, both revision numbers and the digest go into the admission receipt's `experiments: CapturedExperiments` (`crates/orbit-store/src/contract/task/coordination/admission.rs`), next to the captured instruction and skill overlays, under the same byte-budget rule. A follower applies what the claim carries. A claim in a memory arm without the capture is refused, as with other experiment captures. The followers hold no memory tables.
 4. **Record.** Each run's `ExperimentOverlayRecord` and its `activity.experiment_overlay_applied` audit row carry the memory digest and revision numbers.
 
 As built (M2): the owner captures memory for every role in `roles` with the drawn crew's model, for live and shadow arms alike, so a shadow run records the digest it would have delivered. A dispatch receives the captured delivery that matches its own role and model. On the owner, a dispatch whose model has no captured delivery (a reviewer or recovery crew the admission did not draw) is rendered at dispatch from the store. A claimed leaf never renders: a dispatch there whose model differs from the captured one, such as after a follower usage-pressure redraw, receives no memory. While no running experiment has a memory arm, nothing is captured or delivered. Pausing or concluding the last one also stops delivery of an already captured block, on the owner and on a claimed leaf, without changing the receipt. [ORB-23205] fixed the claimed-leaf case, which had kept delivering after the disable. The leaf asks the owner at that dispatch and delivers nothing when the observation is missing. The overlay record's `digest` covers the renderer version and the `global` flag but not the memory content, so revision changes don't drift it; the content digest and revisions are on its `memory` field.
@@ -102,7 +103,9 @@ The field is a JSON object `{ "model": [{path, text}], "global": text, "revision
 
 ### 5.4 Precedence and budget
 
-The proposed memory block would count toward the activity's prompt budget. At its proposed caps (6 KiB of model content plus 3 KiB of global content, about 2.5k tokens), it totals 9 KiB (9216 bytes), which exceeds the existing 8 KiB (8192 bytes) agent corpus limit per activity (`crates/orbit-core/src/application/agent_corpus.rs`). Those 9 KiB are content bytes only and exclude the serialized-envelope framing overhead of the JSON object carrying paths, text, and revision (§5.3). Steering, task context, tag instructions and corpus are unchanged. Memory never removes or reorders them.
+The proposed memory block counts toward the activity's prompt budget. The
+model and global content caps add up to 9 KiB, plus the serialized envelope
+fields for paths, text and revision (§5.3).
 
 ## 6. Dreaming Runs
 
@@ -115,7 +118,7 @@ Auto-tasks can't fan out per model. A definition mints one task per fire, and `C
 - **Task.** One `chore` per key, titled `Crew memory: reflect on <model>'s week`, tagged `crew-memory-dream` and `no-diff-expected`. The crew is pinned to the model's base crew (the family member without `@effort`, or the lowest effort configured), so the model reflects on its own work. The task is minted directly to `backlog`. It carries `crew_memory_key` in its input and its frozen evidence pack as the task artifact `crew-memory-evidence.json`.
 - **Dedupe.** At most one open dreaming task per key. A key with an open one is skipped, and the skip is recorded.
 
-As built (M3): the routine is a shipped default (`crew_memory_dream.yaml`, cron `0 2 * * 1`, `missed_run: skip`, `overlap: forbid`) targeting `job:crew_memory_dream_pipeline`, whose one deterministic step runs the `crew_memory_dream` action. It is seeded **enabled** because the action is its own gate: it returns `skipped_reason: no_memory_experiment` and mints nothing while no running `shadow` or `live` experiment has a memory arm (until 2026-11-21 it also returned `disabled` while the retired `crew_memory.enabled` key was false). Like other owner work, a replica checkout never schedules it. Tasks have no input map, so the key travels as the task's one external reference `crew-memory-key:<model>`, which is also the dedupe match. Each fire reads the workspace's `crew-memory-dream` tasks once through the tag index and uses that list for both the `no_revision` settlement and every key's open-task check, so the dedupe never rescans the workspace's task bundles per model ([ORB-24978]). The task is `low` priority and complexity, `system_created`, and lists the three memory tools in `granted_tools`; the grant adds no tool (the activity resolves them, §6.3) but keeps the run on the owner, whose store holds memory. A key whose model no enabled crew uses is skipped as `no_base_crew`, and one whose pack holds no problem task as `no_evidence`: a write must cite evidence from the pack, so such a run could only write nothing. Each mint, skip and settlement is a `crew_memory_events` row (`dream_minted`, `dream_skipped`, `no_revision`) on the key, so `orbit memory history <key>` shows the week; the `dream_minted` row carries the task id, ISO week, crew, the pack's evidence ids, its digest and size and the drop counts. The action's output lists `minted`, `skipped`, `below_support` and `no_revision`.
+As built (M3): the routine was a shipped default (`crew_memory_dream.yaml`, cron `0 2 * * 1`, `missed_run: skip`, `overlap: forbid`) targeting `job:crew_memory_dream_pipeline`, whose one deterministic step runs the `crew_memory_dream` action. It was seeded **enabled** because the action is its own gate, and it was retired as a shipped default [ORB-27813]: the job and action remain, and no routine is seeded for them. The action returns `skipped_reason: no_memory_experiment` and mints nothing while no running `shadow` or `live` experiment has a memory arm (until 2026-11-21 it also returned `disabled` while the retired `crew_memory.enabled` key was false). Like other owner work, a replica checkout never schedules it. Tasks have no input map, so the key travels as the task's one external reference `crew-memory-key:<model>`, which is also the dedupe match. Each fire reads the workspace's `crew-memory-dream` tasks once through the tag index and uses that list for both the `no_revision` settlement and every key's open-task check, so the dedupe never rescans the workspace's task bundles per model ([ORB-24978]). The task is `low` priority and complexity, `system_created`, and lists the three memory tools in `granted_tools`; the grant adds no tool (the activity resolves them, §6.3) but keeps the run on the owner, whose store holds memory. A key whose model no enabled crew uses is skipped as `no_base_crew`, and one whose rendered pack has no evidence ids as `no_evidence`: a write must cite evidence from the pack, so such a run could only write nothing. The pack also holds reviewer problems from the settled 30-day window ending 30 days ago, so a week with no implementer or pilot problem can still have evidence. Each mint, skip and settlement is a `crew_memory_events` row (`dream_minted`, `dream_skipped`, `no_revision`) on the key. The rows stay in the host store, append-only. The routine's settlement and the run-bound write read `dream_minted` rows internally, but no operator surface (CLI or dashboard) shows them since the `orbit memory` group was removed on 2026-11-21. The `dream_minted` row carries the task id, ISO week, crew, the pack's evidence ids, its digest and size and the drop counts. The action's output lists `minted`, `skipped`, `below_support` and `no_revision`.
 
 ### 6.2 The evidence pack
 
@@ -181,7 +184,7 @@ Proposals collect in `crew_memory_proposals`. `orbit memory proposals` lists the
 - **Accept:** `orbit memory proposal accept <id> [--edit <file>]`. Without `--edit`, this appends the proposed note to the current global text, separated by two newlines, and writes a new global revision. With `--edit`, the UTF-8 file is the **complete replacement global text**, so an operator can drop or compress older notes to fit the cap. The resulting whole text passes the §4 rules except provenance. Acceptance preserves the cited evidence and commits the proposal decision, global revision and `proposal_accepted` event in one transaction. If global memory changed since it was read, acceptance refuses without deciding the proposal; read it again before retrying.
 - **Reject:** `orbit memory proposal reject <id> --reason <text>`. The nonempty reason, deciding operator and time are stored atomically with a `proposal_rejected` event. Decided proposals cannot be decided again.
 
-Open proposals older than 4 weeks become `withdrawn`, with `decided_by = system`, reason `expired after 4 weeks` and a `proposal_expired` event. Expiration is lazy: every list, accept or reject first expires old open proposals, so they cannot be listed as open or decided. Repeated listing records no duplicate expiry. These three CLI commands are operator-only, support `--json`, and refuse while `crew_memory.enabled` is false, before expiring or reading proposals. Decision and expiry events appear in `orbit memory history global`. The global memory is subject to the 3 KiB cap, so accepting a proposal may require dropping an older note. The accept command shows the resulting size and refuses when it is over the cap.
+Open proposals older than 4 weeks become `withdrawn`, with `decided_by = system`, reason `expired after 4 weeks` and a `proposal_expired` event. Expiration is lazy: every list, accept or reject first expires old open proposals, so they cannot be listed as open or decided. Repeated listing records no duplicate expiry. These three CLI commands are operator-only, support `--json`, and refuse while `crew_memory.enabled` is false, before expiring or reading proposals. Decision and expiry events were `crew_memory_events` rows on `global`. They persist, but no surface reads them, and nothing writes new ones since the review commands were removed on 2026-11-21. The global memory is subject to the 3 KiB cap, so accepting a proposal may require dropping an older note. The accept command shows the resulting size and refuses when it is over the cap.
 
 ## 9. Surfaces
 
@@ -192,7 +195,7 @@ Open proposals older than 4 weeks become `withdrawn`, with `decided_by = system`
 | Experiment readout | memory-arm digest/revision per task, revision-week strata, dreaming overhead in cost; in `shadow`, captured (not delivered) digest/revision per task and per-arm captured strata, plus enrolled task ids per arm (§7) | Operator |
 | Dashboard | None since 2026-11-21. Before then, Knowledge › Memory, read-only ([ORB-23644]): the global memory and every model key with revision, file and byte usage against the caps, writer, last write and open proposals; a key's revision with evidence, its files as Markdown and its history newest first; open global proposals and a collapsed "Recently closed" group of at most twenty, merging virtual expiries and decisions by effective close time, newest first. Its `GET /api/memory/spaces`, `/space`, `/history` and `/proposals` routes never write: a proposal past 4 weeks is shown as expired, and the next CLI list withdraws it (§8). Accept and reject stay CLI. The experiments page shows the arm like any other | Any dashboard session (read) |
 
-The no-key space summary keeps one projection, `crew_memory_space_rows` in `application/crew_memory/operations.rs`, for a future surface. It lists `global` first, then each key with a stored revision, then each configured crew's model key and each proposing key with none yet. While no memory experiment is running it lists only the stored spaces, with `enabled: false`, and reads no open proposals.
+The no-key space summary keeps one projection, `crew_memory_space_rows` in `app/crew_memory/space.rs`, for a future surface. It lists `global` first, then each key with a stored revision, then each configured crew's model key and each proposing key with none yet. While no memory experiment is running it lists only the stored spaces, with `enabled: false`, and reads no open proposals.
 
 ## 10. Phasing
 
@@ -202,7 +205,7 @@ Each slice is one task, filed only after this design is accepted:
 - **M2. Overlay surface.** `ExperimentOverlay::memory`, resolution after the crew draw, receipt capture, the envelope field and instruction sentence, the overlay record, and the readout's revision-week strata. Ships and is verified in `shadow`. Built by [ORB-23114].
 - **M3. Dreaming.** The `crew_memory_dream` routine, the evidence pack, key-scoped write and propose tools, and dreaming cost attribution. Built by [ORB-23115]; proposals are stored, and listing, accepting and rejecting them is M4.
 - **M4. Global review** (review commands removed 2026-11-21). Built by [ORB-23116]: proposal listing with display-only similarity, operator accept/reject, atomic decision audits and four-week expiry (§8).
-- **M5. Run the experiment.** A one-week shadow, then live until the sample or the 6-week cap, then conclude. Then either the promotion design change or the removal task. The live run (`exp-5342a4d6`) read out "no difference" on 2026-11-21; its removal task ([ORB-26501]) removed the surface and kept the machinery dormant (§1). Shadow started by [ORB-23117] on 2026-11-08 as `exp-57f1ef67` (`min_sample` 40 per arm, 42-day cap). Live no earlier than 2026-11-15; conclusion by 2026-12-20 (handoff on ORB-23110).
+- **M5. Run the experiment.** A one-week shadow, then live until the sample or the 6-week cap, then conclude. Then either the promotion design change or the removal task. The live run (`exp-5342a4d6`) read out "no difference" on 2026-11-21; its removal task ([ORB-26501]) removed the surface and kept the machinery dormant (§1). Shadow started by [ORB-23117] on 2026-11-08 as `exp-57f1ef67` (`min_sample` 40 per arm, 42-day cap). The original handoff planned live no earlier than 2026-11-15 and conclusion by 2026-12-20 ([ORB-23117], [ORB-23110]); the live run concluded on 2026-11-21, before that cap.
 
 ## 11. Concerns & Honest Limitations
 

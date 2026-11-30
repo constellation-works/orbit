@@ -45,14 +45,18 @@ mod input;
 mod next_step;
 mod readout;
 mod recheck;
-pub(in crate::application::task) use readout::block_json;
 pub(crate) mod steps;
 mod triage;
+
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, TaskHistoryEntry};
+use std::path::{Path, PathBuf};
 
 pub(crate) use episode::BlockSource;
 pub use episode::{BlockEpisode, EpisodeDisposition, FinalRecoveryRecord};
 pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;
+pub(in crate::application::task) use readout::block_json;
 pub(crate) use recheck::BlockedRecheckSettlement;
 pub use recheck::RecheckKind;
 pub(crate) use triage::{
@@ -63,23 +67,6 @@ pub(crate) use triage::{
     LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord,
     decode_blocked_task_triaged, is_legacy_triage_requeue_binding,
 };
-
-use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
-
-/// The run that blocked `task`: the one its current block episode names, else
-/// the one it last ran.
-pub(in crate::application::task) fn blocking_run_of(
-    task: &Task,
-    history: &[TaskHistoryEntry],
-) -> Option<String> {
-    readout::current_block(history)
-        .and_then(readout::blocking_run_id)
-        .map(str::to_string)
-        .or_else(|| task.job_run_id.clone())
-}
 
 /// The job the backstop dispatches, one run per block episode.
 pub const BLOCKED_TASK_RECOVERY_JOB: &str = "blocked_task_recovery_pipeline";
@@ -119,6 +106,18 @@ pub(crate) const BACKSTOP_LANE_CONTRACT: &str = "Blocked-task backstop: the fail
     or validate the task there. `resume` is not available and is applied as `escalate`. When the \
     task's work should continue, escalate naming `retained_candidate`, or requeue for a fresh \
     attempt. `resume_run` and `rerun_ci` are the mechanical steps to try before a human decides. `retained_candidate` is evidence only: never modify it.";
+
+/// The run that blocked `task`: the one its current block episode names, else
+/// the one it last ran.
+pub(in crate::application::task) fn blocking_run_of(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Option<String> {
+    readout::current_block(history)
+        .and_then(readout::blocking_run_id)
+        .map(str::to_string)
+        .or_else(|| task.job_run_id.clone())
+}
 
 /// The checkout a recovery run's agent inspects: a detached linked worktree of
 /// the base, private to the run and removed when its decision is applied.

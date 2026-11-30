@@ -4,9 +4,10 @@
 //! public `orbit.attention` boundary with keeper drains seeded in the store.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_store::contracts::{DrainIntentRecord, DrainIntentState, JobRunStoreBackend};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_store::contract::{DrainIntentRecord, DrainIntentState};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{
     JobRunState, JobRunTrigger, PipelineState, WORKSPACE_AUTO_PIPELINE_JOB,
@@ -20,7 +21,7 @@ const KEEPER: &str = "standing-drain-keeper";
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Fixture {
@@ -36,7 +37,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -127,7 +128,7 @@ fn three_failures_in_an_hour_stay_open_after_the_hour_passes() {
         "breaker must stay open past the hour: {items:?}"
     );
     assert_eq!(items[0]["detail"]["failed_in_last_hour"], 3, "{items:?}");
-    let view = fixture.runtime.standing_drain_keeper_view().unwrap();
+    let view = orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime).unwrap();
     assert!(
         view.breaker.unwrap().open(),
         "readiness reads the same latch"
@@ -147,9 +148,7 @@ fn a_hand_start_closes_the_latched_breaker() {
     fixture.intent_on(Utc::now() + Duration::seconds(1));
     assert!(fixture.breaker_items().is_empty());
     assert!(
-        !fixture
-            .runtime
-            .standing_drain_keeper_view()
+        !orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime)
             .unwrap()
             .breaker
             .unwrap()
@@ -169,7 +168,7 @@ fn a_pause_after_a_hand_start_does_not_reopen_the_closed_breaker() {
     // intent record: the failures before the start must stay closed.
     fixture.intent_on(Utc::now() + Duration::seconds(1));
     fixture.intent_paused(Utc::now() + Duration::seconds(2));
-    let view = fixture.runtime.standing_drain_keeper_view().unwrap();
+    let view = orbit_core::app::run::standing_drain_keeper_view(&fixture.runtime).unwrap();
     let breaker = view.breaker.unwrap();
     assert!(
         !breaker.open(),

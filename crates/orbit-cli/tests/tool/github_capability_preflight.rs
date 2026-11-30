@@ -11,11 +11,10 @@
 //! something a caller could mistake for a clean CI pipeline. Inside an agent
 //! sandbox with no broker, the reads are refused up front instead.
 
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 struct Lane {

@@ -10,7 +10,7 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
     ) {
         return;
     }
-    use orbit_store::contracts::TaskReservationReserveParams;
+    use orbit_store::contract::TaskReservationReserveParams;
     use orbit_types::workflow::JobRunState;
 
     for (cascade, identity) in [
@@ -62,7 +62,10 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                 runtime
                     .sqlite_store()
                     .unwrap()
-                    .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &run, None)
+                    .write(|tx| {
+                        tx.job_run()
+                            .put(&runtime.workspace_id().unwrap(), &run, None)
+                    })
                     .unwrap();
                 fixture
                     .jobs
@@ -98,8 +101,10 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     // invoke_and_wait already durably linked the blocking
                     // child. Legacy cancellation of this pending parent is
                     // intentional and must keep working.
-                    runtime.cancel_job_run(&fixture.parent).unwrap();
-                    let state = runtime.read_run_state(&fixture.parent).unwrap().unwrap();
+                    orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
+                    let state = orbit_core::app::run::read_run_state(runtime, &fixture.parent)
+                        .unwrap()
+                        .unwrap();
                     let dispatch = state
                         .child_dispatches
                         .iter()
@@ -172,10 +177,15 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
             ),
             "the substitute/bystander must never be signalled for {identity}"
         );
-        let completions = fixture
-            .runtime
-            .list_audit_events(None, None, None, None, 1000)
-            .unwrap();
+        let completions = orbit_core::app::audit::list_audit_events(
+            &fixture.runtime,
+            None,
+            None,
+            None,
+            None,
+            1000,
+        )
+        .unwrap();
         assert!(
             completions.iter().any(|event| {
                 event.tool_name.as_deref() == Some("pipeline.run.cancel.completed")
@@ -184,7 +194,9 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
             }),
             "cancellation evidence must reflect {identity}"
         );
-        let state = fixture.runtime.read_run_state(&child).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&fixture.runtime, &child)
+            .unwrap()
+            .unwrap();
         assert!(state.failure_activity_checkpoint.is_none());
         assert_eq!(
             state.pipeline["worktree"]["workspace_path"],

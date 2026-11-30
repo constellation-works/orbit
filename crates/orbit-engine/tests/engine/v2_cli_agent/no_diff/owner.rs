@@ -1,5 +1,7 @@
 //! Owner clean-base delivery must use verified artifacts, never claim-only selectors.
 
+use orbit_engine::RunLifecycle;
+
 use super::*;
 
 /// ORB-23194: drive the real implement boundary and commit together. Selectors

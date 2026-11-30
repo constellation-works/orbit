@@ -7,6 +7,7 @@
 use super::failed_publication::escalate;
 use super::published_owner::{next, publication, requeue, save_run};
 use super::*;
+use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRun;
 
 /// The fixture job's `resume_candidate` (candidate adoption) step and the
@@ -35,7 +36,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
         kind,
     };
     f.runtime
-        .insert_v2_audit_event(&orbit_core::V2AuditEventInsertParams {
+        .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
             workspace_id: f.runtime.workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
@@ -54,7 +55,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
 /// A dispatched run that set up its worktree, failed at candidate adoption
 /// and stopped, with its final recovery settled when `settle` is set.
 fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -64,9 +65,11 @@ fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
         )
         .unwrap();
     let (mut run, setup) = next(f);
-    let mut state = f.runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     state.record_step(ADOPTION, JobRunState::Failed, None, None);
-    f.runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
     for step in ["worktree", "resume_candidate"] {
         audit_started(f, &run, step);
     }
@@ -100,10 +103,10 @@ fn step_row(f: &Fixture, run: &JobRun, index: usize, target: Option<&str>) {
             .unwrap();
         return;
     };
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             &run.run_id,
-            &orbit_store::contracts::JobRunStepParams {
+            &orbit_store::contract::JobRunStepParams {
                 step_index: index,
                 target_type: orbit_types::workflow::JobTargetType::Activity,
                 target_id: target.into(),
@@ -135,8 +138,10 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     let mut f = Fixture::new();
     publication(&mut f);
     requeue(&mut f);
-    let source_before =
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let source_before = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let (mut first, _) = failed_pre_adoption(&f, true);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
@@ -174,7 +179,7 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     first.duration_ms = Some(42);
     save_run(&f, &first);
     let refused = execute_deterministic_action(
-        &f.runtime,
+        &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
         &json!({}),
         &resume_input,
@@ -188,7 +193,10 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
         "a change to an earlier chain member invalidates the binding: {refused}"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+        )
+        .unwrap(),
         source_before,
         "the original publication's evidence is untouched"
     );
@@ -215,8 +223,12 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
     let accepted = f.inspect();
     assert_eq!(accepted["superseded"]["run_id"], second.run_id);
 
-    let first_state = f.runtime.read_run_state(&first.run_id).unwrap().unwrap();
-    let second_state = f.runtime.read_run_state(&second.run_id).unwrap().unwrap();
+    let first_state = orbit_core::app::run::read_run_state(&f.runtime, &first.run_id)
+        .unwrap()
+        .unwrap();
+    let second_state = orbit_core::app::run::read_run_state(&f.runtime, &second.run_id)
+        .unwrap()
+        .unwrap();
     let stopped = "conclusively stopped cancelled or failed owner-local replacement";
     let evidence = "candidate/publication evidence";
     let passed = "passed candidate adoption";
@@ -327,11 +339,12 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
         } else {
             (&second, &second_state)
         };
-        let mut run = f.runtime.show_job_run_observed(&member.run_id).unwrap();
+        let mut run =
+            orbit_core::app::run::show_job_run_observed(&f.runtime, &member.run_id).unwrap();
         let mut state = member_state.clone();
         mutate(&mut run, &mut state);
         save_run(&f, &run);
-        f.runtime.write_run_state(&member.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, &state).unwrap();
         if expected.is_empty() {
             assert_eq!(f.inspect()["superseded"]["run_id"], second.run_id, "{case}");
         } else {
@@ -339,9 +352,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
             assert!(refused.contains(expected), "{case}: {refused}");
         }
         save_run(&f, member);
-        f.runtime
-            .write_run_state(&member.run_id, member_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &member.run_id, member_state).unwrap();
     }
     f.inspect();
 

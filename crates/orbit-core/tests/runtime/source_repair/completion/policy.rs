@@ -1,8 +1,9 @@
 //! Config drift cannot turn a read-only forge outage into an operator repair.
 use super::*;
+use orbit_engine::ReviewGate;
 
 fn reload(f: &mut Fixture) {
-    f.runtime = orbit_core::OrbitRuntime::from_roots(
+    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
         &f._root.path().join("global"),
         &f.repo.join(".orbit"),
     )
@@ -61,9 +62,7 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
             capture_legacy_no_gate(&mut f, &checkout);
         }
         if case == "legacy" {
-            let mut validation = f
-                .runtime
-                .read_run_state(&f.source.run_id)
+            let mut validation = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .pipeline["validate"]
@@ -85,14 +84,18 @@ pub(crate) fn equivalent_policy_drift_retries_observation() {
             let script = std::fs::read_to_string(&gh).unwrap();
             std::fs::write(gh, script.replace("TLS handshake timeout", "gh: HTTP 503")).unwrap();
         }
-        let before = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         let (outcome, _) = run_tail(&f);
         assert!(outcome.as_ref().is_ok_and(|o| o.success), "{outcome:?}");
         assert_eq!(
             f.runtime.get_task(&f.task).unwrap().status,
             TaskStatus::Done
         );
-        let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         assert!(matches!(&after.final_recovery.as_ref().unwrap().decision,
             Some(orbit_types::workflow::FinalRecoveryDecision::Resume { rationale, .. })
             if rationale.contains("transient-observation")));
@@ -153,7 +156,9 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
             f.runtime.get_task(&f.task).unwrap().status,
             TaskStatus::Backlog
         );
-        let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         assert!(matches!(&after.final_recovery.as_ref().unwrap().decision,
             Some(orbit_types::workflow::FinalRecoveryDecision::Requeue { reason })
             if reason.contains("policy-changed") && reason.contains(match change { "budget" => "review budget", "baseline" => "baseline commands", _ => "timing" })));
@@ -193,9 +198,7 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
         let (mut f, checkout) = fixture();
         if case == "review" {
             configure_review(&mut f, &checkout);
-            let mut settle = f
-                .runtime
-                .read_run_state(&f.source.run_id)
+            let mut settle = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .pipeline["review_gate_settle"]
@@ -222,8 +225,7 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
                 answer["baseRefName"] = json!("other-base");
                 std::fs::write(&f.answer, answer.to_string()).unwrap();
             }
-            "receipt" => f
-                .runtime
+            "receipt" => orbit_core::test_support::EngineHost::new(&f.runtime)
                 .attach_task_validation_log(
                     &f.task,
                     &f.source.run_id,
@@ -240,7 +242,9 @@ pub(crate) fn candidate_drift_refuses_equivalent_policy_retry() {
             "{case}: {outcome:?}"
         );
         assert_eq!(started, ["complete_pr"]);
-        let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         assert!(
             matches!(&after.final_recovery.as_ref().unwrap().decision,
             Some(orbit_types::workflow::FinalRecoveryDecision::Escalate { diagnosis, .. })

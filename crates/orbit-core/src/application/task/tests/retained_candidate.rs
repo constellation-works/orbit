@@ -1,12 +1,12 @@
 //! A status listing cut by the capture limit must not report an exact omitted count.
 
-use std::process::Command;
-
 use chrono::Utc;
 use orbit_engine::run_worktree_paths;
 use orbit_types::task::TaskStatus;
+use std::process::Command;
 
-use super::{enter_isolated_child, test_runtime};
+use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::retained_candidate::CANDIDATE_STATUS_LIMIT_OVERRIDE;
 
@@ -50,7 +50,8 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     let worktrees = root.path().join("worktrees");
     // The isolated child can inherit a host worktree root. Pin it for this process.
     unsafe { std::env::set_var("ORBIT_WORKTREE_ROOT", &worktrees) };
-    let path = run_worktree_paths(&runtime.paths().repo_root, &run)
+    let runtime = crate::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
+    let path = run_worktree_paths(runtime.env(), &runtime.paths().repo_root, &run)
         .expect("worktree path")
         .into_iter()
         .next()
@@ -86,4 +87,161 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
     assert!(value.get("changed_paths_truncated").is_none(), "{value}");
     assert_eq!(value["changed_paths"].as_array().expect("paths").len(), 8);
     assert!(!complete.summary().contains("listing truncated"));
+}
+
+#[test]
+fn stopped_uncommitted_candidates_refuse_plain_requeue() {
+    use crate::application::contracts::EngineHostPort;
+    use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_store::TaskReservationReleaseReason;
+    use orbit_types::workflow::{FailureActivityCheckpoint, JobRunState, PipelineState};
+    use serde_json::json;
+
+    if !enter_isolated_child(
+        module_path!(),
+        "stopped_uncommitted_candidates_refuse_plain_requeue",
+    ) {
+        return;
+    }
+    let (root, runtime) = test_runtime();
+    unsafe { std::env::set_var("ORBIT_WORKTREE_ROOT", root.path().join("worktrees")) };
+    let runtime = crate::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
+    for (blocked_by_agent, clean) in [(true, false), (false, false), (false, true)] {
+        let task = runtime
+            .add_task(TaskAddParams {
+                title: "Retained work".into(),
+                description: "A stopped delivery has uncommitted work.".into(),
+                acceptance_criteria: vec!["Do not lose it.".into()],
+                ..Default::default()
+            })
+            .expect("task");
+        let run = runtime
+            .stores()
+            .jobs()
+            .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+            .expect("run");
+        let path = run_worktree_paths(runtime.env(), &runtime.paths().repo_root, &run)
+            .expect("path")
+            .remove(0);
+        std::fs::create_dir_all(&path).expect("directory");
+        git(&path, &["init", "-b", "main"]);
+        git(&path, &["commit", "--allow-empty", "-m", "base"]);
+        let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
+        state.pipeline["worktree"] = json!({"workspace_path": path});
+        if blocked_by_agent {
+            state.failure_activity_checkpoint = Some(FailureActivityCheckpoint {
+                activity_name: "pr_failure_handoff".into(),
+                failed_step_id: "implement_one".into(),
+                output: json!({"decision": "blocked_by_agent", "worktree": path}),
+            });
+        }
+        runtime
+            .stores()
+            .jobs()
+            .write_run_state(&run.run_id, &state)
+            .expect("state");
+        crate::app::run::finalize_job_run_with_reservation_cleanup(
+            &runtime,
+            &run.run_id,
+            JobRunState::Interrupted,
+            Utc::now(),
+            None,
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .expect("stop");
+        RunLifecycle::apply_task_automation_update(
+            &runtime.engine_host(),
+            &task.id,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                job_run_id: Some(run.run_id.clone()),
+                ..Default::default()
+            },
+        )
+        .expect("block");
+        if clean {
+            let result = runtime
+                .requeue_blocked_task(&task.id, "clean checkout", false)
+                .expect("clean requeue");
+            assert!(result["resumes"].is_null(), "{result}");
+            continue;
+        }
+        std::fs::write(path.join("candidate"), "work").expect("candidate");
+        if !blocked_by_agent {
+            use crate::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+            let observed = runtime
+                .final_recovery_revision(&runtime.get_task(&task.id).expect("task"))
+                .expect("revision");
+            let decision = json!({
+                "decision": "decide",
+                "summary": "Validation needs a decision",
+                "options": [
+                    {"summary": "Waive criterion",
+                     "consequence": "The task resumes on its preserved candidate.",
+                     "action": {"kind": "requeue"}},
+                    {"summary": "Reject task", "consequence": "The task is rejected.",
+                     "action": {"kind": "reject"}}
+                ],
+                "recommended": 1
+            });
+            runtime
+                .apply_final_recovery(
+                    &FinalRecoveryRequest {
+                        task_id: task.id.clone(),
+                        run_id: run.run_id.clone(),
+                        observed,
+                        repo_root: path.clone(),
+                        base_ref: "main".into(),
+                        completion: FinalRecoveryCompletion::Review,
+                        requeue_bound: Default::default(),
+                    },
+                    Some(&decision),
+                )
+                .expect("decision");
+            let requests = task::list_decision_requests(&runtime, None, Some(&task.id), false)
+                .expect("requests");
+            let request = requests.last().expect("decision request");
+            assert!(
+                request.answers[0].consequence.contains("requeue")
+                    || request.answers[0].consequence.contains("backlog return"),
+                "{:?}",
+                request.answers
+            );
+            assert!(
+                !request.answers[0]
+                    .consequence
+                    .contains("resumes on its preserved candidate")
+            );
+        }
+        let before = runtime.get_task(&task.id).expect("task");
+        let error = runtime
+            .requeue_blocked_task(&task.id, "continue", false)
+            .expect_err("dirty work must be protected")
+            .to_string();
+        for expected in [
+            &run.run_id,
+            path.to_str().expect("utf8"),
+            "artifact put",
+            "--discard-candidate",
+        ] {
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        assert_eq!(runtime.get_task(&task.id).expect("task"), before);
+        let moved = path.with_extension("unavailable");
+        std::fs::rename(&path, &moved).expect("hide checkout");
+        let unavailable = runtime
+            .requeue_blocked_task(&task.id, "continue", false)
+            .expect_err("missing checkout must be protected")
+            .to_string();
+        assert!(unavailable.contains("no longer exists"), "{unavailable}");
+        assert_eq!(runtime.get_task(&task.id).expect("task"), before);
+        std::fs::rename(&moved, &path).expect("restore checkout");
+        runtime
+            .requeue_blocked_task(&task.id, "explicitly start fresh", true)
+            .expect("discard");
+        assert_eq!(
+            runtime.get_task(&task.id).expect("task").status,
+            TaskStatus::Backlog
+        );
+    }
 }

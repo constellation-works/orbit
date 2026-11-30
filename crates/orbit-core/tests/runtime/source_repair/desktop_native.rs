@@ -1,6 +1,7 @@
 //! Desktop review of a native publication after normal discard/requeue.
 use super::published_owner::{publication_at, publication_number};
 use super::*;
+use orbit_engine::RunLifecycle;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
     DesktopTaskRequest, DesktopTaskSnapshot,
@@ -67,8 +68,10 @@ fn desktop_reviews_current_native_publication_after_discard() {
     let accepted = write(&f, request(&f, &single, "single-reference-review")).unwrap();
     assert_eq!(accepted.snapshot.task.status, TaskStatus::Review);
     let prior = f.runtime.get_task(&f.task).unwrap();
-    let prior_state =
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let prior_state = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let prior_run = f.source.run_id.clone();
     f.runtime
         .update_task_as_human(
@@ -90,7 +93,8 @@ fn desktop_reviews_current_native_publication_after_discard() {
     );
     assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&prior_run).unwrap()).unwrap(),
+        serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, &prior_run).unwrap())
+            .unwrap(),
         prior_state
     );
     let observed = snapshot(&f);
@@ -132,7 +136,9 @@ fn desktop_reviews_current_native_publication_after_discard() {
 
     // Corrupt only refusal fixtures, restoring the exact host-produced proof
     // each time; no successful checkpoint is invented by these cases.
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for case in ["missing", "copy", "run", "branch"] {
         let mut changed = state.clone();
         match case {
@@ -144,16 +150,14 @@ fn desktop_reviews_current_native_publication_after_discard() {
             "branch" => changed.pipeline["push"]["branch"] = json!("other-branch"),
             _ => unreachable!(),
         }
-        f.runtime
-            .write_run_state(&f.source.run_id, &changed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
         assert!(snapshot(&f).reviewed_head.is_none(), "{case}");
         assert!(
             write(&f, request(&f, &observed, &format!("proof-{case}"))).is_err(),
             "{case}"
         );
     }
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     for case in ["task", "claimed", "unfinished"] {
         let mut changed = f.source.clone();
         match case {
@@ -167,13 +171,15 @@ fn desktop_reviews_current_native_publication_after_discard() {
     }
     published_owner::save_run(&f, &f.source);
     // The same stored run is not authority for a task bound to another host.
-    let other_host =
-        orbit_core::OrbitRuntime::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-                machine_id: "hm_other".into(),
-                machine_name: None,
-            }));
+    let other_host = orbit_core::runtime::OrbitRuntime::from_roots(
+        &f.runtime.global_root(),
+        &f.repo.join(".orbit"),
+    )
+    .unwrap()
+    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
+        machine_id: "hm_other".into(),
+        machine_name: None,
+    }));
     let foreign = other_host
         .desktop_task_snapshot(&f.task, &operator())
         .unwrap();
@@ -308,14 +314,14 @@ fn desktop_reviews_canonical_mixed_case_publication() {
         assert!(snapshot(&f).reviewed_head.is_none(), "{url}");
     }
     std::fs::write(&f.answer, &provider).unwrap();
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let mut changed = state.clone();
     changed.pipeline["pr_open"]["pr_url"] = json!("https://github.com/NixOS/Other/pull/18");
-    f.runtime
-        .write_run_state(&f.source.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
     assert!(snapshot(&f).reviewed_head.is_none(), "checkpoint");
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     assert_eq!(snapshot(&f).reviewed_head.as_deref(), Some(f.head.as_str()));
 }
 
@@ -334,14 +340,16 @@ fn same_pr_task_link_uses_authenticated_target() {
         std::fs::read_to_string(&config).unwrap()
     );
     std::fs::write(&config, configured).unwrap();
-    f.runtime =
-        orbit_core::OrbitRuntime::from_roots(&f.runtime.global_root(), &f.repo.join(".orbit"))
-            .unwrap()
-            .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
-                machine_id: "hm_fixture".into(),
-                machine_name: None,
-            }));
-    f.runtime
+    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+        &f.runtime.global_root(),
+        &f.repo.join(".orbit"),
+    )
+    .unwrap()
+    .with_automation_execution_location(Some(orbit_types::task::ExecutionLocation {
+        machine_id: "hm_fixture".into(),
+        machine_name: None,
+    }));
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {

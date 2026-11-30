@@ -17,6 +17,9 @@
 //! inherits the listener's nonblocking flag, so readiness alone cannot prove
 //! the identity is readable. A gated real worker covers that preparation gap.
 
+#[cfg(unix)]
+mod stop;
+
 use std::collections::BTreeSet;
 #[cfg(unix)]
 use std::io::{self, BufRead, Write};
@@ -27,10 +30,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orbit_core::{FailureClass, OrbitRuntime};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::{JobRunStoreBackend, classify};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
+use orbit_types::telemetry::incident::FailureClass;
+use orbit_types::telemetry::incident::classify;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::{BaselineRedHold, PipelineState};
@@ -62,7 +67,7 @@ struct Fixture {
     global: PathBuf,
     repo: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     parent: String,
     #[cfg(unix)]
     listener: std::net::TcpListener,
@@ -144,7 +149,7 @@ impl Fixture {
         let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit"))
             .unwrap()
             .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm());
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -157,7 +162,6 @@ impl Fixture {
         )
         .unwrap();
         Self {
-            root,
             global,
             repo,
             runtime,
@@ -171,6 +175,7 @@ impl Fixture {
             cleaned: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(unix)]
             acquisition_events: None,
+            root,
         }
     }
 
@@ -211,7 +216,7 @@ impl Fixture {
                 child
             });
             let observe = || {
-                self.runtime
+                orbit_core::test_support::EngineHost::new(&self.runtime)
                     .run_deterministic(
                         "invoke_and_wait",
                         &json!({}),
@@ -244,16 +249,15 @@ impl Fixture {
         });
         CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
         std::fs::write(self.root.path().join(format!("ran-{child}")), "").unwrap();
-        let row = self
-            .runtime
-            .list_audit_events(None, None, None, None, 1000)
-            .unwrap()
-            .into_iter()
-            .find(|event| {
-                event.command == "pipeline.child_wait"
-                    && event.target_id.as_deref() == Some(child.as_str())
-            })
-            .unwrap_or_else(|| panic!("no pipeline.child_wait row for {child}"));
+        let row =
+            orbit_core::app::audit::list_audit_events(&self.runtime, None, None, None, None, 1000)
+                .unwrap()
+                .into_iter()
+                .find(|event| {
+                    event.command == "pipeline.child_wait"
+                        && event.target_id.as_deref() == Some(child.as_str())
+                })
+                .unwrap_or_else(|| panic!("no pipeline.child_wait row for {child}"));
         (child, row, output)
     }
 
@@ -548,7 +552,7 @@ impl Drop for Fixture {
 fn execute(runtime: &OrbitRuntime, child: &str) {
     // The worker reports an unsuccessful run as an error; the parent's wait
     // reads the stored outcome.
-    let _ = runtime.execute_pipeline_run_worker(child);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, child);
 }
 
 fn payload(row: &AuditEvent) -> Value {
@@ -617,7 +621,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             });
             let (_, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-                runtime.cancel_job_run(child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             assert_eq!(payload(&row)["status"], "cancelled");
             assert_eq!(row.status, AuditEventStatus::Success);
@@ -680,7 +684,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
 
     // An operator cancel ends the parent cancelled, not failed.
     let (child, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-        runtime.cancel_job_run(child).unwrap();
+        orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
     });
     let recorded = payload(&row);
     assert_eq!(recorded["status"], "cancelled", "{recorded}");
@@ -754,7 +758,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             }
             let _ = fixture.observe(json!([]), 60, |runtime, child| {
-                runtime.cancel_job_run(child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             let root = fixture.root.path().to_path_buf();
             let pids = fixture.worker_pids();
@@ -785,6 +789,3 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
         }
     }
 }
-
-#[cfg(unix)]
-mod stop;

@@ -2,16 +2,15 @@
 //! input bounds, candidate admission, downgrade authority, the bundled
 //! Bubblewrap refresh and the recovery command a failed convergence prints.
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::thread::JoinHandle;
-
 use orbit_cmd::update::channel::release_archive_name;
 use orbit_cmd::update::source::MIRROR_LATEST_FILE;
 use orbit_cmd::update::{UpdateOutcome, UpdateReport, UpdateRequest, run_update};
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME,
 };
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread::JoinHandle;
 
 use super::release_fixture::{FakeBinary, Fixture, TEST_TARGET, request};
 
@@ -432,7 +431,10 @@ fn a_hanging_candidate_probe_times_out_without_holding_an_authority() {
     );
     fixture.publish_script("0.19.0", candidate.as_bytes());
     let digest = executable_generation(&fixture.executable).expect("installed digest");
-    drop(GenerationGuard::acquire(authority, &digest).expect("initialize generation"));
+    drop(
+        GenerationGuard::acquire(&orbit_common::Env::capture(), authority, &digest)
+            .expect("initialize generation"),
+    );
     let generation = authority.join(".generation.lock");
     let before_generation = std::fs::read(&generation).expect("generation record");
     let before = std::fs::read(&fixture.executable).expect("installed bytes");

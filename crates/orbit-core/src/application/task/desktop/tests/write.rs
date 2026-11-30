@@ -1,17 +1,17 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_store::friction_store::{FrictionAddParams, FrictionStore};
+use orbit_store::contract::FrictionAddParams;
 use orbit_types::desktop::*;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, TaskRelation, TaskRelationType, TaskStatus};
 use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use super::session;
-use crate::application::task::tests::{enter_isolated_child, test_runtime};
+use super::desktop::session;
+use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use crate::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 
 const PR_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -52,6 +52,7 @@ fn provider_reports_pr_17() -> orbit_common::test_env::ScopedEnv {
         "headRefOid": PR_HEAD,
         "baseRefName": "main",
         "url": "https://github.com/owner/repository/pull/17",
+        "statusCheckRollup": [],
     });
     std::fs::write(
         &gh,
@@ -158,12 +159,12 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             title: "Complete through desktop".to_string(),
             description: format!("Exercise desktop completion replay; cites {text_friction}."),
             acceptance_criteria: vec!["Side effects finish once.".to_string()],
-            plan: "1) implement 2) validate".to_string(),
             relations: vec![TaskRelation {
                 relation_type: TaskRelationType::Resolves,
                 target: friction.clone(),
                 regression: None,
             }],
+            plan: "1) implement 2) validate".to_string(),
             external_refs: vec![ExternalRef::github_pr("17").expect("PR reference")],
             ..Default::default()
         })
@@ -173,8 +174,8 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .update_task(
                 &task.id,
                 TaskUpdateParams {
-                    status: Some(status),
                     execution_summary: Some("Delivered.".to_string()),
+                    status: Some(status),
                     ..Default::default()
                 },
             )

@@ -1,3 +1,14 @@
+use chrono::{DateTime, TimeZone, Utc};
+use orbit_core::test_support::V2AuditEventInsertParams;
+use orbit_core::test_support::{FixtureRuntime, fixture_core, fixture_store};
+use orbit_types::workflow::{ChildDispatch, PipelineState};
+use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, JobTargetType};
+use orbit_types::workspace::{
+    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
+};
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -5,19 +16,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use std::collections::BTreeSet;
-
-use chrono::{DateTime, TimeZone, Utc};
-use orbit_core::{
-    JobRun, JobRunState, JobRunStep, JobTargetType, OrbitRuntime, V2AuditEventInsertParams,
-};
-use orbit_types::workflow::{ChildDispatch, PipelineState};
-use orbit_types::workspace::{
-    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
-};
-use reqwest::blocking::{Client, RequestBuilder, Response};
-use serde_json::{Value, json};
 use tracing_subscriber::prelude::*;
 
 const CHILD_TEST: &str = "ORBIT_HTTP_TEST_CHILD";
@@ -26,65 +24,6 @@ const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 /// No environment mutation in the parent: managed authority is removed only on the child command.
 /// Asks the server child to open its workspace with path leases enabled.
 const LEASES_ENABLED: &str = "ORBIT_HTTP_LEASES_ENABLED";
-
-/// The fixed lease policy with path leases enabled.
-pub(super) fn leases_enabled() -> orbit_core::runtime::task::locks::lease::LeasePolicy {
-    orbit_core::runtime::task::locks::lease::LeasePolicy {
-        enabled: true,
-        ..orbit_core::runtime::task::locks::lease::LeasePolicy::FIXED
-    }
-}
-
-pub(super) fn isolated(name: &str, body: impl FnOnce()) {
-    if std::env::var(CHILD_TEST).ok().as_deref() == Some(name) {
-        body();
-        return;
-    }
-    let home = tempfile::tempdir().expect("isolated test home");
-    let mut command = fixture_command(home.path());
-    command
-        // Ignored tests are skipped in the ordinary suite, but a child
-        // re-executed by name must still run them.
-        .args([
-            "--exact",
-            name,
-            "--include-ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD_TEST, name);
-    // The child leads its own process group and servers inherit it, so the
-    // shared hang guard's group kill cannot orphan a server.
-    let logs = tempfile::tempdir().expect("isolated test logs");
-    let output = orbit_common::test_env::run_child_test(&mut command, name, logs.path());
-    orbit_common::test_env::assert_child_test_passed(
-        name,
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
-}
-
-fn fixture_command(home: &Path) -> Command {
-    let mut command = Command::new(std::env::current_exe().unwrap());
-    orbit_common::test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    // An explicit agent envelope keeps an inherited TTY from granting operator
-    // authority on surfaces that read the process envelope (the dashboard
-    // itself grants only through `--operator`).
-    command
-        .current_dir(home)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("ORBIT_AGENT_NAME", "http-fixture")
-        .env("ORBIT_AGENT_MODEL", "http-fixture")
-        .env_remove("ORBIT_LOG_PATH")
-        // libtest otherwise prefixes a single-threaded child's first output
-        // line with its test status, hiding the server readiness announcement.
-        .env_remove("RUST_TEST_THREADS");
-    command
-}
 
 struct Process(Child);
 
@@ -96,11 +35,79 @@ impl Drop for Process {
     }
 }
 
+/// The fixture features one server child enables.
+struct ServerFeatures {
+    operator: bool,
+    resources: bool,
+    replay_worker: bool,
+}
+
+pub(super) struct Server {
+    process: Process,
+    task_query_log: Option<PathBuf>,
+    log: tempfile::NamedTempFile,
+    client: Client,
+    pub(super) origin: String,
+}
+
+impl Server {
+    pub(super) fn task_query_trace(&self) -> Vec<Value> {
+        fs::read_to_string(self.task_query_log.as_ref().unwrap())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    pub(super) fn pid(&self) -> u32 {
+        self.process.0.id()
+    }
+
+    /// SIGTERM the server (graceful shutdown) and wait, bounded, for its exit.
+    #[cfg(unix)]
+    pub(super) fn terminate(&mut self) -> std::process::ExitStatus {
+        // SAFETY: signalling this fixture's own direct child.
+        unsafe {
+            libc::kill(self.process.0.id() as libc::pid_t, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(status) = self.process.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "server did not exit within 30s of SIGTERM"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
+        self.client
+            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
+    }
+
+    pub(super) fn get(&self, path: &str) -> Response {
+        sent("GET", path, self.request("GET", path))
+    }
+
+    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
+        sent(
+            method,
+            path,
+            self.request(method, path)
+                .header("origin", &self.origin)
+                .json(&body),
+        )
+    }
+}
+
 pub(super) struct Fixture {
     temp: tempfile::TempDir,
     pub(super) global: PathBuf,
     pub(super) work: PathBuf,
-    pub(super) runtime: OrbitRuntime,
+    pub(super) runtime: FixtureRuntime,
 }
 
 impl Fixture {
@@ -142,13 +149,13 @@ impl Fixture {
             &orbit_registry::workspace_registry::registry_path_for(&global),
         )
         .unwrap();
-        let runtime =
-            orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-                &global,
-                &registry.workspaces[0],
-                &registry.checkouts[0],
-            )
-            .expect("reopened disposable runtime");
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("reopened disposable runtime");
         Self {
             temp,
             global,
@@ -174,13 +181,13 @@ impl Fixture {
         registry.checkouts[0].role = Some(WorkspaceCheckoutRole::Replica);
         registry.checkouts[0].owner_machine_id = Some(owner_machine_id.to_owned());
         orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
-        let runtime =
-            orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-                &global,
-                &registry.workspaces[0],
-                &registry.checkouts[0],
-            )
-            .expect("reopened disposable replica runtime");
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("reopened disposable replica runtime");
 
         Self {
             temp,
@@ -249,13 +256,13 @@ impl Fixture {
             &orbit_registry::workspace_registry::registry_path_for(&global),
         )
         .unwrap();
-        let runtime =
-            orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-                &global,
-                &registry.workspaces[0],
-                &registry.checkouts[0],
-            )
-            .expect("disposable registered runtime");
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .expect("disposable registered runtime");
         Self {
             temp,
             global,
@@ -534,9 +541,71 @@ impl Fixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), run, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&self.runtime.workspace_id().unwrap(), run, None)
+            })
             .unwrap();
     }
+}
+
+/// The fixed lease policy with path leases enabled.
+pub(super) fn leases_enabled() -> orbit_core::runtime::stored::locks::lease::LeasePolicy {
+    orbit_core::runtime::stored::locks::lease::LeasePolicy {
+        enabled: true,
+        ..orbit_core::runtime::stored::locks::lease::LeasePolicy::FIXED
+    }
+}
+
+pub(super) fn isolated(name: &str, body: impl FnOnce()) {
+    if std::env::var(CHILD_TEST).ok().as_deref() == Some(name) {
+        body();
+        return;
+    }
+    let home = tempfile::tempdir().expect("isolated test home");
+    let mut command = fixture_command(home.path());
+    command
+        // Ignored tests are skipped in the ordinary suite, but a child
+        // re-executed by name must still run them.
+        .args([
+            "--exact",
+            name,
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_TEST, name);
+    // The child leads its own process group and servers inherit it, so the
+    // shared hang guard's group kill cannot orphan a server.
+    let logs = tempfile::tempdir().expect("isolated test logs");
+    let output = orbit_common::test_env::run_child_test(&mut command, name, logs.path());
+    orbit_common::test_env::assert_child_test_passed(
+        name,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}
+
+fn fixture_command(home: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    // An explicit agent envelope keeps an inherited TTY from granting operator
+    // authority on surfaces that read the process envelope (the dashboard
+    // itself grants only through `--operator`).
+    command
+        .current_dir(home)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("ORBIT_AGENT_NAME", "http-fixture")
+        .env("ORBIT_AGENT_MODEL", "http-fixture")
+        .env_remove("ORBIT_LOG_PATH")
+        // libtest otherwise prefixes a single-threaded child's first output
+        // line with its test status, hiding the server readiness announcement.
+        .env_remove("RUST_TEST_THREADS");
+    command
 }
 
 /// Serve the fixture layout under `root` (`root/global` with a workspace named
@@ -562,13 +631,6 @@ pub(super) fn spawn_server(
         task_query_log,
         env,
     )
-}
-
-/// The fixture features one server child enables.
-struct ServerFeatures {
-    operator: bool,
-    resources: bool,
-    replay_worker: bool,
 }
 
 /// [`spawn_server`] with the server process's working directory at `cwd`.
@@ -609,19 +671,23 @@ fn spawn_server_from(
         command.env("ORBIT_HTTP_TASK_QUERY_TRACE", path);
     }
     command.envs(env.iter().copied());
+    let process = Process(command.spawn().unwrap());
+    let task_query_log = task_query_log.map(Path::to_owned);
+    // A hang guard on each request, including an SSE stream's reads. It
+    // outlasts the dashboard's forward bound, so a forwarded request reports
+    // that typed failure instead of a client timeout.
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(orbit_common::test_env::FIXTURE_STEP_DEADLINE)
+        .build()
+        .unwrap();
+    let origin = String::new();
     let mut server = Server {
-        process: Process(command.spawn().unwrap()),
-        task_query_log: task_query_log.map(Path::to_owned),
-        // A hang guard on each request, including an SSE stream's reads.
-        // It outlasts the dashboard's own forward bound, so a forwarded
-        // request reports that typed failure instead of a client timeout.
-        client: Client::builder()
-            .no_proxy()
-            .timeout(orbit_common::test_env::FIXTURE_STEP_DEADLINE)
-            .build()
-            .unwrap(),
-        origin: String::new(),
+        process,
+        task_query_log,
         log,
+        client,
+        origin,
     };
     let started = Instant::now();
     loop {
@@ -660,67 +726,6 @@ fn spawn_server_from(
             orbit_common::test_env::host_load()
         );
         thread::sleep(Duration::from_millis(20));
-    }
-}
-
-pub(super) struct Server {
-    process: Process,
-    task_query_log: Option<PathBuf>,
-    log: tempfile::NamedTempFile,
-    client: Client,
-    pub(super) origin: String,
-}
-
-impl Server {
-    pub(super) fn task_query_trace(&self) -> Vec<Value> {
-        fs::read_to_string(self.task_query_log.as_ref().unwrap())
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
-    }
-
-    pub(super) fn pid(&self) -> u32 {
-        self.process.0.id()
-    }
-
-    /// SIGTERM the server (graceful shutdown) and wait, bounded, for its exit.
-    #[cfg(unix)]
-    pub(super) fn terminate(&mut self) -> std::process::ExitStatus {
-        // SAFETY: signalling this fixture's own direct child.
-        unsafe {
-            libc::kill(self.process.0.id() as libc::pid_t, libc::SIGTERM);
-        }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(status) = self.process.0.try_wait().unwrap() {
-                return status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "server did not exit within 30s of SIGTERM"
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    pub(super) fn request(&self, method: &str, path: &str) -> RequestBuilder {
-        self.client
-            .request(method.parse().unwrap(), format!("{}{path}", self.origin))
-    }
-
-    pub(super) fn get(&self, path: &str) -> Response {
-        sent("GET", path, self.request("GET", path))
-    }
-
-    pub(super) fn send(&self, method: &str, path: &str, body: Value) -> Response {
-        sent(
-            method,
-            path,
-            self.request(method, path)
-                .header("origin", &self.origin)
-                .json(&body),
-        )
     }
 }
 
@@ -785,7 +790,16 @@ pub(super) fn walk_audit_pages(
 
 pub(super) fn serve_fixture() {
     let trace = std::env::var_os("ORBIT_HTTP_TASK_QUERY_TRACE")
-        .map(|path| (path, &["orbit.store.task_query", "orbit.core.codebase"][..]))
+        .map(|path| {
+            (
+                path,
+                &[
+                    "orbit.store.task_query",
+                    "orbit.core.codebase",
+                    "orbit.core.friction_stats",
+                ][..],
+            )
+        })
         .or_else(|| {
             std::env::var_os("ORBIT_HTTP_RUN_QUERY_TRACE")
                 .map(|path| (path, &["orbit.core.job_run.reconcile"][..]))
@@ -797,6 +811,10 @@ pub(super) fn serve_fixture() {
     let trace = trace.or_else(|| {
         std::env::var_os("ORBIT_HTTP_HOST_PROJECTION_TRACE")
             .map(|path| (path, &["orbit.hosts.workspace_projection"][..]))
+    });
+    let trace = trace.or_else(|| {
+        std::env::var_os("ORBIT_HTTP_PAGE_CALL_TRACE")
+            .map(|path| (path, &["orbit.web.plugin_page"][..]))
     });
     if let Some((path, targets)) = trace {
         // Count task-store operations (with the codebase scan's per-task
@@ -819,7 +837,7 @@ pub(super) fn serve_fixture() {
     }
     let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).expect("fixture root"));
     if std::env::var(LEASES_ENABLED).as_deref() == Ok("1") {
-        orbit_core::runtime::task::locks::lease::install_test_lease_policy(
+        orbit_core::runtime::stored::locks::lease::install_test_lease_policy(
             &root.join("repo/.orbit"),
             leases_enabled(),
         );
@@ -838,8 +856,10 @@ pub(super) fn serve_fixture() {
     } else {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     }
+    // `ORBIT_HTTP_HOST` picks the loopback family the child listens on.
+    let host = std::env::var("ORBIT_HTTP_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let args = orbit_web::ServeArgs {
-        host: "127.0.0.1".parse().unwrap(),
+        host: host.parse().expect("ORBIT_HTTP_HOST is an IP address"),
         port: std::env::var("ORBIT_HTTP_PORT").unwrap().parse().unwrap(),
         no_open: true,
         global: true,
@@ -885,32 +905,37 @@ pub(super) fn serve_fixture() {
                 }
             }
         }
-        let runtime = OrbitRuntime::in_memory()
+        let runtime = FixtureRuntime::in_memory()
             .unwrap()
             .with_host_resource_probe(Arc::new(Probe(AtomicUsize::new(0))));
-        orbit_web::serve(&runtime, args).unwrap();
+        orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else if std::env::var("ORBIT_HTTP_EMBEDDED").as_deref() == Ok("1") {
         let global = root.join("global");
         let registry = orbit_registry::workspace_registry::load_registry_from(
             &orbit_registry::workspace_registry::registry_path_for(&global),
         )
         .unwrap();
-        let runtime =
-            orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-                &global,
-                &registry.workspaces[0],
-                &registry.checkouts[0],
-            )
-            .unwrap();
+        let runtime = orbit_cmd::test_support::open_registered_checkout(
+            &global,
+            &registry.workspaces[0],
+            &registry.checkouts[0],
+        )
+        .map(orbit_core::composition::Opening::into_runtime)
+        .unwrap();
         // fixture_command runs from root, outside repo and its .orbit directory.
         assert_eq!(
             std::env::current_dir().unwrap(),
             root.canonicalize().unwrap()
         );
         assert_ne!(runtime.workspace_id().unwrap(), "default");
-        orbit_web::serve(&runtime, args).unwrap();
+        orbit_web::serve(fixture_core(&runtime), args, &orbit_common::Env::capture()).unwrap();
     } else {
-        orbit_web::serve_from_env(args, Some(&root.join("global"))).unwrap();
+        orbit_web::serve_from_env(
+            args,
+            Some(&root.join("global")),
+            &orbit_common::Env::capture(),
+        )
+        .unwrap();
     }
 }
 
@@ -928,7 +953,7 @@ fn install_selection_barrier(parties: usize) {
             .wait_timeout_while(count, Duration::from_secs(5), |count| *count < parties)
             .unwrap_or_else(PoisonError::into_inner);
         if *count < parties {
-            return Err(orbit_core::OrbitError::Execution(format!(
+            return Err(orbit_common::OrbitError::Execution(format!(
                 "only {} of {parties} workspace selections were in flight; the per-workspace scans are serialised",
                 *count
             )));
@@ -940,19 +965,33 @@ fn install_selection_barrier(parties: usize) {
 pub(super) fn execute_replay_worker() {
     let root = PathBuf::from(std::env::var_os(FIXTURE_ROOT).unwrap());
     let global = root.join("global");
+    let run_id = std::env::var("ORBIT_HTTP_REPLAY_RUN").unwrap();
     let registry = orbit_registry::workspace_registry::load_registry_from(
         &orbit_registry::workspace_registry::registry_path_for(&global),
     )
     .unwrap();
-    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-        &global,
-        &registry.workspaces[0],
-        &registry.checkouts[0],
-    )
-    .unwrap();
-    runtime
-        .execute_pipeline_run_worker(&std::env::var("ORBIT_HTTP_REPLAY_RUN").unwrap())
-        .unwrap();
+    // A run lives in the store of the workspace that owns it, and the production
+    // worker looks it up there only. Open each registered checkout and execute
+    // the run in the one whose store holds it.
+    for checkout in &registry.checkouts {
+        let Some(workspace) = registry
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.id == checkout.workspace_id)
+        else {
+            continue;
+        };
+        let runtime =
+            orbit_cmd::test_support::open_registered_checkout(&global, workspace, checkout)
+                .map(orbit_core::composition::Opening::into_runtime)
+                .unwrap();
+        // The read-only lookup: NotFound from any other workspace's store.
+        if orbit_core::app::run::show_job_run_observed(&runtime, &run_id).is_ok() {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id).unwrap();
+            return;
+        }
+    }
+    panic!("no registered workspace owns replay run {run_id}");
 }
 
 pub(super) fn write_json(path: &Path, value: Value) {
@@ -1010,7 +1049,7 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
              ALTER TABLE job_runs DROP COLUMN commit_decision;
              ALTER TABLE job_runs DROP COLUMN commit_committed;",
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -1018,7 +1057,7 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
 
 /// Run pending store migrations through the production open boundary.
 pub(super) fn upgrade_retention_analytics(fixture: &Fixture) {
-    orbit_store::Store::open(&fixture.global.join("orbit.db")).unwrap();
+    fixture_store::Store::open(&fixture.global.join("orbit.db")).unwrap();
 }
 
 // --- Shared run-scenario fixture helpers ---
@@ -1050,7 +1089,7 @@ pub(super) fn ws_id(fixture: &Fixture) -> String {
     fixture.runtime.workspace_id().unwrap()
 }
 
-pub(super) fn store(fixture: &Fixture) -> orbit_store::Store {
+pub(super) fn store(fixture: &Fixture) -> fixture_store::Store {
     fixture.runtime.sqlite_store().unwrap()
 }
 
@@ -1138,7 +1177,7 @@ pub(super) fn make_job_run(
 }
 
 pub(super) fn write_state(fixture: &Fixture, run: &JobRun, state: &PipelineState) {
-    fixture.runtime.write_run_state(&run.run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, state).unwrap();
 }
 
 pub(super) fn pipeline_for(run: &JobRun) -> PipelineState {
@@ -1226,7 +1265,7 @@ pub(super) fn insert_test_event(
     );
 }
 
-pub(super) fn add_workspace(fixture: &Fixture, id: &str, name: &str) -> OrbitRuntime {
+pub(super) fn add_workspace(fixture: &Fixture, id: &str, name: &str) -> FixtureRuntime {
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
     let mut workspace = registry.workspaces[0].clone();
@@ -1244,18 +1283,15 @@ pub(super) fn add_workspace(fixture: &Fixture, id: &str, name: &str) -> OrbitRun
     registry.workspaces.push(workspace.clone());
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
-    orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-        &fixture.global,
-        &workspace,
-        &checkout,
-    )
-    .unwrap()
+    orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
+        .map(orbit_core::composition::Opening::into_runtime)
+        .unwrap()
 }
 
 /// A successful `task_pr_pipeline` run for `ORB-2` in another workspace,
 /// `offset_ms` after `created` (the cross-workspace list cases).
 pub(super) fn seed_other_run(
-    runtime: &OrbitRuntime,
+    runtime: &FixtureRuntime,
     id: &str,
     offset_ms: i64,
     created: DateTime<Utc>,
@@ -1271,7 +1307,10 @@ pub(super) fn seed_other_run(
     runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&runtime.workspace_id().unwrap(), &run, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&runtime.workspace_id().unwrap(), &run, None)
+        })
         .unwrap();
 }
 
@@ -1300,7 +1339,7 @@ pub(super) fn run_step(
 
 pub(super) fn save_record_step(fixture: &Fixture, run: &JobRun, step: &JobRunStep) {
     store(fixture)
-        .upsert_job_run_step_for_workspace(&ws_id(fixture), &run.run_id, step)
+        .write(|tx| tx.job_run().put_step(&ws_id(fixture), &run.run_id, step))
         .unwrap();
 }
 
@@ -1348,8 +1387,8 @@ pub(super) fn insert_cancel_audit(fixture: &Fixture, run_id: &str, ts: DateTime<
     );
 }
 
-pub(super) fn pull_destination() -> orbit_store::contracts::PullDestination {
-    orbit_store::contracts::PullDestination {
+pub(super) fn pull_destination() -> fixture_store::contract::PullDestination {
+    fixture_store::contract::PullDestination {
         owner_machine_id: "hm_owner".into(),
         owner_workspace_id: "ws_owner".into(),
         selector: "owner/workspace".into(),
@@ -1360,7 +1399,7 @@ pub(super) fn pull_destination() -> orbit_store::contracts::PullDestination {
 pub(super) fn pull_request(
     run: &JobRun,
     request_id: &str,
-) -> orbit_store::contracts::AdmissionRequest {
+) -> fixture_store::contract::AdmissionRequest {
     serde_json::from_value(json!({
         "request_id": request_id, "caller_version": env!("CARGO_PKG_VERSION"), "caller_schema": 1,
         "run_context": { "run_id": run.run_id, "job_name": run.job_id, "machine_name": "follower" },
@@ -1370,10 +1409,10 @@ pub(super) fn pull_request(
 
 /// Bind `task_id`'s run to another host in the task document store.
 pub(super) fn bind_task_run_to_host(fixture: &Fixture, task_id: &str, run_id: &str) {
-    use orbit_store::contracts::TaskDocumentUpdateParams;
-    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use fixture_store::contract::TaskDocumentUpdateParams;
+    use fixture_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
-    let documents = orbit_store::compose::workspace_coordinated_backends(
+    let documents = fixture_store::compose::workspace_coordinated_backends(
         TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap(),
         ws_id(fixture),
         store(fixture),
@@ -1398,10 +1437,10 @@ pub(super) fn bind_task_run_to_host(fixture: &Fixture, task_id: &str, run_id: &s
 }
 
 pub(super) fn persist_admission(
-    store: &orbit_store::Store,
+    store: &fixture_store::Store,
     workspace: &str,
     request_id: &str,
-    admission: &orbit_store::contracts::LocalPullAdmission,
+    admission: &fixture_store::contract::LocalPullAdmission,
 ) {
     store.connection().lock().unwrap().execute(
         "UPDATE local_pull_admissions SET leaf_run_id=?1, record_json=?2 WHERE workspace_id=?3 AND request_id=?4",

@@ -1,11 +1,24 @@
+use serde_json::Value;
 use std::{borrow::Cow, sync::OnceLock};
 
-use serde_json::Value;
-
 use super::error::redact_json_with;
+use crate::env_vars;
 
 const REDACTED_ENV_VALUE: &str = "[REDACTED_ENV]";
-static SENSITIVE_ENV_VALUES: OnceLock<Vec<String>> = OnceLock::new();
+static PROCESS_REDACTION: OnceLock<ProcessRedaction> = OnceLock::new();
+
+struct ProcessRedaction {
+    sensitive_values: Vec<String>,
+    home: Option<String>,
+}
+
+/// Prepare the process redactor from the application's captured environment.
+pub fn init_process_redaction(env: &crate::Env) {
+    PROCESS_REDACTION.get_or_init(|| ProcessRedaction {
+        sensitive_values: collect_sensitive_env_values(env),
+        home: super::error::home_dir_string(env).map(str::to_owned),
+    });
+}
 
 // ---------------------------------------------------------------------------
 // Env-var value scrubbing
@@ -53,18 +66,24 @@ pub fn redact_sensitive_env_bytes(bytes: &mut Vec<u8>) -> usize {
 }
 
 fn redact_complete_env_values(bytes: &mut Vec<u8>) {
+    *bytes = redact_utf8_spans(bytes, redact_sensitive_env_text);
+}
+
+/// Apply `redact` to each valid UTF-8 span in `bytes`, copying invalid UTF-8
+/// byte sequences through unchanged.
+pub(super) fn redact_utf8_spans(bytes: &[u8], mut redact: impl FnMut(&str) -> String) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
-    let mut rest = bytes.as_slice();
+    let mut rest = bytes;
     while !rest.is_empty() {
         match std::str::from_utf8(rest) {
             Ok(text) => {
-                out.extend_from_slice(redact_sensitive_env_text(text).as_bytes());
+                out.extend_from_slice(redact(text).as_bytes());
                 break;
             }
             Err(err) => {
                 let valid = err.valid_up_to();
                 if let Ok(text) = std::str::from_utf8(&rest[..valid]) {
-                    out.extend_from_slice(redact_sensitive_env_text(text).as_bytes());
+                    out.extend_from_slice(redact(text).as_bytes());
                 } else {
                     out.extend_from_slice(&rest[..valid]);
                 }
@@ -78,7 +97,7 @@ fn redact_complete_env_values(bytes: &mut Vec<u8>) {
             }
         }
     }
-    *bytes = out;
+    out
 }
 
 /// Longest suffix of `text` that is a proper prefix of a sensitive value.
@@ -141,14 +160,17 @@ fn proper_prefix_table(pat: &[u8]) -> Vec<usize> {
     table
 }
 
+/// Redact recognized sensitive environment values in JSON string values, preserving object keys
+/// and nonstrings.
 pub fn redact_sensitive_env_json(value: Value) -> Value {
     redact_json_with(value, redact_sensitive_env_text)
 }
 
-fn collect_sensitive_env_values() -> Vec<String> {
-    let mut values = std::env::vars()
+fn collect_sensitive_env_values(env: &crate::Env) -> Vec<String> {
+    let mut values = env
+        .utf8_vars()
         .filter(|(name, value)| is_sensitive_env_name(name) && is_redactable_value(value))
-        .flat_map(|(_, value)| sensitive_value_forms(value))
+        .flat_map(|(_, value)| sensitive_value_forms(value.to_owned()))
         .collect::<Vec<_>>();
     // Longest first so a raw value that sits inside its own encoding cannot
     // split that longer match before it is replaced.
@@ -192,22 +214,38 @@ fn quoted_body(encoded: &str) -> Option<&str> {
     encoded.strip_prefix('"')?.strip_suffix('"')
 }
 
-fn cached_sensitive_env_values() -> &'static [String] {
-    SENSITIVE_ENV_VALUES
-        .get_or_init(collect_sensitive_env_values)
-        .as_slice()
+fn sensitive_env_values() -> Cow<'static, [String]> {
+    if let Some(env) = fixture_env() {
+        return Cow::Owned(collect_sensitive_env_values(&env));
+    }
+    Cow::Borrowed(
+        process_redaction().map_or(&[], |redaction| redaction.sensitive_values.as_slice()),
+    )
 }
 
-fn sensitive_env_values() -> Cow<'static, [String]> {
-    // Tests mutate process env after startup (`ScopedEnv`). A process-wide
-    // snapshot would miss those values, so re-collect in this crate's tests
-    // and while the shared scoped environment guard is active. Normal
-    // production calls retain the cached snapshot.
-    if cfg!(test) || crate::test_env::scoped_env_active() {
-        Cow::Owned(collect_sensitive_env_values())
-    } else {
-        Cow::Borrowed(cached_sensitive_env_values())
+pub(super) fn redaction_home() -> Option<Cow<'static, str>> {
+    if let Some(env) = fixture_env() {
+        return super::error::home_dir_string(&env).map(|home| Cow::Owned(home.to_owned()));
     }
+    process_redaction()?.home.as_deref().map(Cow::Borrowed)
+}
+
+fn fixture_env() -> Option<crate::Env> {
+    // ScopedEnv fixtures deliberately change variables between calls.
+    if cfg!(test) || crate::test_env::scoped_env_active() {
+        Some(crate::Env::capture())
+    } else {
+        None
+    }
+}
+
+fn process_redaction() -> Option<&'static ProcessRedaction> {
+    #[cfg(feature = "test-support")]
+    if PROCESS_REDACTION.get().is_none() {
+        // Integration harnesses do not run the application's startup.
+        init_process_redaction(&crate::Env::capture());
+    }
+    PROCESS_REDACTION.get()
 }
 
 /// Decide whether a sensitive-named env value is eligible for substitution
@@ -256,7 +294,7 @@ pub fn is_sensitive_env_name(name: &str) -> bool {
     let session_metadata = upper.starts_with("XDG_SESSION_")
         || matches!(
             upper.as_str(),
-            "DBUS_SESSION_BUS_ADDRESS" | "SESSION_MANAGER" | "TERM_SESSION_ID"
+            env_vars::DBUS_SESSION_BUS_ADDRESS | "SESSION_MANAGER" | "TERM_SESSION_ID"
         );
     upper.contains("SECRET")
         || upper.contains("TOKEN")
@@ -278,8 +316,8 @@ pub fn is_sensitive_env_name(name: &str) -> bool {
 ///
 /// A bare substring test also matches `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`
 /// (ordinary git identity vars Orbit itself sets for child processes), which
-/// are not credentials. Requiring an exact `AUTH` segment overshoots that
-/// carve-out and misses `AUTH*` / `*AUTH` words other than `AUTHOR*`.
+/// are not credentials. An exact `AUTH` segment would be too narrow and would miss
+/// `AUTH*` / `*AUTH` words other than `AUTHOR*`.
 fn contains_auth_word(upper: &str) -> bool {
     upper
         .split(|c: char| !c.is_ascii_alphanumeric())

@@ -1,3 +1,8 @@
+#![expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "macro_rules! operation_registry must precede its pub(crate) use re-export in lexical macro scope"
+)]
+
 use super::{CliGroup, OperationSpec};
 
 /// Registration of a noun's tools that have no MCP scope.
@@ -65,6 +70,10 @@ macro_rules! operation_registry {
             $( $(#[$variant_meta:meta])* $variant:ident => $spec:ident ),+ $(,)?
         }
     ) => {
+        $(#[$list_meta])*
+        $list_vis const $list: &[$crate::governance::operation::OperationSpec<$verb>] =
+            &[ $( $spec ),+ ];
+
         $(#[$enum_meta])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         $enum_vis enum $verb {
@@ -82,10 +91,6 @@ macro_rules! operation_registry {
                 }
             }
         }
-
-        $(#[$list_meta])*
-        $list_vis const $list: &[$crate::governance::operation::OperationSpec<$verb>] =
-            &[ $( $spec ),+ ];
     };
 }
 

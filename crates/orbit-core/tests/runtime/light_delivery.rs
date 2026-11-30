@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use orbit_core::application::automation::evaluate_auto_task;
+use orbit_core::app::automation::evaluate_auto_task;
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::{RuntimeHost, execute_deterministic_action};
+use orbit_engine::RunLifecycle;
+use orbit_engine::execute_deterministic_action;
 use orbit_types::task::{
     LIGHT_DELIVERY_APPLIED_EVENT, LIGHT_DELIVERY_IGNORED_EVENT, ReviewSkipProfile, SKIP_REVIEW_TAG,
     SKIP_VALIDATION_TAG,
@@ -63,7 +64,7 @@ fn validate(fixture: &Fixture) -> Value {
     input["base_sha"] = json!(git(fixture, &["rev-parse", "main"]));
     input["base_ref"] = json!("main");
     execute_deterministic_action(
-        &fixture.runtime,
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         "candidate_validate",
         &json!({}),
         &input,
@@ -157,15 +158,16 @@ fn delivery_state(fixture: &Fixture, consumer: &str) -> Value {
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
-    let store = fixture.runtime.automation_store().unwrap();
+    let store = fixture.runtime.sqlite_store().unwrap();
     json!({
         "tasks": tasks,
         "histories": histories,
-        "states": store.automation_states_page("", None, 100).unwrap(),
-        "receipts": store.automation_receipts(consumer, 100).unwrap(),
-        "recoveries": store.automation_recoveries(consumer, 100).unwrap(),
-        "waivers": store.automation_waivers(consumer, 100).unwrap(),
-        "definition": fixture.runtime.auto_task_show("preview-review").unwrap(),
+        "states": store.read().and_then(|snapshot| snapshot.automation().states_page("", None, 100)).unwrap(),
+        "receipts": store.read().and_then(|snapshot| snapshot.automation().receipts(consumer, 100)).unwrap(),
+        "recoveries": store.read().and_then(|snapshot| snapshot.automation().recoveries(consumer, 100)).unwrap(),
+        "waivers": store.read().and_then(|snapshot| snapshot.automation().waivers(consumer, 100)).unwrap(),
+        "definition":
+            orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "preview-review").unwrap(),
     })
 }
 
@@ -216,13 +218,8 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
             }),
         )
         .unwrap();
-    fixture
-        .runtime
-        .auto_task_toggle("preview-review", true)
-        .unwrap();
-    let definition = fixture
-        .runtime
-        .auto_task_show("preview-review")
+    orbit_core::app::auto_task::auto_task_toggle(&fixture.runtime, "preview-review", true).unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(&fixture.runtime, "preview-review")
         .unwrap()
         .unwrap();
     let evaluate = |dry_run| {
@@ -248,8 +245,7 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     git(&fixture, &["add", "."]);
     git(&fixture, &["commit", "--quiet", "-m", "landed candidate"]);
     let after = git(&fixture, &["rev-parse", "HEAD"]);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .record_direct_landing_intent(&DirectLandingRequest {
             run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
             branch: "main".into(),
@@ -316,9 +312,10 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     assert_eq!(
         fixture
             .runtime
-            .automation_store()
+            .sqlite_store()
             .unwrap()
-            .automation_state(&consumer)
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
             .unwrap(),
         Some(applied)
     );
@@ -394,7 +391,7 @@ fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
 
     let decide = |head: &str| {
         orbit_engine::review_skip_decision(
-            &fixture.runtime,
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
             &fixture.repo,
             &base,
             head,

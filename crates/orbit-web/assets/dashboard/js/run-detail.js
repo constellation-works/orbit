@@ -323,8 +323,14 @@ export function renderRunDetailMeta() {
   addCell("finished", run.finished_at ? formatDateTime(run.finished_at) : "-");
   addCell("duration", recordDurationText(run));
   // ORB-16572: a delivery run's captured review layer and whether workspace
-  // policy or the run's own `--review` decided it.
-  if (run.review_layer) addCell("review", reviewLayerText(run.review_layer));
+  // policy, the run's own `--review`, or the owner's claim decided it. Pull
+  // supervisors tag their snapshot as `supervisor_local`; legacy claimed
+  // leaves without `review_layer` fall back to `pull_claim.owner_review_timing`.
+  if (run.review_layer) {
+    addCell(run.review_layer.scope === "supervisor_local" ? "local review" : "review", reviewLayerText(run.review_layer));
+  } else if (detail.pull_claim?.owner_review_timing) {
+    addCell("review", reviewLayerText({ timing: detail.pull_claim.owner_review_timing, source: "claim" }));
+  }
   // ORB-12516: with more than one execution host, a run id alone no longer says
   // where it ran. The store field is the truth; a row without one is *unknown*,
   // never assumed to be this machine. The value already reads "on <host>", so
@@ -593,7 +599,7 @@ function buildCrewWindow(window) {
 
 // Reason codes whose `detail` adds useful context to the shared Drain card label.
 const WAITING_DETAIL_REASONS = new Set([
-  "host_os_mismatch", "browser_kit_missing", "native_os_required", "local_route_before_pr", "local_route_before_landing", "crew_unavailable", "owner_hold",
+  "host_os_mismatch", "browser_kit_missing", "native_os_required", "local_route_before_pr", "local_route_before_landing", "crew_unavailable", "provider_limit", "owner_hold",
   "invalid_candidate",
 ]);
 
@@ -604,6 +610,7 @@ const KEPT_OFF_CAUSES = {
   browser_kit_missing: "needing a host with the browser kit",
   native_os_required: "needing native evidence from another OS",
   crew_unavailable: "needing a crew this host cannot run",
+  provider_limit: "waiting for a provider usage limit to reset",
   owner_hold: "held on the owner",
   invalid_candidate: "invalid",
 };

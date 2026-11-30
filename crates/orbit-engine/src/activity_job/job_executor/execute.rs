@@ -1,12 +1,11 @@
 //! Job execution, resume seeding, and top-level checkpoints.
 
+use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
+use orbit_types::workflow::{JobRunState, PipelineState, SuccessfulCheckpoint};
 use std::collections::BTreeMap;
 
-use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
-use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
-use orbit_types::workflow::{JobRunState, PipelineState};
-
 use super::*;
+use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
@@ -136,25 +135,7 @@ pub fn execute_job_with_resume(
     // from state that recorded it never dispatches it again, and replays a
     // recorded decision other than `resume`.
     let mut final_recovery = FinalRecoveryBudget::from_resume(resume);
-    // After a final-recovery `resume`, every step from the resume point runs
-    // again, whatever the seeding checkpoint recorded.
-    let replay_from = resume
-        .filter(|state| {
-            crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS
-                .iter()
-                .all(|(id, _)| {
-                    state.pipeline.get(*id).is_some_and(|output| {
-                        state.step_outputs.iter().any(|(index, recorded)| {
-                            recorded == output
-                                && state.step_states.get(index) == Some(&JobRunState::Success)
-                        })
-                    })
-                })
-        })
-        .and_then(|state| state.final_recovery.as_ref())
-        .filter(|checkpoint| checkpoint.repair_commit.is_none())
-        .and_then(|checkpoint| checkpoint.resume_context.as_ref())
-        .and_then(|context| job.steps.iter().position(|step| step.id == context.step_id));
+    let replay_from = resume.and_then(|state| final_recovery_replay_from(job, state));
     let mut rerunning = false;
     let mut resume_context = resume
         .and_then(|state| state.final_recovery.as_ref())
@@ -274,6 +255,7 @@ pub fn execute_job_with_resume(
                 ))
             }
             Err(error) => {
+                let error = completion_quota_refusal(&ctx, step, error);
                 let failure_code = error.step_failure_code();
                 Err((error, None, failure_code))
             }
@@ -343,6 +325,17 @@ pub fn execute_job_with_resume(
             // neither final recovery nor the failure handoff may touch it.
             // Finalization holds the run for a later admission.
             Err((error @ DispatchError::FootprintUnavailable(_), _, _)) => return Err(error),
+            // The host refused sandbox setup before the pilot could start.
+            // Retry and recovery cannot repair the host checkout.
+            Err((error @ DispatchError::GitObjectLinkEscape(_), _, _)) => return Err(error),
+            // A fresh claim can retry against the new primary baseline.
+            // There is no checkout repair or failure handoff to run.
+            Err((error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }, _, code)) => {
+                overall_ok = false;
+                overall_message = Some(error.to_string());
+                overall_failure_code = code;
+                break;
+            }
             Err((error, unsuccessful, failure_code)) => {
                 let verdict = attempt_final_recovery(
                     job,
@@ -435,6 +428,58 @@ pub fn execute_job_with_resume(
     })
 }
 
+fn completion_quota_refusal(
+    ctx: &ExecCtx<'_>,
+    step: &JobV2Step,
+    error: DispatchError,
+) -> DispatchError {
+    let DispatchError::CompletionCoreQuota { hold, message } = error else {
+        return error;
+    };
+    if ctx.input["completion"] != "done" {
+        return unadmitted_completion_quota(hold, message);
+    }
+    match ctx
+        .host
+        .record_completion_core_quota_hold(&ctx.run_id, &step.id, &hold)
+    {
+        Ok(true) => {
+            return DispatchError::DeliveryRefused {
+                action: "pr_complete".into(),
+                refusal: match hold.fallback {
+                    Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent) => {
+                        orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent
+                    }
+                    _ => orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                },
+                message,
+            };
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            run_id = ctx.run_id,
+            step_id = step.id,
+            %error,
+            "completion quota hold could not be authenticated",
+        ),
+    }
+    unadmitted_completion_quota(hold, message)
+}
+
+fn unadmitted_completion_quota(
+    hold: orbit_common::GithubCoreQuotaHold,
+    message: String,
+) -> DispatchError {
+    match hold.fallback {
+        Some(refusal) => DispatchError::DeliveryRefused {
+            action: "pr_complete".into(),
+            refusal,
+            message,
+        },
+        None => DispatchError::action_failed("pr_complete", format!("execution failed: {message}")),
+    }
+}
+
 /// [ORB-14617] Name the step that held, and keep the lineage's first hold
 /// time when this run resumes one that held before it.
 fn lineage_forge_hold(
@@ -487,35 +532,94 @@ fn seed_pipeline_from_resume(
         let Some(output) = state.step_outputs.get(&step_index) else {
             continue;
         };
-        // A guarded fan-out checkpoints null when skipped. It did not
-        // publish its collect alias; restoring that null can overwrite a
-        // sibling's real collection (notably the empty verification path).
-        let mut written: Vec<&str> = Vec::new();
-        if let Some(alias) = fan_in_alias(step)
-            && output.is_array()
-        {
-            seeded.insert(alias.to_string(), output.clone());
-            written.push(alias);
-        }
-        seeded.insert(step.id.clone(), output.clone());
-        written.push(&step.id);
-        if let Some(nested) = state.compound_outputs.get(&step_index) {
-            seeded.extend(
-                nested
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
-            written.extend(nested.keys().map(String::as_str));
-        }
-        let recorded = state.script_output_sets.get(&step_index);
-        for key in written {
-            match recorded.and_then(|recorded| recorded.get(key)) {
-                Some(set) => sets.insert(key.to_string(), set.clone()),
-                None => sets.remove(key),
-            };
-        }
+        insert_checkpointed_step_outputs(step, step_index, output, state, &mut seeded, &mut sets);
     }
     (seeded, sets)
+}
+
+/// Reconstruct the `steps.*` template map visible immediately before top-level
+/// `step_index`, rejecting any checkpoint whose step output and pipeline entry
+/// disagree.
+pub(super) fn seed_pipeline_before_step(
+    job: &JobV2,
+    state: &PipelineState,
+    step_index: usize,
+) -> Result<PipelineSteps, DispatchError> {
+    let Some(prior_steps) = job.steps.get(..step_index) else {
+        return Err(DispatchError::JobExecution(format!(
+            "step index {step_index} is out of bounds for job with {} steps",
+            job.steps.len()
+        )));
+    };
+
+    let mut seeded = HashMap::new();
+    let mut sets: HashMap<String, ScriptOutputSet> = HashMap::new();
+    for (index, step) in prior_steps.iter().enumerate() {
+        let Ok(prior_index) = u32::try_from(index) else {
+            continue;
+        };
+        if state.skipped_steps.contains(&prior_index) {
+            continue;
+        }
+        match state.successful_checkpoint(prior_index, &step.id) {
+            SuccessfulCheckpoint::Recorded(output) => {
+                insert_checkpointed_step_outputs(
+                    step,
+                    prior_index,
+                    output,
+                    state,
+                    &mut seeded,
+                    &mut sets,
+                );
+            }
+            SuccessfulCheckpoint::Inconsistent => {
+                return Err(DispatchError::JobExecution(format!(
+                    "step checkpoint '{}' (index {prior_index}) is inconsistent between step \
+                     output and pipeline state",
+                    step.id
+                )));
+            }
+            SuccessfulCheckpoint::Absent => {}
+        }
+    }
+    Ok(pipeline_steps_from_raw(seeded, sets))
+}
+
+fn insert_checkpointed_step_outputs(
+    step: &JobV2Step,
+    step_index: u32,
+    output: &Value,
+    state: &PipelineState,
+    seeded: &mut HashMap<String, Value>,
+    sets: &mut HashMap<String, ScriptOutputSet>,
+) {
+    // A guarded fan-out checkpoints null when skipped. It did not
+    // publish its collect alias; restoring that null can overwrite a
+    // sibling's real collection (notably the empty verification path).
+    let mut written: Vec<&str> = Vec::new();
+    if let Some(alias) = fan_in_alias(step)
+        && output.is_array()
+    {
+        seeded.insert(alias.to_string(), output.clone());
+        written.push(alias);
+    }
+    seeded.insert(step.id.clone(), output.clone());
+    written.push(&step.id);
+    if let Some(nested) = state.compound_outputs.get(&step_index) {
+        seeded.extend(
+            nested
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        written.extend(nested.keys().map(String::as_str));
+    }
+    let recorded = state.script_output_sets.get(&step_index);
+    for key in written {
+        match recorded.and_then(|recorded| recorded.get(key)) {
+            Some(set) => sets.insert(key.to_string(), set.clone()),
+            None => sets.remove(key),
+        };
+    }
 }
 
 /// Refuse a resume whose recorded output sets are not the ones their
@@ -527,7 +631,7 @@ fn seed_pipeline_from_resume(
 /// references to files that are gone or different. Restoring the set is
 /// never replaced by re-running its producer, which would hide the loss.
 pub(super) fn verify_resumed_output_sets<'a>(
-    host: &dyn RuntimeHost,
+    host: &(impl Dispatch + ?Sized),
     run_id: &str,
     sets: impl IntoIterator<Item = (&'a String, &'a ScriptOutputSet)>,
 ) -> Result<(), DispatchError> {
@@ -560,7 +664,7 @@ pub(super) fn verify_resumed_output_sets<'a>(
 /// The script output sets behind the entries a completed top-level step
 /// exposed (its own id and its compound entries), for its checkpoint.
 fn exposed_output_sets(
-    ctx: &ExecCtx<'_>,
+    ctx: &ExecCtx<'_, impl ?Sized>,
     step_id: &str,
     compound_outputs: &BTreeMap<String, Value>,
 ) -> BTreeMap<String, ScriptOutputSet> {
@@ -631,7 +735,7 @@ pub(super) fn fan_in_alias(step: &JobV2Step) -> Option<&str> {
 /// the resumed pipeline mirrors what downstream steps saw, not a filtered
 /// view. (Fan-out workers write into their own map and never reach this one.)
 fn compound_outputs_since(
-    ctx: &ExecCtx<'_>,
+    ctx: &ExecCtx<'_, impl ?Sized>,
     step: &JobV2Step,
     before: &PipelineSteps,
 ) -> BTreeMap<String, Value> {
@@ -654,7 +758,7 @@ fn step_completed_in_resume(resume: Option<&PipelineState>, step_index: u32) -> 
 /// final-recovery `resume` reruns them: their own outputs, fan-in aliases,
 /// and nested entries. A rerun step whose `when:` is now false must not leave
 /// the previous pass's output visible to later templates.
-fn forget_step_outputs_from(ctx: &ExecCtx<'_>, job: &JobV2, index: usize) {
+fn forget_step_outputs_from(ctx: &ExecCtx<'_, impl ?Sized>, job: &JobV2, index: usize) {
     let mut keys = Vec::new();
     for step in &job.steps[index..] {
         collect_step_keys(step, &mut keys);
@@ -689,7 +793,11 @@ pub(super) fn collect_step_keys<'a>(step: &'a JobV2Step, keys: &mut Vec<&'a str>
 }
 
 /// [`checkpoint_completed_step`] for a top-level step its `when:` skipped.
-fn checkpoint_skipped_step(ctx: &ExecCtx<'_>, step_index: u32, step_id: &str) {
+fn checkpoint_skipped_step(
+    ctx: &ExecCtx<'_, impl Recovery + ?Sized>,
+    step_index: u32,
+    step_id: &str,
+) {
     if let Err(error) = ctx
         .host
         .checkpoint_skipped_step(&ctx.run_id, step_index, step_id)
@@ -711,7 +819,7 @@ fn checkpoint_skipped_step(ctx: &ExecCtx<'_>, step_index: u32, step_id: &str) {
 /// checkpoint stay O(step output). Non-fatal: a checkpoint write failure
 /// degrades resumability but must never fail an otherwise-successful run.
 fn checkpoint_completed_step(
-    ctx: &ExecCtx<'_>,
+    ctx: &ExecCtx<'_, impl Recovery + ?Sized>,
     step_index: u32,
     step_id: &str,
     output: &Value,

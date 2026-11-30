@@ -1,7 +1,8 @@
 ---
 title: Agent Scorecards — Design
 owner: claude
-last_updated: 2026-11-22
+created_date: 2026-10-18
+updated_date: 2026-11-22
 last_validated: 2026-11-22
 status: Draft
 feature: agent-scorecards
@@ -9,7 +10,7 @@ doc_role: design
 type: design
 summary: Implemented Agents dashboard view under Analytics; covers problem attribution, the shared score, per-role terms, the API, CLI and MCP contract, scan budget and delivery tracks.
 tags: [agent-scorecards, dashboard, analytics]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-web/src/runtime_memo.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents.rs", "crates/orbit-core/src/application/codebase/pilot/**", "crates/orbit-core/src/application/codebase/lock_waits.rs", "crates/orbit-core/src/application/codebase/facts/**", "crates/orbit-web/assets/dashboard/**"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-web/src/runtime_memo.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/codebase/pilot/**", "crates/orbit-core/src/app/codebase/lock_wait.rs", "crates/orbit-core/src/app/codebase/fact/**", "crates/orbit-web/assets/dashboard/**"]
 related_features: [user-interface, review-gate, finding-verification]
 related_artifacts: []
 ---
@@ -39,7 +40,7 @@ Every role tab has the same layout:
 
 Reviewers also carry a **provisional** banner above the ranking while any review in the window is younger than the 30-day miss lookback (§4.4). It counts those reviews against the window's total. A reviewer whose accept rate is well above its peers' carries an `accepts often` tag under its name in the ranking (§5.3). A role module supplies the banner and the row tags through optional hooks beside its panel.
 
-The view opens on a count window, `last 500`, and offers `last 1000` beside the calendar windows 7d and 30d. Other shared windows (1h, 24h and all) fall back to `last 500`, which stays selected while the panel follows its own count. A calendar tab hands the view back to the shared window. The panel header names the count, with the date it reaches back to behind its info hint. It is read-only and scoped to the selected workspace; the aggregate view shows the usual placeholder. It builds HTML with `el()` and the radar with inline SVG. The dashboard is dark-only. The layout keeps its ranking table in an `overflow-x` box and stacks the detail column under the ranking at phone width.
+The view opens on a count window, `last 500`, and offers `last 1000` beside the calendar windows 7d and 30d. Other shared windows (1h, 24h and all) fall back to `last 500`, which stays selected while the panel follows its own count. A calendar tab hands the view back to the shared window. The panel header names the count, with the date it reaches back to behind its info hint. It is read-only and scoped to the selected workspace; the aggregate view shows the usual placeholder. It builds HTML with `el()` and the radar with inline SVG. The layout keeps its ranking table in an `overflow-x` box and stacks the detail column under the ranking at phone width.
 
 ### 1.1 Agent profile radar
 
@@ -107,7 +108,8 @@ with no median subtracted.
 - The legend's reference key names the chart's basis: **Expected (tier/size)**
   when every axis is expectation-adjusted, **Expected / fleet median** when the
   chart mixes the two kinds, and **Fleet median** when none is. The plot's
-  accessible name says the same.
+  accessible name says the same. When an axis has no data, the legend also
+  shows **No data (no marker)**; a radar with every axis scored has no such key.
 - Roles with fewer than five scored terms add count-valued **Shown, not
   scored** axes, stopping at five. The fixed preference order is unclassified
   rework/regressions, dropped initiative, unknown origin, infrastructure
@@ -137,9 +139,10 @@ with no median subtracted.
   their other observed terms remain available. An explicitly unmeasured
   missed-scope-block source is also a gap. Unsupported rates never enter the
   fleet reference. If no fleet rate is supported, that axis has no comparison.
-  Missing vertices use hollow markers at the outer guide, with the reason in
-  their disclosure; these markers have no radial value. Lines connect only
-  adjacent available vertices and incomplete polygons have no fill.
+  Missing vertices have no marker, on the rim or the centre, so a gap never
+  reads as a best or worst value. Their spoke is dotted, their numbered endpoint
+  is the hover and focus target, and the reason sits in that disclosure. Lines
+  connect only adjacent available vertices and incomplete polygons have no fill.
 - Numbered spokes map to full axis labels beneath the plot at narrow widths.
   Hovering a vertex or its numbered endpoint, focusing or clicking it
   discloses one line for that axis: its term, the agent's rate per 100
@@ -773,7 +776,7 @@ One `AgentFacts` scan per workspace serves all three roles and the attribution s
 It reads at most 90 days back. `all` is served as 90 days, so the scan stays bounded however old the workspace gets.
 
 Since [ORB-24423], per-task facts are also stored between scans in
-`crates/orbit-core/src/application/agents/facts/stored.rs`. A terminal task with
+`crates/orbit-core/src/app/agent/fact/stored.rs`. A terminal task with
 no open attempt can reuse its row only when the format, batched history/comment
 stamps, envelope, runs, failed settlements and its own pulled claims still match.
 Open tasks and unreadable sources are recomputed; cross-task judgment still runs
@@ -834,12 +837,12 @@ Tests follow the repository rules: behavior at public boundaries, no copy-matchi
 | Track | Scope | Delivery | Current seams |
 |---|---|---|---|
 | A | This design | Draft; no separate owner-approval record found | `docs/design/agent-scorecards/` |
-| B | Core scan, one-owner attribution, shared score, role registry and API | Landed [ORB-16952]; Orchestrators later removed by [ORB-23582] | `crates/orbit-core/src/application/agents/`, `crates/orbit-web/src/api/agents.rs` |
+| B | Core scan, one-owner attribution, shared score, role registry and API | Landed [ORB-16952]; Orchestrators later removed by [ORB-23582] | `crates/orbit-core/src/app/agent/`, `crates/orbit-web/src/api/agents.rs` |
 | C | Agents destination, routing and shared dashboard renderer | Landed [ORB-16953] | `crates/orbit-web/assets/dashboard/js/agents.js`, `crates/orbit-web/assets/dashboard/css/agents.css` |
-| D | Implementers role | Landed [ORB-16954]; original cost/tier panel removed by [ORB-17736] | `crates/orbit-core/src/application/agents/roles/implementers/` |
-| E | Reviewers role, false rejects, provisional banner and outcome panel | Landed [ORB-16955] | `crates/orbit-core/src/application/agents/roles/reviewers.rs`, `crates/orbit-web/assets/dashboard/js/agents-reviewers.js` |
-| F | Pilots role, pilot evidence and calibration panel | Landed [ORB-16956] | `crates/orbit-core/src/application/agents/roles/pilots.rs`, `crates/orbit-core/src/application/codebase/pilot/**`, `crates/orbit-web/assets/dashboard/js/agents-pilots.js` |
-| G | CLI and MCP scorecards | Landed [ORB-16957]; orchestrator aliases later removed by [ORB-23582] | `crates/orbit-cli/src/command/agents.rs`, `crates/orbit-tools/src/builtin/orbit/agents.rs` |
+| D | Implementers role | Landed [ORB-16954]; original cost/tier panel removed by [ORB-17736] | `crates/orbit-core/src/app/agent/role/implementer/` |
+| E | Reviewers role, false rejects, provisional banner and outcome panel | Landed [ORB-16955] | `crates/orbit-core/src/app/agent/role/reviewers.rs`, `crates/orbit-web/assets/dashboard/js/agents-reviewers.js` |
+| F | Pilots role, pilot evidence and calibration panel | Landed [ORB-16956] | `crates/orbit-core/src/app/agent/role/pilots.rs`, `crates/orbit-core/src/app/codebase/pilot/**`, `crates/orbit-web/assets/dashboard/js/agents-pilots.js` |
+| G | CLI and MCP scorecards | Landed [ORB-16957]; orchestrator aliases later removed by [ORB-23582] | `crates/orbit-cli/src/command/agents/`, `crates/orbit-tools/src/builtin/orbit/agents.rs` |
 
 ```
 A ── B ── C ─┬─ D

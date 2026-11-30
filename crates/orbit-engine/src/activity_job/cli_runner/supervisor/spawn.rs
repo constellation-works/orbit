@@ -1,12 +1,11 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
 use orbit_common::process::build_budget::{WAIT_DIRECTORY_ENV, read_waits};
 use orbit_common::process::stopped_descendants::StoppedDescendant;
 use orbit_common::process::supervisor::{
     Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::super::super::dispatcher::ResolvedSandbox;
 use super::super::spawn::{SpawnError, SpawnedChild, spawn_child_with_optional_sandbox};
@@ -15,15 +14,6 @@ use super::capture::{
     finish_captured_output,
 };
 use super::output::{OutputLineContext, TracedCaptureSink};
-
-type SpawnOutput = (
-    CapturedOutput,
-    CapturedOutput,
-    Option<i32>,
-    Duration,
-    bool,
-    bool,
-);
 
 /// Newest stdout bytes a progress sample carries. Large enough for one
 /// provider event holding a long assistant message.
@@ -39,18 +29,14 @@ thread_local! {
     static FIXTURE_DRAIN_BUDGET: std::cell::Cell<Duration> = const { std::cell::Cell::new(OUTPUT_DRAIN_BUDGET) };
 }
 
-/// Bound escaped-pipe cleanup in stdin fixtures without changing the production guard.
-#[cfg(test)]
-pub(super) fn with_output_drain_budget<T>(budget: Duration, operation: impl FnOnce() -> T) -> T {
-    struct Restore(Duration);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            FIXTURE_DRAIN_BUDGET.with(|slot| slot.set(self.0));
-        }
-    }
-    let _restore = Restore(FIXTURE_DRAIN_BUDGET.with(|slot| slot.replace(budget)));
-    operation()
-}
+type SpawnOutput = (
+    CapturedOutput,
+    CapturedOutput,
+    Option<i32>,
+    Duration,
+    bool,
+    bool,
+);
 
 /// Samples a running child's stdout every `interval` until it exits, so a
 /// long invocation is observable before it finishes.
@@ -105,10 +91,24 @@ pub(in crate::activity_job::cli_runner) struct SpawnWithTimeoutRequest<'a> {
     pub(in crate::activity_job::cli_runner) stall_window: Option<Duration>,
 }
 
+/// Bound escaped-pipe cleanup in stdin fixtures without changing the production guard.
+#[cfg(test)]
+pub(super) fn with_output_drain_budget<T>(budget: Duration, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Duration);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FIXTURE_DRAIN_BUDGET.with(|slot| slot.set(self.0));
+        }
+    }
+    let _restore = Restore(FIXTURE_DRAIN_BUDGET.with(|slot| slot.replace(budget)));
+    operation()
+}
+
 /// Spawn the child [`spawn_with_timeout`] will supervise. A caller that needs
 /// the child before supervision starts (the orchestrator takes the Linux
 /// post-run guard off it) spawns here and passes it as `spawned_child`.
 pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
+    process_env: &orbit_common::Env,
     program: &str,
     args: &[String],
     env: &[(String, String)],
@@ -116,15 +116,15 @@ pub(in crate::activity_job::cli_runner) fn spawn_for_supervision(
     sandbox: Option<&ResolvedSandbox>,
     provider: &str,
 ) -> Result<SpawnedChild, SpawnError> {
-    spawn_child_with_optional_sandbox(program, args, env, cwd, sandbox, provider).map_err(|err| {
-        SpawnError {
+    spawn_child_with_optional_sandbox(process_env, program, args, env, cwd, sandbox, provider)
+        .map_err(|err| SpawnError {
             permanent: err.permanent,
             message: format!("spawn {program}: {}", err.message),
-        }
-    })
+        })
 }
 
 pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
+    process_env: &orbit_common::Env,
     request: SpawnWithTimeoutRequest<'_>,
 ) -> Result<SpawnOutput, SpawnError> {
     let SpawnWithTimeoutRequest {
@@ -148,7 +148,15 @@ pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
     let deadline_start = supervision_now();
     let spawned = match spawned_child {
         Some(spawned) => spawned,
-        None => spawn_for_supervision(program, args, env, cwd, sandbox, trace.provider)?,
+        None => spawn_for_supervision(
+            process_env,
+            program,
+            args,
+            env,
+            cwd,
+            sandbox,
+            trace.provider,
+        )?,
     };
     // The mount plan outlives supervision, which reaps the child (or kills
     // and reaps it on unwind) before returning.
@@ -163,7 +171,8 @@ pub(in crate::activity_job::cli_runner) fn spawn_with_timeout(
         Stdin::Null
     };
 
-    let output_limit = output_capture_limit.unwrap_or_else(default_output_capture_limit);
+    let output_limit =
+        output_capture_limit.unwrap_or_else(|| default_output_capture_limit(process_env));
     let stdout_buf = Arc::new(Mutex::new(RollingOutputCapture::new(output_limit)));
     let stderr_buf = Arc::new(Mutex::new(RollingOutputCapture::new(output_limit)));
     let dispatch = tracing::dispatcher::get_default(Clone::clone);

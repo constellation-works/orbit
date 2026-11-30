@@ -1,9 +1,10 @@
 //! A drain does not re-admit a task whose own leaf failed at job load.
 
 use chrono::{Duration, Utc};
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_store::V2AuditEventInsertParams;
-use orbit_store::contracts::{JobRunStepParams, JobRunStoreBackend};
+use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{ChildDispatch, JobRunState, JobTargetType, PipelineState};
 use serde_json::json;
 
@@ -13,8 +14,8 @@ use super::{
 
 const LOAD_ERROR: &str = "invalid input: script manifest .orbit/resources/scripts/fixture.yaml: entry 'scripts/missing.mjs' does not resolve to a regular file inside the workspace";
 
-fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<dyn JobRunStoreBackend> {
-    orbit_store::compose::workspace_job_run_store(
+fn jobs(runtime: &OrbitRuntime) -> std::sync::Arc<JobRuns> {
+    orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     )
@@ -38,12 +39,12 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
             None,
         )
         .unwrap();
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
+    )
+    .unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     let now = Utc::now();
@@ -79,7 +80,9 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
     if !at_load {
         record_started_step(runtime, &run.run_id, "commit");
     }
-    let mut state = runtime.read_run_state(drain).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(runtime, drain)
+        .unwrap()
+        .unwrap();
     state.record_child_dispatch(ChildDispatch::submitted(
         run.run_id.clone(),
         "task_auto_pipeline".into(),
@@ -88,7 +91,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         false,
         now,
     ));
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, drain, &state).unwrap();
     run.run_id.to_string()
 }
 
@@ -271,9 +274,9 @@ fn readiness_reports_a_load_failed_leaf_as_held_not_ready() {
     );
     let leaf = failed_leaf(&runtime, &drain, &held.id, true);
 
-    let readiness = runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .expect("readiness");
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], None, 50, &[])
+            .expect("readiness");
     let held_entry = readiness_task(&readiness, &held.id);
     assert_eq!(held_entry["eligible"], false, "{readiness}");
     assert_eq!(held_entry["reason"], "leaf_load_failed", "{readiness}");

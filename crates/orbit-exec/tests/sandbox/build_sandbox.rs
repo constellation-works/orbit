@@ -1,120 +1,4 @@
 //! Exported build phase and capped log boundaries.
-use orbit_exec::BuildLog;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use orbit_exec::{
-    BuildPhaseEnd, BuildPhaseNetwork, BuildPhaseRequest, BuildSandboxSpec, run_build_phase,
-};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::time::Duration;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn path_env() -> Vec<(String, String)> {
-    vec![("PATH".to_string(), "/usr/bin:/bin".to_string())]
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn build_sandbox_available(test: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let probe = orbit_exec::probe_bwrap();
-        if !probe.available {
-            orbit_exec::report_bwrap_deferral(test, &probe.detail);
-            return false;
-        }
-    }
-    #[cfg(target_os = "macos")]
-    if !orbit_exec::macos_sandbox_test_guard(test) {
-        return false;
-    }
-    true
-}
-
-/// The log keeps the first and last half of its cap whatever the chunking,
-/// so a runaway build cannot grow it and the failure at the end survives.
-#[test]
-fn the_build_log_keeps_its_head_and_tail_under_any_chunking() {
-    let output: Vec<u8> = (0..1000u32)
-        .flat_map(|n| format!("{n:04}\n").into_bytes())
-        .collect();
-    for chunk in [1, 3, 7, 64, 5000] {
-        let mut log = BuildLog::with_cap(100);
-        for piece in output.chunks(chunk) {
-            log.push(piece);
-        }
-        let rendered = String::from_utf8(log.render()).expect("utf8");
-        assert!(
-            rendered.starts_with("0000\n0001\n"),
-            "chunk {chunk}: {rendered}"
-        );
-        assert!(
-            rendered.ends_with("0998\n0999\n"),
-            "chunk {chunk}: {rendered}"
-        );
-        assert!(
-            rendered.contains(&format!(
-                "{} bytes of build output elided",
-                output.len() - 100
-            )),
-            "chunk {chunk}: {rendered}"
-        );
-    }
-    let mut small = BuildLog::with_cap(100);
-    small.push(b"short");
-    assert_eq!(small.render(), b"short");
-}
-
-/// The phase sees only the environment it was given, and cannot dump core.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn a_phase_gets_only_its_environment_and_no_core_dumps() {
-    if !build_sandbox_available("a_phase_gets_only_its_environment_and_no_core_dumps") {
-        return;
-    }
-    if super::audit_support::run_isolated(
-        "build_sandbox::a_phase_gets_only_its_environment_and_no_core_dumps",
-    ) {
-        return;
-    }
-    let dir = tempfile::tempdir().expect("tempdir");
-    let cwd_dir = tempfile::tempdir().expect("working directory");
-    let cwd = cwd_dir
-        .path()
-        .canonicalize()
-        .expect("physical working directory");
-    let _ambient = orbit_common::test_env::scoped([("ORBIT_BUILD_AMBIENT_PROBE", Some("leaked"))]);
-    let env = path_env();
-    let mut log = BuildLog::default();
-    let argv = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        "pwd; env; echo core=$(ulimit -c)".to_string(),
-    ];
-    let readable = vec![cwd.clone()];
-    let build_dir = dir.path().canonicalize().expect("physical build directory");
-    let request = BuildPhaseRequest {
-        sandbox: BuildSandboxSpec {
-            build_dir: &build_dir,
-            readable: &readable,
-            home: None,
-            network: BuildPhaseNetwork::None,
-        },
-        argv: &argv,
-        env: &env,
-        cwd: &cwd,
-        timeout: Duration::from_secs(20),
-        build_dir_cap_bytes: u64::MAX,
-    };
-    let end = run_build_phase(&request, &mut log).expect("run");
-    assert_eq!(end, BuildPhaseEnd::Exited(0));
-    let output = String::from_utf8_lossy(&log.render()).into_owned();
-    assert_eq!(
-        output.lines().next(),
-        Some(cwd.to_str().expect("utf8 cwd")),
-        "a phase must honor its requested cwd"
-    );
-    assert!(!output.contains("ORBIT_BUILD_AMBIENT_PROBE"), "{output}");
-    assert!(output.contains("core=0"), "{output}");
-}
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -172,6 +56,7 @@ mod macos {
         let env = Vec::new();
 
         let error = run_build_phase(
+            &orbit_common::Env::capture(),
             &request(&build_dir, BuildPhaseNetwork::Https, &argv, &env),
             &mut BuildLog::default(),
         )
@@ -189,6 +74,7 @@ mod macos {
     #[test]
     fn an_offline_phase_reaches_only_its_build_directory() {
         if !orbit_exec::macos_sandbox_test_guard(
+            &orbit_common::Env::capture(),
             "an_offline_phase_reaches_only_its_build_directory",
         ) {
             return;
@@ -216,6 +102,7 @@ mod macos {
         let mut log = BuildLog::default();
 
         let end = run_build_phase(
+            &orbit_common::Env::capture(),
             &request(&build_dir, BuildPhaseNetwork::None, &argv, &env),
             &mut log,
         )
@@ -242,219 +129,6 @@ mod macos {
             "a write beside the build directory landed"
         );
     }
-}
-
-/// The host size walk cannot count an outside file reachable only through a
-/// symlink. A zero cap exposes any such traversal through the public phase.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn build_directory_size_does_not_follow_symlinks() {
-    if !build_sandbox_available("build_directory_size_does_not_follow_symlinks") {
-        return;
-    }
-    let dir = tempfile::tempdir().expect("build dir");
-    let outside = tempfile::tempdir().expect("outside dir");
-    std::fs::write(outside.path().join("large"), [0u8; 16]).expect("outside file");
-    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).expect("symlink");
-    let build_dir = dir.path().canonicalize().expect("physical build dir");
-    let argv = vec!["/usr/bin/true".to_string()];
-    let request = BuildPhaseRequest {
-        sandbox: BuildSandboxSpec {
-            build_dir: &build_dir,
-            readable: &[],
-            home: None,
-            network: BuildPhaseNetwork::None,
-        },
-        argv: &argv,
-        env: &[],
-        cwd: &build_dir,
-        timeout: Duration::from_secs(20),
-        build_dir_cap_bytes: 0,
-    };
-    let end = run_build_phase(&request, &mut BuildLog::default()).expect("run the phase");
-    assert_eq!(
-        end,
-        BuildPhaseEnd::Exited(0),
-        "an outside file reachable only through a symlink is not part of the build directory"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn script_grants_cannot_override_state_or_git_protections() {
-    use orbit_exec::{ScriptSandboxSpec, compile_linux_script_argv};
-    use std::fs;
-
-    let dir = tempfile::tempdir().expect("fixture");
-    let cwd = dir.path().join("work");
-    let state = cwd.join(".orbit");
-    let global = dir.path().join("global");
-    let output = dir.path().join("output");
-    let scratch = dir.path().join("scratch");
-    for path in [&cwd, &state, &global, &output, &scratch, &cwd.join(".git")] {
-        fs::create_dir_all(path).expect("fixture directory");
-    }
-    let masked = vec![state.clone(), global.clone()];
-    let writable = vec![dir.path().to_path_buf(), cwd.clone(), output.clone()];
-    let spec = ScriptSandboxSpec {
-        cwd: &cwd,
-        cwd_writable: true,
-        scratch: &scratch,
-        readable: &[],
-        writable: &writable,
-        masked: &masked,
-        home: None,
-        inputs: &[],
-        network: orbit_exec::ScriptSandboxNetwork::None,
-    };
-    let args =
-        compile_linux_script_argv(&spec, &[], &["/bin/true".into()]).expect("compile profile");
-    let bind = |flag: &str, path: &std::path::Path| {
-        let path = path.to_str().expect("path");
-        args.windows(2)
-            .rposition(|pair| pair[0] == flag && pair[1] == path)
-            .expect("mount")
-    };
-    let last_grant = bind("--bind", &output)
-        .max(bind("--bind", &cwd))
-        .max(bind("--bind", dir.path()));
-    for path in [&state, &global] {
-        assert!(
-            bind("--tmpfs", path) > last_grant,
-            "state mask must win over every grant"
-        );
-    }
-    assert!(
-        bind("--ro-bind", &cwd.join(".git")) > last_grant,
-        "Git metadata must stay read-only"
-    );
-
-    let enclosing_mask = vec![dir.path().to_path_buf()];
-    let spec = ScriptSandboxSpec {
-        masked: &enclosing_mask,
-        ..spec
-    };
-    assert!(
-        compile_linux_script_argv(&spec, &[], &["/bin/true".into()]).is_err(),
-        "a grant must not expose an enclosing state tree"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn script_read_grants_cannot_expose_enclosing_state() {
-    use orbit_exec::{ScriptSandboxSpec, compile_linux_script_argv};
-    use std::fs;
-
-    let dir = tempfile::tempdir().expect("fixture");
-    let workspace = dir.path().join("workspace");
-    let state = workspace.join(".orbit");
-    let cwd = state.join("state/worktrees/run");
-    let sibling = state.join("state/tasks");
-    let other = dir.path().join("other");
-    let scratch = dir.path().join("scratch");
-    for path in [&cwd, &sibling, &other, &scratch] {
-        fs::create_dir_all(path).expect("fixture directory");
-    }
-    let alias = dir.path().join("workspace-alias");
-    std::os::unix::fs::symlink(&workspace, &alias).expect("alias");
-    let masked = vec![state.clone()];
-    let compile = |readable: &[std::path::PathBuf]| {
-        let spec = ScriptSandboxSpec {
-            cwd: &cwd,
-            cwd_writable: true,
-            scratch: &scratch,
-            readable,
-            writable: &[],
-            masked: &masked,
-            home: None,
-            inputs: &[],
-            network: orbit_exec::ScriptSandboxNetwork::None,
-        };
-        compile_linux_script_argv(&spec, &[], &["/bin/true".into()])
-    };
-    for root in [&workspace, &alias, &state, &sibling] {
-        assert!(
-            compile(std::slice::from_ref(root)).is_err(),
-            "read root {} must not expose the enclosing state tree",
-            root.display()
-        );
-    }
-    let args = compile(&[other.clone(), cwd.join("sub")]).expect("unrelated read root");
-    let other = other.to_str().expect("path");
-    assert!(
-        args.windows(3)
-            .any(|triple| triple[0] == "--ro-bind" && triple[1] == other && triple[2] == other),
-        "an unrelated read root stays bound"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn script_profile_preserves_masks_with_overlapping_grant() {
-    use orbit_exec::{ScriptRunEnd, ScriptSandboxRequest, ScriptSandboxSpec, run_script_sandboxed};
-    use std::fs;
-
-    if !build_sandbox_available("script_profile_preserves_masks_with_overlapping_grant") {
-        return;
-    }
-    let dir = tempfile::tempdir().expect("fixture");
-    let cwd = dir.path().join("work");
-    let state = cwd.join(".orbit");
-    let git = cwd.join(".git");
-    let global = dir.path().join("global");
-    let output = dir.path().join("output");
-    let scratch = dir.path().join("scratch");
-    for path in [&state, &git, &global, &output, &scratch] {
-        fs::create_dir_all(path).expect("fixture directory");
-    }
-    for name in orbit_exec::SCRIPT_SCRATCH_DIRS {
-        fs::create_dir_all(scratch.join(name)).expect("scratch directory");
-    }
-    fs::write(state.join("secret"), "secret").expect("state");
-    fs::write(global.join("secret"), "secret").expect("global");
-    let masked = vec![state.clone(), global.clone()];
-    let writable = vec![dir.path().to_path_buf(), cwd.clone(), output.clone()];
-    let script = format!(
-        "test ! -e '{}/secret' && test ! -e '{}/secret' && ! touch '{}/new' && echo ok > '{}/result'",
-        state.display(),
-        global.display(),
-        git.display(),
-        output.display()
-    );
-    let argv = vec!["/bin/sh".into(), "-c".into(), script];
-    let run = run_script_sandboxed(ScriptSandboxRequest {
-        sandbox: ScriptSandboxSpec {
-            cwd: &cwd,
-            cwd_writable: true,
-            scratch: &scratch,
-            readable: &[],
-            writable: &writable,
-            masked: &masked,
-            home: None,
-            inputs: &[],
-            network: orbit_exec::ScriptSandboxNetwork::None,
-        },
-        argv: &argv,
-        env: &[],
-        launcher: &[],
-        launcher_env: &[],
-        stdin: vec![],
-        timeout: Duration::from_secs(20),
-        scratch_cap_bytes: u64::MAX,
-    })
-    .expect("run script");
-    assert_eq!(
-        run.end,
-        ScriptRunEnd::Exited(0),
-        "{}",
-        String::from_utf8_lossy(&run.log)
-    );
-    assert_eq!(
-        fs::read_to_string(output.join("result")).expect("output"),
-        "ok\n"
-    );
-    assert!(!git.join("new").exists());
 }
 
 /// A script in a linked worktree reads the repository's Git metadata, which
@@ -536,12 +210,14 @@ mod script_linked_worktree {
             .canonicalize()
             .expect("common directory");
         let gitdir = common.join("worktrees").join("worktree");
+        let worktree = worktree.canonicalize().expect("worktree");
+        let scratch = scratch.canonicalize().expect("scratch");
         LinkedWorktree {
-            worktree: worktree.canonicalize().expect("worktree"),
+            _temp: temp,
+            worktree,
             common,
             gitdir,
-            scratch: scratch.canonicalize().expect("scratch"),
-            _temp: temp,
+            scratch,
         }
     }
 
@@ -566,8 +242,13 @@ mod script_linked_worktree {
             inputs: &[],
             network: orbit_exec::ScriptSandboxNetwork::None,
         };
-        let argv = compile_linux_script_argv(&spec, &[], &["/usr/bin/true".to_string()])
-            .expect("compile profile");
+        let argv = compile_linux_script_argv(
+            &orbit_common::Env::capture(),
+            &spec,
+            &[],
+            &["/usr/bin/true".to_string()],
+        )
+        .expect("compile profile");
         let pointer_at = ro_bind_at(&argv, &fixture.worktree.join(".git"))
             .expect("the worktree Git pointer is bound read-only");
         let cwd = fixture.worktree.display().to_string();
@@ -654,7 +335,8 @@ mod script_linked_worktree {
             timeout: Duration::from_secs(60),
             scratch_cap_bytes: 64 * 1024 * 1024,
         };
-        let run = run_script_sandboxed(request).expect("run the script");
+        let run =
+            run_script_sandboxed(&orbit_common::Env::capture(), request).expect("run the script");
         assert_eq!(
             run.end,
             ScriptRunEnd::Exited(0),
@@ -680,6 +362,360 @@ mod script_linked_worktree {
             "the common Git config is unchanged"
         );
     }
+}
+
+use orbit_exec::BuildLog;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use orbit_exec::{
+    BuildPhaseEnd, BuildPhaseNetwork, BuildPhaseRequest, BuildSandboxSpec, run_build_phase,
+};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Duration;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn path_env() -> Vec<(String, String)> {
+    vec![("PATH".to_string(), "/usr/bin:/bin".to_string())]
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn build_sandbox_available(test: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let probe = orbit_exec::probe_bwrap();
+        if !probe.available {
+            orbit_exec::report_bwrap_deferral(test, &probe.detail);
+            return false;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if !orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), test) {
+        return false;
+    }
+    true
+}
+
+/// The log keeps the first and last half of its cap whatever the chunking,
+/// so a runaway build cannot grow it and the failure at the end survives.
+#[test]
+fn the_build_log_keeps_its_head_and_tail_under_any_chunking() {
+    let output: Vec<u8> = (0..1000u32)
+        .flat_map(|n| format!("{n:04}\n").into_bytes())
+        .collect();
+    for chunk in [1, 3, 7, 64, 5000] {
+        let mut log = BuildLog::with_cap(100);
+        for piece in output.chunks(chunk) {
+            log.push(piece);
+        }
+        let rendered = String::from_utf8(log.render()).expect("utf8");
+        assert!(
+            rendered.starts_with("0000\n0001\n"),
+            "chunk {chunk}: {rendered}"
+        );
+        assert!(
+            rendered.ends_with("0998\n0999\n"),
+            "chunk {chunk}: {rendered}"
+        );
+        assert!(
+            rendered.contains(&format!(
+                "{} bytes of build output elided",
+                output.len() - 100
+            )),
+            "chunk {chunk}: {rendered}"
+        );
+    }
+    let mut small = BuildLog::with_cap(100);
+    small.push(b"short");
+    assert_eq!(small.render(), b"short");
+}
+
+/// The phase sees only the environment it was given, and cannot dump core.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_phase_gets_only_its_environment_and_no_core_dumps() {
+    if !build_sandbox_available("a_phase_gets_only_its_environment_and_no_core_dumps") {
+        return;
+    }
+    if super::audit_support::run_isolated(
+        "build_sandbox::a_phase_gets_only_its_environment_and_no_core_dumps",
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cwd_dir = tempfile::tempdir().expect("working directory");
+    let cwd = cwd_dir
+        .path()
+        .canonicalize()
+        .expect("physical working directory");
+    let _ambient = orbit_common::test_env::scoped([("ORBIT_BUILD_AMBIENT_PROBE", Some("leaked"))]);
+    let env = path_env();
+    let mut log = BuildLog::default();
+    let argv = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
+        "pwd; env; echo core=$(ulimit -c)".to_string(),
+    ];
+    let readable = vec![cwd.clone()];
+    let build_dir = dir.path().canonicalize().expect("physical build directory");
+    let request = BuildPhaseRequest {
+        sandbox: BuildSandboxSpec {
+            build_dir: &build_dir,
+            readable: &readable,
+            home: None,
+            network: BuildPhaseNetwork::None,
+        },
+        argv: &argv,
+        env: &env,
+        cwd: &cwd,
+        timeout: Duration::from_secs(20),
+        build_dir_cap_bytes: u64::MAX,
+    };
+    let end = run_build_phase(&orbit_common::Env::capture(), &request, &mut log).expect("run");
+    assert_eq!(end, BuildPhaseEnd::Exited(0));
+    let output = String::from_utf8_lossy(&log.render()).into_owned();
+    assert_eq!(
+        output.lines().next(),
+        Some(cwd.to_str().expect("utf8 cwd")),
+        "a phase must honor its requested cwd"
+    );
+    assert!(!output.contains("ORBIT_BUILD_AMBIENT_PROBE"), "{output}");
+    assert!(output.contains("core=0"), "{output}");
+}
+
+/// The host size walk cannot count an outside file reachable only through a
+/// symlink. A zero cap exposes any such traversal through the public phase.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn build_directory_size_does_not_follow_symlinks() {
+    if !build_sandbox_available("build_directory_size_does_not_follow_symlinks") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("build dir");
+    let outside = tempfile::tempdir().expect("outside dir");
+    std::fs::write(outside.path().join("large"), [0u8; 16]).expect("outside file");
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).expect("symlink");
+    let build_dir = dir.path().canonicalize().expect("physical build dir");
+    let argv = vec!["/usr/bin/true".to_string()];
+    let request = BuildPhaseRequest {
+        sandbox: BuildSandboxSpec {
+            build_dir: &build_dir,
+            readable: &[],
+            home: None,
+            network: BuildPhaseNetwork::None,
+        },
+        argv: &argv,
+        env: &[],
+        cwd: &build_dir,
+        timeout: Duration::from_secs(20),
+        build_dir_cap_bytes: 0,
+    };
+    let end = run_build_phase(
+        &orbit_common::Env::capture(),
+        &request,
+        &mut BuildLog::default(),
+    )
+    .expect("run the phase");
+    assert_eq!(
+        end,
+        BuildPhaseEnd::Exited(0),
+        "an outside file reachable only through a symlink is not part of the build directory"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn script_grants_cannot_override_state_or_git_protections() {
+    use orbit_exec::{ScriptSandboxSpec, compile_linux_script_argv};
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let cwd = dir.path().join("work");
+    let state = cwd.join(".orbit");
+    let global = dir.path().join("global");
+    let output = dir.path().join("output");
+    let scratch = dir.path().join("scratch");
+    for path in [&cwd, &state, &global, &output, &scratch, &cwd.join(".git")] {
+        fs::create_dir_all(path).expect("fixture directory");
+    }
+    let masked = vec![state.clone(), global.clone()];
+    let writable = vec![dir.path().to_path_buf(), cwd.clone(), output.clone()];
+    let spec = ScriptSandboxSpec {
+        cwd: &cwd,
+        cwd_writable: true,
+        scratch: &scratch,
+        readable: &[],
+        writable: &writable,
+        masked: &masked,
+        home: None,
+        inputs: &[],
+        network: orbit_exec::ScriptSandboxNetwork::None,
+    };
+    let args = compile_linux_script_argv(
+        &orbit_common::Env::capture(),
+        &spec,
+        &[],
+        &["/bin/true".into()],
+    )
+    .expect("compile profile");
+    let bind = |flag: &str, path: &std::path::Path| {
+        let path = path.to_str().expect("path");
+        args.windows(2)
+            .rposition(|pair| pair[0] == flag && pair[1] == path)
+            .expect("mount")
+    };
+    let last_grant = bind("--bind", &output)
+        .max(bind("--bind", &cwd))
+        .max(bind("--bind", dir.path()));
+    for path in [&state, &global] {
+        assert!(
+            bind("--tmpfs", path) > last_grant,
+            "state mask must win over every grant"
+        );
+    }
+    assert!(
+        bind("--ro-bind", &cwd.join(".git")) > last_grant,
+        "Git metadata must stay read-only"
+    );
+
+    let enclosing_mask = vec![dir.path().to_path_buf()];
+    let spec = ScriptSandboxSpec {
+        masked: &enclosing_mask,
+        ..spec
+    };
+    assert!(
+        compile_linux_script_argv(
+            &orbit_common::Env::capture(),
+            &spec,
+            &[],
+            &["/bin/true".into()]
+        )
+        .is_err(),
+        "a grant must not expose an enclosing state tree"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn script_read_grants_cannot_expose_enclosing_state() {
+    use orbit_exec::{ScriptSandboxSpec, compile_linux_script_argv};
+    use std::fs;
+
+    let dir = tempfile::tempdir().expect("fixture");
+    let workspace = dir.path().join("workspace");
+    let state = workspace.join(".orbit");
+    let cwd = state.join("state/worktrees/run");
+    let sibling = state.join("state/tasks");
+    let other = dir.path().join("other");
+    let scratch = dir.path().join("scratch");
+    for path in [&cwd, &sibling, &other, &scratch] {
+        fs::create_dir_all(path).expect("fixture directory");
+    }
+    let alias = dir.path().join("workspace-alias");
+    std::os::unix::fs::symlink(&workspace, &alias).expect("alias");
+    let masked = vec![state.clone()];
+    let compile = |readable: &[std::path::PathBuf]| {
+        let spec = ScriptSandboxSpec {
+            cwd: &cwd,
+            cwd_writable: true,
+            scratch: &scratch,
+            readable,
+            writable: &[],
+            masked: &masked,
+            home: None,
+            inputs: &[],
+            network: orbit_exec::ScriptSandboxNetwork::None,
+        };
+        compile_linux_script_argv(
+            &orbit_common::Env::capture(),
+            &spec,
+            &[],
+            &["/bin/true".into()],
+        )
+    };
+    for root in [&workspace, &alias, &state, &sibling] {
+        assert!(
+            compile(std::slice::from_ref(root)).is_err(),
+            "read root {} must not expose the enclosing state tree",
+            root.display()
+        );
+    }
+    let args = compile(&[other.clone(), cwd.join("sub")]).expect("unrelated read root");
+    let other = other.to_str().expect("path");
+    assert!(
+        args.windows(3)
+            .any(|triple| triple[0] == "--ro-bind" && triple[1] == other && triple[2] == other),
+        "an unrelated read root stays bound"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn script_profile_preserves_masks_with_overlapping_grant() {
+    use orbit_exec::{ScriptRunEnd, ScriptSandboxRequest, ScriptSandboxSpec, run_script_sandboxed};
+    use std::fs;
+
+    if !build_sandbox_available("script_profile_preserves_masks_with_overlapping_grant") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("fixture");
+    let cwd = dir.path().join("work");
+    let state = cwd.join(".orbit");
+    let git = cwd.join(".git");
+    let global = dir.path().join("global");
+    let output = dir.path().join("output");
+    let scratch = dir.path().join("scratch");
+    for path in [&state, &git, &global, &output, &scratch] {
+        fs::create_dir_all(path).expect("fixture directory");
+    }
+    for name in orbit_exec::SCRIPT_SCRATCH_DIRS {
+        fs::create_dir_all(scratch.join(name)).expect("scratch directory");
+    }
+    fs::write(state.join("secret"), "secret").expect("state");
+    fs::write(global.join("secret"), "secret").expect("global");
+    let masked = vec![state.clone(), global.clone()];
+    let writable = vec![dir.path().to_path_buf(), cwd.clone(), output.clone()];
+    let script = format!(
+        "test ! -e '{}/secret' && test ! -e '{}/secret' && ! touch '{}/new' && echo ok > '{}/result'",
+        state.display(),
+        global.display(),
+        git.display(),
+        output.display()
+    );
+    let argv = vec!["/bin/sh".into(), "-c".into(), script];
+    let run = run_script_sandboxed(
+        &orbit_common::Env::capture(),
+        ScriptSandboxRequest {
+            sandbox: ScriptSandboxSpec {
+                cwd: &cwd,
+                cwd_writable: true,
+                scratch: &scratch,
+                readable: &[],
+                writable: &writable,
+                masked: &masked,
+                home: None,
+                inputs: &[],
+                network: orbit_exec::ScriptSandboxNetwork::None,
+            },
+            argv: &argv,
+            env: &[],
+            launcher: &[],
+            launcher_env: &[],
+            stdin: vec![],
+            timeout: Duration::from_secs(20),
+            scratch_cap_bytes: u64::MAX,
+        },
+    )
+    .expect("run script");
+    assert_eq!(
+        run.end,
+        ScriptRunEnd::Exited(0),
+        "{}",
+        String::from_utf8_lossy(&run.log)
+    );
+    assert_eq!(
+        fs::read_to_string(output.join("result")).expect("output"),
+        "ok\n"
+    );
+    assert!(!git.join("new").exists());
 }
 
 /// The failing shape of a granted script whose read root is a file under the
@@ -759,16 +795,19 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
         global.display()
     );
     let argv = vec!["/bin/sh".into(), "-c".into(), script];
-    let run = run_script_sandboxed(ScriptSandboxRequest {
-        sandbox: spec,
-        argv: &argv,
-        env: &[],
-        launcher: &[],
-        launcher_env: &[],
-        stdin: vec![],
-        timeout: Duration::from_secs(20),
-        scratch_cap_bytes: u64::MAX,
-    })
+    let run = run_script_sandboxed(
+        &orbit_common::Env::capture(),
+        ScriptSandboxRequest {
+            sandbox: spec,
+            argv: &argv,
+            env: &[],
+            launcher: &[],
+            launcher_env: &[],
+            stdin: vec![],
+            timeout: Duration::from_secs(20),
+            scratch_cap_bytes: u64::MAX,
+        },
+    )
     .expect("run script");
     assert_eq!(
         run.end,
@@ -779,8 +818,13 @@ fn script_read_root_under_masked_global_root_starts_and_keeps_state_hidden() {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "tool-ran\n");
 
     fn compile_args(spec: &ScriptSandboxSpec<'_>) -> Vec<String> {
-        orbit_exec::compile_linux_script_argv(spec, &[], &["/bin/true".into()])
-            .expect("compile profile")
+        orbit_exec::compile_linux_script_argv(
+            &orbit_common::Env::capture(),
+            spec,
+            &[],
+            &["/bin/true".into()],
+        )
+        .expect("compile profile")
     }
 }
 
@@ -829,7 +873,13 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
         inputs: &inputs,
         network: orbit_exec::ScriptSandboxNetwork::None,
     };
-    let argv = compile_linux_script_argv(&spec, &[], &["/bin/true".into()]).expect("compile");
+    let argv = compile_linux_script_argv(
+        &orbit_common::Env::capture(),
+        &spec,
+        &[],
+        &["/bin/true".into()],
+    )
+    .expect("compile");
     let bound = argv.windows(3).any(|w| {
         w[0] == "--ro-bind"
             && w[1] == cwd.join("dist").display().to_string()
@@ -846,7 +896,13 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
             ..spec
         };
         assert!(
-            compile_linux_script_argv(&spec, &[], &["/bin/true".into()]).is_err(),
+            compile_linux_script_argv(
+                &orbit_common::Env::capture(),
+                &spec,
+                &[],
+                &["/bin/true".into()]
+            )
+            .is_err(),
             "input {} overlaps the masked state tree",
             exposing.display()
         );
@@ -861,16 +917,19 @@ fn script_inputs_are_read_only_at_in_and_never_expose_masked_state() {
                   && ! sh -c ': > /orbit-script/in/extra' 2>/dev/null \
                   && echo writes-refused";
     let argv = vec!["/bin/sh".into(), "-c".into(), script.to_string()];
-    let run = run_script_sandboxed(ScriptSandboxRequest {
-        sandbox: spec,
-        argv: &argv,
-        env: &path_env(),
-        launcher: &[],
-        launcher_env: &[],
-        stdin: vec![],
-        timeout: Duration::from_secs(20),
-        scratch_cap_bytes: u64::MAX,
-    })
+    let run = run_script_sandboxed(
+        &orbit_common::Env::capture(),
+        ScriptSandboxRequest {
+            sandbox: spec,
+            argv: &argv,
+            env: &path_env(),
+            launcher: &[],
+            launcher_env: &[],
+            stdin: vec![],
+            timeout: Duration::from_secs(20),
+            scratch_cap_bytes: u64::MAX,
+        },
+    )
     .expect("run script");
     assert_eq!(
         run.end,
@@ -926,6 +985,7 @@ fn script_network_grants_reach_only_what_they_allow() {
     };
     let compiled = |network| {
         orbit_exec::compile_linux_script_argv(
+            &orbit_common::Env::capture(),
             &ScriptSandboxSpec { network, ..spec },
             &[],
             &["/bin/true".into()],
@@ -1002,16 +1062,19 @@ fn script_network_grants_reach_only_what_they_allow() {
     );
     let argv = vec!["/bin/bash".to_string(), "-c".to_string(), script];
     let run = |network| {
-        let run = run_script_sandboxed(ScriptSandboxRequest {
-            sandbox: ScriptSandboxSpec { network, ..spec },
-            argv: &argv,
-            env: &path_env(),
-            launcher: &[],
-            launcher_env: &[],
-            stdin: vec![],
-            timeout: Duration::from_secs(30),
-            scratch_cap_bytes: u64::MAX,
-        })
+        let run = run_script_sandboxed(
+            &orbit_common::Env::capture(),
+            ScriptSandboxRequest {
+                sandbox: ScriptSandboxSpec { network, ..spec },
+                argv: &argv,
+                env: &path_env(),
+                launcher: &[],
+                launcher_env: &[],
+                stdin: vec![],
+                timeout: Duration::from_secs(30),
+                scratch_cap_bytes: u64::MAX,
+            },
+        )
         .expect("run script");
         assert_eq!(
             run.end,

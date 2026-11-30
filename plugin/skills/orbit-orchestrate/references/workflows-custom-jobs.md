@@ -2,26 +2,25 @@
 
 ## Custom jobs and resource overrides
 
-Use `orbit job show <id>` to inspect effective installed job definitions and
-the activity each step runs before changing them.
-Workspace resource overrides can shadow shipped global resources, so the
-binary's version alone does not prove which pipeline ran. `orbit workspace sync
---check` reports managed-resource drift; customized files are preserved for
+Before changing a job, inspect its effective installed definition and each
+step's activity with `orbit job show <id>`. Workspace resource overrides can
+shadow shipped global resources, so the binary version alone does not prove
+which pipeline ran. `orbit workspace sync
+--check` reports managed-resource drift; customized files are kept for
 deliberate reconciliation.
 
 A version 2 activity job uses `schemaVersion: 2`, `kind: Job`, `metadata.name`,
 and a `spec` with `default_input` and ordered `steps`. A simple step names an `id`, a
 `target: activity:<name>`, and `default_input`. Templates can reference
-`input.<name>` and `steps.<step-id>.output.<field>`. The shipped jobs demonstrate
-conditionals, loops, retries, and recovery activities. Copy an installed example
-that matches the intended operation; validate the effective catalog before
-submitting it.
+`input.<name>` and `steps.<step-id>.output.<field>`. Shipped jobs show
+conditionals, loops, retries and recovery activities. Copy an installed example
+matching the operation; validate the effective catalog before submitting.
 
-A routine can only target a job, not an activity directly.
+A routine can target only a job, not an activity.
 
-An agent step's brief, selected crew, filesystem profile, allowed tools, and
-completion envelope are separate contracts. A successful provider exit alone
-is insufficient when the step requires structured completion output. Keep
-required tools exact and minimal, and declare read-only filesystem profiles
-explicitly for inspection work. File meaningful failures rather than treating
-an empty/malformed agent response as successful completion.
+An agent step's brief, crew, filesystem profile, allowed tools and completion
+envelope are separate contracts. A successful provider exit is not enough when
+the step requires structured completion output. Keep required tools exact and
+minimal; declare read-only filesystem profiles explicitly for inspection work.
+File meaningful failures; an empty/malformed agent response is not successful
+completion.

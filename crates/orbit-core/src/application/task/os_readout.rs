@@ -1,11 +1,10 @@
 //! Host-local effective OS readouts, derived without changing task records.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ExecutorOsLimit, HostOs, Task, TaskOsRequirement};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::application::host_labels::{FleetLabelHost, label_placement_wait};

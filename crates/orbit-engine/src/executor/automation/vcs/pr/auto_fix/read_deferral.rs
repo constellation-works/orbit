@@ -24,12 +24,12 @@ use orbit_common::security::redaction::redact_all;
 use orbit_common::text::floor_char_boundary;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixReadDeferral, PrAutoFixReadReset};
 
-use crate::context::RuntimeHost;
-use crate::executor::automation::read_throttle::read_not_before;
-
 use super::super::super::checks::DeferredLogRead;
 use super::super::super::completion_deadline::now_ms;
 use super::{admission, ledger, verdict};
+use crate::context::RunLifecycle;
+use crate::executor::automation::read_throttle::read_not_before;
+use crate::executor::automation::vcs::operations::process::carry_read_hold;
 
 /// Waits one exact read may earn before completion stops holding.
 const MAX_THROTTLED_READ_WAITS: u64 = 3;
@@ -39,7 +39,7 @@ const MAX_DIAGNOSTIC_BYTES: usize = 2_048;
 /// the held stop when no wait fits: a completion mutation already ran, the
 /// read stayed throttled through every wait, or the not-before is past the
 /// original `deadline_ms` (`None` when completion has no wait budget).
-pub(in crate::executor::automation::vcs::pr) fn defer_throttled_read<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs::pr) fn defer_throttled_read<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
     pr_number: &str,
@@ -48,7 +48,8 @@ pub(in crate::executor::automation::vcs::pr) fn defer_throttled_read<H: RuntimeH
     mutated: bool,
 ) -> Result<u64, OrbitError> {
     let held = |why: &str| {
-        verdict::hold_auto_fix_stop(
+        carry_read_hold(
+            Some(&deferred.throttle),
             verdict::stopped(pr_number, &format!("{}; {why}", deferred.reason)),
             DeliveryRefusal::CheckEvidenceInconclusive,
         )
@@ -121,7 +122,7 @@ pub(in crate::executor::automation::vcs::pr) fn defer_throttled_read<H: RuntimeH
 /// The wait, in milliseconds, still owed to a wait this run lineage recorded
 /// for `head` before a poll reads its logs again, or `None` when none is
 /// owed. A recorded not-before at or past `deadline_ms` holds instead.
-pub(in crate::executor::automation::vcs::pr) fn owed_read_wait<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs::pr) fn owed_read_wait<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
     pr_number: &str,
@@ -155,7 +156,7 @@ pub(in crate::executor::automation::vcs::pr) fn owed_read_wait<H: RuntimeHost + 
 }
 
 /// This run lineage's recorded waits for `head` on the pull request.
-fn recorded<H: RuntimeHost + ?Sized>(
+fn recorded<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
     pr_number: &str,

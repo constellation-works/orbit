@@ -1,9 +1,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::credential_paths::non_empty_env_path;
-
 use super::sbpl_filter::{push_regex_escaped, push_regex_escaped_str, sbpl_escape};
+use crate::credential_paths::non_empty_env_path;
 
 pub(super) fn provider_state_dirs(
     home: Option<&OsStr>,
@@ -47,10 +46,10 @@ fn claude_state_dir(home: Option<&OsStr>, claude_config_dir: Option<&OsStr>) -> 
 /// auxiliary CLI outputs (e.g. `--debug-file`) at a sandbox-allowed path
 /// instead of the workspace, where `denyModify: .orbit/**` would block
 /// startup-time writes.
-pub fn claude_state_dir_from_env() -> Option<PathBuf> {
-    let claude_config_dir = std::env::var_os("CLAUDE_CONFIG_DIR");
-    let home = std::env::var_os("HOME");
-    claude_state_dir(home.as_deref(), claude_config_dir.as_deref())
+pub fn claude_state_dir_from_env(env: &orbit_common::Env) -> Option<PathBuf> {
+    let claude_config_dir = env.claude_config_dir();
+    let home = env.home();
+    claude_state_dir(home, claude_config_dir)
 }
 
 /// Gemini CLI and Antigravity CLI both write under `$HOME/.gemini`

@@ -29,11 +29,8 @@
 //! `final_recovery` or `owed_criteria` guidance: those stay on
 //! [`super::task_show_json`].
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
     Task, TaskStatus, is_valid_orb_task_id, ordered_external_refs_for_show, task_base_json,
 };
@@ -41,15 +38,28 @@ use orbit_types::workflow::{
     FINAL_RECOVERY_CREWS_CONFIG_KEY, FINAL_RECOVERY_CREWS_KEY, JobRunState,
 };
 use serde_json::{Map, Value, json};
-
-use crate::OrbitRuntime;
-use crate::application::task::{TaskAutomationPort, TaskJobPort};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
 use super::pull_request_links::PullRequestLinks;
 use super::record_json::{task_record_json, task_show_field_json_with_row};
 use super::screened::ScreenedTaskWrite;
 use super::{TaskOsReadout, TaskRow};
+use crate::OrbitRuntime;
+use crate::application::task::{TaskAutomationPort, TaskJobPort};
+
+const STATUS_ORDER: [TaskStatus; 9] = [
+    TaskStatus::InProgress,
+    TaskStatus::Review,
+    TaskStatus::Blocked,
+    TaskStatus::Proposed,
+    TaskStatus::Backlog,
+    TaskStatus::Someday,
+    TaskStatus::Done,
+    TaskStatus::Rejected,
+    TaskStatus::Archived,
+];
 
 /// Which existing write profile a surface serves. See the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +72,17 @@ pub enum TaskWriteResponsePolicy {
     Compact,
     /// Only the named show fields.
     Projected(TaskFieldProjection),
+}
+
+impl TaskWriteResponsePolicy {
+    /// The tool host's policy for a write: the requested projection
+    /// when one was supplied, otherwise [`Self::Compact`].
+    pub fn from_fields(fields: Option<&TaskFieldProjection>) -> Self {
+        match fields {
+            Some(projection) => Self::Projected(projection.clone()),
+            None => Self::Compact,
+        }
+    }
 }
 
 /// A caller's `fields`/`field` projection and its single-field shape.
@@ -84,17 +105,6 @@ impl TaskFieldProjection {
         Self {
             fields,
             keyed_single,
-        }
-    }
-}
-
-impl TaskWriteResponsePolicy {
-    /// The tool host's policy for a write: the requested projection
-    /// when one was supplied, otherwise [`Self::Compact`].
-    pub fn from_fields(fields: Option<&TaskFieldProjection>) -> Self {
-        match fields {
-            Some(projection) => Self::Projected(projection.clone()),
-            None => Self::Compact,
         }
     }
 }
@@ -177,6 +187,24 @@ impl TaskWriteMetadata {
     }
 }
 
+/// Workspace-wide reads a dashboard page already made for its rows, lent to
+/// the detail it bundles so one request reads each of them once. Every
+/// field left `None` is read by the detail itself, as a standalone detail
+/// does; a lent value must come from the same request and the same runtime.
+#[derive(Default)]
+pub struct DashboardPageReads<'a> {
+    /// The page's origin-remote reader for unlinked pull-request refs.
+    pub pull_request_links: Option<&'a PullRequestLinks>,
+    /// The page's [`active_task_triage_map`].
+    pub active_triage: Option<&'a BTreeMap<String, Value>>,
+    /// The page's [`tasks_in_pilot_preparation`], filled on first use.
+    pub preparing: Option<&'a OnceCell<BTreeSet<String>>>,
+    /// The page's delivery-attention map from the same rows
+    /// (`delivery_attention_map`); a task without an entry
+    /// has no attention.
+    pub delivery_attention: Option<&'a BTreeMap<String, Value>>,
+}
+
 /// Build a task write's response: `task` projected under `policy`,
 /// with `metadata` inserted under its rules.
 pub fn task_write_response_json(
@@ -216,7 +244,11 @@ pub(crate) fn task_write_response_from_row(
         }
         TaskWriteResponsePolicy::Compact => {
             let status_by_id = task_reference_status_index(runtime, task)?;
-            let mut object = task_base_json(task, &status_by_id);
+            let mut object = task_base_json(
+                task,
+                &status_by_id,
+                crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+            );
             TaskOsReadout::new(runtime)?.insert_into(task, &mut object);
             runtime.task_crew_read(task).insert_into(&mut object);
             Value::Object(object)
@@ -232,6 +264,12 @@ pub(crate) fn task_write_response_from_row(
             )?
         }
     };
+    if !matches!(policy, TaskWriteResponsePolicy::Projected(_))
+        && let Some(url) = runtime.task_permalink_url(&task.id)
+        && let Some(object) = response.as_object_mut()
+    {
+        object.insert("url".to_string(), Value::String(url));
+    }
     metadata.insert_into(&mut response);
     Ok(response)
 }
@@ -362,24 +400,6 @@ pub(crate) fn task_reference_status_index(
     Ok(status_by_id)
 }
 
-/// Workspace-wide reads a dashboard page already made for its rows, lent to
-/// the detail it bundles so one request reads each of them once. Every
-/// field left `None` is read by the detail itself, as a standalone detail
-/// does; a lent value must come from the same request and the same runtime.
-#[derive(Default)]
-pub struct DashboardPageReads<'a> {
-    /// The page's origin-remote reader for unlinked pull-request refs.
-    pub pull_request_links: Option<&'a PullRequestLinks>,
-    /// The page's [`active_task_triage_map`].
-    pub active_triage: Option<&'a BTreeMap<String, Value>>,
-    /// The page's [`tasks_in_pilot_preparation`], filled on first use.
-    pub preparing: Option<&'a OnceCell<BTreeSet<String>>>,
-    /// The page's delivery-attention map from the same rows
-    /// ([`OrbitRuntime::delivery_attention_map`]); a task without an entry
-    /// has no attention.
-    pub delivery_attention: Option<&'a BTreeMap<String, Value>>,
-}
-
 /// Linked pull requests, lifecycle transitions, run navigability and
 /// `readiness.preparing` and active triage/recovery bindings. These are dashboard controls, not part of
 /// the shared task record; the dashboard detail and its write
@@ -468,7 +488,7 @@ pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task)
 /// flag is decoration on a read: a job store that cannot be read leaves every
 /// task unmarked rather than failing the task read.
 pub fn tasks_in_pilot_preparation(runtime: &OrbitRuntime) -> BTreeSet<String> {
-    runtime
+    crate::app::port::TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map(|holders| holders.into_keys().collect())
         .unwrap_or_else(|error| {
@@ -528,7 +548,7 @@ pub fn active_task_triage_map(
     // lenient page read would treat unreadable JSON as absent and fall back to
     // submitted bindings. An unreadable state fails only this decoration, so
     // every task stays unmarked, the way `tasks_in_pilot_preparation` degrades.
-    let states = match runtime.stored_run_states_exact(&run_ids) {
+    let states = match crate::app::port::TaskJob(runtime).stored_run_states_exact(&run_ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!(%error, "task triage: active run states unreadable");
@@ -631,18 +651,6 @@ pub fn mark_readiness_preparing(value: &mut Value, preparing: bool) {
     }
 }
 
-const STATUS_ORDER: [TaskStatus; 9] = [
-    TaskStatus::InProgress,
-    TaskStatus::Review,
-    TaskStatus::Blocked,
-    TaskStatus::Proposed,
-    TaskStatus::Backlog,
-    TaskStatus::Someday,
-    TaskStatus::Done,
-    TaskStatus::Rejected,
-    TaskStatus::Archived,
-];
-
 fn governed_status_targets(task: &Task) -> impl Iterator<Item = TaskStatus> {
     let current = task.status;
     STATUS_ORDER.into_iter().filter(move |target| {
@@ -687,11 +695,11 @@ pub fn task_detail_with_dashboard_extras(
     status_by_id: &BTreeMap<String, TaskStatus>,
     page: &DashboardPageReads<'_>,
 ) -> Result<Value, OrbitError> {
-    let object = super::record_json::task_show_json(runtime, row, status_by_id)?;
+    let object = runtime.observe_task_show_json(row, status_by_id)?;
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     let attention = match page.delivery_attention {
         Some(map) => map.get(&row.task.id).cloned(),
-        None => runtime.task_row_delivery_attention(row)?,
+        None => crate::app::port::TaskJob(runtime).task_row_delivery_attention(row)?,
     };
     if let Some(attention) = attention
         && let Some(object) = value.as_object_mut()

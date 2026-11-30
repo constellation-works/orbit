@@ -1,7 +1,8 @@
 ---
 title: "Context Index — Design"
 owner: claude
-last_updated: 2026-11-15
+created_date: 2026-11-14
+updated_date: 2026-11-27
 last_validated: 2026-11-15
 status: Draft
 feature: context-index
@@ -57,15 +58,15 @@ Orbit-graph is not installed on the host this was written on (`orbit plugin list
 
 Each is generic: it names no index, and other consumers want it.
 
-1. **A landed-delivery feed.** A read-only, cursor-paginated list of landed tasks: task id, landed commit, base commit (first parent), landing time, and the task's title, description and acceptance criteria with a flag saying whether any of the three changed after first dispatch. Core holds every part of this already: `landed_diff_stats` rows carry task, `landed_commit`, `base_commit` and `landed_at` ([landed_diff_stats.rs](../../../crates/orbit-store/src/contracts/landed_diff_stats.rs)), with a backfill (`orbit migrate --backfill-diff-stats`), and task history records which fields an update touched. What is missing is a bulk read. Today a plugin must call `orbit.task.list` with a large `limit` (full rows have no cursor and no "since" filter) and then `orbit.task.show` with `field: "delivery"` once per task. The orbit-graph design names this same feed as its missing Orbit-side seam, and the eval-harness design of [ORB-24839] selects its eval sets from the same join. A task with no landed diff has no row, which is how the index skips no-diff tasks.
-2. **A selector-candidates hook for the pilot.** A workspace config key naming a plugin tool that, given a task's text, returns ranked selector candidates. When set, pilot preparation calls it and passes the result to the pilot as unverified hints (§8.1). The precedent is `operator_tool_candidates`: a host-computed list in the pilot's partition that the pilot must classify ([pilot/mod.rs](../../../crates/orbit-core/src/application/task/pilot/mod.rs)). Core knows the contract (text in, selectors with scores out), not how the tool ranks.
+1. **A landed-delivery feed.** A read-only, cursor-paginated list of landed tasks: task id, landed commit, base commit (first parent), landing time, and the task's title, description and acceptance criteria with a flag saying whether any of the three changed after first dispatch. Core holds every part of this already: `landed_diff_stats` rows carry task, `landed_commit`, `base_commit` and `landed_at` ([landed_diff_stats.rs](../../../crates/orbit-store/src/contract/landed_diff_stats.rs)), with a backfill (`orbit migrate --backfill-diff-stats`), and task history records which fields an update touched. What is missing is a bulk read. Today a plugin must call `orbit.task.list` with a large `limit` (full rows have no cursor and no "since" filter) and then `orbit.task.show` with `field: "delivery"` once per task. The orbit-graph design names this same feed as its missing Orbit-side seam, and the eval-harness design of [ORB-24839] selects its eval sets from the same join. A task with no landed diff has no row, which is how the index skips no-diff tasks.
+2. **A selector-candidates hook for the pilot.** A workspace config key naming a plugin tool that, given a task's text, returns ranked selector candidates. When set, pilot preparation calls it and passes the result to the pilot as unverified hints (§8.1). The precedent is `operator_tool_candidates`: a host-computed list in the pilot's partition that the pilot must classify ([pilot/mod.rs](../../../crates/orbit-core/src/app/task/pilot/mod.rs)). Core knows the contract (text in, selectors with scores out), not how the tool ranks.
 3. **Selector conditions in replay.** The downstream evaluation needs the eval-harness replay to run one crew over the same tasks with different starting selectors (§11). That belongs to the eval-harness plugin's design, not to core, and is listed here because this design depends on it.
 
 A fourth seam, a predicted-files hint to the implementer, is deliberately not proposed yet (§8.3).
 
 ### 1.3 What was considered and rejected: a core index
 
-Core could build a file-only index with no plugin at all. It already caches each task's landed paths (`codebase_task_facts`, [facts/history.rs](../../../crates/orbit-core/src/application/codebase/facts/history.rs)) for `orbit.codebase` action `related`, and it holds the task text. That would be the fewest moving parts for files. It is rejected because symbols could never join it, and because a tokeniser, a stopword list and a scoring formula tuned on one workspace's vocabulary are the kind of narrow behaviour core is meant to leave to a plugin. The feed in §1.2 gives a plugin the same data.
+Core could build a file-only index with no plugin at all. It already caches each task's landed paths (`codebase_task_facts`, [fact/history.rs](../../../crates/orbit-core/src/app/codebase/fact/history.rs)) for `orbit.codebase` action `related`, and it holds the task text. That would be the fewest moving parts for files. It is rejected because symbols could never join it, and because a tokeniser, a stopword list and a scoring formula tuned on one workspace's vocabulary are the kind of narrow behaviour core is meant to leave to a plugin. The feed in §1.2 gives a plugin the same data.
 
 ## 2. What is indexed
 
@@ -75,7 +76,7 @@ A task enters the window when all of these hold:
 
 - it is `done` and has a landed commit in the feed (§1.2). Tasks that ended with no diff (`no-diff-expected`, a verified no-diff or already-landed delivery) have none and are skipped entirely;
 - its landed commit is on the integration branch's first-parent chain and has a first parent;
-- after the path exclusions below, its label is not empty and holds at most `max_label_files` files (default 20, the cap `related` uses for the same reason: a 300-file sweep says nothing about any one word, [related.rs](../../../crates/orbit-core/src/application/codebase/related.rs)). *Measured*: over the last 2,000 first-parent commits the median commit changes 4 files and the 90th percentile 17, and 7.5% change more than 20, so the cap drops about one task in thirteen.
+- after the path exclusions below, its label is not empty and holds at most `max_label_files` files (default 20, the cap `related` uses for the same reason: a 300-file sweep says nothing about any one word, [related.rs](../../../crates/orbit-core/src/app/codebase/related.rs)). *Measured*: over the last 2,000 first-parent commits the median commit changes 4 files and the 90th percentile 17, and 7.5% change more than 20, so the cap drops about one task in thirteen.
 
 One landed commit that names several tasks is skipped: its diff cannot be divided between them.
 
@@ -89,7 +90,7 @@ The label is the diff of the landed commit against its first parent, with rename
 
 Excluded paths never enter a label. `exclude_paths` is a glob list in the plugin's config, seeded for ws_orbit with lockfiles, `CHANGELOG.md`, and generated or mirrored outputs: `docs/INDEX.md`, `plugin/skills/**`, the CLI output goldens, `scripts/unit-test-baseline.json` and `scripts/qa-full-sweep-inventory.json`. *Measured*: these are among the most-touched files of the last 2,000 landed commits (`scripts/unit-test-baseline.json` in 84, `tool_list.json` in 74, `docs/INDEX.md` in 68), and none of them is chosen by a task's wording. The pilot already adds such derived companions by rule; the index leaves that to it.
 
-A genuinely hot hand-written file, such as `docs/CONFIG.md` (*measured*: 145 of 2,000 commits), stays in. Scoring discounts it (§5.1) without hiding it from the tasks that are really about it.
+A genuinely hot hand-written file, such as the former single-page reference `docs/CONFIG.md` (*measured*: 145 of 2,000 commits), stays in. Scoring discounts it (§5.1) without hiding it from the tasks that are really about it.
 
 ### 2.4 Labels: symbols are the unit
 
@@ -361,7 +362,7 @@ A task about an area with no history gets an empty answer and a reason. The tool
 
 ## 8. Where the output is used
 
-The answer to "pre-fill at filing, a hint to the implementer, or both" is: **first a hint to the pilot; pre-fill and an implementer hint only behind their own evidence.** The reason is what `context_files` does. A selector takes a lock for as long as the task is in progress or in review, and a `symbol:` selector locks its whole file ([locks/index.rs](../../../crates/orbit-runtime/src/task/locks/index.rs)). Selectors are also the size that risk and effort read, and part of what the review gate digests. A wrong prediction written straight to the task therefore blocks other work, and the path-leases measurements already found 31% of examined lock denials unnecessary ([path-leases design](../path-leases/2_design.md)).
+The answer to "pre-fill at filing, a hint to the implementer, or both" is: **first a hint to the pilot; pre-fill and an implementer hint only behind their own evidence.** The reason is what `context_files` does. A selector takes a lock for as long as the task is in progress or in review, and a `symbol:` selector locks its whole file ([locks/index.rs](../../../crates/orbit-runtime/src/stored/locks/index.rs)). Selectors are also the size that risk and effort read, and part of what the review gate digests. A wrong prediction written straight to the task therefore blocks other work, and the path-leases measurements already found 31% of examined lock denials unnecessary ([path-leases design](../path-leases/2_design.md)).
 
 ### 8.1 Stage 1: candidates for the task pilot
 
@@ -369,7 +370,7 @@ The pilot is where selectors are set, and it explores with an agent to set them.
 
 It runs first in **shadow mode**: candidates are computed and recorded with the pilot's assessment but not shown to the pilot. That costs nothing and gives, for every piloted task, the index's answer beside the pilot's and, once the task lands, beside the truth.
 
-Why this consumer first: its benefit is already measured. The pilot scorecard grades `context_files_after` against the landed files (recall, precision, F1) and reports cost per assessment and median pilot run duration ([agent-scorecards design](../agent-scorecards/2_design.md), [pilots.rs](../../../crates/orbit-core/src/application/agents/roles/pilots.rs)). A useful hint shows up there as higher recall or a cheaper pilot run, with precision no worse.
+Why this consumer first: its benefit is already measured. The pilot scorecard grades `context_files_after` against the landed files (recall, precision, F1) and reports cost per assessment and median pilot run duration ([agent-scorecards design](../agent-scorecards/2_design.md), [pilots.rs](../../../crates/orbit-core/src/app/agent/role/pilots.rs)). A useful hint shows up there as higher recall or a cheaper pilot run, with precision no worse.
 
 ### 8.2 Stage 2 (gated): pre-fill without the pilot
 
@@ -490,7 +491,7 @@ Replay's arms are crews. This evaluation holds the crew fixed and varies the sel
 | **Dispatched** | What the pilot had set when the task was first dispatched | Today's normal case |
 | **Oracle** | The files of the reference diff that exist at the base | The most any predictor could give |
 
-Measured per run, from records that exist: tool calls before the first edit and the result bytes of those calls ([first_edit.rs](../../../crates/orbit-runtime/src/engine/first_edit.rs)), implement tokens and derived cost, implement wall time, the held-out test outcome, diff size, and how many changed files fell outside the starting selectors. Orbit records no time-to-first-edit and no tokens-to-first-edit; the two first-edit counts are the proxies for "exploration", and total implement tokens and time bound it from above.
+Measured per run, from records that exist: tool calls before the first edit and the result bytes of those calls ([first_edit.rs](../../../crates/orbit-runtime/src/run/engine/first_edit.rs)), implement tokens and derived cost, implement wall time, the held-out test outcome, diff size, and how many changed files fell outside the starting selectors. Orbit records no time-to-first-edit and no tokens-to-first-edit; the two first-edit counts are the proxies for "exploration", and total implement tokens and time bound it from above.
 
 Order and size:
 
@@ -499,7 +500,7 @@ Order and size:
 
 The index-seeded condition passes if exploration is lower than Unseeded with the interval excluding zero and the held-out pass rate is not lower than Dispatched beyond the interval. The readout reports every condition with its interval and prints "no difference shown" where that is the case.
 
-What replay does not measure: the pilot (replay starts after it) and collisions between concurrent tasks. The pilot effect is read from shadow mode and the pilot scorecard (§8.1), which is a before-and-after comparison, not a randomised one; the live experiment mechanism cannot randomise pilot inputs today, because it assigns arms at first delivery admission, after the pilot has run ([experiments scope](../experiments/1_scope.md)). The collision effect is estimated offline from the existing footprint-miss and lock-contention rankings of `orbit.codebase` action `analytics`: for each recorded miss, would the predicted footprint have declared the file.
+What replay does not measure: the pilot (replay starts after it) and collisions between concurrent tasks. The pilot effect is read from shadow mode and the pilot scorecard (§8.1), which is a before-and-after comparison, not a randomised one; the live experiment mechanism cannot randomise pilot inputs today, because it assigns arms at first delivery admission, after the pilot has run ([experiments scope](../experiments/1_overview.md)). The collision effect is estimated offline from the existing footprint-miss and lock-contention rankings of `orbit.codebase` action `analytics`: for each recorded miss, would the predicted footprint have declared the file.
 
 ## 12. Concerns & Honest Limitations
 

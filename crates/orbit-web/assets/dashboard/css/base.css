@@ -19,7 +19,7 @@
 }
 
 :root {
-  /* Dark-only UI: native scrollbars, select popups and form controls follow. */
+  /* Dark is the default for the dashboard and its native controls. */
   color-scheme: dark;
 
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
@@ -54,23 +54,23 @@
   --status-done: #63d297;
   --status-blocked: #ff7a6b;
   --status-rejected: #e0726a;
-  --status-archived: #66707d;
+  --status-archived: #8d8fa6;
   --status-someday: #8b95a3;
-  --status-open: #f2b24c;
-  --status-triaged: #5cc8f0;
-  --status-resolved: #63d297;
-  
+  --status-open: var(--status-proposed);
+  --status-triaged: var(--status-in-progress);
+  --status-resolved: var(--status-done);
+
   --priority-medium: #f59e0b;
 
-  --state-success: #63d297;
-  --state-running: #5cc8f0;
-  --state-pending: #f2b24c;
+  --state-success: var(--status-done);
+  --state-running: var(--status-in-progress);
+  --state-pending: var(--status-proposed);
   --state-held: #c4a7ff;
-  --state-failed: #ff7a6b;
-  --state-error: #ff7a6b;
+  --state-failed: var(--status-blocked);
+  --state-error: var(--state-failed);
   --state-cancelled: #e0a39d;
   --state-interrupted: #f97316; /* orange-500 — orphaned run, resumable */
-  --state-disabled: #66707d;
+  --state-disabled: var(--fg-disabled);
 
   /* Per-agent identity colors (matches raw/scoreboard-league.html mock). */
   --ag-codex:  #5ec8d4;
@@ -78,11 +78,11 @@
   --ag-gemini: #f5b14a;
   --ag-grok:   #4cc38a;
   --ag-muse:   #f08cc0;
-  --ag-codex-low:  rgba(94, 200, 212, 0.12);
-  --ag-claude-low: rgba(201, 124, 240, 0.12);
-  --ag-gemini-low: rgba(245, 177, 74, 0.12);
-  --ag-grok-low:   rgba(76, 195, 138, 0.12);
-  --ag-muse-low:   rgba(240, 140, 192, 0.12);
+  --ag-codex-low:  color-mix(in srgb, var(--ag-codex) 12%, transparent);
+  --ag-claude-low: color-mix(in srgb, var(--ag-claude) 12%, transparent);
+  --ag-gemini-low: color-mix(in srgb, var(--ag-gemini) 12%, transparent);
+  --ag-grok-low:   color-mix(in srgb, var(--ag-grok) 12%, transparent);
+  --ag-muse-low:   color-mix(in srgb, var(--ag-muse) 12%, transparent);
 
   /* Workspace identity colours: the All workspaces task pills and the Tasks
      workspace filter entries (common.js workspaceColor picks the slot). Every hue
@@ -103,18 +103,18 @@
   --ws-10: #66a70c;      /* dark lime */
   --ws-11: #d3ebbd;      /* sage */
   --ws-12: #939b69;      /* olive */
-  --ws-1-low: rgba(211, 251, 81, 0.12);
-  --ws-2-low: rgba(20, 235, 227, 0.12);
-  --ws-3-low: rgba(254, 168, 246, 0.12);
-  --ws-4-low: rgba(141, 214, 62, 0.12);
-  --ws-5-low: rgba(18, 174, 168, 0.12);
-  --ws-6-low: rgba(186, 131, 180, 0.12);
-  --ws-7-low: rgba(187, 197, 137, 0.12);
-  --ws-8-low: rgba(183, 242, 237, 0.12);
-  --ws-9-low: rgba(254, 214, 250, 0.12);
-  --ws-10-low: rgba(102, 167, 12, 0.12);
-  --ws-11-low: rgba(211, 235, 189, 0.12);
-  --ws-12-low: rgba(147, 155, 105, 0.12);
+  --ws-1-low: color-mix(in srgb, var(--ws-1) 12%, transparent);
+  --ws-2-low: color-mix(in srgb, var(--ws-2) 12%, transparent);
+  --ws-3-low: color-mix(in srgb, var(--ws-3) 12%, transparent);
+  --ws-4-low: color-mix(in srgb, var(--ws-4) 12%, transparent);
+  --ws-5-low: color-mix(in srgb, var(--ws-5) 12%, transparent);
+  --ws-6-low: color-mix(in srgb, var(--ws-6) 12%, transparent);
+  --ws-7-low: color-mix(in srgb, var(--ws-7) 12%, transparent);
+  --ws-8-low: color-mix(in srgb, var(--ws-8) 12%, transparent);
+  --ws-9-low: color-mix(in srgb, var(--ws-9) 12%, transparent);
+  --ws-10-low: color-mix(in srgb, var(--ws-10) 12%, transparent);
+  --ws-11-low: color-mix(in srgb, var(--ws-11) 12%, transparent);
+  --ws-12-low: color-mix(in srgb, var(--ws-12) 12%, transparent);
 
   /* Washes and control surfaces shared by the redesigned chrome. */
   --bg-sunk: #0f1216;
@@ -171,7 +171,7 @@
 
   /* Why a backlog task is or is not starting: one colour per readiness pool
      (drain-waits.js). Every dot also carries its words in a label. */
-  --ready-eligible: #63d297;
+  --ready-eligible: var(--status-done);
   --ready-locks: #d9902f;
   --ready-capacity: #4f7fe0;
   --ready-other: #66707d;
@@ -180,6 +180,169 @@
   --warn-wash: #1c160b;
   --warn-line: #43331a;
   --warn-fg: #f2c46d;
+
+  /* Overlays, scroll hints and control accents. */
+  --scrim: rgb(0 0 0 / 60%);
+  --shadow: rgb(0 0 0 / 45%);
+  --shadow-heavy: rgb(0 0 0 / 60%);
+  --shadow-inset: rgb(0 0 0 / 20%);
+  --scroll-glow: rgb(255 255 255 / 16%);
+  --mask-opaque: #000000;
+  --brand-ink: #ededef;
+  --brand-accent: #6e9fff;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%238b95a3' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* Numbered series share the same order across dashboard charts and legends. */
+  --chart-series-1: #7aa7ff;
+  --chart-series-2: #f2b24c;
+  --chart-series-3: #5cd6b0;
+  --chart-series-4: #e08ad8;
+  --chart-series-5: #c6d65c;
+  --chart-series-6: #ff8f80;
+  --chart-series-7: #a99bff;
+  --chart-series-8: #6fcbee;
+  --chart-series-9: #ff7f0e;
+  --chart-series-10: #2ca02c;
+  --chart-series-11: #d62728;
+  --chart-series-12: #9467bd;
+  --chart-series-13: #c49a6c;
+  --chart-series-14: #f032e6;
+  --chart-series-15: #bcbd22;
+  --chart-series-16: #17becf;
+  --chart-series-17: #aec7e8;
+  --chart-series-18: #98df8a;
+  --chart-series-19: #ff9896;
+  --chart-series-20: #e5d8bd;
+  --chart-blue: #3987e5;
+  --chart-orange: #d95926;
+  --chart-teal: #199e70;
+  --chart-amber: #c98500;
+  --chart-pink: #d55181;
+  --chart-green: #399e39;
+  --chart-violet: #9085e9;
+  --chart-neutral: #6b7686;
+  --chart-complexity-low: #596578;
+  --chart-complexity-hard: #b4bcc8;
+
+  --success-wash: color-mix(in srgb, var(--state-success) 8%, var(--bg-elev));
+  --success-line: color-mix(in srgb, var(--state-success) 30%, var(--border));
+  --held-wash: color-mix(in srgb, var(--state-held) 8%, var(--bg-elev));
+  --held-line: color-mix(in srgb, var(--state-held) 30%, var(--border));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f5f6f8;
+  --bg-elev: #ffffff;
+  --bg-rail: #eef0f3;
+  --border: #ccd2db;
+  --hair: #e2e6ec;
+
+  --fg: #141820;
+  --fg-soft: #343b46;
+  --fg-dim: #485362;
+  --fg-mute: #565f6d;
+  --fg-disabled: #7b8593;
+  --accent: #245ab7;
+  --accent-hover: #1e4c9e;
+  --accent-hi: #1d458a;
+
+  --status-proposed: #8a5400;
+  --status-backlog: #475569;
+  --status-in-progress: #006684;
+  --status-review: #6941b4;
+  --status-done: #176b43;
+  --status-blocked: #b42318;
+  --status-rejected: #9e3154;
+  --status-archived: #555b73;
+  --status-someday: #57636e;
+  --priority-medium: #845400;
+  --state-held: #6639aa;
+  --state-cancelled: #7f4947;
+  --state-interrupted: #9a3d08;
+
+  --ag-codex: #126273;
+  --ag-claude: #71369e;
+  --ag-gemini: #805018;
+  --ag-grok: #206743;
+  --ag-muse: #8f3c5c;
+
+  --ws-1: #314c01;
+  --ws-2: #084a48;
+  --ws-3: #870e72;
+  --ws-4: #263a05;
+  --ws-5: #112926;
+  --ws-6: #2c1f2b;
+  --ws-7: #434929;
+  --ws-8: #203835;
+  --ws-9: #57364e;
+  --ws-10: #1b2d01;
+  --ws-11: #363a29;
+  --ws-12: #212616;
+
+  --bg-sunk: #eceff3;
+  --bg-hover: rgb(25 38 58 / 4%);
+  --bg-selected: #e6ebf3;
+  --accent-wash: color-mix(in srgb, var(--accent) 8%, transparent);
+  --accent-line: #9db8ea;
+  --danger-wash: #fff1ef;
+  --danger-line: #e6a9a1;
+  --danger-fg: #a21d15;
+
+  --bg-chrome: #eef0f3;
+  --bg-control: #f1f3f6;
+  --bg-well: #eceff3;
+  --border-strong: #b1bbc8;
+  --fg-strong: #0b0d10;
+  --ready-locks: #9a5d0f;
+  --ready-capacity: #2b5fbc;
+  --ready-other: #636c79;
+
+  --warn-wash: #fff7e3;
+  --warn-line: #ddc17d;
+  --warn-fg: #815500;
+
+  --scrim: rgb(25 38 58 / 46%);
+  --shadow: rgb(25 38 58 / 20%);
+  --shadow-heavy: rgb(25 38 58 / 25%);
+  --shadow-inset: rgb(25 38 58 / 12%);
+  --scroll-glow: rgb(25 38 58 / 18%);
+  --mask-opaque: #000000;
+  --brand-ink: var(--fg-strong);
+  --brand-accent: var(--accent);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%23565f6d' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  --chart-series-1: #255bb2;
+  --chart-series-2: #8c5806;
+  --chart-series-3: #00785a;
+  --chart-series-4: #a13390;
+  --chart-series-5: #697715;
+  --chart-series-6: #c3432d;
+  --chart-series-7: #6244bb;
+  --chart-series-8: #14709d;
+  --chart-series-9: #aa4c05;
+  --chart-series-10: #267327;
+  --chart-series-11: #b61a31;
+  --chart-series-12: #7f5aa9;
+  --chart-series-13: #865d39;
+  --chart-series-14: #ad1aaa;
+  --chart-series-15: #777209;
+  --chart-series-16: #007e88;
+  --chart-series-17: #4c658d;
+  --chart-series-18: #4d743a;
+  --chart-series-19: #9c404c;
+  --chart-series-20: #7f6d50;
+  --chart-blue: #2863a8;
+  --chart-orange: #a83e16;
+  --chart-teal: #06734f;
+  --chart-amber: #895a00;
+  --chart-pink: #a3335a;
+  --chart-green: #286b25;
+  --chart-violet: #6549b0;
+  --chart-neutral: #616d7d;
+  --chart-complexity-low: #748399;
+  --chart-complexity-hard: #3e4a5a;
 }
 
 /* One dot colour per status and run state, read by every dot-and-label

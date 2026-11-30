@@ -1,7 +1,8 @@
 ---
 title: Path Leases — Vision
 owner: claude
-last_updated: 2026-10-30
+created_date: 2026-10-25
+updated_date: 2026-10-30
 last_validated: 2026-10-30
 status: Draft
 feature: path-leases
@@ -33,7 +34,7 @@ Forward-looking notes for path leases. Everything here is open; the proposal its
    which is synchronization, something [remote-access](../remote-access/4_decisions.md#remote-access-is-live-access-not-synchronization)
    deliberately does not do.
 4. **Is file granularity enough?** The conflict budget's symbol replay
-   ([conflict-budget §5](../conflict-budget/1_scope.md#5-optimistic-symbol-level-admission))
+   ([conflict-budget §5](../conflict-budget/2_design.md#5-optimistic-symbol-level-admission))
    answers this for tasks; leases should follow whatever it finds rather than add their own
    granularity.
 5. **Can footprints be inferred for leases?** A session could lease what its first edits touch
@@ -83,7 +84,7 @@ compose: a lease reduces how often a queued change fails to rebase.
 
 **Orbit-internal**
 
-- [conflict-budget/1_scope.md](../conflict-budget/1_scope.md)
+- [conflict-budget/1_overview.md](../conflict-budget/1_overview.md)
 - [distributed-drain/4_decisions.md](../distributed-drain/4_decisions.md)
 - [remote-access/1_overview.md](../remote-access/1_overview.md)
 - [federated-mcp/4_decisions.md](../federated-mcp/4_decisions.md)

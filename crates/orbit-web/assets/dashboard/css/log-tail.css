@@ -1,15 +1,14 @@
 /* Live log tail in the Tasks dock: status bar, stream, and filters. */
 
+/* Ambient line below the shell on the rail layout. */
 @media (max-width: 760px) {
-  .log-statusbar { overflow: hidden; }
+  #log-statusbar { display: none; }
 }
 
-/* ORB-10972: always-on ambient line, present on every tab. Replaces what
-   the collapsed log panel used to do. */
 .log-statusbar {
   flex: 0 0 auto;
   height: 34px;
-  border-top: 1px solid #1f242b;
+  border-top: 1px solid var(--border);
   background: var(--bg-chrome);
   display: flex;
   align-items: center;
@@ -37,7 +36,7 @@
   border-radius: 50%;
   flex: 0 0 auto;
   background: var(--accent);
-  box-shadow: 0 0 0 3px rgba(110, 159, 255, 0.08);
+  box-shadow: 0 0 0 3px var(--accent-wash);
   animation: livePulse 2.4s ease-in-out infinite;
 }
 .log-statusbar .live-dot { flex: 0 0 auto; }
@@ -103,8 +102,8 @@
   cursor: pointer;
   transition: background 0.15s ease;
 }
-.log-line:hover { background: rgba(255,255,255,0.025); }
-.log-line.expanded { background: rgba(255,255,255,0.02); }
+.log-line:hover { background: var(--bg-hover); }
+.log-line.expanded { background: var(--bg-hover); }
 .log-line .t {
   color: var(--fg-mute); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 20px;
   font-feature-settings: "tnum"; white-space: nowrap;
@@ -124,7 +123,7 @@
   color: var(--fg-soft); font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 600;
   line-height: 17px; letter-spacing: 0.04em;
 }
-.log-line .lv.agent { background: #16213a; color: #a8c2f0; }
+.log-line .lv.agent { background: var(--accent-wash); color: var(--accent-hi); }
 .log-line .lv.ok    { background: color-mix(in srgb, var(--status-done) 14%, var(--bg-elev)); color: var(--status-done); }
 .log-line .lv.warn  { background: var(--warn-wash); color: var(--warn-fg); }
 .log-line .lv.err   { background: var(--danger-wash); color: var(--danger-fg); }
@@ -144,11 +143,11 @@
 .log-line .m b { color: var(--fg); font-weight: 500; }
 .log-line .m code {
   font-family: var(--font-mono); font-size: var(--text-sm); color: var(--accent-hi);
-  background: rgba(110, 159, 255, 0.08); padding: 0 var(--space-4); border-radius: var(--radius-2xs);
+  background: var(--accent-wash); padding: 0 var(--space-4); border-radius: var(--radius-2xs);
 }
 .log-line.fresh { animation: logIn .6s ease-out; }
 @keyframes logIn {
-  from { background: rgba(110, 159, 255, 0.08); }
+  from { background: var(--accent-wash); }
   to   { background: transparent; }
 }
 /* The toolbar wraps rather than clipping: at the 280-336px dock widths the

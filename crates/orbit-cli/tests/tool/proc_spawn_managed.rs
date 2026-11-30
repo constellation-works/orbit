@@ -2,14 +2,13 @@
 // Integration fixtures use expect for concise failure diagnostics.
 #![allow(clippy::expect_used)]
 
-use std::fs;
-use std::path::Path;
-use std::process::Output;
-
 use assert_cmd::Command as AssertCommand;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::Output;
 use tempfile::tempdir;
 
 /// A managed CLI worker already runs inside its OS sandbox, and its

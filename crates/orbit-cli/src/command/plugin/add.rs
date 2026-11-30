@@ -1,14 +1,13 @@
 use clap::Args;
-use orbit_core::OrbitRuntime;
-use orbit_core::adapter::command::PluginAddOptions;
-
-use crate::command::{CommandOut, Execute, Payload};
+use orbit_core::Core;
+use orbit_core::app::plugin::PluginAddOptions;
+use orbit_core::app::plugin::{Command, Outcome, exec};
 
 use super::support;
-
 use super::support::{
     append_enable_report_text, enable_report_json, plugin_record, show_build_plan,
 };
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginAddArgs {
@@ -42,19 +41,25 @@ pub struct PluginAddArgs {
     pub allow_build: bool,
 }
 
-impl Execute for PluginAddArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let result = runtime.add_plugin(
-            &self.source,
-            &PluginAddOptions {
-                force: self.force,
-                digest: self.digest,
-                enable: self.enable,
-                grants: self.grants,
-                allow_build: self.allow_build,
-                show_build_plan: Some(show_build_plan),
+impl ExecuteCore for PluginAddArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Outcome::Added(result) = exec(
+            core,
+            Command::Add {
+                source: self.source,
+                options: PluginAddOptions {
+                    force: self.force,
+                    digest: self.digest,
+                    enable: self.enable,
+                    grants: self.grants,
+                    allow_build: self.allow_build,
+                    show_build_plan: Some(show_build_plan),
+                },
             },
-        )?;
+        )?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
         let summary = &result.summary;
         let mut text = format!(
             "Installed plugin '{}' v{} to {}",
@@ -81,6 +86,7 @@ impl Execute for PluginAddArgs {
         // schedules, skill links and warnings `--enable` produced here are
         // not only visible on the two-step `add` then `enable` path.
         support::append_agent_tool_consent_text(&mut text, summary);
+        support::append_pages_consent_text(&mut text, summary);
         append_enable_report_text(&mut text, &result.seeded, &result.skills, &result.warnings);
 
         let mut doc = plugin_record(summary);

@@ -8,8 +8,9 @@ use std::sync::{
 };
 
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
-use orbit_core::{ActorIdentity, OrbitRuntime};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
@@ -122,7 +123,7 @@ fn process_actor_is_used_for_task_attribution() {
     let warnings = Arc::new(AtomicUsize::new(0));
     let subscriber = tracing_subscriber::registry().with(ActorWarnings(warnings.clone()));
     let _subscriber = tracing::subscriber::set_default(subscriber);
-    let actor = ActorIdentity::from_env();
+    let actor = ActorIdentity::from_env(&orbit_common::Env::capture());
     assert_eq!(actor.label, expected);
     let expected_kind = match expected.as_str() {
         "unknown" => ActorKind::Unknown,

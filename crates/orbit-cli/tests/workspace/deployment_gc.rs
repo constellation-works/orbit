@@ -1,14 +1,13 @@
 //! Deployment, executable-backup and store-backup retention through the real
 //! CLI, against a disposable Orbit home.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 struct Fixture {
     _temp: tempfile::TempDir,

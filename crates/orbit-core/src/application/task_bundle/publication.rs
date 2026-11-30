@@ -3,21 +3,18 @@
 //! Operator commands and scheduled publication share binding resolution,
 //! authority checks, the Store publisher and last-success bookkeeping.
 
-use std::path::PathBuf;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_registry::{load_machine_identity, workspace_registry};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::workflow::task::{
-    inspect_publication, publish_task_snapshot, restore_publication,
-};
+use orbit_store::migrate::task::{inspect_publication, publish_task_snapshot, restore_publication};
 use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspacePublicationBinding};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 
-pub use orbit_store::workflow::task::{
+pub use orbit_store::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, InspectedPublicationTask, OmittedAttachment,
     PublicationCallerRole, PublicationFreshness, PublicationInspectLabel,
     PublicationInspectRequest, PublicationInspection, PublicationLastSuccess,
@@ -153,7 +150,7 @@ impl OrbitRuntime {
         policy: &AttachmentPolicy,
     ) -> Result<PublicationPublishOutcome, OrbitError> {
         let registry = self.open_publication_task_registry()?;
-        publish_task_snapshot(&registry, request, policy)
+        publish_task_snapshot(self.env(), &registry, request, policy)
     }
 
     /// Fetch, validate, and render a publication without mutating task state.
@@ -161,7 +158,7 @@ impl OrbitRuntime {
         &self,
         request: PublicationInspectRequest,
     ) -> Result<PublicationInspection, OrbitError> {
-        inspect_publication(request)
+        inspect_publication(self.env(), request)
     }
 
     /// Restore a validated publication into the selected task registry.
@@ -170,7 +167,7 @@ impl OrbitRuntime {
         request: PublicationRestoreRequest,
     ) -> Result<PublicationRestoreOutcome, OrbitError> {
         let registry = self.open_publication_task_registry()?;
-        restore_publication(&registry, request)
+        restore_publication(self.env(), &registry, request)
     }
 }
 

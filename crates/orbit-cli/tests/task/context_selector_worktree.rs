@@ -13,14 +13,13 @@
 //! `orbit.task.update` and `orbit task update` alike when the parent is also
 //! missing. A missing file with an existing parent instead gets creation intent.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use assert_cmd::Command as AssertCommand;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 /// A registered checkout with its own disposable Orbit home.

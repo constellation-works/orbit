@@ -6,26 +6,28 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::review::{DistributedClaimState, ExpectedCandidate};
-use orbit_core::application::routines::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use orbit_core::application::routines::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
+use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
+use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
 use orbit_core::application::task::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlement, TaskAddParams,
 };
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
 };
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::TaskCommitBoundary;
-use orbit_store::contracts::{
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRunContext,
     AdmissionShipContract, ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun,
     ExecutionClaimPhase, ExecutionLocation, HandoffObservation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_store::{AdmissionCall, TaskCommitBoundary};
 use orbit_types::task::ExternalRef;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::ReviewTiming;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::handoff::{
@@ -101,6 +103,8 @@ pub(crate) struct ForgeState {
     pub(crate) head_answers: VecDeque<String>,
     /// Refusal reason returned by `merge_pull_request` instead of merging.
     pub(crate) merge_refusal: Option<String>,
+    /// Error returned by `merge_pull_request` instead of merging.
+    pub(crate) merge_error: Option<String>,
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
 }
@@ -190,6 +194,13 @@ impl FakeForge {
     pub(crate) fn refuse_merge(&self, reason: Option<&str>) {
         self.0.lock().unwrap().merge_refusal = reason.map(str::to_string);
     }
+
+    /// Error `merge_pull_request` returns instead of merging, or `None` to
+    /// allow a merge unless a refusal is configured.
+    pub(crate) fn fail_merge(&self, error: Option<&str>) {
+        self.0.lock().unwrap().merge_error = error.map(str::to_string);
+    }
+
     pub(crate) fn reads(&self) -> u32 {
         self.0.lock().unwrap().reads
     }
@@ -299,6 +310,9 @@ impl TaskPrForge for FakeForge {
         _: &orbit_types::workflow::MergeMessage,
     ) -> Result<PullRequestMergeOutcome, OrbitError> {
         let mut state = self.0.lock().unwrap();
+        if let Some(error) = state.merge_error.clone() {
+            return Err(OrbitError::Execution(error));
+        }
         if let Some(reason) = state.merge_refusal.clone() {
             return Ok(PullRequestMergeOutcome::Refused { reason });
         }
@@ -422,6 +436,10 @@ impl Fixture {
 
     /// A live execution claim in `phase` on `shared.txt`.
     pub(crate) fn claim_with_phase(&self, task_id: &str, run_id: &str, phase: &str) {
+        Self::insert_claim(&self.runtime, task_id, run_id, phase);
+    }
+
+    pub(crate) fn insert_claim(runtime: &OrbitRuntime, task_id: &str, run_id: &str, phase: &str) {
         let claim_id = format!("claim-{run_id}");
         let claim = json!({
             "claim_id": claim_id,
@@ -434,13 +452,13 @@ impl Fixture {
             "reservation_expires_at": (Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
             "phase": phase,
         });
-        rusqlite::Connection::open(self.runtime.global_root().join("orbit.db"))
+        rusqlite::Connection::open(runtime.global_root().join("orbit.db"))
             .unwrap()
             .execute(
                 "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
                  VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
                 rusqlite::params![
-                    self.runtime.workspace_id().unwrap(),
+                    runtime.workspace_id().unwrap(),
                     claim_id,
                     claim.to_string(),
                     Utc::now().to_rfc3339() ], ) .unwrap();
@@ -448,7 +466,7 @@ impl Fixture {
 
     /// Bind `task_id` to a running run of this process.
     pub(crate) fn bind_live_run(&self, task_id: &str) {
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         );
@@ -463,7 +481,7 @@ impl Fixture {
             .unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task_id,
                 TaskAutomationUpdate {
@@ -542,17 +560,19 @@ impl Fixture {
             AdmissionIdentity::trusted_remote(location)
         };
         let AdmissionLookup::Found { receipt, .. } = boundary
-            .admit_task(
-                &identity,
-                &request,
-                &AdmissionOrdering::default(),
-                "test",
-                &repo,
-                &repo.join(".orbit"),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &|_, _, _| Ok(None),
-            )
+            .admit_task(AdmissionCall {
+                identity: &identity,
+                request: &request,
+                ordering: &AdmissionOrdering::default(),
+                owner_version: "test",
+                repo_root: &repo,
+                orbit_dir: &repo.join(".orbit"),
+                admission_holds: &BTreeMap::new(),
+                held: &BTreeMap::new(),
+                validation_hold: &|_, _, _| Ok(None),
+                effective_task: None,
+                guidance_capture: None,
+            })
             .unwrap()
         else {
             panic!("admission receipt missing");
@@ -757,9 +777,7 @@ impl Fixture {
             )
             .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
-        let handoff_id = self
-            .runtime
-            .accepted_task_handoff(&claim_id)
+        let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
             .unwrap()
             .handoff_id;
 
@@ -803,19 +821,19 @@ impl Fixture {
             authority,
             Authority::Revoked | Authority::RevokedWhileDispatched
         ) {
-            self.runtime
-                .revoke_handoff_as_operator(
-                    &handoff_id,
-                    &ExpectedCandidate {
-                        candidate_commit: "a".repeat(40),
-                        base_commit: "c".repeat(40),
-                    },
-                    "operator",
-                    "the release PR will be merged by hand",
-                    "operator-revoke",
-                    "revoke",
-                )
-                .expect("the operator revokes completion authority");
+            orbit_core::app::review::revoke_handoff_as_operator(
+                &self.runtime,
+                &handoff_id,
+                &ExpectedCandidate {
+                    candidate_commit: "a".repeat(40),
+                    base_commit: "c".repeat(40),
+                },
+                "operator",
+                "the release PR will be merged by hand",
+                "operator-revoke",
+                "revoke",
+            )
+            .expect("the operator revokes completion authority");
         }
         Handoff {
             task,
@@ -933,10 +951,13 @@ impl Fixture {
     }
     /// The owner console's completion authority for `task`'s handoff.
     pub(crate) fn console_authority(&self, task: &str) -> serde_json::Value {
-        let console = self
-            .runtime
-            .distributed_claim_console_filtered(Some(task), DistributedClaimState::All, true)
-            .unwrap();
+        let console = orbit_core::app::review::distributed_claim_console_filtered(
+            &self.runtime,
+            Some(task),
+            DistributedClaimState::All,
+            true,
+        )
+        .unwrap();
         console["claims"][0]["handoff"]["authority"].clone()
     }
 }

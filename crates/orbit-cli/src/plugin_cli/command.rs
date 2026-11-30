@@ -11,17 +11,21 @@
 //! There is no `git-foo` passthrough: a word that is not an installed,
 //! enabled plugin namespace is still clap's unknown-subcommand error.
 
-use std::sync::OnceLock;
-
 use clap::{Arg, ArgMatches, Command};
+use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg;
-use orbit_core::adapter::command::{PluginCliGroup, PluginCliVerb};
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_core::app::plugin::{PluginCliGroup, PluginCliVerb};
 use serde_json::json;
+use std::sync::OnceLock;
 
 use super::schema::{DerivedArg, clap_arg, derive_args, input_from_matches};
 use crate::command::tool::ToolRunArgs;
-use crate::command::{CommandOut, Execute, Payload};
+use crate::command::{CommandOut, Payload};
+
+/// Longest summary a listing shows for a plugin group or verb. It stays below
+/// the longest built-in root row (68 characters), so a plugin row never
+/// outgrows the built-in rows.
+const SUMMARY_MAX_CHARS: usize = 60;
 
 /// One parsed `orbit <ns> <verb>` invocation, already reduced to the tool
 /// call it performs.
@@ -37,8 +41,8 @@ pub struct PluginGroupInvocation {
     pub explain: bool,
 }
 
-impl Execute for PluginGroupInvocation {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl PluginGroupInvocation {
+    pub(crate) fn execute(self, invoke: impl FnOnce(ToolRunArgs) -> CommandOut) -> CommandOut {
         if let Some(message) = self.input_error {
             return Err(OrbitError::InvalidInput(message));
         }
@@ -66,7 +70,7 @@ impl Execute for PluginGroupInvocation {
             )
             .into());
         }
-        self.tool_run.execute(runtime)
+        invoke(self.tool_run)
     }
 }
 
@@ -78,11 +82,6 @@ pub(crate) fn augment(command: Command, groups: &[PluginCliGroup]) -> Command {
     }
     command
 }
-
-/// Longest summary a listing shows for a plugin group or verb. It stays below
-/// the longest built-in root row (68 characters), so a plugin row never
-/// outgrows the built-in rows.
-const SUMMARY_MAX_CHARS: usize = 60;
 
 fn group_command(group: &PluginCliGroup) -> Command {
     let mut command = Command::new(group.namespace.clone())

@@ -126,11 +126,14 @@ machine comes from the caller-chosen session label described above.
 If both hosts initialized the same repo as owners, stop competing drains on the
 host that will become a replica, reconcile in-flight runs and reservations,
 export tasks that must move, then re-register. An owner checkout is never
-rebound in place, so drop its registration first (registry only; `.orbit` stays):
+rebound in place, so drop its registration first (registry only; `.orbit` stays).
+Before removal, record its name from `orbit workspace show`. Use the same
+workspace name when registering it as a replica. If the checkout was initialized
+with `--name`, pass that original value; otherwise use its directory name:
 
 ```bash
 ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
-orbit workspace init --role replica --owner <owner-machine-id>
+orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
 orbit workspace show
 orbit workspace role <workspace-id> replica --owner <owner-machine-id>
 ```
@@ -211,6 +214,14 @@ Commit settles that as
 clean-tree report artifact exists, and the leaf hands off `NoDiff` without a PR.
 The claim host then runs the required commands on the base and replays each
 selector outside the agent sandbox before handoff, pinning the passing logs.
+When the implementer declares `already_resolved` selectors beside a verifier
+report, commit leaves the report-backed `verified_no_diff` or
+`verified_already_landed` checkpoint without selector evidence; claim
+validation records the admitted selectors in the pinned `NoDiff` handoff
+artifact instead, then replays each selector the same way before handoff. On a
+`no-diff-expected` skip the claim host omits selector evidence and runs no
+replay, while owner settlement refuses a submitted skip checkpoint that still
+carries selector evidence.
 
 A
 failing replay fails the claim, as does one that runs no test or prints a skip;

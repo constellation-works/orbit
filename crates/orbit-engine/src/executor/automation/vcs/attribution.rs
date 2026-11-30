@@ -1,6 +1,5 @@
-use std::collections::BTreeSet;
-
 use orbit_types::task::Task;
+use std::collections::BTreeSet;
 
 /// Render task-scoped orchestration attribution from the explicit ownership
 /// record. Creation and implementation provenance are separate identities, so

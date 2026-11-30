@@ -1,6 +1,7 @@
 ---
 type: context
-summary: Architecture map for orbit-policy: what it owns, main modules, dependencies and entry points.
+summary: "Architecture map for orbit-policy: what it owns, main modules, dependencies and entry points."
+last_validated: 2026-11-29
 tags: [architecture, orbit-policy]
 ---
 
@@ -26,3 +27,8 @@ Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 Start reading at `crates/orbit-policy/src/lib.rs`.
 
 Design intent: [docs/design/policy-sandbox/](../../docs/design/policy-sandbox/) — this page describes the code as it is; the design folder holds intent.
+
+## Ownership by module
+
+- `engine`: `PolicyEngine` facade and symlink-resolved filesystem policy checks (`FsPolicyEvaluation`); imports `evaluator`, `orbit-common`, and `orbit-types`.
+- `evaluator`: Pure policy-definition path evaluator invoked by `engine`; imports `orbit-common` and `orbit-types` only.

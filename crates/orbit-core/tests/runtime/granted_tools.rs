@@ -1,8 +1,8 @@
 //! Grants must be usable by an agent before either task write persists them.
 
-use orbit_core::OrbitRuntime;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Recovery;
 use orbit_types::tool::StoredTool;
 
 fn granted_tool_writes_reject_unusable_tools_atomically() {
@@ -94,15 +94,17 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
 
     runtime
         .stores()
-        .tools()
-        .insert_tool(&StoredTool {
-            // A family action is disabled with its family.
-            name: "orbit.auto_task".into(),
-            path: String::new(),
-            description: String::new(),
-            enabled: false,
-            builtin: true,
-            parameters: Vec::new(),
+        .host_store()
+        .write(|tx| {
+            tx.tool().put(&StoredTool {
+                // A family action is disabled with its family.
+                name: "orbit.auto_task".into(),
+                path: String::new(),
+                description: String::new(),
+                enabled: false,
+                builtin: true,
+                parameters: Vec::new(),
+            })
         })
         .unwrap();
     // A disabled tool the implementer may still require stays a warning.
@@ -113,14 +115,16 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     let warning_only = "orbit.task.show";
     runtime
         .stores()
-        .tools()
-        .insert_tool(&StoredTool {
-            name: warning_only.into(),
-            path: String::new(),
-            description: String::new(),
-            enabled: false,
-            builtin: true,
-            parameters: Vec::new(),
+        .host_store()
+        .write(|tx| {
+            tx.tool().put(&StoredTool {
+                name: warning_only.into(),
+                path: String::new(),
+                description: String::new(),
+                enabled: false,
+                builtin: true,
+                parameters: Vec::new(),
+            })
         })
         .unwrap();
     assert_eq!(
@@ -197,8 +201,9 @@ fn wildcard_covered_grant_refuses_admission_case() {
         })
         .unwrap();
 
-    let error = runtime
+    let error = orbit_core::test_support::EngineHost::new(&runtime)
         .resolve_activity_tool_denials(
+            None,
             std::slice::from_ref(&task.id),
             "agent_implement",
             &["orbit.auto_task.*".into()],

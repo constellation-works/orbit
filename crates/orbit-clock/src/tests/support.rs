@@ -1,6 +1,5 @@
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
+use std::sync::Mutex;
 
 use super::super::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
 
@@ -9,18 +8,6 @@ pub(super) struct MockRunner {
     outputs: Mutex<Vec<Result<Option<String>, OrbitError>>>,
     probes: Mutex<Vec<Result<ManagerCommandOutput, OrbitError>>>,
     commands: Mutex<Vec<String>>,
-}
-
-pub(super) fn systemd_activation_outputs(
-    next_elapse: &str,
-    service: Option<&str>,
-) -> Vec<Result<Option<String>, OrbitError>> {
-    vec![
-        Ok(Some(format!(
-            "LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime={next_elapse}\nNextElapseUSecMonotonic={next_elapse}\n"
-        ))),
-        Ok(service.map(str::to_string)),
-    ]
 }
 
 impl MockRunner {
@@ -113,4 +100,16 @@ impl ClockCommandRunner for MockRunner {
             stderr: String::new(),
         })
     }
+}
+
+pub(super) fn systemd_activation_outputs(
+    next_elapse: &str,
+    service: Option<&str>,
+) -> Vec<Result<Option<String>, OrbitError>> {
+    vec![
+        Ok(Some(format!(
+            "LoadState=loaded\nActiveState=active\nNextElapseUSecRealtime={next_elapse}\nNextElapseUSecMonotonic={next_elapse}\n"
+        ))),
+        Ok(service.map(str::to_string)),
+    ]
 }

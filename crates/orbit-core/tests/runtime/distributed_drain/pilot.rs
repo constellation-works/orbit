@@ -1,12 +1,12 @@
 //! Pilot/owner-pull interleavings at the real owner tool boundary.
 
-use super::*;
-
 mod owner_evidence;
 
+use super::*;
+use orbit_engine::Dispatch;
+
 fn action(pair: &Pair, name: &str, input: Value) -> Value {
-    pair.wire
-        .owner
+    orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .run_deterministic(name, &json!({}), &input, ToolContext::default())
         .unwrap()
 }
@@ -17,6 +17,7 @@ fn prepare(pair: &Pair, task_id: &str) -> Value {
         "prepare_task_pilot",
         json!({
             "workspace_path": pair.owner_repo, "task_ids": [task_id], "base_branch": "main",
+            "force_no_diff": true,
         }),
     )
 }
@@ -78,7 +79,7 @@ fn pilot_can_record_a_claimed_prerequisite_without_mutating_it() {
 fn owner_pull_defers_an_active_pilot_and_admits_it_after_the_hold_ends() {
     let pair = Pair::new(2);
     let prepared = prepare(&pair, &pair.tasks[0]);
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         pair.wire.owner.sqlite_store().unwrap(),
         pair.wire.owner.workspace_id().unwrap(),
     );
@@ -89,10 +90,7 @@ fn owner_pull_defers_an_active_pilot_and_admits_it_after_the_hold_ends() {
         .unwrap();
     let mut state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
     state.record_step(0, JobRunState::Success, Some(prepared), None);
-    pair.wire
-        .owner
-        .write_run_state(&run.run_id, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&pair.wire.owner, &run.run_id, &state).unwrap();
 
     let drain = pair.start_drain();
     let first_leaf = pair.running_leaf(&drain, 1);
@@ -511,9 +509,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
 /// What the follower's drain recorded of the owner's idle answer for `task`:
 /// its reason code and the owner's sentence [ORB-15278].
 fn recorded_wait(pair: &Pair, drain: &str, task: &str) -> (String, String) {
-    let recorded = pair
-        .follower
-        .read_run_state(drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, drain)
         .unwrap()
         .unwrap()
         .pull_drain

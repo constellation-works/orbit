@@ -1,9 +1,10 @@
 //! [ORB-15791] A pull drain whose claimed leaf failed on model capacity shows
 //! the crew backed off until a set time, and a before-landing reviewer held
 //! by that backoff as a before-landing hold that names when it lifts.
-use super::*;
 use chrono::{Duration, SubsecRound, Utc};
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState, PullCrewPreflight};
+
+use super::*;
 
 #[test]
 fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
@@ -46,11 +47,10 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         default_crew: Some("sol".into()),
         excluded: vec![],
     });
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
     // The hold the drain's pass records for an owner whose before-landing
     // review runs as `sol`, read off the window this store derives.
-    let reason = runtime
-        .pull_drain_crew_window(drain)
+    let reason = orbit_core::unit::distributed::pull_drain_crew_window(&runtime, drain)
         .unwrap()
         .expect("a pull drain has a crew window")
         .reviewer_unrunnable_reason("sol")
@@ -65,7 +65,7 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
         }))
         .unwrap(),
     );
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
 
     let shown = fixture.json(&["run", "show", drain, "--no-reconcile", "--json"]);
     let exclusion = &shown["crew_window"]["excluded"][0];

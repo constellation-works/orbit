@@ -1,0 +1,42 @@
+Report whether this replica checkout can pull work from its owner
+
+Usage: orbit workspace readiness [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
+
+Run in a replica checkout. Each row reports the relevant readiness evidence and its state
+(pass, warn, fail or skipped), the message and, when there is one, the command that
+fixes it:
+
+  registered   the registry names this checkout a replica and its owner
+  owner-host   `orbit doctor`'s hosts row: an entry for the owner, reachable, same protocol
+  owner-probe  the owner preflight `orbit run auto --pull` runs: the owner admits this replica
+  forge        `orbit doctor`'s forge-remote row
+  providers    `orbit doctor`'s provider-auth rows: no account excluded after a login failure
+  clock        `orbit doctor`'s clock-unit row: the scheduler unit is installed and armed
+  pull         `orbit doctor`'s pull-gates, pull-protocol and pull-settlements rows
+  drain        whether a pull window is live: a live window requires a verified worker
+               identity. Unresolved liveness is `warn` when no verified live window is found.
+               An exited worker does not count as a live window (informational: never fails).
+
+Exits 1 when a row fails. An owner checkout is refused with its role
+(`not_replica_checkout`). A fresh checkout that was never initialized on this host is
+refused before the report runs and told to run `orbit workspace init`. A checkout that
+was initialized but whose workspace registration was removed keeps its local state, so it
+reaches the report and is refused with role `unregistered`
+(`not_replica_checkout`). To register it again, use the original `--name` value (or the
+checkout directory name if it was initialized without `--name`):
+`orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>`.
+
+Examples:
+  orbit workspace readiness
+  orbit workspace readiness --json

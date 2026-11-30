@@ -29,13 +29,15 @@ pub(crate) mod leases;
 mod log;
 mod metrics;
 mod notices;
+
 mod origin;
 mod pagination;
 mod plugins;
 mod reliability;
+mod remote_access;
 mod residents;
 mod resource_profiles;
-mod routes;
+mod route;
 mod routine_breaker;
 pub(crate) mod routines;
 mod runs;
@@ -47,8 +49,9 @@ mod tasks;
 mod workspaces;
 
 use helpers::*;
-pub(crate) use origin::{nosniff_json_responses, require_localhost_origin};
-pub(super) use routes::{request_shutdown, router};
+
+pub(crate) use origin::{nosniff_json_responses, require_localhost_host, require_localhost_origin};
+pub(super) use route::{request_shutdown, router};
 
 #[cfg(test)]
 pub(crate) mod tests;

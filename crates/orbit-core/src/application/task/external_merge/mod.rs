@@ -10,7 +10,9 @@
 //!
 //! A task settles when all of these hold:
 //! - it is `blocked`, `in-progress` or `review`, or a `backlog` task whose
-//!   current failure handoff was preserved by a requeue (only that PR settles it);
+//!   current delivery was preserved by a requeue (only that PR settles it).
+//!   For a retained owner publication, the merge must match its exact
+//!   published head, PR and landing branch;
 //! - no run or unsettled claim of its own is live, and no live `run auto`
 //!   leaf carries it: that run lands or fails the task itself;
 //! - one of its delivery PRs is merged into the task's target branch;
@@ -30,7 +32,8 @@
 //! A stopped native completion run's authenticated publication pins the PR
 //! number and URL, head branch and commit, and target branch. It can settle
 //! without a separate forge login lookup. The PR may also have merged at a
-//! base refresh of the published head (such as the forge's branch update):
+//! accepted review's authenticated final candidate, or at a base refresh of
+//! either that candidate or the published head (such as a branch update):
 //! a first-parent chain of clean two-parent merges whose other sides were
 //! already on the target branch before this merge, with the merge commit's
 //! tree exactly that head merged onto the target. The merged head is then the
@@ -92,15 +95,16 @@ mod refusal;
 mod rescued;
 
 use crate::runtime::task_pr_forge::MergedPullRequest;
+use candidate::{RevokedHandoff, names_delivery};
+use model::SETTLEABLE_STATUSES;
+use refusal::refused;
+
 pub use auto_land::{
     AutoLanding, FOLLOW_UP_OWNER_OPERATOR, LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
 };
-use candidate::{RevokedHandoff, names_delivery};
 pub(crate) use merge_audit::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
 };
 pub use model::ExternalMergeSettlement;
 pub use model::ExternalMergeSettlementProfile;
-use model::SETTLEABLE_STATUSES;
 pub(crate) use persistence::settled_merge_commit;
-use refusal::refused;

@@ -1,8 +1,7 @@
 //! The native manager runner must not wait on a wedged `launchctl`/`systemctl`.
 
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
+use std::time::{Duration, Instant};
 
 use super::super::manager::{ManagerCommand, NativeClockCommandRunner};
 

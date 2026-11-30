@@ -1,4 +1,4 @@
-//! Domain contracts for this Orbit types module.
+//! Filesystem policy profile, glob matching, role, and policy-definition contracts; imports `resource` and `timestamp` within `orbit-types` only (I/O-free).
 
 mod error;
 mod fs_rules;
@@ -8,7 +8,6 @@ mod role;
 mod timestamp;
 pub use error::PolicyError;
 pub use fs_rules::CompiledFsRules;
-
 pub use glob::{
     GlobReach, compile_glob_regex, join_normal_components, match_glob, normalize_glob_path,
 };

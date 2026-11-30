@@ -3,14 +3,16 @@
 //! workspace.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::gc::test_support as gc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{JobRunState, JobRunStep, JobTargetType};
-use orbit_store::contracts::InvocationInsertParams;
+use orbit_core::test_support::fixture_store;
+use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{
     TaskComplexity, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
 use orbit_types::telemetry::{InvocationTrace, ToolCallTrace};
 use orbit_types::workflow::PipelineState;
+use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -23,8 +25,8 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
     isolated(
         "metrics_trends::diff_stats_keeps_named_crews_distinct_from_attribution_buckets",
         || {
-            use orbit_store::contracts::{
-                DiffClassCounts, LandedDiffSource, LandedDiffStats, LandedDiffStoreBackend as _,
+            use orbit_core::test_support::fixture_store::contract::{
+                DiffClassCounts, LandedDiffSource, LandedDiffStats,
             };
 
             let fixture = Fixture::new();
@@ -47,27 +49,29 @@ fn diff_stats_keeps_named_crews_distinct_from_attribution_buckets() {
                 let task_id = add_task(&fixture, TaskComplexity::Medium, TaskStatus::Done);
                 assert!(
                     store
-                        .record_landed_diff_stats(&LandedDiffStats {
-                            workspace_id: "ws_http_fixture".into(),
-                            task_id,
-                            base_commit: format!("{:040x}", 2 * index),
-                            landed_commit: format!("{:040x}", 2 * index + 1),
-                            landed_at: now,
-                            recorded_at: now,
-                            job_run_id: None,
-                            source: LandedDiffSource::Landing,
-                            crew: crew.map(str::to_string),
-                            model: None,
-                            complexity: Some("medium".into()),
-                            task_type: None,
-                            code: DiffClassCounts {
-                                added,
-                                deleted: 0,
-                                files: 1
-                            },
-                            tests: DiffClassCounts::default(),
-                            other: DiffClassCounts::default(),
-                            reviewable: None,
+                        .write(|tx| {
+                            tx.landed_diff().put(&LandedDiffStats {
+                                workspace_id: "ws_http_fixture".into(),
+                                task_id,
+                                base_commit: format!("{:040x}", 2 * index),
+                                landed_commit: format!("{:040x}", 2 * index + 1),
+                                landed_at: now,
+                                recorded_at: now,
+                                job_run_id: None,
+                                source: LandedDiffSource::Landing,
+                                crew: crew.map(str::to_string),
+                                model: None,
+                                complexity: Some("medium".into()),
+                                task_type: None,
+                                code: DiffClassCounts {
+                                    added,
+                                    deleted: 0,
+                                    files: 1,
+                                },
+                                tests: DiffClassCounts::default(),
+                                other: DiffClassCounts::default(),
+                                reviewable: None,
+                            })
                         })
                         .unwrap()
                 );
@@ -181,7 +185,7 @@ fn record_run(
                      WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?3)",
                     (at.to_rfc3339(), partition, run),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -196,28 +200,30 @@ fn outcome(fixture: &Fixture, name: &str, at: DateTime<Utc>, state: JobRunState,
     let store = fixture.runtime.sqlite_store().unwrap();
     let workspace = fixture.runtime.workspace_id().unwrap();
     store
-        .upsert_job_run_for_workspace(&workspace, &run, Some(&pipeline))
+        .write(|tx| tx.job_run().put(&workspace, &run, Some(&pipeline)))
         .unwrap();
     store
-        .upsert_job_run_step_for_workspace(
-            &workspace,
-            &run.run_id,
-            &JobRunStep {
-                step_index: 0,
-                target_type: JobTargetType::Activity,
-                target_id: "implement_one".into(),
-                started_at: Some(at - Duration::hours(1)),
-                finished_at: Some(at + Duration::seconds(1)),
-                duration_ms: None,
-                exit_code: Some(0),
-                agent_response_json: None,
-                state,
-                error_code: None,
-                failure_code: None,
-                error_message: None,
-                lock_wait_ms: None,
-            },
-        )
+        .write(|tx| {
+            tx.job_run().put_step(
+                &workspace,
+                &run.run_id,
+                &JobRunStep {
+                    step_index: 0,
+                    target_type: JobTargetType::Activity,
+                    target_id: "implement_one".into(),
+                    started_at: Some(at - Duration::hours(1)),
+                    finished_at: Some(at + Duration::seconds(1)),
+                    duration_ms: None,
+                    exit_code: Some(0),
+                    agent_response_json: None,
+                    state,
+                    error_code: None,
+                    failure_code: None,
+                    error_message: None,
+                    lock_wait_ms: None,
+                },
+            )
+        })
         .unwrap();
 }
 
@@ -289,17 +295,20 @@ fn implement_one_outcome_filters_every_aggregation_and_retry_attempt() {
                 .runtime
                 .sqlite_store()
                 .unwrap()
-                .upsert_job_run_for_workspace("foreign", &foreign, Some(&foreign_pipeline))
+                .write(|tx| {
+                    tx.job_run()
+                        .put("foreign", &foreign, Some(&foreign_pipeline))
+                })
                 .unwrap();
             fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
             tx.connection().execute("DELETE FROM job_run_states WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
-                .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
             Ok(())
         }).unwrap();
 
             fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
                 tx.connection().execute("UPDATE job_runs SET commit_decision = NULL, commit_committed = NULL WHERE workspace_id = 'ws_http_fixture' AND run_id = 'unknown'", [])
-                    .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                    .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                 Ok(())
             }).unwrap();
             let server = fixture.server(false);
@@ -370,8 +379,8 @@ pub(super) fn rewrite_task_events(
 }
 
 pub(super) fn task_events_path(fixture: &Fixture, task: &str) -> std::path::PathBuf {
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
         ),
     )
@@ -865,14 +874,10 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
                 if name == "not-committed" {
                     let store = fixture.runtime.sqlite_store().unwrap();
                     let workspace = fixture.runtime.workspace_id().unwrap();
-                    let mut state = store
-                        .read_job_run_state_for_workspace(&workspace, name)
-                        .unwrap()
-                        .unwrap();
+                    let jobs = orbit_core::runtime::JobRuns::new(store, workspace);
+                    let mut state = jobs.read_run_state(name).unwrap().unwrap();
                     state.pipeline["commit"]["committed"] = json!(false);
-                    store
-                        .write_job_run_state_for_workspace(&workspace, name, &state)
-                        .unwrap();
+                    jobs.write_run_state(name, &state).unwrap();
                 }
             }
             fixture
@@ -885,7 +890,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
                             "UPDATE job_runs SET created_at = ?1, finished_at = ?1",
                             [at.to_rfc3339()],
                         )
-                        .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                        .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -899,7 +904,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
                 .with_transaction(|tx| {
                     tx.connection()
                         .execute("UPDATE job_runs SET finished_at = ?1", [at.to_rfc3339()])
-                        .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                        .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -913,7 +918,7 @@ fn succeeded_durations_survive_run_gc_and_upgrade_backfill() {
             let before = read();
             assert_eq!(before["current"]["all"]["n"], 2);
             assert_eq!(before["slowest"].as_array().unwrap().len(), 2);
-            let gc = fixture.runtime.gc_runs(true, Some(60)).unwrap();
+            let gc = gc::gc_runs(&fixture.runtime, true, Some(60)).unwrap();
             assert_eq!(gc.runs_archived, 4);
             // Reopening must not erase outcomes for already-archived runs.
             super::support::upgrade_retention_analytics(&fixture);
@@ -1226,7 +1231,7 @@ fn record_implement(
                      WHERE id = (SELECT MAX(id) FROM invocations WHERE job_run_id = ?2)",
                     (at.to_rfc3339(), run),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -1879,6 +1884,106 @@ fn turns_to_edit_provider_summary_marks_zero_measured_provider_thin() {
             assert_eq!(codex["thin"], true, "{codex}");
             assert!(codex["mean_turns"].is_null(), "{codex}");
             assert!(codex["median_turns"].is_null(), "{codex}");
+        },
+    );
+}
+
+/// Per day sums the lead buckets into the first trailing day, so deliveries
+/// that landed only in the lead still reach their series: an unassigned crew
+/// and a crew folded behind the window's busiest ones alike. The window's own
+/// totals and crew ranking stay as the window alone makes them.
+#[test]
+fn diff_stats_keeps_lead_only_crews_for_per_day() {
+    isolated(
+        "metrics_trends::diff_stats_keeps_lead_only_crews_for_per_day",
+        || {
+            use orbit_core::test_support::fixture_store::contract::{
+                DiffClassCounts, LandedDiffSource, LandedDiffStats,
+            };
+
+            let fixture = Fixture::new();
+            let store = fixture.runtime.sqlite_store().unwrap();
+            let path = format!("/api/diagnostics/diff_stats?{WS}&since=24h");
+            let empty = json_ok(fixture.server(false).get(&path));
+            let lead_n = |series: &Value| {
+                series["lead_points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| cell["n"].as_u64().unwrap())
+                    .sum::<u64>()
+            };
+            assert_eq!(empty["overall"]["total"]["n"], 0);
+            assert_eq!(lead_n(&empty["overall"]), 0, "an empty lead stays empty");
+            let width = empty["window"]["bucket_seconds"].as_i64().unwrap();
+            let lead_at = since(&empty["window"]) - Duration::seconds(width / 2);
+            let now = Utc::now();
+            let landed = |index: usize, crew: Option<&str>, at: DateTime<Utc>| {
+                let task_id = add_task(&fixture, TaskComplexity::Medium, TaskStatus::Done);
+                assert!(
+                    store
+                        .write(|tx| {
+                            tx.landed_diff().put(&LandedDiffStats {
+                                workspace_id: "ws_http_fixture".into(),
+                                task_id,
+                                base_commit: format!("{:040x}", 2 * index),
+                                landed_commit: format!("{:040x}", 2 * index + 1),
+                                landed_at: at,
+                                recorded_at: at,
+                                job_run_id: None,
+                                source: LandedDiffSource::Landing,
+                                crew: crew.map(str::to_string),
+                                model: None,
+                                complexity: Some("medium".into()),
+                                task_type: None,
+                                code: DiffClassCounts {
+                                    added: 10,
+                                    deleted: 0,
+                                    files: 1,
+                                },
+                                tests: DiffClassCounts::default(),
+                                other: DiffClassCounts::default(),
+                                reviewable: None,
+                            })
+                        })
+                        .unwrap()
+                );
+            };
+            for index in 0..6 {
+                landed(index, Some(&format!("window-{index}")), now);
+            }
+            landed(6, None, lead_at);
+            landed(7, Some("lead-only"), lead_at);
+
+            // The trends memo keeps the first answer, so read on a fresh server.
+            let body = json_ok(fixture.server(false).get(&path));
+            assert_eq!(
+                body["overall"]["total"]["n"], 6,
+                "the window counts its own deliveries"
+            );
+            assert_eq!(lead_n(&body["overall"]), 2);
+            let crews = body["crews"].as_array().unwrap();
+            let row = |id: &str| crews.iter().find(|row| row["series_id"] == id).unwrap();
+            for index in 0..6 {
+                let named = row(&format!("crew:window-{index}"));
+                assert_eq!(named["total"]["n"], 1);
+                assert_eq!(lead_n(named), 0);
+            }
+            let unassigned = row("unassigned");
+            assert_eq!(unassigned["total"]["n"], 0);
+            assert_eq!(
+                lead_n(unassigned),
+                1,
+                "lead-only unassigned work keeps a series"
+            );
+            let folded = row("folded");
+            assert_eq!(folded["crews"], json!(["lead-only"]));
+            assert_eq!(folded["total"]["n"], 0);
+            assert_eq!(
+                lead_n(folded),
+                1,
+                "a lead-only crew folds behind the window's crews"
+            );
         },
     );
 }

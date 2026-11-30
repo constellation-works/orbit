@@ -1,20 +1,18 @@
 //! Task metadata mirrored to forge labels after any successful PR publication.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
+use std::collections::BTreeSet;
 
 use super::super::handoff::HandoffContext;
 use super::super::operations;
+use crate::context::HostEnvironment;
 
-pub(super) fn apply_task_labels<H: RuntimeHost + ?Sized>(
+pub(super) fn apply_task_labels<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffContext,
     output: &mut Value,
 ) {
-    let conventions = host.pr_config().conventions;
+    let conventions = &host.run_settings().pr_config.conventions;
     let mut labels = BTreeSet::new();
     for task in &context.tasks {
         labels.extend(

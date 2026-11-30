@@ -4,16 +4,15 @@
 //! repairs or audits, so a watcher's poll never queues behind a drain's
 //! commits; each answer can be stale as soon as it returns.
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState};
-
-pub use orbit_store::contracts::TaskChangeStamp;
+use std::sync::Arc;
 
 use crate::OrbitRuntime;
+
+pub use orbit_store::contract::TaskChangeStamp;
 
 /// The run input keys that name its task.
 const RUN_TASK_KEYS: &[&str] = &["task_id", "task_ids"];
@@ -57,7 +56,7 @@ impl OrbitRuntime {
     /// successful read, so a watcher can skip rebuilding its comparison. A
     /// failed read leaves that previous snapshot with the caller.
     pub fn task_change_stamps(&self) -> Result<Arc<Vec<TaskChangeStamp>>, OrbitError> {
-        if !self.coordination_task_reads_visible() {
+        if !self.stored().task().reads_visible() {
             return Ok(Arc::new(Vec::new()));
         }
         self.stores().tasks().task_change_stamps()

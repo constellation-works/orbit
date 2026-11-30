@@ -143,16 +143,13 @@ fn pilot(workspace: &Workspace, task: &Task) -> String {
             None,
         )
         .unwrap();
-    workspace
-        .runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
-        )
-        .unwrap();
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&run.run_id)
+    orbit_core::app::run::write_run_state(
+        &workspace.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
+    )
+    .unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
         .unwrap_or_else(|error| panic!("the pilot run must finish: {error}"));
     run.run_id
 }
@@ -166,9 +163,7 @@ fn efforts(calls: &Path) -> Vec<String> {
 }
 
 fn partition_crew(workspace: &Workspace, run_id: &str, round: &str) -> Option<String> {
-    workspace
-        .runtime
-        .read_run_state(run_id)
+    orbit_core::app::run::read_run_state(&workspace.runtime, run_id)
         .unwrap()
         .unwrap()
         .activity_crew_draws
@@ -184,7 +179,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = workspace.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(
             efforts(&calls),
@@ -199,9 +194,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
             partition_crew(&workspace, &run_id, "repair_pilots").as_deref(),
             Some("fixture@high")
         );
-        let pipeline = workspace
-            .runtime
-            .read_run_state(&run_id)
+        let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
             .unwrap()
             .unwrap()
             .pipeline;
@@ -229,7 +222,7 @@ fn a_doubtful_pilot_is_repiloted_at_the_highest_band_effort() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = workspace.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(
             efforts(&calls),
@@ -247,12 +240,10 @@ fn a_confident_pilot_at_its_filed_tier_applies_without_escalation() {
 
         let run_id = pilot(&workspace, &task);
 
-        let run = workspace.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
         assert_eq!(run.state, JobRunState::Success, "{run:?}");
         assert_eq!(efforts(&calls), ["low"]);
-        let pipeline = workspace
-            .runtime
-            .read_run_state(&run_id)
+        let pipeline = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
             .unwrap()
             .unwrap()
             .pipeline;

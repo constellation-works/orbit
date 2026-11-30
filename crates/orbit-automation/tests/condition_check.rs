@@ -6,15 +6,38 @@
 //! Load-time condition checks and their evaluation, through the public
 //! `check_condition` and `ConditionEvaluator` boundaries.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_automation::condition::{
     BoardFacts, ConditionCarrier, ConditionEvaluator, ConditionFacts, ConditionReads, GUARD_FALSE,
-    GUARD_UNKNOWN, GuardVerdict, JobWaitFacts, SelfFacts, Truth, check_condition, check_guard,
-    check_job_waits,
+    GUARD_UNKNOWN, GuardVerdict, JobWaitFacts, MAX_EVALUATION_COST, SelfFacts, TaskFacts, Truth,
+    check_condition, check_guard, check_job_waits,
 };
 use orbit_types::workflow::automation::ConditionTrigger;
+use std::collections::BTreeMap;
+
+/// A task-scope expression with the required status prefilter and a nested
+/// comprehension whose worst case is the square of the tag count.
+const NESTED_TAGS: &str = "task.status == 'done' && task.tags.all(a, task.tags.exists(b, a == b))";
+
+fn task_facts(tags: usize) -> TaskFacts {
+    let at = Utc::now();
+    TaskFacts {
+        id: "ORB-1".into(),
+        title: "fixture".into(),
+        status: "done".into(),
+        tags: (0..tags).map(|index| format!("tag-{index}")).collect(),
+        task_type: "feature".into(),
+        priority: "medium".into(),
+        complexity: "medium".into(),
+        crew: None,
+        parent_id: None,
+        dependencies: Vec::new(),
+        created_at: at,
+        updated_at: at,
+        status_since: at,
+        origin: None,
+    }
+}
 
 fn task_condition(when: &str) -> ConditionTrigger {
     serde_json::from_value(serde_json::json!({"scope": "task", "when": when})).unwrap()
@@ -663,5 +686,196 @@ fn named_auto_task_history_reads_check_at_load() {
             .unwrap_err()
             .to_string();
         assert!(error.contains(refusal), "{when}: {error}");
+    }
+}
+
+fn checked_task_when(when: &str) -> orbit_automation::condition::CheckedExpression {
+    check_condition(&task_condition(when), ConditionCarrier::Routine)
+        .unwrap_or_else(|error| panic!("refused condition {when}: {error}"))
+        .when
+}
+
+/// Each evaluation has a cost bound the `cel` evaluator does not provide: the
+/// same checked expression evaluates within the bound and reads `unknown`
+/// (never `false` or `true`) over it, on every path that evaluates: the whole
+/// value, the closest-miss clauses, the explain tree and the guard verdict.
+#[test]
+fn an_evaluation_over_the_cost_limit_is_unknown_on_every_path() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    let nested = checked_task_when(NESTED_TAGS);
+
+    // Within the limit: 3 tags cost a few dozen units.
+    let small = task_facts(3);
+    assert_truth(NESTED_TAGS, &evaluator.truth(&nested, Some(&small)), "true");
+
+    // The limit is exact: the worst case grows with the square of the list.
+    let mut within = 0;
+    let mut over = 0;
+    for tags in 1..=200 {
+        match evaluator.truth(&nested, Some(&task_facts(tags))) {
+            Truth::True => within = tags,
+            Truth::Unknown(_) => {
+                over = tags;
+                break;
+            }
+            other => panic!("{tags} tags evaluated to {other:?}"),
+        }
+    }
+    assert!(within > 3 && over == within + 1, "{within} {over}");
+
+    let big = task_facts(over);
+    let truth = evaluator.truth(&nested, Some(&big));
+    let Truth::Unknown(reason) = &truth else {
+        panic!("over-limit evaluation was {truth:?}");
+    };
+    assert!(
+        reason.contains(&format!("exceeds the limit of {MAX_EVALUATION_COST}")),
+        "{reason}"
+    );
+
+    // Explain: the closest-miss clauses and the clause tree name the same
+    // outcome. The cheap `status` clause still evaluates; only the clause
+    // over the limit is unknown.
+    let clauses = evaluator.top_level(&nested, Some(&big));
+    assert_eq!(clauses.len(), 2);
+    assert_truth(&clauses[0].text, &clauses[0].value, "true");
+    assert_truth(&clauses[1].text, &clauses[1].value, "unknown");
+    let tree = evaluator.clause_tree(&nested, Some(&big));
+    assert_eq!(tree.value, "unknown");
+    assert_eq!(tree.children.len(), 2);
+    assert_eq!(tree.children[0].value, "true");
+    assert_eq!(tree.children[1].value, "unknown");
+    assert!(
+        tree.children[1]
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("evaluation cost")),
+        "{:?}",
+        tree.children[1].reason
+    );
+
+    // Guard: an over-limit guard closes with `guard_unknown`. A guard reads
+    // no subject, so its comprehension ranges over literal lists.
+    let literal = format!(
+        "[{}].all(a, [{}].exists(b, a == b))",
+        vec!["'x'"; 70].join(", "),
+        vec!["'y'"; 70].join(", ")
+    );
+    let guard_when = checked_guard_when(&literal);
+    let guard_truth = evaluator.truth(&guard_when, None);
+    assert_truth(&literal, &guard_truth, "unknown");
+    assert!(matches!(
+        GuardVerdict::from_truth(&literal, guard_truth),
+        GuardVerdict::Closed {
+            reason: GUARD_UNKNOWN,
+            ..
+        }
+    ));
+}
+
+/// Flat comprehensions and comprehensions over a short list stay cheap, and a
+/// range built by `map`, `filter` or `+` is priced by its source list.
+#[test]
+fn the_cost_limit_prices_a_comprehension_by_the_list_it_ranges_over() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    let long = task_facts(120);
+    for (when, label) in [
+        (
+            "task.status == 'done' && task.tags.exists(t, t == 'tag-7')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && task.tags.exists(t, t == 'absent')",
+            "false",
+        ),
+        (
+            "task.status == 'done' && task.tags.map(t, t + '!').exists(t, t == 'tag-7!')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && (task.tags + task.tags).all(a, \
+             (task.tags + task.tags).exists(b, a == b))",
+            "unknown",
+        ),
+        (
+            "task.status == 'done' && task.tags.filter(a, a != 'x').all(a, \
+             task.tags.exists(b, a == b))",
+            "unknown",
+        ),
+    ] {
+        assert_truth(
+            when,
+            &evaluator.truth(&checked_task_when(when), Some(&long)),
+            label,
+        );
+    }
+}
+
+#[test]
+fn list_valued_comprehension_locals_are_priced() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    for when in [
+        "task.status == 'done' && [task.tags].all(xs, xs.all(x, x != 'absent'))",
+        "task.status == 'done' && [[], task.tags].all(xs, xs.all(x, x != 'absent'))",
+    ] {
+        let checked = checked_task_when(when);
+        assert_truth(
+            when,
+            &evaluator.truth(&checked, Some(&task_facts(3))),
+            "true",
+        );
+        assert_truth(
+            when,
+            &evaluator.truth(&checked, Some(&task_facts(5_000))),
+            "unknown",
+        );
+    }
+}
+
+/// A range that is a list-valued conditional or a literal index into a list
+/// literal is priced by the lists it can select, not treated as unbounded.
+#[test]
+fn computed_list_ranges_with_known_bounds_stay_evaluable() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    for (when, label) in [
+        (
+            "task.status == 'done' && (true ? ['ready'] : ['later']).exists(x, x == 'ready')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && [['ready']][0].exists(x, x == 'ready')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && (true ? [['ready']] : [['later']]).all(xs, \
+             xs.exists(x, x == 'ready'))",
+            "true",
+        ),
+        // A branch or element that holds a long fact list is over budget.
+        (
+            "task.status == 'done' && (true ? ['ready'] : task.tags).all(a, \
+             task.tags.exists(b, a == b || b == 'ready'))",
+            "unknown",
+        ),
+        (
+            "task.status == 'done' && [['ready'], task.tags][0].all(a, \
+             task.tags.exists(b, a == b || b == 'ready'))",
+            "unknown",
+        ),
+        // Nested list-valued locals have no recoverable size.
+        (
+            "task.status == 'done' && [task.tags].all(xs, [xs][0].all(x, x == 'ready'))",
+            "unknown",
+        ),
+    ] {
+        assert_truth(
+            when,
+            &evaluator.truth(&checked_task_when(when), Some(&task_facts(5_000))),
+            label,
+        );
     }
 }

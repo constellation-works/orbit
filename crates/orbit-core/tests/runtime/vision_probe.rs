@@ -4,105 +4,11 @@
 //! Finished probe rows require their own canary check, regardless of other
 //! runs for the same crew or the pipeline status.
 
-use orbit_core::application::job::JobRunListParams;
-use orbit_core::{OrbitError, OrbitRuntime};
-use tempfile::TempDir;
-
-/// The shipped canary job, so a submitted probe run resolves in the fixture.
-const PROBE_JOB_YAML: &str = include_str!("../../assets/jobs/image_input_probe_pipeline.yaml");
-
-/// Claude declares `spec.image_input` and has a CLI runtime.
-const ABLE: &str = r#"
-[workflow]
-default_crew = "able"
-
-[crews.able]
-provider = "claude"
-model = "fixture-able"
-"#;
-
-/// Each incapable crew, the executor its refusal names, and the reason fragment.
-const INCAPABLE: [(&str, &str, &str); 3] = [
-    (
-        r#"
-[crews.blind]
-provider = "codex"
-model = "fixture-blind"
-vision = false
-"#,
-        "codex",
-        "sets `vision = false`",
-    ),
-    (
-        r#"
-[crews.blind]
-provider = "gemini"
-model = "fixture-blind"
-"#,
-        "gemini",
-        "declares no `spec.image_input`",
-    ),
-    (
-        r#"
-[crews.blind]
-provider = "openai_compat"
-model = "fixture-blind"
-"#,
-        "openai_compat",
-        "has no CLI runtime",
-    ),
-];
-
-#[test]
-fn explicit_able_then_incapable_crew_submits_no_probe_run() {
-    for (incapable, executor, reason) in INCAPABLE {
-        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-        // A submitted canary run spawns this substitute worker, which exits
-        // once the root is removed, so a regression cannot reach a provider.
-        crate::worker_fixture::install(root.path(), "removed");
-        let global = root.path().join("global");
-        let repo = root.path().join("repo");
-        let jobs_dir = global.join("resources/jobs");
-        std::fs::create_dir_all(&jobs_dir).unwrap();
-        std::fs::write(
-            jobs_dir.join("image_input_probe_pipeline.yaml"),
-            PROBE_JOB_YAML,
-        )
-        .unwrap();
-        std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-        std::fs::write(
-            repo.join(".orbit/config.toml"),
-            format!("{ABLE}{incapable}"),
-        )
-        .unwrap();
-        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-
-        let error = runtime
-            .vision_probe(&["able".to_string(), "blind".to_string()], 1)
-            .expect_err("a named crew that cannot take images must refuse the probe");
-        let OrbitError::InvalidInput(message) = &error else {
-            panic!("expected InvalidInput, got {error:?}");
-        };
-        let prefix = format!("image_input_unavailable: executor `{executor}`:");
-        assert!(
-            message.starts_with(&prefix) && message.contains(reason),
-            "refusal should name the incapable executor and its reason: {message}"
-        );
-
-        let runs = runtime.list_job_runs(JobRunListParams::default()).unwrap();
-        assert!(
-            runs.is_empty(),
-            "refused probe submitted {} pipeline run(s) before failing",
-            runs.len()
-        );
-    }
-}
-
 #[cfg(unix)]
 mod outcomes {
     use chrono::Utc;
-    use orbit_core::OrbitRuntime;
     use orbit_core::application::vision_probe::VisionProbeResult;
+    use orbit_core::runtime::OrbitRuntime;
     use orbit_core::test_support::{
         RUN_ID_PLACEHOLDER, install_substitute_pipeline_worker, pipeline_worker_observer_completed,
     };
@@ -170,8 +76,7 @@ mod outcomes {
         // Reap every substitute before inspecting results or dropping its roots.
         let deadline = Instant::now() + Duration::from_secs(60);
         for row in &report.rows {
-            let run = runtime
-                .show_job_run(row.run_id.as_deref().unwrap())
+            let run = orbit_core::app::run::show_job_run(&runtime, row.run_id.as_deref().unwrap())
                 .unwrap();
             while !pipeline_worker_observer_completed(
                 &runtime.paths().repo_root,
@@ -213,7 +118,7 @@ mod outcomes {
         let run_id = std::env::var("ORBIT_TEST_PROBE_RUN").unwrap();
         let runtime =
             OrbitRuntime::from_roots(&root.join("global"), &root.join("repo/.orbit")).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -262,22 +167,127 @@ mod outcomes {
             },
             kind,
         };
+        let workspace_id = runtime.workspace_id().unwrap();
+        let payload_json = serde_json::to_string(&event).unwrap();
         runtime
             .sqlite_store()
             .unwrap()
-            .insert_v2_audit_event(&V2AuditEventInsertParams {
-                workspace_id: runtime.workspace_id().unwrap(),
-                event_id: event.envelope.event_id.clone(),
-                source: "v2_envelope".into(),
-                schema_version: event.envelope.schema_version,
-                event_type: event.envelope.event_type.clone(),
-                ts: event.envelope.ts,
-                run_id: run_id.into(),
-                agent_identity: "fixture".into(),
-                parent_event_id: None,
-                workspace_path: None,
-                payload_json: serde_json::to_string(&event).unwrap(),
+            .write(|tx| {
+                tx.v2_audit().insert(&V2AuditEventInsertParams {
+                    workspace_id: workspace_id.clone(),
+                    event_id: event.envelope.event_id.clone(),
+                    source: "v2_envelope".into(),
+                    schema_version: event.envelope.schema_version,
+                    event_type: event.envelope.event_type.clone(),
+                    ts: event.envelope.ts,
+                    run_id: run_id.into(),
+                    agent_identity: "fixture".into(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json: payload_json.clone(),
+                })
             })
             .unwrap();
+    }
+}
+
+use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
+use orbit_core::runtime::OrbitRuntime;
+use tempfile::TempDir;
+
+/// The shipped canary job, so a submitted probe run resolves in the fixture.
+const PROBE_JOB_YAML: &str = include_str!("../../assets/jobs/image_input_probe_pipeline.yaml");
+
+/// Claude declares `spec.image_input` and has a CLI runtime.
+const ABLE: &str = r#"
+[workflow]
+default_crew = "able"
+
+[crews.able]
+provider = "claude"
+model = "fixture-able"
+"#;
+
+/// Each incapable crew, the executor its refusal names, and the reason fragment.
+const INCAPABLE: [(&str, &str, &str); 3] = [
+    (
+        r#"
+[crews.blind]
+provider = "codex"
+model = "fixture-blind"
+vision = false
+"#,
+        "codex",
+        "sets `vision = false`",
+    ),
+    (
+        r#"
+[crews.blind]
+provider = "gemini"
+model = "fixture-blind"
+"#,
+        "gemini",
+        "declares no `spec.image_input`",
+    ),
+    (
+        r#"
+[crews.blind]
+provider = "openai_compat"
+model = "fixture-blind"
+"#,
+        "openai_compat",
+        "has no CLI runtime",
+    ),
+];
+
+#[test]
+fn explicit_able_then_incapable_crew_submits_no_probe_run() {
+    if !super::dispatch_admission::isolated(
+        "vision_probe::explicit_able_then_incapable_crew_submits_no_probe_run",
+    ) {
+        return;
+    }
+    for (incapable, executor, reason) in INCAPABLE {
+        let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        // A submitted canary run spawns this substitute worker, which exits
+        // once the root is removed, so a regression cannot reach a provider.
+        crate::worker_fixture::install(root.path(), "removed");
+        let global = root.path().join("global");
+        let repo = root.path().join("repo");
+        let jobs_dir = global.join("resources/jobs");
+        std::fs::create_dir_all(&jobs_dir).unwrap();
+        std::fs::write(
+            jobs_dir.join("image_input_probe_pipeline.yaml"),
+            PROBE_JOB_YAML,
+        )
+        .unwrap();
+        std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+        std::fs::write(
+            repo.join(".orbit/config.toml"),
+            format!("{ABLE}{incapable}"),
+        )
+        .unwrap();
+        let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
+
+        let error = runtime
+            .vision_probe(&["able".to_string(), "blind".to_string()], 1)
+            .expect_err("a named crew that cannot take images must refuse the probe");
+        let OrbitError::InvalidInput(message) = &error else {
+            panic!("expected InvalidInput, got {error:?}");
+        };
+        let prefix = format!("image_input_unavailable: executor `{executor}`:");
+        assert!(
+            message.starts_with(&prefix) && message.contains(reason),
+            "refusal should name the incapable executor and its reason: {message}"
+        );
+
+        let runs =
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
+        assert!(
+            runs.is_empty(),
+            "refused probe submitted {} pipeline run(s) before failing",
+            runs.len()
+        );
     }
 }

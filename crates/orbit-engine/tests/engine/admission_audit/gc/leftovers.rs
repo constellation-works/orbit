@@ -1,5 +1,4 @@
 #![allow(missing_docs)]
-use super::support::*;
 use orbit_engine::{WorktreeGcOptions, collect_worktrees};
 #[cfg(unix)]
 use orbit_types::task::TaskStatus;
@@ -9,6 +8,8 @@ use std::fs;
 #[cfg(unix)]
 use std::process::Command;
 use tempfile::tempdir;
+
+use super::support::*;
 
 #[cfg(unix)]
 fn gc_reclaims_the_leftover_of_a_removal_that_failed_partway() {

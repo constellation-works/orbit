@@ -5,6 +5,7 @@ use orbit_types::workflow::{ExperimentActivityOverlay, TagInstruction};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::experiment;
 use crate::application::tag_instructions::TagInstructionFailure;
 use crate::runtime::engine::paths::codex_workspace_write_writable_dirs;
 
@@ -20,10 +21,8 @@ pub(super) fn agent_provider_config(
     if policy.sandbox() == "workspace-write" {
         config.insert(
             "writable_dirs_json".to_string(),
-            serde_json::to_string(&codex_workspace_write_writable_dirs(
-                runtime.context.paths(),
-            ))
-            .unwrap_or_else(|_| "[]".to_string()),
+            serde_json::to_string(&codex_workspace_write_writable_dirs(runtime.paths()))
+                .unwrap_or_else(|_| "[]".to_string()),
         );
     }
     // Codex's default login shell rereads profiles, and macOS
@@ -63,7 +62,7 @@ pub(super) fn experiment_overlays_for_activity(
     input: &Value,
     model: Option<&str>,
 ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError> {
-    OrbitRuntime::experiment_overlays_for_activity(runtime, run_id, activity_name, input, model)
+    experiment::experiment_overlays_for_activity(runtime, run_id, activity_name, input, model)
         .map_err(|failure| match failure {
             TagInstructionFailure::Store(error) => DispatchError::CliInvocationFailed(format!(
                 "load experiment overlays for `{activity_name}` (run {run_id}): {error}"
@@ -73,14 +72,4 @@ pub(super) fn experiment_overlays_for_activity(
                 DispatchError::CliInvocationPermanent(error.to_string())
             }
         })
-}
-
-pub(super) fn actor_model_identity(runtime: &OrbitRuntime) -> Option<String> {
-    matches!(
-        runtime.actor().kind,
-        crate::runtime::context::ActorKind::Agent
-    )
-    .then(|| runtime.actor_label().trim())
-    .filter(|label| !label.is_empty())
-    .map(ToOwned::to_owned)
 }

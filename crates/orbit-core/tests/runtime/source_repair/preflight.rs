@@ -1,6 +1,7 @@
 //! Lifecycle refusal must precede durable source-repair admission.
 use super::*;
 use orbit_core::application::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
 
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
@@ -21,8 +22,8 @@ fn set_plan(f: &Fixture, plan: &str) {
 fn snapshot(f: &Fixture) -> Value {
     json!({"task":f.runtime.get_task(&f.task).unwrap(),
         "history":f.runtime.get_task_history(&f.task).unwrap(),
-        "runs":f.runtime.job_history("task_pr_pipeline").unwrap(),
-        "source":f.runtime.read_run_state(&f.source.run_id).unwrap(),
+        "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
+        "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
 }
 
@@ -30,7 +31,7 @@ fn invalid_plans_refuse_before_any_admission_effect() {
     for status in [TaskStatus::Blocked, TaskStatus::Review] {
         for plan in ["", PLACEHOLDER] {
             let (f, _, _) = super::inline_publication::supported_incident();
-            f.runtime
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {

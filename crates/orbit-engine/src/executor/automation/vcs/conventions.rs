@@ -13,9 +13,8 @@ use orbit_types::workflow::{
     COMMIT_SUBJECT_BUDGET, CommitType, ConventionTemplate, Placeholder, shorten_at_word,
 };
 
-use crate::context::PrConfig;
-
 use super::freshness::BranchFreshness;
+use crate::context::PrConfig;
 
 /// The values one task supplies to a text template. `freshness` is known
 /// only when a pull request is opened; elsewhere `{{freshness}}` is empty.

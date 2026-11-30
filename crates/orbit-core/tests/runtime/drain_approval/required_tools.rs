@@ -138,7 +138,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         &workspace._root.path().join("audit"),
-        workspace.runtime.v2_audit_store().unwrap(),
+        workspace.runtime.stores().host_store().clone(),
         workspace.runtime.workspace_id().unwrap(),
         &pilot,
         "codex",
@@ -154,7 +154,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         }),
         &pilot,
         audit.clone(),
-        &workspace.runtime,
+        &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         None,
     )
     .expect("ORB-15207: the approval drain's pilot must admit implementer tool requirements");
@@ -235,7 +235,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         }),
         "the omitted pilot requirement is recorded: {notes:?}"
     );
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         workspace.runtime.sqlite_store().unwrap(),
         workspace.runtime.workspace_id().unwrap(),
     );

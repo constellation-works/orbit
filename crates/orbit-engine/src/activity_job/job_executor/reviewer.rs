@@ -12,11 +12,10 @@
 //! or shorter than the activity's own `wall_clock_timeout_seconds`, which
 //! applies only when the host does not bound reviews.
 
-use std::time::Instant;
-
 use orbit_types::workflow::ReviewerInvocationEvent;
 use orbit_types::workflow::activity_job::TargetStep;
 use serde_json::Value;
+use std::time::Instant;
 
 use super::ExecCtx;
 use crate::context::ReviewerInvocationRequest;

@@ -6,15 +6,14 @@
 //! [ORB-23198].
 
 use chrono::{DateTime, Utc};
-use orbit_core::DrainAdmissionsStopRequest;
+use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_engine::RunLifecycle;
 use orbit_types::workflow::ChildDispatchPhase;
 
 use super::*;
 
 fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatch {
-    workspace
-        .runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
         .unwrap()
         .unwrap()
         .child_dispatches
@@ -24,9 +23,7 @@ fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatc
 }
 
 fn pass_recorded_at(workspace: &Workspace, drain: &str) -> Option<DateTime<Utc>> {
-    workspace
-        .runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
         .unwrap()
         .and_then(|state| {
             state
@@ -58,29 +55,31 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     let release = workspace._root.path().join("release-workers");
     let mut owned_workers =
         crate::worker_fixture::install_owned_workers(&release, workspace.repo.clone());
+    owned_workers.retain_workspace(workspace._root.clone());
     let task = workspace.backlog_task("leaf-dispatch");
 
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-                "poll_sleep_seconds": 1,
-                "idle_sleep_seconds": 1,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+            "poll_sleep_seconds": 1,
+            "idle_sleep_seconds": 1,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let executor = {
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
 
     let leaf = workspace.wait_for(&drain, "the admitted leaf", || {
@@ -99,8 +98,7 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     );
 
     let finished_at = Utc::now();
-    workspace
-        .runtime
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             &task.id,
             orbit_engine::TaskAutomationUpdate {
@@ -124,22 +122,21 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
         "the dispatch status is the child's final status: {settled:?}"
     );
 
-    workspace
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &workspace.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        workspace
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -163,26 +160,23 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     let release = workspace._root.path().join("release-workers");
     let mut owned_workers =
         crate::worker_fixture::install_owned_workers(&release, workspace.repo.clone());
+    owned_workers.retain_workspace(workspace._root.clone());
     let task = workspace.backlog_task("late-leaf-dispatch");
 
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&drain)
-        .unwrap();
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &drain).unwrap();
     let drain_run = workspace.jobs().get_job_run(&drain).unwrap().unwrap();
     assert_eq!(
         drain_run.state,
@@ -200,8 +194,7 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     assert_eq!(open.phase, ChildDispatchPhase::Submitted, "{open:?}");
     assert_eq!(open.child_status, None, "{open:?}");
 
-    workspace
-        .runtime
+    orbit_core::test_support::EngineHost::new(&workspace.runtime)
         .apply_task_automation_update(
             &task.id,
             orbit_engine::TaskAutomationUpdate {

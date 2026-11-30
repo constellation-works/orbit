@@ -1,32 +1,22 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
-use std::path::Path;
-
+use orbit_common::OrbitError;
 use orbit_common::fs::{git::run_git, io::atomic_write_text};
 use orbit_common::observability::audit_id::audit_execution_id;
-use orbit_core::{OrbitError, workspace_live_run_ids};
+use orbit_core::app::run::workspace_live_run_ids;
 use orbit_registry::workspace_registry;
-use orbit_store::Store;
-use orbit_store::compose::{workspace_job_run_store, workspace_observational_backends};
-use orbit_store::contracts::{AuditEventInsertParams, BindWorkspaceParams};
+use orbit_runtime::JobRuns;
+use orbit_store::compose::workspace_observational_backends;
+use orbit_store::contract::{AuditEventInsertParams, BindWorkspaceParams};
 use orbit_store::maintenance::task_registry::{
     TaskRegistryStore, read_workspace_config, task_registry_path,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workspace::{WorkspaceCheckout, git_remotes_equivalent};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 const PENDING_REBIND: &str = "workspace-rebind-pending.json";
-
-/// Refuse a missing host store before CLI generation admission can write.
-/// The domain operation checks the same prerequisite for non-CLI callers.
-pub fn require_checkout_rebind_host_store(global_root: &Path) -> Result<(), OrbitError> {
-    let host_store = global_root.join("orbit.db");
-    if !host_store.try_exists()? {
-        return Err(OrbitError::WorkspaceRebindHostStoreRequired { path: host_store });
-    }
-    Ok(())
-}
 
 /// Options supplied by the invoking surface.
 #[derive(Clone)]
@@ -55,6 +45,16 @@ struct RebindDecision {
     slug: String,
     old: WorkspaceCheckout,
     new: WorkspaceCheckout,
+}
+
+/// Refuse a missing host store before CLI generation admission can write.
+/// The domain operation checks the same prerequisite for non-CLI callers.
+pub fn require_checkout_rebind_host_store(global_root: &Path) -> Result<(), OrbitError> {
+    let host_store = global_root.join("orbit.db");
+    if !host_store.try_exists()? {
+        return Err(OrbitError::WorkspaceRebindHostStoreRequired { path: host_store });
+    }
+    Ok(())
 }
 
 /// Keep runtime construction closed until every projection of a rebind is durable.
@@ -310,7 +310,11 @@ pub fn rebind_checkout_directory(
 }
 
 fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitError> {
-    let root = run_git(target, &["rev-parse", "--show-toplevel"])?;
+    let root = run_git(
+        &orbit_core::app::host::composition_env(),
+        target,
+        &["rev-parse", "--show-toplevel"],
+    )?;
     if !root.success
         || Path::new(root.stdout.trim()).canonicalize()? != target
         || !target.join(".git").is_dir()
@@ -320,7 +324,11 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
             target.display()
         )));
     }
-    let origin = run_git(target, &["remote", "get-url", "origin"])?;
+    let origin = run_git(
+        &orbit_core::app::host::composition_env(),
+        target,
+        &["remote", "get-url", "origin"],
+    )?;
     let Some(remote) = remote else {
         return Err(refused(
             "workspace has no registered source remote; bind its source identity before moving it",
@@ -338,7 +346,11 @@ fn validate_target_git(target: &Path, remote: Option<&str>) -> Result<(), OrbitE
 }
 
 fn reject_managed_worktrees(target: &Path, old: &WorkspaceCheckout) -> Result<(), OrbitError> {
-    let listing = run_git(target, &["worktree", "list", "--porcelain", "-z"])?;
+    let listing = run_git(
+        &orbit_core::app::host::composition_env(),
+        target,
+        &["worktree", "list", "--porcelain", "-z"],
+    )?;
     if !listing.success {
         return Err(refused(
             "cannot inspect Git worktrees; resolve the Git error before rebinding",
@@ -378,9 +390,10 @@ fn reject_checkout_activity(
     decision: &RebindDecision,
     registry: TaskRegistryStore,
 ) -> Result<(), OrbitError> {
-    let store = Store::open_read_only(&global_root.join("orbit.db"))?;
-    let jobs = workspace_job_run_store(store.clone(), &decision.partition_id);
-    if !workspace_live_run_ids(global_root, &decision.new.orbit_dir)?.is_empty() {
+    let opener = orbit_core::app::workspace::store_opener();
+    let store = opener.open_read_only(&global_root.join("orbit.db"))?;
+    let jobs = JobRuns::shared(store.clone(), &decision.partition_id);
+    if !workspace_live_run_ids(opener, global_root, &decision.new.orbit_dir)?.is_empty() {
         return Err(refused(
             "workspace has a live run; stop or reconcile its runs before rebinding",
         ));
@@ -451,8 +464,11 @@ fn record_checkout_rebind_audit(
     global_root: &Path,
     decision: &RebindDecision,
 ) -> Result<(), OrbitError> {
-    if Store::open_read_only(&global_root.join("orbit.db"))?
-        .audit_execution_is_recorded(&decision.execution_id)?
+    if orbit_core::app::workspace::store_opener()
+        .open_read_only(&global_root.join("orbit.db"))?
+        .read()?
+        .audit_event()
+        .execution_exists(&decision.execution_id)?
     {
         return Ok(());
     }
@@ -493,7 +509,11 @@ fn record_checkout_rebind_audit(
         activity_id: None,
         step_index: None,
     };
-    Store::append_audit_event_at_path(&global_root.join("orbit.db"), &params, Default::default())
+    orbit_store::Store::append_audit_event_at_path(
+        &global_root.join("orbit.db"),
+        &params,
+        Default::default(),
+    )
 }
 
 /// Binding identity of a checkout, ignoring fields registry validation

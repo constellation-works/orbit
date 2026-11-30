@@ -2,45 +2,6 @@
 
 //! Scheduling and coverage guarantees through the public automation boundary.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use chrono::{DateTime, Duration, Local, TimeZone, Utc};
-use orbit_automation::AutomationError;
-use orbit_automation::auto_tasks::schedule::{
-    AutoTaskDueDecision, decide_due, next_scheduled_slot, validate_schedule,
-};
-use orbit_automation::auto_tasks::scheduler::{
-    AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe, SchedulerOptions,
-    run_auto_task_scheduler_at,
-};
-use orbit_automation::members::{
-    MemberAdmission, MemberEvaluation, MemberHost, MemberOutcome, MemberPage, evaluate,
-};
-use orbit_automation::routines::due::{
-    DueDecision, due_decision_with_grace, missed_slots_through, natural_slot_grace_for_cadence,
-    next_occurrence, parse_cron, truncate_to_minute,
-};
-use orbit_automation::routines::loader::{RoutineCatalogLookup, RoutineSource, collect_routines};
-use orbit_automation::routines::sweep::{
-    RoutineDispatch, RunOwnerLiveness, SweepOptions, run_sweep_core,
-};
-use orbit_common::{OrbitError, test_env};
-use orbit_store::{Store, compose, contracts::AutomationStoreBackend};
-use orbit_types::workflow::automation::{
-    AutomationDiagnostic, AutomationState, SourceRevision,
-    members::{
-        MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTrigger,
-        StateTriggerKind,
-    },
-};
-use orbit_types::workflow::{
-    AutoTaskDefinition, AutoTaskSchedule, JobRunState, MAX_AUTO_TASK_INTERVAL_MINUTES,
-    MissedRunPolicy,
-};
-
 #[path = "scheduling/condition_guards.rs"]
 mod condition_guards;
 #[path = "scheduling/definition_symlinks.rs"]
@@ -63,6 +24,213 @@ mod released_attempts;
 mod retired_block_trigger;
 #[path = "scheduling/routine_sweep.rs"]
 mod routine_sweep;
+
+use chrono::{DateTime, Duration, Local, TimeZone, Utc};
+use orbit_automation::AutomationError;
+use orbit_automation::auto_tasks::schedule::{
+    AutoTaskDueDecision, decide_due, next_scheduled_slot, validate_schedule,
+};
+use orbit_automation::auto_tasks::scheduler::{
+    AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe, SchedulerOptions,
+    run_auto_task_scheduler_at,
+};
+use orbit_automation::members::{
+    MemberAdmission, MemberEvaluation, MemberHost, MemberOutcome, MemberPage, evaluate,
+};
+use orbit_automation::routines::due::{
+    DueDecision, due_decision_with_grace, missed_slots_through, natural_slot_grace_for_cadence,
+    next_occurrence, parse_cron, truncate_to_minute,
+};
+use orbit_automation::routines::loader::{RoutineCatalogLookup, RoutineSource, collect_routines};
+use orbit_automation::routines::sweep::{
+    RoutineDispatch, RunOwnerLiveness, SweepOptions, run_sweep_core,
+};
+use orbit_common::{OrbitError, test_env};
+use orbit_store::Store;
+use orbit_types::workflow::automation::{
+    AutomationDiagnostic, AutomationState, SourceRevision,
+    members::{
+        MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTrigger,
+        StateTriggerKind,
+    },
+};
+use orbit_types::workflow::{
+    AutoTaskDefinition, AutoTaskSchedule, JobRunState, MAX_AUTO_TASK_INTERVAL_MINUTES,
+    MissedRunPolicy,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// Berlin's 2025 rule: CET (+01) with CEST (+02) from 02:00 on the last
+/// Sunday of March to 03:00 on the last Sunday of October.
+const BERLIN_POSIX_TZ: &str = "CET-1CEST,M3.5.0,M10.5.0/3";
+
+/// One due-decision row evaluated in zone `Tz`, with every time given in UTC.
+struct DueRow {
+    name: &'static str,
+    cron: &'static str,
+    policy: MissedRunPolicy,
+    cadence: u64,
+    lower: &'static str,
+    now: &'static str,
+    fire: Option<(&'static str, bool)>,
+    skip: Option<&'static str>,
+}
+
+impl DueRow {
+    fn check<Tz: TimeZone>(&self, zone: &Tz) {
+        let cron = parse_cron(self.cron).unwrap();
+        let grace = natural_slot_grace_for_cadence(self.cadence).unwrap();
+        let lower = at(self.lower).with_timezone(zone);
+        let now = at(self.now).with_timezone(zone);
+        let actual = due_decision_with_grace(&cron, self.policy, &lower, &now, grace)
+            .unwrap_or_else(|error| panic!("{}: {error}", self.name));
+        let expected = match (self.skip, self.fire) {
+            (Some(slot), _) => DueDecision::RecordSkip { slot: at(slot) },
+            (None, Some((slot, is_catch_up))) => DueDecision::Fire {
+                slot: at(slot),
+                is_catch_up,
+            },
+            (None, None) => DueDecision::NotDue,
+        };
+        assert_eq!(in_utc(actual.clone()), expected, "{}", self.name);
+        let consumed = match actual {
+            DueDecision::Fire { slot, .. } | DueDecision::RecordSkip { slot } => Some(slot),
+            DueDecision::NotDue => None,
+        };
+        if let Some(slot) = consumed {
+            let again = due_decision_with_grace(&cron, self.policy, &slot, &now, grace).unwrap();
+            assert_eq!(
+                in_utc(again),
+                DueDecision::NotDue,
+                "{}: consuming the latest slot must collapse every older slot",
+                self.name,
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+struct RoutineHost {
+    submitted: RefCell<Vec<String>>,
+    states: RefCell<BTreeMap<String, JobRunState>>,
+}
+
+impl RoutineDispatch for RoutineHost {
+    fn submit(&self, _: &Path, _: &str, _: &str, slot: &str) -> Result<String, OrbitError> {
+        let mut submitted = self.submitted.borrow_mut();
+        submitted.push(slot.into());
+        Ok(format!("fixture-run-{}", submitted.len()))
+    }
+    fn run_state(&self, _: &Path, run: &str) -> Option<JobRunState> {
+        self.states.borrow().get(run).copied()
+    }
+    fn run_owner_liveness(&self, _: &Path, _: &str) -> RunOwnerLiveness {
+        RunOwnerLiveness::Alive
+    }
+}
+
+struct AutoHost {
+    root: PathBuf,
+    minted: Cell<usize>,
+    skip_version: RefCell<Option<String>>,
+    /// The blocked-candidate probe's next answer; `Err` is a probe failure.
+    blocked: RefCell<Option<Result<BlockedCandidateProbe, String>>>,
+}
+
+impl AutoTaskDispatch for AutoHost {
+    fn definition_root(&self) -> PathBuf {
+        self.root.clone()
+    }
+    fn state_dir(&self) -> PathBuf {
+        self.root.join("state")
+    }
+    fn evaluate_delivery(
+        &self,
+        _: &AutoTaskDefinition,
+        _: bool,
+        _: DateTime<Utc>,
+    ) -> Result<AutomationDiagnostic, OrbitError> {
+        panic!("time fixture cannot evaluate deliveries")
+    }
+    fn has_open_instance(&self, _: &AutoTaskDefinition) -> Result<Option<String>, OrbitError> {
+        Ok(None)
+    }
+    fn skip_reason(
+        &self,
+        _: &AutoTaskDefinition,
+    ) -> Option<orbit_automation::auto_tasks::scheduler::InactivePluginSkip> {
+        self.skip_version.borrow().as_ref().map(|version| {
+            orbit_automation::auto_tasks::scheduler::InactivePluginSkip {
+                plugin: "fixture".into(),
+                version: version.clone(),
+                reason: "inactive fixture plugin".into(),
+            }
+        })
+    }
+    fn mint_task(&self, _: &AutoTaskDefinition) -> Result<String, OrbitError> {
+        let count = self.minted.get() + 1;
+        self.minted.set(count);
+        Ok(format!("fixture-task-{count}"))
+    }
+    fn probe_change_since_last_sweep(
+        &self,
+        _: &AutoTaskDefinition,
+        _: &orbit_types::workflow::SkipIfUnchanged,
+    ) -> Result<ChangeProbe, OrbitError> {
+        panic!("time fixture has no change precondition")
+    }
+    fn probe_blocked_candidates(
+        &self,
+        _: &AutoTaskDefinition,
+        _: DateTime<Utc>,
+    ) -> Result<BlockedCandidateProbe, OrbitError> {
+        self.blocked
+            .borrow()
+            .clone()
+            .expect("this fixture has no blocked-candidate precondition")
+            .map_err(OrbitError::Store)
+    }
+}
+
+struct CoverageHost {
+    evidence: RefCell<Option<MemberBatchEvidence>>,
+    member: StateMember,
+}
+
+impl MemberHost for CoverageHost {
+    fn head(&self, _: &str) -> Result<(String, SourceRevision), AutomationError> {
+        Ok(("fixture-repo".into(), self.member.source.clone()))
+    }
+    fn observe(&self, _: Option<&str>, _: DateTime<Utc>) -> Result<MemberPage, AutomationError> {
+        Ok(MemberPage {
+            candidates: vec![self.member.clone()],
+            withheld: BTreeMap::new(),
+            next: None,
+        })
+    }
+    fn admission(&self, _: &StateMember) -> Result<MemberAdmission, AutomationError> {
+        Ok(MemberAdmission::Admit)
+    }
+    fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
+        Ok(keys.clone())
+    }
+    fn lookup(&self, _: &MemberAttempt) -> Result<Option<String>, AutomationError> {
+        Ok(None)
+    }
+    fn admit(&self, _: &MemberAttempt) -> Result<String, AutomationError> {
+        Ok("fixture-run".into())
+    }
+    fn outcome(&self, _: &MemberAttempt) -> Result<MemberOutcome, AutomationError> {
+        Ok(self
+            .evidence
+            .borrow()
+            .clone()
+            .map_or(MemberOutcome::Pending, MemberOutcome::Settled))
+    }
+}
 
 fn at(value: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value)
@@ -455,10 +623,6 @@ fn extract_wildcard_suggestion(message: &str) -> Option<&str> {
     Some(&message[start..start + end])
 }
 
-/// Berlin's 2025 rule: CET (+01) with CEST (+02) from 02:00 on the last
-/// Sunday of March to 03:00 on the last Sunday of October.
-const BERLIN_POSIX_TZ: &str = "CET-1CEST,M3.5.0,M10.5.0/3";
-
 /// The DST rows mean nothing if the child's host zone silently fell back to
 /// UTC, so prove the zone first.
 fn assert_host_zone_is_berlin() {
@@ -468,51 +632,6 @@ fn assert_host_zone_is_berlin() {
             hours * 3600,
             "host-local zone must follow {BERLIN_POSIX_TZ} at {instant}",
         );
-    }
-}
-
-/// One due-decision row evaluated in zone `Tz`, with every time given in UTC.
-struct DueRow {
-    name: &'static str,
-    cron: &'static str,
-    policy: MissedRunPolicy,
-    cadence: u64,
-    lower: &'static str,
-    now: &'static str,
-    fire: Option<(&'static str, bool)>,
-    skip: Option<&'static str>,
-}
-
-impl DueRow {
-    fn check<Tz: TimeZone>(&self, zone: &Tz) {
-        let cron = parse_cron(self.cron).unwrap();
-        let grace = natural_slot_grace_for_cadence(self.cadence).unwrap();
-        let lower = at(self.lower).with_timezone(zone);
-        let now = at(self.now).with_timezone(zone);
-        let actual = due_decision_with_grace(&cron, self.policy, &lower, &now, grace)
-            .unwrap_or_else(|error| panic!("{}: {error}", self.name));
-        let expected = match (self.skip, self.fire) {
-            (Some(slot), _) => DueDecision::RecordSkip { slot: at(slot) },
-            (None, Some((slot, is_catch_up))) => DueDecision::Fire {
-                slot: at(slot),
-                is_catch_up,
-            },
-            (None, None) => DueDecision::NotDue,
-        };
-        assert_eq!(in_utc(actual.clone()), expected, "{}", self.name);
-        let consumed = match actual {
-            DueDecision::Fire { slot, .. } | DueDecision::RecordSkip { slot } => Some(slot),
-            DueDecision::NotDue => None,
-        };
-        if let Some(slot) = consumed {
-            let again = due_decision_with_grace(&cron, self.policy, &slot, &now, grace).unwrap();
-            assert_eq!(
-                in_utc(again),
-                DueDecision::NotDue,
-                "{}: consuming the latest slot must collapse every older slot",
-                self.name,
-            );
-        }
     }
 }
 
@@ -628,89 +747,6 @@ fn interval_decisions_validate_ranges_and_preserve_the_anchor() {
     );
 }
 
-#[derive(Default)]
-struct RoutineHost {
-    submitted: RefCell<Vec<String>>,
-    states: RefCell<BTreeMap<String, JobRunState>>,
-}
-
-impl RoutineDispatch for RoutineHost {
-    fn submit(&self, _: &Path, _: &str, _: &str, slot: &str) -> Result<String, OrbitError> {
-        let mut submitted = self.submitted.borrow_mut();
-        submitted.push(slot.into());
-        Ok(format!("fixture-run-{}", submitted.len()))
-    }
-    fn run_state(&self, _: &Path, run: &str) -> Option<JobRunState> {
-        self.states.borrow().get(run).copied()
-    }
-    fn run_owner_liveness(&self, _: &Path, _: &str) -> RunOwnerLiveness {
-        RunOwnerLiveness::Alive
-    }
-}
-
-struct AutoHost {
-    root: PathBuf,
-    minted: Cell<usize>,
-    skip_version: RefCell<Option<String>>,
-    /// The blocked-candidate probe's next answer; `Err` is a probe failure.
-    blocked: RefCell<Option<Result<BlockedCandidateProbe, String>>>,
-}
-
-impl AutoTaskDispatch for AutoHost {
-    fn definition_root(&self) -> PathBuf {
-        self.root.clone()
-    }
-    fn state_dir(&self) -> PathBuf {
-        self.root.join("state")
-    }
-    fn evaluate_delivery(
-        &self,
-        _: &AutoTaskDefinition,
-        _: bool,
-        _: DateTime<Utc>,
-    ) -> Result<AutomationDiagnostic, OrbitError> {
-        panic!("time fixture cannot evaluate deliveries")
-    }
-    fn has_open_instance(&self, _: &AutoTaskDefinition) -> Result<Option<String>, OrbitError> {
-        Ok(None)
-    }
-    fn skip_reason(
-        &self,
-        _: &AutoTaskDefinition,
-    ) -> Option<orbit_automation::auto_tasks::scheduler::InactivePluginSkip> {
-        self.skip_version.borrow().as_ref().map(|version| {
-            orbit_automation::auto_tasks::scheduler::InactivePluginSkip {
-                plugin: "fixture".into(),
-                version: version.clone(),
-                reason: "inactive fixture plugin".into(),
-            }
-        })
-    }
-    fn mint_task(&self, _: &AutoTaskDefinition) -> Result<String, OrbitError> {
-        let count = self.minted.get() + 1;
-        self.minted.set(count);
-        Ok(format!("fixture-task-{count}"))
-    }
-    fn probe_change_since_last_sweep(
-        &self,
-        _: &AutoTaskDefinition,
-        _: &orbit_types::workflow::SkipIfUnchanged,
-    ) -> Result<ChangeProbe, OrbitError> {
-        panic!("time fixture has no change precondition")
-    }
-    fn probe_blocked_candidates(
-        &self,
-        _: &AutoTaskDefinition,
-        _: DateTime<Utc>,
-    ) -> Result<BlockedCandidateProbe, OrbitError> {
-        self.blocked
-            .borrow()
-            .clone()
-            .expect("this fixture has no blocked-candidate precondition")
-            .map_err(OrbitError::Store)
-    }
-}
-
 #[test]
 fn scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap() {
     if isolated("scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap") {
@@ -794,9 +830,25 @@ fn scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap() {
             assert_eq!(reports[0].reason.as_deref(), Some("overlap_in_flight"));
         }
     }
-    assert_eq!(store.routine_recent_fires("overlap", 20).unwrap().len(), 2);
     assert_eq!(
-        store.routine_cursor("overlap").unwrap().unwrap().last_slot,
+        store
+            .read()
+            .unwrap()
+            .routine()
+            .recent_fires("overlap", 20)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .routine()
+            .cursor("overlap")
+            .unwrap()
+            .unwrap()
+            .last_slot,
         Some(at("2026-10-03T00:03:00Z").to_rfc3339())
     );
 
@@ -849,9 +901,12 @@ fn scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap() {
                 "{name}: downtime must mint at most one task per latest slot"
             );
         }
-        let cursors = orbit_store::compose::auto_task::load_cursor_state(
+        let cursors = orbit_store::compose::auto_task::cursor_store(
             &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
         )
+        .read()
+        .auto_task()
+        .get()
         .unwrap();
         assert_eq!(
             cursors.definitions["catchup"].last_slot,
@@ -915,9 +970,12 @@ fn two_files_defining_one_auto_task_name_are_both_refused() {
         refused.sort();
         assert_eq!(refused, ["twin.yaml", "twin.yml"], "{now}");
     }
-    let cursors = orbit_store::compose::auto_task::load_cursor_state(
+    let cursors = orbit_store::compose::auto_task::cursor_store(
         &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
     )
+    .read()
+    .auto_task()
+    .get()
     .unwrap();
     assert!(!cursors.definitions.contains_key("twin"));
 }
@@ -947,45 +1005,8 @@ fn a_zero_limit_missed_slot_walk_still_reports_a_due_slot() {
     assert!(page.more);
 }
 
-struct CoverageHost {
-    evidence: RefCell<Option<MemberBatchEvidence>>,
-    member: StateMember,
-}
-
-impl MemberHost for CoverageHost {
-    fn head(&self, _: &str) -> Result<(String, SourceRevision), AutomationError> {
-        Ok(("fixture-repo".into(), self.member.source.clone()))
-    }
-    fn observe(&self, _: Option<&str>, _: DateTime<Utc>) -> Result<MemberPage, AutomationError> {
-        Ok(MemberPage {
-            candidates: vec![self.member.clone()],
-            withheld: BTreeMap::new(),
-            next: None,
-        })
-    }
-    fn admission(&self, _: &StateMember) -> Result<MemberAdmission, AutomationError> {
-        Ok(MemberAdmission::Admit)
-    }
-    fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
-        Ok(keys.clone())
-    }
-    fn lookup(&self, _: &MemberAttempt) -> Result<Option<String>, AutomationError> {
-        Ok(None)
-    }
-    fn admit(&self, _: &MemberAttempt) -> Result<String, AutomationError> {
-        Ok("fixture-run".into())
-    }
-    fn outcome(&self, _: &MemberAttempt) -> Result<MemberOutcome, AutomationError> {
-        Ok(self
-            .evidence
-            .borrow()
-            .clone()
-            .map_or(MemberOutcome::Pending, MemberOutcome::Settled))
-    }
-}
-
 fn member_tick(
-    store: &dyn AutomationStoreBackend,
+    store: &Store,
     host: &CoverageHost,
     minute: i64,
 ) -> Result<AutomationDiagnostic, AutomationError> {
@@ -1031,7 +1052,7 @@ fn forged_member_outputs_never_advance_coverage() {
         "null result",
         "duplicate member",
     ] {
-        let store = compose::automation_store(Store::open_in_memory().unwrap()).unwrap();
+        let store = Store::open_in_memory().unwrap();
         let host = CoverageHost {
             evidence: RefCell::new(None),
             member: StateMember {
@@ -1048,16 +1069,11 @@ fn forged_member_outputs_never_advance_coverage() {
                 crew: None,
             },
         };
-        assert_eq!(
-            member_tick(store.as_ref(), &host, 0).unwrap().reason,
-            "debouncing"
-        );
-        assert_eq!(
-            member_tick(store.as_ref(), &host, 2).unwrap().reason,
-            "fired"
-        );
+        assert_eq!(member_tick(&store, &host, 0).unwrap().reason, "debouncing");
+        assert_eq!(member_tick(&store, &host, 2).unwrap().reason, "fired");
         let before = store
-            .automation_state("fixture/member-coverage")
+            .read()
+            .and_then(|snapshot| snapshot.automation().state("fixture/member-coverage"))
             .unwrap()
             .unwrap();
         let attempt = before.members.as_ref().unwrap().active.as_ref().unwrap();
@@ -1092,14 +1108,15 @@ fn forged_member_outputs_never_advance_coverage() {
         *host.evidence.borrow_mut() = Some(forged);
         assert!(
             matches!(
-                member_tick(store.as_ref(), &host, 3),
+                member_tick(&store, &host, 3),
                 Err(AutomationError::Evidence(_))
             ),
             "{forgery}: forged output must be rejected"
         );
         assert_eq!(
             store
-                .automation_state("fixture/member-coverage")
+                .read()
+                .and_then(|snapshot| snapshot.automation().state("fixture/member-coverage"))
                 .unwrap()
                 .unwrap(),
             before,
@@ -1107,15 +1124,19 @@ fn forged_member_outputs_never_advance_coverage() {
         );
         assert!(
             store
-                .automation_receipts("fixture/member-coverage", 20)
+                .read()
+                .and_then(|snapshot| snapshot
+                    .automation()
+                    .receipts("fixture/member-coverage", 20))
                 .unwrap()
                 .is_empty(),
             "{forgery}: failed evidence cannot mint a coverage receipt"
         );
         *host.evidence.borrow_mut() = Some(valid);
-        member_tick(store.as_ref(), &host, 4).unwrap();
+        member_tick(&store, &host, 4).unwrap();
         let state = store
-            .automation_state("fixture/member-coverage")
+            .read()
+            .and_then(|snapshot| snapshot.automation().state("fixture/member-coverage"))
             .unwrap()
             .unwrap();
         let members = state.members.unwrap();
@@ -1127,7 +1148,10 @@ fn forged_member_outputs_never_advance_coverage() {
         );
         assert_eq!(
             store
-                .automation_receipts("fixture/member-coverage", 20)
+                .read()
+                .and_then(|snapshot| snapshot
+                    .automation()
+                    .receipts("fixture/member-coverage", 20))
                 .unwrap()
                 .len(),
             1,
@@ -1308,9 +1332,12 @@ fn blocked_candidate_precondition_skips_only_on_a_definite_none() {
         Some("no_blocked_candidates: 3 blocked task(s) read; no block episode awaits triage")
     );
     assert_eq!(host.minted.get(), 0, "a definite none mints nothing");
-    let cursors = orbit_store::compose::auto_task::load_cursor_state(
+    let cursors = orbit_store::compose::auto_task::cursor_store(
         &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
     )
+    .read()
+    .auto_task()
+    .get()
     .unwrap();
     let skip = cursors.definitions["triage"].last_skip.clone().unwrap();
     assert_eq!(skip.reason, "no_blocked_candidates");

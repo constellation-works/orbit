@@ -23,31 +23,34 @@ use super::*;
 /// expanded up front from one walk per search root; the mount loops and the
 /// post-run guard read that expansion rather than walking again.
 pub fn compile_linux_bwrap_argv(
+    env: &orbit_common::Env,
     profile: &ResolvedFsProfile,
     program: &str,
     args: &[String],
     cwd: Option<&Path>,
     managed_worktree: bool,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
-    compile_plan(profile, program, args, cwd, managed_worktree, None)
-}
-
-fn compile_plan(
-    profile: &ResolvedFsProfile,
-    program: &str,
-    args: &[String],
-    cwd: Option<&Path>,
-    managed_worktree: bool,
-    mask: Option<&LinuxBwrapMask>,
-) -> Result<LinuxBwrapPlan, OrbitError> {
-    compile_plan_with_credentials(
-        profile,
+    let command = LinuxBwrapCommand {
         program,
         args,
         cwd,
         managed_worktree,
+    };
+    compile_plan(env, profile, &command, None)
+}
+
+fn compile_plan(
+    env: &orbit_common::Env,
+    profile: &ResolvedFsProfile,
+    command: &LinuxBwrapCommand<'_>,
+    mask: Option<&LinuxBwrapMask>,
+) -> Result<LinuxBwrapPlan, OrbitError> {
+    compile_plan_with_credentials(
+        env,
+        profile,
+        command,
         mask,
-        &host_credential_denies(),
+        &host_credential_denies(env),
         host_mounts,
     )
 }
@@ -55,17 +58,20 @@ fn compile_plan(
 /// [`compile_plan`] with the credential locations to mask passed explicitly,
 /// so the placement can be exercised against a fixture home instead of the
 /// host account's.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn compile_plan_with_credentials(
+    env: &orbit_common::Env,
     profile: &ResolvedFsProfile,
-    program: &str,
-    args: &[String],
-    cwd: Option<&Path>,
-    managed_worktree: bool,
+    command: &LinuxBwrapCommand<'_>,
     mask: Option<&LinuxBwrapMask>,
     credentials: &[CredentialReadDeny],
     mounts: impl FnOnce() -> Result<Vec<MountEntry>, OrbitError>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
+    let LinuxBwrapCommand {
+        program,
+        args,
+        cwd,
+        managed_worktree,
+    } = *command;
     let compiled = CompiledModifyRules::compile(profile)?;
     let expanded = expand_each_rule(
         profile
@@ -124,7 +130,7 @@ pub(super) fn compile_plan_with_credentials(
     // is still emitted afterwards and still wins. A profile with no positive
     // modify rule gains no writable bind at all, cargo caches included.
     if profile_grants_write(profile) {
-        append_cargo_download_cache_mounts(&mut out, cargo_home_dir().as_deref());
+        append_cargo_download_cache_mounts(&mut out, cargo_home_dir(env).as_deref());
     }
     for (index, rule) in profile.modify.iter().enumerate() {
         if rule.starts_with('!') || is_narrow_reallow(&profile.modify[..index], rule) {
@@ -258,15 +264,13 @@ pub(super) fn compile_plan_with_credentials(
 /// masks follow it. A masked directory or file reachable through another path
 /// refuses the plan (see [`LinuxBwrapMask`]).
 pub fn compile_linux_bwrap_argv_with_authority(
+    env: &orbit_common::Env,
     profile: &ResolvedFsProfile,
-    program: &str,
-    args: &[String],
-    cwd: Option<&Path>,
-    managed_worktree: bool,
+    command: &LinuxBwrapCommand<'_>,
     authority: Vec<LinuxBwrapMountAuthority>,
     mask: Option<&LinuxBwrapMask>,
 ) -> Result<LinuxBwrapPlan, OrbitError> {
-    let mut plan = compile_plan(profile, program, args, cwd, managed_worktree, mask)?;
+    let mut plan = compile_plan(env, profile, command, mask)?;
     for grant in authority {
         let source = prepare_mount_source(grant.source)?;
         #[cfg(unix)]

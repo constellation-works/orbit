@@ -1,16 +1,24 @@
 //! Claims preserve admitted treatment; fresh pulls use current owner authority.
+
+use orbit_engine::Recovery;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::claimed_review::ToOwner;
-use orbit_core::application::crew_memory::{MemoryFile, MemoryWrite};
+use orbit_core::app::crew_memory::{MemoryFile, MemoryWrite};
 use orbit_engine::{V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
+
+use super::*;
+use orbit_core::app::experiment::{
+    self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+};
+use orbit_types::tool::WorkerInvocation;
 
 fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     // The real worker performs admission and persists the selection. An empty
     // job snapshot isolates that boundary from providers and delivery actions.
-    let mut run = pair.follower.show_job_run_observed(run_id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(&pair.follower, run_id).unwrap();
     std::fs::create_dir_all(&pair.follower.paths().job_runs_dir).unwrap();
     std::fs::write(pair.follower.paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
         format!("schemaVersion: 2\nkind: Job\nmetadata:\n  name: {}\nspec:\n  state: enabled\n  steps: []\n", run.job_id)).unwrap();
@@ -22,16 +30,13 @@ fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     pair.follower
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&pair.follower.workspace_id().unwrap(), &run, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&pair.follower.workspace_id().unwrap(), &run, None)
+        })
         .unwrap();
-    bound.execute_pipeline_run_worker(run_id).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(bound, run_id).unwrap();
 }
-
-use super::*;
-use orbit_core::application::experiment::{
-    ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
-};
-use orbit_types::tool::WorkerInvocation;
 
 fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
     for end in [
@@ -50,60 +55,66 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             actor: "fixture operator".into(),
             reason: None,
         };
-        let experiment = owner
-            .create_experiment(
-                "claimed-authority",
-                ExperimentDefinitionInput {
-                    mode: Some("live".into()),
-                    primary_metric: Some("total_tokens".into()),
-                    arms: Some(json!([
-                        {"name":"control","control":true},
-                        {"name":"treatment","overlay":{
-                            "crew":{"pool":[{"crew":"luna","weight":1}]}
-                        }}
-                    ])),
-                    ..Default::default()
-                },
-                actor.clone(),
-            )
-            .unwrap();
-        owner
-            .change_experiment(&experiment.id, ExperimentChange::Start, actor.clone())
-            .unwrap();
+        let experiment = experiment::create_experiment(
+            owner,
+            "claimed-authority",
+            ExperimentDefinitionInput {
+                mode: Some("live".into()),
+                primary_metric: Some("total_tokens".into()),
+                arms: Some(json!([
+                    {"name":"control","control":true},
+                    {"name":"treatment","overlay":{
+                        "crew":{"pool":[{"crew":"luna","weight":1}]}
+                    }}
+                ])),
+                ..Default::default()
+            },
+            actor.clone(),
+        )
+        .unwrap();
+        experiment::change_experiment(
+            owner,
+            &experiment.id,
+            ExperimentChange::Start,
+            actor.clone(),
+        )
+        .unwrap();
         // Seed unforced enrollment to keep allocation deterministic while
         // exercising the public admission and readout boundaries below.
-        use orbit_store::contracts::ExperimentStoreBackend as _;
         for task in &pair.tasks {
             owner
                 .sqlite_store()
                 .unwrap()
-                .assign_experiments(
-                    &owner.workspace_id().unwrap(),
-                    task,
-                    true,
-                    true,
-                    &|records, _, _| {
-                        let record = records
-                            .iter()
-                            .find(|record| record.experiment.id == experiment.id)
-                            .unwrap();
-                        let arm = record
-                            .arms
-                            .iter()
-                            .find(|arm| arm.name == "treatment")
-                            .unwrap();
-                        Ok(vec![orbit_store::contracts::ExperimentAssignment {
-                            experiment: experiment.id.clone(),
-                            task_id: task.clone(),
-                            arm: Some(arm.name.clone()),
-                            segment: Some(record.experiment.segment),
-                            digest: Some(arm.overlay_digest.clone()),
-                            assigned_at: Utc::now(),
-                            forced: false,
-                            exclusion_reason: None,
-                        }])
-                    },
-                )
+                .write(|tx| {
+                    orbit_core::app::experiment::assign_experiments(
+                        tx,
+                        &owner.workspace_id().unwrap(),
+                        task,
+                        true,
+                        true,
+                        &|records, _, _| {
+                            let record = records
+                                .iter()
+                                .find(|record| record.experiment.id == experiment.id)
+                                .unwrap();
+                            let arm = record
+                                .arms
+                                .iter()
+                                .find(|arm| arm.name == "treatment")
+                                .unwrap();
+                            Ok(vec![orbit_store::contract::ExperimentAssignment {
+                                experiment: experiment.id.clone(),
+                                task_id: task.clone(),
+                                arm: Some(arm.name.clone()),
+                                segment: Some(record.experiment.segment),
+                                digest: Some(arm.overlay_digest.clone()),
+                                assigned_at: Utc::now(),
+                                forced: false,
+                                exclusion_reason: None,
+                            }])
+                        },
+                    )
+                })
                 .unwrap();
         }
         let job = pair.owner_repo.join("capture.yaml");
@@ -116,16 +127,21 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "--list".into(),
         ]);
         for task in &pair.tasks {
-            let run = owner
-                .submit_job_run(
-                    job.to_str().unwrap(),
-                    json!({"task_id":task}),
-                    Some("fixture"),
-                )
-                .unwrap();
-            owner
-                .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 10, 1, Some("fixture"))
-                .unwrap();
+            let run = orbit_core::app::run::submit_job_run(
+                owner,
+                job.to_str().unwrap(),
+                json!({"task_id":task}),
+                Some("fixture"),
+            )
+            .unwrap();
+            orbit_core::app::run::wait_pipeline_runs(
+                owner,
+                std::slice::from_ref(&run.run_id),
+                10,
+                1,
+                Some("fixture"),
+            )
+            .unwrap();
             assert_eq!(owner.get_task(task).unwrap().crew.as_deref(), Some("luna"));
         }
         let drain = pair.run_drain();
@@ -151,7 +167,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                 Arc::new(ToOwner(owner.clone())),
             )
             .unwrap();
-        owner.change_experiment(&experiment.id, end, actor).unwrap();
+        experiment::change_experiment(owner, &experiment.id, end, actor).unwrap();
         let second = pair.running_leaf(&drain, 2);
         let second_admission = pair.admission(&second);
         let receipt = second_admission.receipt.as_ref().unwrap();
@@ -179,8 +195,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             )
             .unwrap();
         execute_empty_claim_worker(&pair, &bound, &first);
-        let selection = bound
-            .read_run_state(&first)
+        let selection = orbit_core::app::run::read_run_state(&bound, &first)
             .unwrap()
             .unwrap()
             .crew_selection
@@ -193,8 +208,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // A restarted worker uses its persisted selection after conclusion.
         execute_empty_claim_worker(&pair, &bound, &first);
         assert_eq!(
-            bound
-                .read_run_state(&first)
+            orbit_core::app::run::read_run_state(&bound, &first)
                 .unwrap()
                 .unwrap()
                 .crew_selection,
@@ -206,8 +220,8 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         );
         execute_empty_claim_worker(&pair, &second_bound, &second);
         assert_eq!(
-            RuntimeHost::agent_crew_config_for_input(
-                &second_bound,
+            Recovery::agent_crew_config_for_input(
+                &orbit_core::test_support::EngineHost::new(&second_bound),
                 &json!({"run_id":second,"task_id":second_claim.task_id})
             )
             .unwrap()
@@ -227,25 +241,25 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fixture operator".into(),
         );
         assert!(matches!(pin, Err(OrbitError::InvalidInput(_))));
-        owner
-            .serve_claim_settle(
-                &ToolSessionContext {
-                    caller_machine_id: Some(FOLLOWER.into()),
-                    process_machine_id: Some(OWNER.into()),
-                    transport: Some(McpTransport::SshMcp),
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    ..Default::default()
-                },
-                &claim.claim_id,
-                Some(&first),
-                ClaimMutation::Fail(ClaimEvidence {
-                    summary: Some("fixture completes admission checks".into()),
-                    crew: Some("luna".into()),
-                    ..Default::default()
-                }),
-                orbit_store::contracts::ClaimAttribution::default(),
-            )
-            .unwrap();
+        orbit_core::unit::distributed::serve_claim_settle(
+            owner,
+            &ToolSessionContext {
+                caller_machine_id: Some(FOLLOWER.into()),
+                process_machine_id: Some(OWNER.into()),
+                transport: Some(McpTransport::SshMcp),
+                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                ..Default::default()
+            },
+            &claim.claim_id,
+            Some(&first),
+            ClaimMutation::Fail(ClaimEvidence {
+                summary: Some("fixture completes admission checks".into()),
+                crew: Some("luna".into()),
+                ..Default::default()
+            }),
+            orbit_store::contract::ClaimAttribution::default(),
+        )
+        .unwrap();
         owner
             .update_task_as_human(
                 &claim.task_id,
@@ -266,7 +280,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                 .as_deref(),
             Some("explicit")
         );
-        let readout = owner.experiment_readout(&experiment.id, None).unwrap();
+        let readout = experiment::experiment_readout(owner, &experiment.id, None).unwrap();
         let treatment = readout
             .arms
             .iter()
@@ -279,8 +293,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "the fresh suppressed claim cannot borrow its old owner's treatment; the settled original claim retains its actual treatment"
         );
         assert!(
-            pair.follower
-                .task_experiments(&claim.task_id)
+            experiment::task_experiments(&pair.follower, &claim.task_id)
                 .unwrap()
                 .is_empty()
         );
@@ -310,19 +323,19 @@ impl OwnerCoordinator for DropMemoryPolicy {
 }
 
 fn write_note(runtime: &OrbitRuntime, text: &str) {
-    runtime
-        .crew_memory_write(
-            SOL_MODEL,
-            MemoryWrite {
-                files: vec![MemoryFile {
-                    path: "notes.md".into(),
-                    text: text.into(),
-                }],
-                evidence: Vec::new(),
-            },
-            Some("fixture note".into()),
-        )
-        .unwrap();
+    orbit_core::app::crew_memory::crew_memory_write(
+        runtime,
+        SOL_MODEL,
+        MemoryWrite {
+            files: vec![MemoryFile {
+                path: "notes.md".into(),
+                text: text.into(),
+            }],
+            evidence: Vec::new(),
+        },
+        Some("fixture note".into()),
+    )
+    .unwrap();
 }
 
 fn bind_leaf(pair: &Pair, leaf: &str, coordinator: Arc<dyn OwnerCoordinator>) -> OrbitRuntime {
@@ -377,7 +390,7 @@ fn dispatch_envelope(host: &OrbitRuntime, run_id: &str, task_id: &str, stdin_pat
     let audit_dir = tempfile::tempdir().unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         audit_dir.path(),
-        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+        orbit_store::Store::open_in_memory().unwrap(),
         "ws_memory",
         run_id,
         "codex:test".to_string(),
@@ -400,7 +413,7 @@ fn dispatch_envelope(host: &OrbitRuntime, run_id: &str, task_id: &str, stdin_pat
         input: json!({"task_id": task_id, "prompt": "Implement the task."}),
         audit,
         run_id,
-        host: Some(host),
+        host: Some(&orbit_core::test_support::EngineHost::new(host)),
     })
     .unwrap_or_else(|error| panic!("dispatch {run_id} failed: {error}"));
     assert!(
@@ -444,6 +457,13 @@ fn assert_captured_owner_note(memory: &Value) {
 /// cannot write memory, so those bytes cannot have been read from its tables.
 /// A missing owner observation delivers nothing.
 fn owner_disable_suppresses_claimed_memory_delivery() {
+    let codex_dir = tempfile::tempdir().unwrap();
+    let (program, stdin_path) = install_fake_codex(codex_dir.path());
+    // Runtime composition captures provider overrides. Install the fake before
+    // constructing either runtime so simulated dispatch uses that snapshot.
+    // SAFETY: this scenario row owns the process environment; RowHome restores
+    // it before the next row.
+    unsafe { std::env::set_var("ORBIT_V2_CLI_CODEX", &program) };
     let pair = Pair::with_configs(
         "[workflow]\ndefault_crew = \"sol\"\nlow_complexity_crews = [\"sol\"]\n[experiments]\nenabled = true\n",
         "[workflow]\ndefault_crew = \"sol\"\nlow_complexity_crews = [\"sol\"]\n[experiments]\nenabled = false\n",
@@ -456,57 +476,63 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
         actor: "fixture operator".into(),
         reason: None,
     };
-    let experiment = owner
-        .create_experiment(
-            "claimed-memory",
-            ExperimentDefinitionInput {
-                mode: Some("live".into()),
-                primary_metric: Some("total_tokens".into()),
-                arms: Some(json!([
-                    {"name":"control","control":true},
-                    {"name":"treatment","overlay":{"memory":{"roles":["implement"]}}}
-                ])),
-                ..Default::default()
-            },
-            actor.clone(),
-        )
-        .unwrap();
-    owner
-        .change_experiment(&experiment.id, ExperimentChange::Start, actor.clone())
-        .unwrap();
+    let experiment = experiment::create_experiment(
+        owner,
+        "claimed-memory",
+        ExperimentDefinitionInput {
+            mode: Some("live".into()),
+            primary_metric: Some("total_tokens".into()),
+            arms: Some(json!([
+                {"name":"control","control":true},
+                {"name":"treatment","overlay":{"memory":{"roles":["implement"]}}}
+            ])),
+            ..Default::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(
+        owner,
+        &experiment.id,
+        ExperimentChange::Start,
+        actor.clone(),
+    )
+    .unwrap();
     write_note(owner, OWNER_NOTE);
-    use orbit_store::contracts::ExperimentStoreBackend as _;
     let task = &pair.tasks[0];
     owner
         .sqlite_store()
         .unwrap()
-        .assign_experiments(
-            &owner.workspace_id().unwrap(),
-            task,
-            true,
-            true,
-            &|records, _, _| {
-                let record = records
-                    .iter()
-                    .find(|record| record.experiment.id == experiment.id)
-                    .unwrap();
-                let arm = record
-                    .arms
-                    .iter()
-                    .find(|arm| arm.name == "treatment")
-                    .unwrap();
-                Ok(vec![orbit_store::contracts::ExperimentAssignment {
-                    experiment: experiment.id.clone(),
-                    task_id: task.clone(),
-                    arm: Some(arm.name.clone()),
-                    segment: Some(record.experiment.segment),
-                    digest: Some(arm.overlay_digest.clone()),
-                    assigned_at: Utc::now(),
-                    forced: false,
-                    exclusion_reason: None,
-                }])
-            },
-        )
+        .write(|tx| {
+            orbit_core::app::experiment::assign_experiments(
+                tx,
+                &owner.workspace_id().unwrap(),
+                task,
+                true,
+                true,
+                &|records, _, _| {
+                    let record = records
+                        .iter()
+                        .find(|record| record.experiment.id == experiment.id)
+                        .unwrap();
+                    let arm = record
+                        .arms
+                        .iter()
+                        .find(|arm| arm.name == "treatment")
+                        .unwrap();
+                    Ok(vec![orbit_store::contract::ExperimentAssignment {
+                        experiment: experiment.id.clone(),
+                        task_id: task.clone(),
+                        arm: Some(arm.name.clone()),
+                        segment: Some(record.experiment.segment),
+                        digest: Some(arm.overlay_digest.clone()),
+                        assigned_at: Utc::now(),
+                        forced: false,
+                        exclusion_reason: None,
+                    }])
+                },
+            )
+        })
         .unwrap();
     let job = pair.owner_repo.join("capture.yaml");
     std::fs::write(
@@ -521,23 +547,22 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
             .into_owned(),
         "--list".into(),
     ]);
-    let owner_run = owner
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({"task_id": task}),
-            Some("fixture"),
-        )
-        .unwrap();
-    owner
-        .wait_pipeline_runs(
-            std::slice::from_ref(&owner_run.run_id),
-            10,
-            1,
-            Some("fixture"),
-        )
-        .unwrap();
-    let owner_capture = owner
-        .show_job_run(&owner_run.run_id)
+    let owner_run = orbit_core::app::run::submit_job_run(
+        owner,
+        job.to_str().unwrap(),
+        json!({"task_id": task}),
+        Some("fixture"),
+    )
+    .unwrap();
+    orbit_core::app::run::wait_pipeline_runs(
+        owner,
+        std::slice::from_ref(&owner_run.run_id),
+        10,
+        1,
+        Some("fixture"),
+    )
+    .unwrap();
+    let owner_capture = orbit_core::app::run::show_job_run(owner, &owner_run.run_id)
         .unwrap()
         .input
         .unwrap()["experiment_capture"]
@@ -563,13 +588,8 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
     assert_eq!(claimed_memory.deliveries[0].model, SOL_MODEL);
     assert_eq!(claimed_memory.deliveries[0].block.model[0].text, OWNER_NOTE);
 
-    assert!(!pair.follower.crew_memory_experiment_running());
-    assert!(owner.crew_memory_experiment_running());
-    let codex_dir = tempfile::tempdir().unwrap();
-    let (program, stdin_path) = install_fake_codex(codex_dir.path());
-    // SAFETY: this scenario row owns the process environment; RowHome restores
-    // it before the next row. The override points both runtimes at the fake.
-    unsafe { std::env::set_var("ORBIT_V2_CLI_CODEX", &program) };
+    assert!(!experiment::crew_memory_experiment_running(&pair.follower));
+    assert!(experiment::crew_memory_experiment_running(owner));
     point_codex_at(owner, &program);
     point_codex_at(&pair.follower, &program);
 
@@ -590,10 +610,8 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
         "the leaf delivers the captured owner block while it runs no memory experiment: {delivered}"
     );
 
-    owner
-        .change_experiment(&experiment.id, ExperimentChange::Pause, actor)
-        .unwrap();
-    assert!(!owner.crew_memory_experiment_running());
+    experiment::change_experiment(owner, &experiment.id, ExperimentChange::Pause, actor).unwrap();
+    assert!(!experiment::crew_memory_experiment_running(owner));
     let suppressed = dispatch_envelope(&bound, &leaf, task, &stdin_path);
     assert!(
         suppressed.get("crew_memory").is_none(),
@@ -611,8 +629,7 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
         "disabling crew memory leaves the captured receipt usable and unchanged"
     );
     assert_eq!(
-        owner
-            .show_job_run(&owner_run.run_id)
+        orbit_core::app::run::show_job_run(owner, &owner_run.run_id)
             .unwrap()
             .input
             .unwrap()["experiment_capture"],

@@ -1,7 +1,7 @@
-use super::*;
-
 use orbit_cmd::registry_runtime;
 use orbit_types::workspace::WorkspaceRegistry;
+
+use super::*;
 
 /// Where a refresh reloads the servable workspace set from. Present only in the
 /// registry-backed mode built by [`crate::serve::build_state`].
@@ -84,10 +84,6 @@ impl CheckoutFingerprint {
     }
 }
 
-pub(super) fn checkout_fingerprints(entries: &[WsEntry]) -> Vec<CheckoutFingerprint> {
-    entries.iter().map(CheckoutFingerprint::read).collect()
-}
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct UnavailableCheckout {
     workspace: String,
@@ -165,6 +161,9 @@ impl RegistrySource {
                     active,
                     checkout_role: checkout.role,
                     owner_machine_id: workspace.owner_machine_id.clone(),
+                    git_remote: workspace.git_remote.clone().filter(|remote| {
+                        orbit_types::workspace::validate_source_remote_credentials(remote).is_ok()
+                    }),
                 }
             })
             .collect();
@@ -200,6 +199,10 @@ impl RegistrySource {
             failure.warn();
         }
     }
+}
+
+pub(super) fn checkout_fingerprints(entries: &[WsEntry]) -> Vec<CheckoutFingerprint> {
+    entries.iter().map(CheckoutFingerprint::read).collect()
 }
 
 /// Best-effort default for `cwd` when serving globally: the `Active` registered

@@ -22,17 +22,16 @@
 //! Only the map of sessions is behind the backend's own lock; each session
 //! has its own, so one caller's slow call does not hold up another session.
 
+use orbit_common::OrbitError;
+use orbit_common::process::OwnedChild;
+use orbit_exec::{EnvironmentMode, ExecRequest, Sandbox, StdinMode};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::ChildStdin;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_common::process::OwnedChild;
-use orbit_exec::{EnvironmentMode, ExecRequest, Sandbox, StdinMode};
-use serde_json::{Value, json};
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;
@@ -79,6 +78,12 @@ enum McpState {
 /// child confined to workspace A [ORB-12820].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct SessionKey {
+    /// The writer label recorded on decisions a callback raises.
+    requested_by: Option<String>,
+    /// A decision apply step's child carries that answer's provenance in its
+    /// session, so it never serves another caller.
+    decision: Option<(String, String, String)>,
+    workspace_id: Option<String>,
     /// Never share a backend across application consents or exact scopes.
     application: Option<String>,
     /// The child's working directory: the caller's workspace root when it
@@ -118,10 +123,10 @@ impl McpBackend {
         Self {
             spec,
             expected,
-            startups: Mutex::new(BTreeMap::new()),
             state: Mutex::new(McpState::Ready {
                 sessions: BTreeMap::new(),
             }),
+            startups: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -168,7 +173,21 @@ impl McpBackend {
         let mut allowed_tools = self.spec.allowed_tools(ctx);
         allowed_tools.sort();
         allowed_tools.dedup();
+        let requested_by = allowed_tools
+            .iter()
+            .any(|tool| tool == orbit_common::governance::decision::PLUGIN_RAISE_TOOL)
+            .then(|| PluginCallbackSession::spawning_writer(ctx))
+            .flatten();
         Ok(SessionKey {
+            requested_by,
+            decision: ctx.decision_apply.as_ref().map(|decision| {
+                (
+                    decision.request_id.clone(),
+                    decision.answered_by.clone(),
+                    decision.via.clone(),
+                )
+            }),
+            workspace_id: ctx.session_context.workspace_id.clone(),
             application: ctx
                 .session_context
                 .application
@@ -257,10 +276,18 @@ impl McpBackend {
                     // by a later call's id. Kill this context's child and let
                     // the next matching call respawn it.
                     self.retire(&key, &handle);
-                    Err(OrbitError::Execution(format!(
+                    let message = format!(
                         "plugin tool '{tool_name}': the plugin's mcp server {error}; it will be \
                          restarted on the next call"
-                    )))
+                    );
+                    if Instant::now() >= deadline {
+                        Err(OrbitError::ExecutionTimeout {
+                            timeout_ms: self.spec.timeout_ms(),
+                            message,
+                        })
+                    } else {
+                        Err(OrbitError::Execution(message))
+                    }
                 }
             };
         }
@@ -390,10 +417,6 @@ impl McpBackend {
         )?;
         callback.stamp_env(&mut environment);
         callback.bind_application(ctx.session_context.application.as_deref())?;
-        // The decision-channel callbacks read a store no plugin child may
-        // read, so the child reaches them through the spawning host for as
-        // long as the session lives.
-        callback.open_host_route(ctx.orbit_host.as_ref())?;
         let request = ExecRequest {
             program: self.spec.command.to_string_lossy().into_owned(),
             args: self.spec.args.clone(),
@@ -405,10 +428,16 @@ impl McpBackend {
             debug: false,
         };
         let profile = match &ctx.brokered_caller {
-            Some(caller) => self.spec.brokered_sandbox_profile(caller)?,
-            None => self.spec.sandbox_profile(ctx.workspace_root.as_deref())?,
+            Some(caller) => self.spec.brokered_sandbox_profile(&ctx.env, caller)?,
+            None => self
+                .spec
+                .sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
         };
-        callback.bind_workspace_root(ctx.workspace_root.as_deref(), profile.unsandboxed)?;
+        callback.bind_spawn_context(ctx, profile.unsandboxed)?;
+        // The decision-channel callbacks read a store no plugin child may
+        // read, so the child reaches them through the spawning host for as
+        // long as the session lives.
+        callback.open_host_route(ctx.orbit_host.as_ref())?;
         let sandbox = profile.with_callback_session(&callback);
         sandbox.validate(&request)?;
         let child = OwnedChild::from_spawned(sandbox.spawn(&request)?);
@@ -435,121 +464,6 @@ impl McpSessionHandle {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().is_live(),
         }
     }
-}
-
-/// The working directory the child is spawned in: the caller's workspace
-/// root when it has one, else its cwd.
-fn child_cwd(ctx: &ToolContext, tool_name: &str) -> Result<String, OrbitError> {
-    ctx.workspace_root
-        .as_ref()
-        .map(|path| path.to_string_lossy().into_owned())
-        .or_else(|| ctx.cwd.clone())
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "plugin tool '{tool_name}' requires ToolContext.cwd"
-            ))
-        })
-}
-
-/// The `tools/call` params one proxied call sends.
-///
-/// `_meta.orbit` is the `context` object an `exec` backend reads from its
-/// stdin envelope (`envelope.rs`), plus the tool name: one `mcp` child serves
-/// every tool of its plugin and every caller sharing its key, so
-/// `ORBIT_TOOL_NAME` is absent from its environment (§4.2) and
-/// `ORBIT_WORKSPACE_ROOT` names the workspace the session is bound to rather
-/// than this call's. The plugin's declared secrets ride here too, as
-/// `_meta.orbit.secrets`.
-pub(crate) fn tools_call_params(
-    spec: &PluginBackendSpec,
-    ctx: &ToolContext,
-    tool_name: &str,
-    verb: &str,
-    input: Value,
-    secrets: &CallSecrets,
-) -> Value {
-    json!({
-        "name": verb,
-        "arguments": input,
-        "_meta": { "orbit": call_context(spec, ctx, Some(tool_name), secrets) },
-    })
-}
-
-/// The first disagreement between the manifest and the server, naming the
-/// tool: a manifest tool the server lacks, a server tool the manifest never
-/// declared, or an input schema that differs.
-fn manifest_mismatch(expected: &[McpExpectedTool], advertised: &[Value]) -> Option<String> {
-    for tool in expected {
-        let Some(served) = advertised
-            .iter()
-            .find(|served| served["name"].as_str() == Some(tool.verb.as_str()))
-        else {
-            return Some(format!(
-                "the manifest declares tool '{}' but the server does not serve it",
-                tool.verb
-            ));
-        };
-        if let Some(schema) = &tool.input_schema
-            && served.get("inputSchema") != Some(schema)
-        {
-            return Some(format!(
-                "tool '{}' has a different input schema on the server than in the manifest",
-                tool.verb
-            ));
-        }
-    }
-    for served in advertised {
-        let name = served["name"].as_str().unwrap_or("<unnamed>");
-        if !expected.iter().any(|tool| tool.verb == name) {
-            return Some(format!(
-                "the server serves tool '{name}' which the manifest does not declare"
-            ));
-        }
-    }
-    None
-}
-
-/// Map a `tools/call` result onto the envelope's `output`: an `isError`
-/// result is the tool error, `structuredContent` is the output when present,
-/// otherwise the single text content parsed as JSON, or the raw text.
-pub(crate) fn tool_result(tool_name: &str, response: &Value) -> Result<Value, OrbitError> {
-    let result = &response["result"];
-    let structured = result
-        .get("structuredContent")
-        .filter(|value| !value.is_null());
-    let text = result["content"].as_array().and_then(|items| {
-        let texts: Vec<&str> = items
-            .iter()
-            .filter(|item| item["type"] == "text")
-            .filter_map(|item| item["text"].as_str())
-            .collect();
-        (texts.len() == 1).then(|| texts[0].to_string())
-    });
-    if result["isError"].as_bool().unwrap_or(false) {
-        let text_error = text
-            .as_deref()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok());
-        if let Some(error) = structured
-            .or(text_error.as_ref())
-            .and_then(|value| plugin_error(tool_name, value))
-        {
-            return Err(error);
-        }
-        let message = structured
-            .and_then(|value| value["message"].as_str().map(ToOwned::to_owned))
-            .or(text)
-            .unwrap_or_else(|| "the server reported an error without a message".to_string());
-        return Err(OrbitError::Execution(format!(
-            "plugin tool '{tool_name}' failed: {message}"
-        )));
-    }
-    if let Some(structured) = structured {
-        return Ok(structured.clone());
-    }
-    Ok(match text {
-        Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        None => result["content"].clone(),
-    })
 }
 
 impl McpSession {
@@ -784,6 +698,121 @@ impl McpSession {
             self.child.kill_and_reap();
         }
     }
+}
+
+/// The working directory the child is spawned in: the caller's workspace
+/// root when it has one, else its cwd.
+fn child_cwd(ctx: &ToolContext, tool_name: &str) -> Result<String, OrbitError> {
+    ctx.workspace_root
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| ctx.cwd.clone())
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "plugin tool '{tool_name}' requires ToolContext.cwd"
+            ))
+        })
+}
+
+/// The `tools/call` params one proxied call sends.
+///
+/// `_meta.orbit` is the `context` object an `exec` backend reads from its
+/// stdin envelope (`envelope.rs`), plus the tool name: one `mcp` child serves
+/// every tool of its plugin and every caller sharing its key, so
+/// `ORBIT_TOOL_NAME` is absent from its environment (§4.2) and
+/// `ORBIT_WORKSPACE_ROOT` names the workspace the session is bound to rather
+/// than this call's. The plugin's declared secrets ride here too, as
+/// `_meta.orbit.secrets`.
+pub(crate) fn tools_call_params(
+    spec: &PluginBackendSpec,
+    ctx: &ToolContext,
+    tool_name: &str,
+    verb: &str,
+    input: Value,
+    secrets: &CallSecrets,
+) -> Value {
+    json!({
+        "name": verb,
+        "arguments": input,
+        "_meta": { "orbit": call_context(spec, ctx, Some(tool_name), secrets) },
+    })
+}
+
+/// The first disagreement between the manifest and the server, naming the
+/// tool: a manifest tool the server lacks, a server tool the manifest never
+/// declared, or an input schema that differs.
+fn manifest_mismatch(expected: &[McpExpectedTool], advertised: &[Value]) -> Option<String> {
+    for tool in expected {
+        let Some(served) = advertised
+            .iter()
+            .find(|served| served["name"].as_str() == Some(tool.verb.as_str()))
+        else {
+            return Some(format!(
+                "the manifest declares tool '{}' but the server does not serve it",
+                tool.verb
+            ));
+        };
+        if let Some(schema) = &tool.input_schema
+            && served.get("inputSchema") != Some(schema)
+        {
+            return Some(format!(
+                "tool '{}' has a different input schema on the server than in the manifest",
+                tool.verb
+            ));
+        }
+    }
+    for served in advertised {
+        let name = served["name"].as_str().unwrap_or("<unnamed>");
+        if !expected.iter().any(|tool| tool.verb == name) {
+            return Some(format!(
+                "the server serves tool '{name}' which the manifest does not declare"
+            ));
+        }
+    }
+    None
+}
+
+/// Map a `tools/call` result onto the envelope's `output`: an `isError`
+/// result is the tool error, `structuredContent` is the output when present,
+/// otherwise the single text content parsed as JSON, or the raw text.
+pub(crate) fn tool_result(tool_name: &str, response: &Value) -> Result<Value, OrbitError> {
+    let result = &response["result"];
+    let structured = result
+        .get("structuredContent")
+        .filter(|value| !value.is_null());
+    let text = result["content"].as_array().and_then(|items| {
+        let texts: Vec<&str> = items
+            .iter()
+            .filter(|item| item["type"] == "text")
+            .filter_map(|item| item["text"].as_str())
+            .collect();
+        (texts.len() == 1).then(|| texts[0].to_string())
+    });
+    if result["isError"].as_bool().unwrap_or(false) {
+        let text_error = text
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok());
+        if let Some(error) = structured
+            .or(text_error.as_ref())
+            .and_then(|value| plugin_error(tool_name, value))
+        {
+            return Err(error);
+        }
+        let message = structured
+            .and_then(|value| value["message"].as_str().map(ToOwned::to_owned))
+            .or(text)
+            .unwrap_or_else(|| "the server reported an error without a message".to_string());
+        return Err(OrbitError::Execution(format!(
+            "plugin tool '{tool_name}' failed: {message}"
+        )));
+    }
+    if let Some(structured) = structured {
+        return Ok(structured.clone());
+    }
+    Ok(match text {
+        Some(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
+        None => result["content"].clone(),
+    })
 }
 
 fn lock_for_call<'a, T>(

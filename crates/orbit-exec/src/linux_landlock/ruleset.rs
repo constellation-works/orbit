@@ -4,11 +4,10 @@
 //! through `syscall(2)` with the ABI's own structures. Everything here is
 //! Linux-only; the platform decision itself lives in the parent module.
 
+use orbit_common::OrbitError;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::Child;
-
-use orbit_common::OrbitError;
 
 use super::grants::{LandlockGrant, LandlockPathGrant};
 use super::probe::RulesetScope;
@@ -81,153 +80,6 @@ struct NetPortAttr {
 struct PathBeneathAttr {
     allowed_access: u64,
     parent_fd: i32,
-}
-
-/// Ask the kernel which Landlock ABI it implements. A negative result means
-/// Landlock is absent or disabled.
-pub(crate) fn abi_version() -> i64 {
-    // SAFETY: the version probe is defined as a null attribute pointer and a
-    // zero size; it reads nothing from user space.
-    unsafe {
-        libc::syscall(
-            libc::SYS_landlock_create_ruleset,
-            std::ptr::null::<RulesetAttr>(),
-            0usize,
-            LANDLOCK_CREATE_RULESET_VERSION,
-        )
-    }
-}
-
-pub(super) fn spawn_restricted(
-    req: &ExecRequest,
-    grants: &[LandlockPathGrant],
-    scope: RulesetScope,
-    inherited_fds: &[crate::process::InheritedFd],
-) -> Result<Child, OrbitError> {
-    let ruleset = Ruleset::create(scope, abi_version())?;
-    for grant in grants {
-        ruleset.add_path(grant)?;
-    }
-    spawn_with_ruleset(req, ruleset, inherited_fds)
-}
-
-/// Register both `pre_exec` hooks and start the child.
-///
-/// Split from [`spawn_restricted`] so the descriptor contract between the two
-/// hooks can be exercised against a ruleset whose number is known to collide.
-fn spawn_with_ruleset(
-    req: &ExecRequest,
-    ruleset: Ruleset,
-    inherited_fds: &[crate::process::InheritedFd],
-) -> Result<Child, OrbitError> {
-    // The child remaps every inherited target with `dup2` before this ruleset
-    // is applied, so a ruleset sitting on one of those numbers is replaced by
-    // the credential and `landlock_restrict_self` refuses it with `EBADFD`.
-    // The number is not arbitrary: minting a callback credential frees the
-    // target, and the ruleset opened afterwards drops straight into the gap.
-    // Moving the ruleset above every target settles it before either hook
-    // exists, rather than depending on which descriptors happen to be free.
-    let ruleset = ruleset.clear_of_targets(inherited_fds)?;
-
-    let mut command = crate::process::command(req);
-    // Before the ruleset, so a credential descriptor is in place whatever the
-    // restriction does. `dup2` is not a filesystem access, so the order is a
-    // readability choice rather than a requirement.
-    crate::process::attach_inherited_fds(&mut command, inherited_fds);
-    restrict_child(&mut command, ruleset.as_raw_fd());
-    command.spawn().map_err(|error| {
-        OrbitError::Execution(format!("failed to spawn `{}`: {error}", req.program))
-    })
-}
-
-/// Confine `command`'s child, and everything it later spawns, to outbound TCP
-/// `connect` to `port`: the ruleset handles TCP bind and connect and grants
-/// only that one connect. It handles no filesystem right, which is what lets
-/// it sit under a Bubblewrap launcher: a domain without filesystem rights does
-/// not refuse the mounts Bubblewrap makes.
-///
-/// The returned descriptor must outlive `spawn`; the child applies it between
-/// `fork` and `exec`. Requires [`super::NETWORK_LANDLOCK_ABI`].
-pub(crate) fn restrict_child_tcp_connect_to_port(
-    command: &mut std::process::Command,
-    port: u16,
-) -> Result<OwnedFd, OrbitError> {
-    let abi = abi_version();
-    if abi < super::NETWORK_LANDLOCK_ABI {
-        return Err(OrbitError::PolicyDenied(format!(
-            "Landlock ABI {abi} cannot confine TCP; ABI {} is required",
-            super::NETWORK_LANDLOCK_ABI
-        )));
-    }
-    let attr = RulesetAttr {
-        handled_access_fs: 0,
-        handled_access_net: ACCESS_NET_BIND_TCP | ACCESS_NET_CONNECT_TCP,
-    };
-    // SAFETY: `attr` is a well-formed `landlock_ruleset_attr` and its size
-    // is passed alongside it.
-    let fd = unsafe {
-        libc::syscall(
-            libc::SYS_landlock_create_ruleset,
-            std::ptr::addr_of!(attr),
-            std::mem::size_of::<RulesetAttr>(),
-            0u32,
-        )
-    };
-    if fd < 0 {
-        return Err(OrbitError::PolicyDenied(format!(
-            "landlock_create_ruleset failed: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-    // SAFETY: `fd` is a freshly created ruleset descriptor this scope owns.
-    let ruleset = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-    set_cloexec(ruleset.as_raw_fd())?;
-    let rule = NetPortAttr {
-        allowed_access: ACCESS_NET_CONNECT_TCP,
-        port: u64::from(port),
-    };
-    // SAFETY: `rule` is a well-formed `landlock_net_port_attr` whose access
-    // mask is a subset of the handled set.
-    let added = unsafe {
-        libc::syscall(
-            libc::SYS_landlock_add_rule,
-            ruleset.as_raw_fd() as libc::c_long,
-            LANDLOCK_RULE_NET_PORT as libc::c_long,
-            std::ptr::addr_of!(rule),
-            0u32,
-        )
-    };
-    if added != 0 {
-        return Err(OrbitError::PolicyDenied(format!(
-            "landlock_add_rule failed for TCP port {port}: {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-    restrict_child(command, ruleset.as_raw_fd());
-    Ok(ruleset)
-}
-
-/// Apply the ruleset in the child, between `fork` and `exec`, so the confined
-/// process and every descendant it later spawns inherit it.
-fn restrict_child(command: &mut std::process::Command, ruleset_fd: i32) {
-    // SAFETY: the closure runs in the forked child before exec and issues only
-    // async-signal-safe syscalls on the inherited ruleset descriptor.
-    unsafe {
-        command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::syscall(
-                libc::SYS_landlock_restrict_self,
-                ruleset_fd as libc::c_long,
-                0u32,
-            ) != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
 }
 
 pub(super) struct Ruleset {
@@ -357,6 +209,161 @@ impl Ruleset {
             )));
         }
         Ok(())
+    }
+}
+
+/// Ask the kernel which Landlock ABI it implements. A negative result means
+/// Landlock is absent or disabled.
+pub(crate) fn abi_version() -> i64 {
+    // SAFETY: the version probe is defined as a null attribute pointer and a
+    // zero size; it reads nothing from user space.
+    unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::null::<RulesetAttr>(),
+            0usize,
+            LANDLOCK_CREATE_RULESET_VERSION,
+        )
+    }
+}
+
+pub(super) fn spawn_restricted(
+    env: &orbit_common::Env,
+    req: &ExecRequest,
+    grants: &[LandlockPathGrant],
+    scope: RulesetScope,
+    inherited_fds: &[crate::process::InheritedFd],
+) -> Result<Child, OrbitError> {
+    let ruleset = Ruleset::create(scope, abi_version())?;
+    for grant in grants {
+        ruleset.add_path(grant)?;
+    }
+    spawn_with_ruleset(env, req, ruleset, inherited_fds)
+}
+
+/// Register both `pre_exec` hooks and start the child.
+///
+/// Split from [`spawn_restricted`] so the descriptor contract between the two
+/// hooks can be exercised against a ruleset whose number is known to collide.
+fn spawn_with_ruleset(
+    env: &orbit_common::Env,
+    req: &ExecRequest,
+    ruleset: Ruleset,
+    inherited_fds: &[crate::process::InheritedFd],
+) -> Result<Child, OrbitError> {
+    // The child remaps every inherited target with `dup2` before this ruleset
+    // is applied, so a ruleset sitting on one of those numbers is replaced by
+    // the credential and `landlock_restrict_self` refuses it with `EBADFD`.
+    // The number is not arbitrary: minting a callback credential frees the
+    // target, and the ruleset opened afterwards drops straight into the gap.
+    // Moving the ruleset above every target settles it before either hook
+    // exists, rather than depending on which descriptors happen to be free.
+    let ruleset = ruleset.clear_of_targets(inherited_fds)?;
+
+    let mut command = crate::process::command(req);
+    if matches!(
+        req.environment_mode,
+        crate::runner::EnvironmentMode::Inherit
+    ) {
+        command.env_clear().envs(env.vars());
+    }
+    // Before the ruleset, so a credential descriptor is in place whatever the
+    // restriction does. `dup2` is not a filesystem access, so the order is a
+    // readability choice rather than a requirement.
+    crate::process::attach_inherited_fds(&mut command, inherited_fds);
+    restrict_child(&mut command, ruleset.as_raw_fd());
+    command.spawn().map_err(|error| {
+        OrbitError::Execution(format!("failed to spawn `{}`: {error}", req.program))
+    })
+}
+
+/// Confine `command`'s child, and everything it later spawns, to outbound TCP
+/// `connect` to `port`: the ruleset handles TCP bind and connect and grants
+/// only that one connect. It handles no filesystem right, which is what lets
+/// it sit under a Bubblewrap launcher: a domain without filesystem rights does
+/// not refuse the mounts Bubblewrap makes.
+///
+/// The returned descriptor must outlive `spawn`; the child applies it between
+/// `fork` and `exec`. Requires [`super::NETWORK_LANDLOCK_ABI`].
+pub(crate) fn restrict_child_tcp_connect_to_port(
+    command: &mut std::process::Command,
+    port: u16,
+) -> Result<OwnedFd, OrbitError> {
+    let abi = abi_version();
+    if abi < super::NETWORK_LANDLOCK_ABI {
+        return Err(OrbitError::PolicyDenied(format!(
+            "Landlock ABI {abi} cannot confine TCP; ABI {} is required",
+            super::NETWORK_LANDLOCK_ABI
+        )));
+    }
+    let attr = RulesetAttr {
+        handled_access_fs: 0,
+        handled_access_net: ACCESS_NET_BIND_TCP | ACCESS_NET_CONNECT_TCP,
+    };
+    // SAFETY: `attr` is a well-formed `landlock_ruleset_attr` and its size
+    // is passed alongside it.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_create_ruleset,
+            std::ptr::addr_of!(attr),
+            std::mem::size_of::<RulesetAttr>(),
+            0u32,
+        )
+    };
+    if fd < 0 {
+        return Err(OrbitError::PolicyDenied(format!(
+            "landlock_create_ruleset failed: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: `fd` is a freshly created ruleset descriptor this scope owns.
+    let ruleset = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    set_cloexec(ruleset.as_raw_fd())?;
+    let rule = NetPortAttr {
+        allowed_access: ACCESS_NET_CONNECT_TCP,
+        port: u64::from(port),
+    };
+    // SAFETY: `rule` is a well-formed `landlock_net_port_attr` whose access
+    // mask is a subset of the handled set.
+    let added = unsafe {
+        libc::syscall(
+            libc::SYS_landlock_add_rule,
+            ruleset.as_raw_fd() as libc::c_long,
+            LANDLOCK_RULE_NET_PORT as libc::c_long,
+            std::ptr::addr_of!(rule),
+            0u32,
+        )
+    };
+    if added != 0 {
+        return Err(OrbitError::PolicyDenied(format!(
+            "landlock_add_rule failed for TCP port {port}: {}",
+            std::io::Error::last_os_error()
+        )));
+    }
+    restrict_child(command, ruleset.as_raw_fd());
+    Ok(ruleset)
+}
+
+/// Apply the ruleset in the child, between `fork` and `exec`, so the confined
+/// process and every descendant it later spawns inherit it.
+fn restrict_child(command: &mut std::process::Command, ruleset_fd: i32) {
+    // SAFETY: the closure runs in the forked child before exec and issues only
+    // async-signal-safe syscalls on the inherited ruleset descriptor.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::syscall(
+                libc::SYS_landlock_restrict_self,
+                ruleset_fd as libc::c_long,
+                0u32,
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
 }
 

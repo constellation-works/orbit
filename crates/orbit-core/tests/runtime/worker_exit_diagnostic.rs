@@ -18,12 +18,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{
     WorkerReapPhase, install_substitute_pipeline_worker, install_worker_reap_hook,
     pipeline_worker_observer_completed,
 };
-use orbit_store::contracts::JobRunStoreBackend;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::json;
 use tempfile::TempDir;
@@ -36,7 +36,7 @@ const DEADLINE: Duration = Duration::from_secs(30);
 struct Fixture {
     root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Fixture {
@@ -55,7 +55,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = runtime_at(root.path());
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -129,11 +129,10 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
                 .display()
         ),
     ]);
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), Some("test"))
-        .unwrap()
-        .run_id;
+    let run_id =
+        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+            .unwrap()
+            .run_id;
     let pid: u32 = wait_for("the worker's pid", || {
         std::fs::read_to_string(fixture.pid_file(&run_id))
             .ok()
@@ -155,7 +154,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     assert_eq!(at_phase.recv_timeout(DEADLINE).unwrap(), run_id);
 
     // Reconciliation, as any reader of the run performs it, wins the race.
-    let reconciled = fixture.runtime.show_job_run(&run_id).unwrap();
+    let reconciled = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(reconciled.state, JobRunState::Interrupted, "{reconciled:?}");
     settled.send(()).unwrap();
 
@@ -163,7 +162,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     wait_for("the supervisor's settlement", || {
         pipeline_worker_observer_completed(workspace, &run_id, pid).then_some(())
     });
-    let run = fixture.runtime.show_job_run(&run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -233,7 +232,7 @@ fn a_reconciled_run_whose_worker_exit_nobody_observed_says_so() {
     worker.kill().unwrap();
     worker.wait().unwrap();
 
-    let run = fixture.runtime.show_job_run(&run.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -264,7 +263,8 @@ fn signalled_worker() {
     ) else {
         return;
     };
-    let _ = runtime_at(Path::new(&root)).execute_pipeline_run_worker(&run_id);
+    let _ =
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime_at(Path::new(&root)), &run_id);
 }
 
 #[cfg(target_os = "linux")]
@@ -288,11 +288,10 @@ fn a_terminated_run_names_who_sent_the_signal() {
         "--nocapture".to_string(),
         "--test-threads=1".to_string(),
     ]);
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), Some("test"))
-        .unwrap()
-        .run_id;
+    let run_id =
+        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+            .unwrap()
+            .run_id;
     let pid = fixture.running_pid(&run_id);
 
     // No cancellation request: this process is the unexplained sender.
@@ -308,7 +307,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
     let uid = unsafe { libc::getuid() };
     let command = std::fs::read_to_string("/proc/self/comm").unwrap();
     let command = command.trim();
-    let run = fixture.runtime.show_job_run(&run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let step = run
         .steps
@@ -330,13 +329,18 @@ fn a_terminated_run_names_who_sent_the_signal() {
         "the run names the SIGTERM's sender: {diagnostic}"
     );
 
-    let exit = fixture
-        .runtime
-        .list_audit_events(None, Some("pipeline.worker.exited".into()), None, None, 20)
-        .unwrap()
-        .into_iter()
-        .find(|row| row.target_id.as_deref() == Some(run_id.as_str()))
-        .expect("the supervisor recorded the worker's exit");
+    let exit = orbit_core::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some("pipeline.worker.exited".into()),
+        None,
+        None,
+        20,
+    )
+    .unwrap()
+    .into_iter()
+    .find(|row| row.target_id.as_deref() == Some(run_id.as_str()))
+    .expect("the supervisor recorded the worker's exit");
     let exit: serde_json::Value =
         serde_json::from_str(exit.arguments_json.as_deref().unwrap()).unwrap();
     assert_eq!(exit["worker_pid"], pid, "{exit}");
@@ -418,7 +422,7 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
     assert!(!status.success());
     worker.mark_reaped();
     let run = wait_for("orphan reconciliation after startup grace", || {
-        let run = fixture.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     assert_eq!(run.state, JobRunState::Interrupted);
@@ -479,9 +483,7 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
         at_reap.send(()).unwrap();
         let _ = continue_observer.recv_timeout(DEADLINE);
     });
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), None)
+    let run_id = orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), None)
         .unwrap()
         .run_id;
     let pid = fixture.running_pid(&run_id);
@@ -492,12 +494,15 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
             .runtime
             .sqlite_store()
             .unwrap()
-            .prune_audit_events(&(Utc::now() + chrono::Duration::seconds(1)))
+            .write(|tx| {
+                tx.audit_event()
+                    .prune(&(Utc::now() + chrono::Duration::seconds(1)))
+            })
             .unwrap()
             > 0
     );
     let reconciled = wait_for("reconciliation with a missing exit audit", || {
-        let run = fixture.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     resume.send(()).unwrap();

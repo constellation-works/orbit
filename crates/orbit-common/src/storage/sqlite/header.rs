@@ -1,12 +1,10 @@
 //! Bounded header reads through the connection's SQLite-owned file handle.
 
+use rusqlite::{Connection, ffi};
 use std::path::Path;
 
-use rusqlite::{Connection, ffi};
-
-use crate::OrbitError;
-
 use super::errors::sqlite_operation_error;
+use crate::OrbitError;
 
 const DATABASE_MAGIC: &[u8] = b"SQLite format 3\0";
 const DATABASE_HEADER_BYTES: usize = 20;

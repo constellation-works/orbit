@@ -1,7 +1,8 @@
 //! A deferred infra requeue records the redacted authentication error.
 
 use chrono::Utc;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::task::{RecordedFinalRecovery, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -10,7 +11,8 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use super::{enter_isolated_child, test_runtime};
+use super::task::{enter_isolated_child, test_runtime};
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::TaskAddParams;
 use crate::application::task::params::TaskRecordUpdateParams;
 use crate::application::task::records::TaskRecords;
@@ -41,15 +43,15 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &run.run_id,
-            JobRunState::Interrupted,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .expect("stop the run");
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        &runtime,
+        &run.run_id,
+        JobRunState::Interrupted,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("stop the run");
     let mut state = orbit_types::workflow::PipelineState::new(
         run.run_id.clone(),
         run.job_id.clone(),
@@ -71,8 +73,8 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .jobs()
         .write_run_state(&run.run_id, &state)
         .expect("handoff receipt");
-    RuntimeHost::apply_task_automation_update(
-        &runtime,
+    RunLifecycle::apply_task_automation_update(
+        &runtime.engine_host(),
         &task.id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Blocked),
@@ -104,6 +106,8 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                         to_status: None,
                         operation_id: None,
                         decision: None,
+                        surface: None,
+                        caller: None,
                     },
                     TaskHistoryEntry {
                         at: Utc::now(),
@@ -121,6 +125,8 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                             fault_evidence: String::new(),
                             fault_judged_by: None,
                         }),
+                        surface: None,
+                        caller: None,
                     },
                 ],
                 expected_status: Some(vec![TaskStatus::Blocked]),

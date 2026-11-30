@@ -10,8 +10,8 @@
 .audit-status.denied { color: var(--accent); }
 
 tr.audit-row { cursor: pointer; }
-tr.audit-row:hover td { background: rgba(255, 255, 255, 0.03); }
-tr.audit-row.expanded td { background: rgba(110, 159, 255, 0.05); }
+tr.audit-row:hover td { background: var(--bg-hover); }
+tr.audit-row.expanded td { background: var(--accent-wash); }
 table.audit-table td.c-command,
 table.audit-table td.c-target {
   max-width: 240px;
@@ -38,7 +38,7 @@ table.audit-table td.c-target {
 
 tr.audit-detail-row td {
   padding: var(--space-12) var(--space-16);
-  background: #050505;
+  background: var(--bg-sunk);
   border-bottom: 1px solid var(--border);
 }
 @media (max-width: 600px) {
@@ -72,7 +72,7 @@ tr.audit-detail-row td {
 .audit-detail-meta .label { color: var(--fg-dim); margin-right: var(--space-6); }
 .audit-detail-meta .value {
   color: var(--fg);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-hover);
   padding: var(--space-2) var(--space-6);
   border-radius: var(--radius-2xs);
 }
@@ -108,10 +108,10 @@ tr.audit-detail-row td {
 
 /* Analytics › Codebase. Each path signal has one colour, set on the element
    that carries data-signal and read by its dots and bars. */
-[data-signal="regressions"] { --cb-color: #ff7a6b; }
-[data-signal="footprint_misses"] { --cb-color: #f2b24c; }
-[data-signal="blocked"] { --cb-color: #c39bff; }
-[data-signal="rejected"] { --cb-color: #9aa4b2; }
+[data-signal="regressions"] { --cb-color: var(--chart-blue); }
+[data-signal="footprint_misses"] { --cb-color: var(--warn-fg); }
+[data-signal="blocked"] { --cb-color: var(--status-blocked); }
+[data-signal="rejected"] { --cb-color: var(--status-rejected); }
 .codebase-head {
   display: flex;
   flex-direction: column;
@@ -166,6 +166,7 @@ tr.audit-detail-row td {
   color: var(--fg-mute);
 }
 .codebase-search[hidden] { display: none; }
+.codebase-search .visually-hidden { font-size: var(--text-sm); }
 .codebase-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font-family: var(--font-mono); font-size: var(--text-md); }
 .codebase-search:focus-within { border-color: var(--accent); }
 
@@ -199,7 +200,7 @@ tr.audit-detail-row td {
 .codebase-hot-section { padding: var(--space-16) var(--space-14) var(--space-8); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--fg-mute); }
 tr + tr > .codebase-hot-section { border-top: 1px solid var(--hair); }
 .codebase-hot-row > td { border-top: 1px solid var(--hair); }
-.codebase-hot-row:hover > td { background: #151a20; }
+.codebase-hot-row:hover > td { background: var(--bg-hover); }
 td.codebase-hot-path { min-width: 220px; padding: var(--space-10) var(--space-14); }
 td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-path-link { display: block; color: var(--fg); text-decoration: none; }
@@ -207,7 +208,7 @@ td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-cell { display: inline-flex; align-items: baseline; gap: var(--space-6); min-width: 112px; padding: var(--space-6) var(--space-10); border-radius: var(--radius-sm); color: var(--fg-strong); white-space: nowrap; }
 .codebase-cell.empty { color: var(--fg-mute); background: none; }
 .codebase-cell-rate { font-weight: 600; font-variant-numeric: tabular-nums; }
-.codebase-cell-frac { font-family: var(--font-mono); font-size: var(--text-sm); color: #dfe3e8; }
+.codebase-cell-frac { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--fg-soft); }
 .codebase-hot-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-12); padding: var(--space-12) var(--space-14); border-top: 1px solid var(--hair); }
 .codebase-others { display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12) var(--space-14) var(--space-14); border-top: 1px solid var(--hair); }
 .codebase-other-paths { display: flex; flex-direction: column; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
@@ -218,7 +219,7 @@ td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-path { font-family: var(--font-mono); font-size: var(--text-md); line-height: 1.35; overflow-wrap: anywhere; }
 .codebase-path-dir { color: var(--fg-mute); }
 .codebase-path-base { color: var(--fg); font-weight: 500; }
-.codebase-bar { position: relative; display: block; width: 100%; height: 4px; border-radius: var(--radius-2xs); background: #1f252d; overflow: hidden; }
+.codebase-bar { position: relative; display: block; width: 100%; height: 4px; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .codebase-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: var(--radius-2xs); background: var(--cb-color, var(--accent)); }
 .codebase-rate { font-family: var(--font-mono); font-size: var(--text-md); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg); }
 .codebase-frac { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--fg-dim); white-space: nowrap; }
@@ -227,7 +228,12 @@ td.codebase-cell-td { padding: var(--space-6) var(--space-8); }
 .codebase-empty { margin: 0; padding: var(--space-4) 0; font-size: var(--text-md); color: var(--fg-dim); }
 td.codebase-empty { padding: var(--space-16) var(--space-14); }
 .codebase-empty-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-10); padding: var(--space-16); }
-.codebase-empty-state.good { padding-left: 52px; background: no-repeat 16px 14px / 24px 24px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2363d297' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 12.5l2.5 2.5 5.5-6'/%3E%3C/svg%3E"); }
+.codebase-empty-state.good { position: relative; padding-left: 52px; }
+.codebase-empty-state.good::before {
+  content: ""; position: absolute; top: 14px; left: 16px; width: 24px; height: 24px;
+  background: var(--state-success);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M8 12.5l2.5 2.5 5.5-6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .codebase-empty-title { margin: 0; max-width: 100%; font-size: var(--text-lg); font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
 .codebase-actions { display: flex; flex-wrap: wrap; gap: var(--space-10); }
 .codebase-btn {
@@ -238,7 +244,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   padding: 0 var(--space-14);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  background: #161a1f;
+  background: var(--bg-control);
   color: var(--fg);
   font: inherit;
   font-size: var(--text-md);
@@ -246,7 +252,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   cursor: pointer;
   white-space: nowrap;
 }
-.codebase-btn:hover { background: #1c2128; border-color: #3a424d; }
+.codebase-btn:hover { background: var(--bg-selected); }
 .codebase-btn.small { min-height: 32px; padding: 0 var(--space-12); font-size: var(--text-sm); }
 .codebase-btn.link { min-height: 28px; padding: 0 var(--space-4); border: 0; background: transparent; color: var(--accent); font-size: var(--text-sm); }
 .codebase-btn.link:hover { color: var(--accent-hover); text-decoration: underline; }
@@ -337,7 +343,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 .codebase-release-title { font-weight: 500; color: var(--fg); }
 .codebase-release-range { font-family: var(--font-mono); font-size: var(--text-md); color: var(--fg-dim); }
 .codebase-release-files { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--fg-mute); overflow-wrap: anywhere; }
-.codebase-lock-row { display: flex; flex-direction: column; gap: var(--space-6); --cb-color: #f2b24c; }
+.codebase-lock-row { display: flex; flex-direction: column; gap: var(--space-6); --cb-color: var(--status-proposed); }
 .codebase-lock-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-12); }
 .codebase-lock-top .codebase-path-link { min-width: 0; }
 .codebase-lock-total { flex: none; font-weight: 600; color: var(--fg); }
@@ -402,7 +408,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 .audit-summary-card .card-title {
   padding: var(--space-10) var(--space-12);
   border-bottom: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--bg-hover);
 }
 /* The tool-call failures card's header holds two rows: the title, then the
    By tool | By model tab strip. Each row stays on one line at every width
@@ -437,7 +443,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 .summary-table td {
   padding: var(--space-6) var(--space-4);
   color: var(--fg);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  border-bottom: 1px solid var(--hair);
   overflow-wrap: anywhere;
 }
 /* A tool identifier wraps after its dots (`<wbr>`, see `appendToolIdentifier`). A valid
@@ -450,6 +456,15 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 /* `width: 1%` makes a count column shrink to its figures, so wide cards give the spare
    width to the name columns instead of spreading it across the counts. */
 .summary-table th.num, .summary-table td.num { width: 1%; text-align: right; white-space: nowrap; overflow-wrap: normal; }
+
+/* Reliability Tools tables use their content width so spare card space does not
+   stretch the name column away from its figures. On narrow screens, overflow stays
+   inside each card body; tool identifiers wrap at their explicit dot breakpoints. */
+#audit-summary-body .audit-summary-card .card-body { min-width: 0; overflow-x: auto; }
+#audit-summary-body .summary-table { width: max-content; max-width: 100%; }
+#audit-summary-body .summary-table th,
+#audit-summary-body .summary-table td { padding-inline: var(--space-12); }
+#audit-summary-body .summary-table td[data-column="tool"] { overflow-wrap: normal; }
 
 @media (min-width: 1184px) {
   /* This is the completion-by-complexity card, rendered first in this panel.
@@ -495,7 +510,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   .summary-table .summary-secondary-meta { display: block; color: var(--fg-dim); margin-top: var(--space-2); }
 }
 .summary-table tr.clickable { cursor: pointer; }
-.summary-table tr.clickable:hover td { background: rgba(110, 159, 255, 0.08); color: var(--accent-hover); }
+.summary-table tr.clickable:hover td { background: var(--accent-wash); color: var(--accent-hover); }
 
 /* Failures-by-Tool health cards. The cards wrap in a flex row rather than a
    fixed grid: a card that ends a row alone grows to the full row, so no card

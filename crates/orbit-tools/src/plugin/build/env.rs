@@ -1,5 +1,6 @@
 //! Build environment and toolchain policy for an install-time plugin build.
 
+use orbit_common::env_vars;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -14,34 +15,26 @@ pub const PLUGIN_BUILD_DIR_PREFIX: &str = ".build-";
 /// Toolchain locators a build may receive (§3.5), each only under the rules
 /// in [`plugin_build_environment`].
 pub const PLUGIN_BUILD_TOOLCHAIN_LOCATORS: &[&str] = &[
-    "RUSTUP_HOME",
-    "RUSTUP_TOOLCHAIN",
-    "CARGO_HOME",
-    "GOROOT",
-    "JAVA_HOME",
+    env_vars::RUSTUP_HOME,
+    env_vars::RUSTUP_TOOLCHAIN,
+    env_vars::CARGO_HOME,
+    env_vars::GOROOT,
+    env_vars::JAVA_HOME,
 ];
 
 /// Names never passed to a build, whatever the locator list later contains.
 pub const PLUGIN_BUILD_DENIED_ENV: &[&str] = &[
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
+    env_vars::GH_TOKEN,
+    env_vars::GITHUB_TOKEN,
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
-    "SSH_AUTH_SOCK",
+    env_vars::SSH_AUTH_SOCK,
     "GIT_ASKPASS",
     "NPM_TOKEN",
 ];
 
 /// Prefixes of names never passed to a build.
 pub const PLUGIN_BUILD_DENIED_ENV_PREFIXES: &[&str] = &["AWS_", "CARGO_REGISTRIES_"];
-
-/// Whether `name` is on the build environment's fixed denylist.
-pub fn is_denied_build_env(name: &str) -> bool {
-    PLUGIN_BUILD_DENIED_ENV.contains(&name)
-        || PLUGIN_BUILD_DENIED_ENV_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-}
 
 /// System trees whose programs need no toolchain root: the build profile
 /// already reads them.
@@ -58,17 +51,19 @@ pub struct PluginBuildHostEnv {
 }
 
 impl PluginBuildHostEnv {
-    pub fn from_process() -> Self {
+    pub fn from_env(env: &orbit_common::Env) -> Self {
         Self {
-            path: std::env::var_os("PATH"),
-            home: std::env::var_os("HOME")
+            path: env.path().map(ToOwned::to_owned),
+            home: env
+                .home()
                 .filter(|home| !home.is_empty())
                 .map(PathBuf::from),
             locators: PLUGIN_BUILD_TOOLCHAIN_LOCATORS
                 .iter()
                 .filter_map(|name| {
-                    std::env::var(name)
-                        .ok()
+                    env.var(name)
+                        .and_then(OsStr::to_str)
+                        .map(ToOwned::to_owned)
                         .filter(|value| !value.is_empty())
                         .map(|value| ((*name).to_string(), value))
                 })
@@ -84,17 +79,6 @@ impl PluginBuildHostEnv {
     }
 }
 
-/// Where a bare name is found on `PATH`, before canonicalization.
-pub(super) fn invoked_path(name: &str, search_path: Option<&OsStr>) -> Option<PathBuf> {
-    if name.contains('/') {
-        return Some(PathBuf::from(name));
-    }
-    std::env::split_paths(search_path?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
 pub(super) enum Toolchain {
     System,
     Prefix(PathBuf),
@@ -106,6 +90,25 @@ pub(super) enum Toolchain {
     },
 }
 
+/// Whether `name` is on the build environment's fixed denylist.
+pub fn is_denied_build_env(name: &str) -> bool {
+    PLUGIN_BUILD_DENIED_ENV.contains(&name)
+        || PLUGIN_BUILD_DENIED_ENV_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+/// Where a bare name is found on `PATH`, before canonicalization.
+pub(super) fn invoked_path(name: &str, search_path: Option<&OsStr>) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Some(PathBuf::from(name));
+    }
+    std::env::split_paths(search_path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 /// The installation a program runs from (§3.2).
 pub(super) fn toolchain_for(
     invoked: &Path,
@@ -113,12 +116,12 @@ pub(super) fn toolchain_for(
     env: &PluginBuildHostEnv,
 ) -> Toolchain {
     let cargo_bin = env
-        .locator("CARGO_HOME")
+        .locator(env_vars::CARGO_HOME)
         .map(PathBuf::from)
         .or_else(|| env.home.as_ref().map(|home| home.join(".cargo")))
         .map(|cargo_home| cargo_home.join("bin"));
     let rustup_home = env
-        .locator("RUSTUP_HOME")
+        .locator(env_vars::RUSTUP_HOME)
         .map(PathBuf::from)
         .or_else(|| env.home.as_ref().map(|home| home.join(".rustup")))
         .and_then(|home| home.canonicalize().ok());
@@ -173,11 +176,11 @@ pub fn plugin_build_environment(
         .collect();
     path.extend(["/usr/bin".to_string(), "/bin".to_string()]);
     let mut env = vec![
-        ("PATH".to_string(), path.join(":")),
-        ("HOME".to_string(), format!("{build}/home")),
-        ("TMPDIR".to_string(), format!("{build}/tmp")),
-        ("LANG".to_string(), "C.UTF-8".to_string()),
-        ("TZ".to_string(), "UTC".to_string()),
+        (env_vars::PATH.to_string(), path.join(":")),
+        (env_vars::HOME.to_string(), format!("{build}/home")),
+        (env_vars::TMPDIR.to_string(), format!("{build}/tmp")),
+        (env_vars::LANG.to_string(), "C.UTF-8".to_string()),
+        (env_vars::TZ.to_string(), "UTC".to_string()),
         (
             "SOURCE_DATE_EPOCH".to_string(),
             plan.committed_at.to_string(),
@@ -185,7 +188,10 @@ pub fn plugin_build_environment(
         ("ORBIT_BUILD_DIR".to_string(), build.clone()),
         ("ORBIT_BUILD_SRC".to_string(), format!("{build}/src")),
         ("ORBIT_BUILD_PHASE".to_string(), phase.name().to_string()),
-        ("CARGO_HOME".to_string(), format!("{build}/home/.cargo")),
+        (
+            env_vars::CARGO_HOME.to_string(),
+            format!("{build}/home/.cargo"),
+        ),
     ];
     env.extend(plan.locators.iter().cloned());
     env.retain(|(name, _)| !is_denied_build_env(name));

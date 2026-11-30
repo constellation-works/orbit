@@ -42,27 +42,6 @@ const WORKSPACE_PARAM: ParamSpec = mcp_only(
     crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
 );
 
-const fn flag_named(long: &'static str, value_name: &'static str) -> CliArgKind {
-    CliArgKind::Flag {
-        long,
-        delimiter: None,
-        aliases: &[],
-        visible_aliases: &[],
-        value_name: Some(value_name),
-        multiple: false,
-    }
-}
-
-/// An action's task id positional.
-const fn action_id(help: &'static str) -> ParamSpec {
-    required(cli_only(
-        "id",
-        ParamType::String,
-        CliArgKind::Positional,
-        help,
-    ))
-}
-
 const RECONCILE_ACTION_VALUES: &[EnumValue] = &[
     EnumValue::plain("inspect"),
     EnumValue::plain("submit"),
@@ -146,7 +125,7 @@ pub(super) const RECONCILE_REVIEW: TaskOperation = TaskOperation {
     verb: TaskVerb::ReconcileReview,
     cli_path: &["reconcile-review"],
     tool_name: "orbit.task.reconcile_review",
-    tool_description: "Reconcile the already-merged head of a recovered follower delivery whose pull request merged at a head other than the handed-off candidate: run required validation and an independent read-only review of exactly that head and record owner-held evidence the desktop review can complete from. `inspect` shows eligibility, `submit` admits a run (resubmitting the same request_key replays it), `status` reports outcomes and next steps, `accept_baseline` records an operator disposition of a failure the base already had. Requires trusted operator authority; unavailable to managed runs.",
+    tool_description: "Validate and independently review the already-merged head of a recovered follower delivery (operator only). Actions and rules: the orbit skill's setup/distributed-drain-recovery.md reference.",
     cli_about: "Validate and independently review the already-merged head of a recovered follower delivery so its task can complete from review",
     cli_help: CliHelp::NONE,
     // `inspect` and `status` only read, but every action keeps the
@@ -252,7 +231,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
     verb: TaskVerb::Requeue,
     cli_path: &["requeue"],
     tool_name: "orbit.task.requeue",
-    tool_description: "Return a blocked task to the backlog so its next run resumes the candidate and pull request its stopped run published, re-authenticating that publication exactly as automatic adoption does, or the latest candidate a claim of the task kept. A later claim that ended without a candidate does not replace that one. Requires trusted operator authority; unavailable to managed runs. A task whose run has not stopped, or whose claim is unsettled, is refused. A changed task specification is refused with the option to set discard_candidate, which closes the task's undelivered Orbit pull requests and lets the next run implement fresh.",
+    tool_description: "Return a blocked task to the backlog onto its published or kept candidate (operator or eligible resident cycle). Rules: the orbit skill's tool-surface-capability-map.md reference, row `Blocked-task requeue`.",
     cli_about: "Requeue a blocked task onto its published candidate",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -288,12 +267,23 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
     id_route: McpIdRouteDeclaration::Task,
 };
 
-/// Start recovery of a stopped resident-covered delivery.
+/// Start recovery of a stopped delivery, from a resident cycle or an operator.
 pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     verb: TaskVerb::ResumeDelivery,
     cli_path: &[],
     tool_name: "orbit.task.resume_delivery",
-    tool_description: "Start a review-only recovery leaf for a blocked task's preserved delivery through an authenticated cycle with the recover right. Provide the stopped failed or held run ID and remaining source work. It continues on the current base with fresh validation and review. Limit: one attempt per cycle, one per task per 24 hours. Landing requires separate merge authority.",
+    tool_description: concat!(
+        "Start a recovery leaf for a blocked task's preserved delivery, or for a review task ",
+        "whose stopped published PR conflicts with its base on the recorded head, via a cycle ",
+        "with the `recover` right; the leaf may edit the candidate, targets review, and ",
+        "validates per normal gates. An operator holding the override can call it without a ",
+        "cycle, for a held or failed run. A resident call uses quota continuation when the exact ",
+        "run has a quota hold; a standalone operator call uses source-repair admission even for ",
+        "that run. Use `orbit job resume <run_id>` to continue held completion checkpoints; an ",
+        "operator call to this tool requests a separate source-repair leaf. Rules: the orbit skill's ",
+        "tool-surface-registry.md reference, section ",
+        "`Artifact and recovery tools`."
+    ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -318,16 +308,20 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     id_route: McpIdRouteDeclaration::Task,
 };
 
-/// Explicit operator request for one task-pilot assessment.
+/// Explicit operator or resident-cycle request for one task-pilot assessment.
 pub(super) const REPILOT: TaskOperation = TaskOperation {
     verb: TaskVerb::Repilot,
     cli_path: &["repilot"],
     tool_name: "orbit.task.repilot",
-    tool_description: "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. When the latest assessment holds promotion, the pilot re-checks its holding findings and keeps the fields the task's changes leave untouched, falling back to a full assessment when the repository moved at its footprint, the scope changed beyond a bounded edit, or the prior assessment is too old or was itself a re-check; `full` forces a full assessment. Requires operator authority on the owner. Refuses pending or running pilots, live delivery, human crews and replica checkouts. Never promotes or dispatches the task.",
+    tool_description: "Request a new pilot assessment for a proposed or backlog task (operator on \
+        the owner, or live resident cycle with `dispatch` in its mandate's workspace). A task \
+        tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless \
+        `force` is set. Rules and `full` fallback: the orbit skill's \
+        tool-surface-registry.md reference, section `Artifact and recovery tools`.",
     cli_about: "Explicitly request one new pilot assessment",
     cli_help: CliHelp {
         long_about: Some(
-            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria.",
+            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged no-diff-expected, no-diff-needed or no-pilot is refused unless --force is given.",
         ),
         ..CliHelp::NONE
     },
@@ -348,6 +342,13 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
             "Force full assessment.",
             CliArgKind::flag("full"),
             "Run a full assessment instead of re-checking the held one",
+        ),
+        both(
+            "force",
+            ParamType::Switch,
+            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot.",
+            CliArgKind::flag("force"),
+            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot",
         ),
     ]],
     at_least_one_of: &[],
@@ -516,7 +517,7 @@ pub(super) const RECOVER_CLAIM: TaskOperation = TaskOperation {
     verb: TaskVerb::RecoverClaim,
     cli_path: &["recover-claim"],
     tool_name: "orbit.task.recover_claim",
-    tool_description: "Recover a live execution claim on its owner workspace, fencing the attempt, invalidating pending landing authority, releasing its reservation and moving the task to the chosen status in one transaction. The target must be a status the task lifecycle allows from the task's current status; done also needs the ordinary completion evidence (done follows only review, and needs an execution summary or a successful run). A refused target names the rule. Requires trusted operator authority; unavailable to managed runs. Supply the claim phase you observed, the target status, a required reason and a durable request_key; resubmitting the same request_key with the same input replays the original recovery.",
+    tool_description: "Recover a live execution claim on its owner workspace to a lifecycle-valid status (operator only). Replay and rules: the orbit skill's setup/distributed-drain-recovery.md reference.",
     cli_about: "Recover a live claim to a lifecycle-valid status with an audited reason",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -571,7 +572,7 @@ pub(super) const REVOKE_HANDOFF: TaskOperation = TaskOperation {
     verb: TaskVerb::RevokeHandoff,
     cli_path: &["revoke-handoff"],
     tool_name: "orbit.task.revoke_handoff",
-    tool_description: "Revoke a handoff's completion authority on its owner workspace, cancelling its pending landing request while the task stays in review. Requires trusted operator authority; unavailable to managed runs. Compare the exact accepted candidate/base, supply a required reason and a durable request_key; resubmitting the same request_key with the same input replays the original revocation. Refused while an external merge intent is unresolved.",
+    tool_description: "Revoke a handoff's completion authority on its owner workspace, keeping the task in review (operator only). Rules: the orbit skill's setup/distributed-drain-recovery.md reference.",
     cli_about: "Revoke a handoff's completion authority with an audited reason",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -626,7 +627,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     verb: TaskVerb::RetryHandoff,
     cli_path: &["retry-handoff"],
     tool_name: "orbit.task.retry_handoff",
-    tool_description: "Retry a stopped or uncertain authorized handoff on its explicit owner workspace. Requires trusted operator authority; unavailable to managed runs. Compare the exact accepted candidate/base and latest attempt/state, supply a reason and a durable request_key. Replaying identical input returns the original landing run. The normal landing job reconciles external intent and rechecks all merge gates.",
+    tool_description: "Retry a stopped or uncertain authorized handoff on its explicit owner workspace (operator only). Replay and rules: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
     cli_about: "Retry a stopped authorized handoff through normal owner landing",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -698,3 +699,24 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+const fn flag_named(long: &'static str, value_name: &'static str) -> CliArgKind {
+    CliArgKind::Flag {
+        long,
+        delimiter: None,
+        aliases: &[],
+        visible_aliases: &[],
+        value_name: Some(value_name),
+        multiple: false,
+    }
+}
+
+/// An action's task id positional.
+const fn action_id(help: &'static str) -> ParamSpec {
+    required(cli_only(
+        "id",
+        ParamType::String,
+        CliArgKind::Positional,
+        help,
+    ))
+}

@@ -88,9 +88,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
         .filter(|record| record.phase == LocalPullPhase::Idle)
         .find_map(|record| record.receipt)
         .expect("the owner answered idle");
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -167,9 +165,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     assert!(!error_of(&outage).is_empty(), "{outage}");
     *pair.wire.unreachable.lock().unwrap() = false;
     assert_eq!(pair.wire.calls("orbit.task.pull").len(), pulls);
-    let kept = pair
-        .follower
-        .read_run_state(&drain)
+    let kept = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -189,9 +185,7 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
     pair.pass(&drain);
     let third = pair.pass(&drain);
     assert_eq!(third["admitted"], 0, "{third}");
-    let counted = pair
-        .follower
-        .read_run_state(&drain)
+    let counted = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

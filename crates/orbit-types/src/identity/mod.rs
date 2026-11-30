@@ -1,4 +1,4 @@
-//! Domain contracts for this Orbit types module.
+//! Stable identity contracts (`OrbitId`, `ActorIdentity`, machine/workspace/agent/human crew identifiers); imports `task` and `workflow` within `orbit-types` only (I/O-free).
 
 mod actor;
 mod agent_family;
@@ -12,7 +12,6 @@ mod human_crew;
 mod id;
 mod machine;
 mod workspace;
-pub use error::{IdentityError, ProviderModelError};
 
 pub use actor::{
     ActorIdentity, agent_from_model, is_automation_actor, normalize_attribution_label,
@@ -32,14 +31,15 @@ pub use auto_effort::{
 };
 pub use crew_env::{CrewEnvSource, CrewEnvVar, is_env_var_name};
 pub use digest::lower_hex;
+pub use error::{IdentityError, ProviderModelError};
 pub use human_crew::{
     AGENT_CREW_KIND, HUMAN_CREW_KIND, HumanCrew, find_human_crew, human_crew_refusal,
 };
 pub use id::OrbitId;
 pub use machine::{
-    LEGACY_TASK_PREFIX, MACHINE_ID_PREFIX, REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id,
-    validate_machine_name, validate_new_task_prefix, validate_registry_identifier,
-    validate_stored_task_prefix,
+    AcknowledgedHost, HostOffline, LEGACY_TASK_PREFIX, MACHINE_ID_PREFIX,
+    REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id, validate_machine_name,
+    validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,

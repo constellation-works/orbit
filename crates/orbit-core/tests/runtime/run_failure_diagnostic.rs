@@ -1,5 +1,5 @@
 //! Worktree failures in the public run projection retain their raw details.
-use orbit_core::application::job::{job_run_to_json, run_display_steps};
+use orbit_core::app::run::{job_run_to_json, run_display_steps};
 use orbit_core::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
 use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 use serde_json::{Value, json};

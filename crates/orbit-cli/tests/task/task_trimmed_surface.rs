@@ -8,16 +8,70 @@
 //! re-declares what an earlier prune recorded ([ORB-12490]). Lock
 //! administration lives under `task locks` (`list`/`release`).
 
-use std::fs;
-use std::path::Path;
-use std::process::{Command, Output};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::Utc;
 use orbit_common::test_env;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
 use tempfile::tempdir;
+
+use crate::task_workspace::{TaskSeed, TestWorkspace};
+
+impl TestWorkspace {
+    fn drive_to_done(&self, id: &str) {
+        self.run(&["task", "update", id, "--approve"], "approve");
+        self.run(
+            &[
+                "task",
+                "update",
+                id,
+                "--plan",
+                "1) do it",
+                "--status",
+                "in-progress",
+            ],
+            "start",
+        );
+        self.run(
+            &[
+                "task",
+                "update",
+                id,
+                "--execution-summary",
+                "did it",
+                "--status",
+                "review",
+            ],
+            "to review",
+        );
+        self.run(&["task", "update", id, "--status", "done"], "to done");
+    }
+
+    /// Selectors the task's latest creation grant names, `null` for none.
+    fn creation_grant(&self, id: &str) -> Value {
+        let task = self.task_json(&["task", "show", id, "--json"]);
+        task["history"]
+            .as_array()
+            .expect("task history")
+            .iter()
+            .rev()
+            .find(|entry| entry["event"] == json!("context_creation_authorized"))
+            .map(|entry| {
+                let note: Value = serde_json::from_str(entry["note"].as_str().expect("grant note"))
+                    .expect("grant JSON");
+                note["selectors"].clone()
+            })
+            .unwrap_or(Value::Null)
+    }
+
+    fn task_json(&self, args: &[&str]) -> Value {
+        let output = self.run(args, "task JSON command");
+        serde_json::from_slice(&output.stdout).expect("task JSON output")
+    }
+}
 
 /// [ORB-12245] `done` and `archived` are terminal on the governed surface.
 /// A human on the bare CLI can still override the table with `--force`, and
@@ -308,6 +362,8 @@ fn lint_sweep_reports_the_surface_a_restoration_leaves(workspace: &TestWorkspace
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         }]
     };
     let mut proposed = workspace.task_seed("Pruned while proposed");
@@ -1026,67 +1082,12 @@ fn audit_prune_refuses_unconfirmed_then_deletes_when_confirmed(workspace: &TestW
     assert!(after.as_array().expect("audit rows").is_empty());
 }
 
-use crate::task_workspace::{TaskSeed, TestWorkspace};
-
 fn workspace() -> TestWorkspace {
     let mut template = TaskSeed::new("");
     template.description = "Created by the trimmed-surface integration test.".into();
     template.acceptance_criteria = vec!["status lands where the update says".into()];
     template.complexity = orbit_types::task::TaskComplexity::Medium;
     TestWorkspace::new("trimmed-surface-test", template)
-}
-
-impl TestWorkspace {
-    fn drive_to_done(&self, id: &str) {
-        self.run(&["task", "update", id, "--approve"], "approve");
-        self.run(
-            &[
-                "task",
-                "update",
-                id,
-                "--plan",
-                "1) do it",
-                "--status",
-                "in-progress",
-            ],
-            "start",
-        );
-        self.run(
-            &[
-                "task",
-                "update",
-                id,
-                "--execution-summary",
-                "did it",
-                "--status",
-                "review",
-            ],
-            "to review",
-        );
-        self.run(&["task", "update", id, "--status", "done"], "to done");
-    }
-
-    /// Selectors the task's latest creation grant names, `null` for none.
-    fn creation_grant(&self, id: &str) -> Value {
-        let task = self.task_json(&["task", "show", id, "--json"]);
-        task["history"]
-            .as_array()
-            .expect("task history")
-            .iter()
-            .rev()
-            .find(|entry| entry["event"] == json!("context_creation_authorized"))
-            .map(|entry| {
-                let note: Value = serde_json::from_str(entry["note"].as_str().expect("grant note"))
-                    .expect("grant JSON");
-                note["selectors"].clone()
-            })
-            .unwrap_or(Value::Null)
-    }
-
-    fn task_json(&self, args: &[&str]) -> Value {
-        let output = self.run(args, "task JSON command");
-        serde_json::from_slice(&output.stdout).expect("task JSON output")
-    }
 }
 
 fn run_orbit_with_identity(

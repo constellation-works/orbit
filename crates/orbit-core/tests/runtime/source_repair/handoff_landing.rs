@@ -4,13 +4,22 @@
 use super::decision_answer::raise_block_triage;
 use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
 use super::*;
-use orbit_core::application::task::DecisionListProfile;
+use orbit_common::OrbitError;
+use orbit_core::app::task::{self, DecisionListProfile, DecisionListQuery};
+use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, HandoffLandingPullRequest, LeasePullRequest, MergedPullRequest,
     PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge,
 };
-use orbit_core::{ActorIdentity, OrbitError};
+use orbit_engine::RunLifecycle;
+use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_types::task::{ArtifactWriter, TaskArtifact};
 use orbit_types::task::{DecisionRequest, DecisionRequestState};
+use orbit_types::workflow::automation::SourceRevision;
+use orbit_types::workflow::{
+    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewBudget, ReviewCertificate,
+    ReviewConsumption, ReviewVerdict, ReviewerIdentity,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -155,7 +164,8 @@ impl TaskPrForge for Forge {
 }
 
 fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
-    f.runtime.answer_decision_request_as_human(
+    task::answer_decision_request_as_human(
+        &f.runtime,
         &request.id,
         "land",
         Some("Owner accepts the candidate".into()),
@@ -169,7 +179,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     let config_path = f.repo.join(".orbit/config.toml");
     let config = std::fs::read_to_string(&config_path).unwrap();
     std::fs::write(&config_path, format!("{config}\n[[completion.hold]]\nname = \"owner sign-off\"\ntypes = [\"feature\", \"bug\", \"chore\", \"refactor\"]\n")).unwrap();
-    f.runtime = orbit_core::OrbitRuntime::from_roots(
+    f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(
         &f._root.path().join("global"),
         &f.repo.join(".orbit"),
     )
@@ -188,16 +198,16 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         "legacy stored request has only its original options"
     );
     for profile in [DecisionListProfile::Tool, DecisionListProfile::Dashboard] {
-        let listed = f
-            .runtime
-            .list_decision_requests_projected(
-                Some("block_triage"),
-                Some(&f.task),
-                None,
-                false,
-                profile,
-            )
-            .unwrap();
+        let listed = task::list_decision_requests_projected(
+            &f.runtime,
+            &DecisionListQuery {
+                gates: vec!["block_triage".into()],
+                task_id: Some(f.task.clone()),
+                ..Default::default()
+            },
+            profile,
+        )
+        .unwrap();
         let rows = listed
             .get("requests")
             .or_else(|| listed.get("items"))
@@ -211,7 +221,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
             "both operator surfaces receive the derived answer"
         );
     }
-    let compact = f.runtime.open_decisions_json(&f.task).unwrap();
+    let compact = task::open_decisions_json(&f.runtime, &f.task).unwrap();
     let card = compact
         .as_array()
         .unwrap()
@@ -270,8 +280,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), history);
         assert_eq!(f.runtime.get_task_comments(&f.task).unwrap(), comments);
         assert_eq!(
-            f.runtime
-                .get_decision_request(&request.id)
+            task::get_decision_request(&f.runtime, &request.id)
                 .unwrap()
                 .unwrap()
                 .state,
@@ -282,16 +291,28 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
     forge.0.lock().unwrap().pull = green;
     forge.0.lock().unwrap().merge_refusal = None;
     let agent = f.runtime.clone().with_actor(ActorIdentity::agent("codex"));
-    let error = agent
-        .answer_decision_request_as_human(&request.id, "land", None, "human:spoofed".into(), None)
-        .unwrap_err()
-        .to_string();
+    let error = task::answer_decision_request_as_human(
+        &agent,
+        &request.id,
+        "land",
+        None,
+        "human:spoofed".into(),
+        None,
+    )
+    .unwrap_err()
+    .to_string();
     assert!(error.contains("only the operator"), "{error}");
     for actor in ["system", "precedent", "codex"] {
         assert!(
-            f.runtime
-                .answer_decision_request_as_human(&request.id, "land", None, actor.into(), None)
-                .is_err(),
+            task::answer_decision_request_as_human(
+                &f.runtime,
+                &request.id,
+                "land",
+                None,
+                actor.into(),
+                None
+            )
+            .is_err(),
             "automation cannot choose land: {actor}"
         );
     }
@@ -336,9 +357,15 @@ fn requeued_failure_handoff_settles_after_external_merge() {
         .with_task_pr_forge(Arc::new(forge.clone()))
         .with_actor(ActorIdentity::human("human:owner"));
     let request = raise_block_triage(&f);
-    f.runtime
-        .answer_decision_request_as_human(&request.id, "2", None, "human:owner".into(), None)
-        .unwrap();
+    task::answer_decision_request_as_human(
+        &f.runtime,
+        &request.id,
+        "2",
+        None,
+        "human:owner".into(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Backlog
@@ -373,9 +400,7 @@ fn required_review_hides_land_for_an_unreviewed_handoff() {
             .clone()
             .with_actor(ActorIdentity::human("human:owner"));
         let request = raise_block_triage(&f);
-        let current = f
-            .runtime
-            .get_decision_request(&request.id)
+        let current = task::get_decision_request(&f.runtime, &request.id)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -414,7 +439,7 @@ fn handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter() {
     for draft in [false, true] {
         document["data"]["repository"]["pullRequest"]["isDraft"] = json!(draft);
         std::fs::write(&response, document.to_string()).unwrap();
-        let read = GhTaskPrForge
+        let read = GhTaskPrForge::new(&orbit_common::Env::capture())
             .handoff_landing_pull_request(&f.repo, 17)
             .unwrap()
             .unwrap();
@@ -426,7 +451,7 @@ fn handoff_landing_reads_draft_and_checks_from_the_real_forge_adapter() {
     document["data"]["repository"]["pullRequest"]["state"] = json!("CLOSED");
     std::fs::write(&response, document.to_string()).unwrap();
     assert!(
-        GhTaskPrForge
+        GhTaskPrForge::new(&orbit_common::Env::capture())
             .handoff_landing_pull_request(&f.repo, 17)
             .unwrap()
             .is_none()
@@ -533,7 +558,7 @@ fn the_owner_sweep_merges_a_stopped_publication_only_while_the_pull_request_is_u
     let (mut f, _, _) = escalated_completion_fixture();
     f.source.state = JobRunState::Success;
     super::published_owner::save_run(&f, &f.source);
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -754,8 +779,286 @@ fn a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle() 
     );
 }
 
+fn hand_resolved_local_merge_has_an_explicit_operator_close() {
+    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+    use std::collections::BTreeSet;
+
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    // Both branches change the same published file so the base merge really
+    // requires an operator resolution.
+    git(&f.repo, &["checkout", "-q", "main"]);
+    git(&f.repo, &["reset", "-q", "--hard", "origin/main"]);
+    std::fs::write(f.repo.join("source.txt"), "base side\n").unwrap();
+    git(&f.repo, &["add", "source.txt"]);
+    git(&f.repo, &["commit", "-qm", "Conflicting base"]);
+    git(&f.repo, &["push", "-q", "origin", "HEAD:main"]);
+    git(&checkout, &["fetch", "-q", "origin", "main"]);
+    let conflict = crate::git_test_support::command()
+        .current_dir(&checkout)
+        .args(["merge", "--no-edit", "origin/main"])
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success(), "merge must conflict");
+    std::fs::write(checkout.join("source.txt"), "manual resolution\n").unwrap();
+    git(&checkout, &["add", "source.txt"]);
+    git(&checkout, &["commit", "-qm", "Resolve base conflict"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]);
+    let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
+    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["state"] = json!("MERGED");
+    answer["headRefOid"] = json!(head);
+    answer["mergeCommit"] = json!({"oid": merge});
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let evidence = format!(
+        "Operator reviewed and validated merged head {head}, merge {merge}, PR 17, published head {}.",
+        f.head
+    );
+    f.runtime
+        .update_task_as_human(
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                plan: Some("Verify the merged delivery.".into()),
+                execution_summary: Some(evidence),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+    f.runtime
+        .update_task_as_human(
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+    let operator = ToolSessionContext {
+        effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+        ..Default::default()
+    };
+    let snapshot = f.runtime.desktop_task_snapshot(&f.task, &operator).unwrap();
+    assert_eq!(snapshot.reviewed_head.as_deref(), Some(head.as_str()));
+    assert!(!snapshot.actions.complete.enabled);
+    let reason = format!("{:?}", snapshot.actions.complete);
+    assert!(
+        reason.contains("explicit task completion transition"),
+        "{reason}"
+    );
+    let inspection = f
+        .runtime
+        .run_tool_as_human(
+            "orbit.task.reconcile_review",
+            json!({"action":"inspect", "id":f.task}),
+        )
+        .unwrap();
+    assert_eq!(inspection["eligible"], false);
+    assert!(
+        inspection["refusal"]
+            .as_str()
+            .unwrap()
+            .contains("not executed on another machine")
+    );
+    f.runtime
+        .update_task_as_human(
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Done),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Done
+    );
+}
+
+fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
+    // A review-less run's `landing_push` is `when:`-skipped: checkpointed as a
+    // success with a null output and listed in `skipped_steps`. It published
+    // nothing, so settlement must not demand a reviewer correction for it.
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    let path = f
+        ._root
+        .path()
+        .join("global/resources/jobs/task_pr_pipeline.yaml");
+    let yaml = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        yaml + "    - id: landing_push\n      target: 'activity:git_push'\n      when: '{{ false }}'\n",
+    )
+    .unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    state.record_step(8, JobRunState::Success, Some(Value::Null), None);
+    state.record_step_skipped(8, true);
+    state.pipeline["landing_push"] = Value::Null;
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    f.state = state;
+    let head = f.head.clone();
+    let (_, merge) = squash_merged_at(&mut f, &checkout, &head);
+
+    let settled = f
+        .runtime
+        .settle_externally_merged_task(&f.task)
+        .expect("a when-skipped landing_push does not block settlement");
+    assert_eq!(settled.pr_number, 17);
+    assert_eq!(settled.merge_commit, merge);
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Done
+    );
+}
+
+fn record_passing_review_certificate(
+    fx: &Fixture,
+    task_id: &str,
+    base_commit: &str,
+    reviewed_head: &str,
+) {
+    let task = fx.runtime.get_task(task_id).unwrap();
+    let digest = orbit_automation::review::combined_task_meaning_digest(&[(
+        task_id.to_string(),
+        orbit_automation::review::task_meaning_digest(&task).unwrap(),
+    )])
+    .unwrap();
+    let base_tree = git(&fx.repo, &["rev-parse", &format!("{base_commit}^{{tree}}")]);
+    let head_tree = git(
+        &fx.repo,
+        &["rev-parse", &format!("{reviewed_head}^{{tree}}")],
+    );
+    let cert = ReviewCertificate {
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id: format!("rev-attempt-{task_id}-{reviewed_head}"),
+        lineage_key: format!("lineage-{task_id}"),
+        task_ids: vec![task_id.to_string()],
+        task_meaning_digest: digest,
+        repository: "owner/repo".to_string(),
+        base: SourceRevision {
+            commit: base_commit.to_string(),
+            tree: base_tree,
+        },
+        reviewed_candidate: SourceRevision {
+            commit: reviewed_head.to_string(),
+            tree: head_tree.clone(),
+        },
+        final_candidate: SourceRevision {
+            commit: reviewed_head.to_string(),
+            tree: head_tree,
+        },
+        implementation_commits: Vec::new(),
+        repair_commits: Vec::new(),
+        verdict: ReviewVerdict::Accept,
+        assurance: None,
+        findings: Vec::new(),
+        validation: Vec::new(),
+        required_validation_commands: None,
+        baseline_commands: Vec::new(),
+        validation_complete: true,
+        retained_obligations: Vec::new(),
+        retired_validation: Vec::new(),
+        validation_scope: Vec::new(),
+        reviewer: ReviewerIdentity {
+            crew: "sol".to_string(),
+            provider: "codex".to_string(),
+            model: "test".to_string(),
+            reasoning_effort: None,
+            implementer_model: None,
+            same_model_as_implementer: false,
+        },
+        consumed: ReviewConsumption { seconds: 1 },
+        budget: ReviewBudget { minutes: 10 },
+        escalation: None,
+        selectors_widened: Vec::new(),
+        evidence_carried: None,
+        baseline_red: Vec::new(),
+        host_overrides: Vec::new(),
+        known_red: Vec::new(),
+        host_evidence: Vec::new(),
+        owed_evidence: Vec::new(),
+        owner_owed_evidence: Vec::new(),
+        host_validation: Vec::new(),
+        resumed_hold_attempt: None,
+        issued_at: Utc::now(),
+    };
+    let ws = fx.runtime.workspace_id().unwrap();
+    fx.runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
+        .unwrap();
+    let artifact =
+        TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
+    fx.runtime
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            task_id,
+            TaskArtifactUpdateParams {
+                actor: "system".into(),
+                writer: Some(ArtifactWriter::System),
+                upsert_artifacts: vec![artifact],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
+    for refresh in [false, true] {
+        let (mut f, checkout, _) = escalated_completion_fixture();
+        std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
+        git(&checkout, &["add", "review-fix.txt"]);
+        git(&checkout, &["commit", "-qm", "Reviewer fix"]);
+        let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
+        record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+        let head = if refresh {
+            refresh_from_advanced_base(&f, &checkout)
+        } else {
+            reviewed
+        };
+        squash_merged_at(&mut f, &checkout, &head);
+        f.runtime
+            .settle_externally_merged_task(&f.task)
+            .expect("accepted review covers the merged head");
+        assert_eq!(
+            f.runtime.get_task(&f.task).unwrap().status,
+            TaskStatus::Done
+        );
+    }
+}
+
+fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
+    git(&checkout, &["add", "review-fix.txt"]);
+    git(&checkout, &["commit", "-qm", "Reviewer fix"]);
+    let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
+    record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+    std::fs::write(checkout.join("unreviewed.txt"), "unreviewed\n").unwrap();
+    git(&checkout, &["add", "unreviewed.txt"]);
+    git(&checkout, &["commit", "-qm", "Unreviewed change"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]);
+    squash_merged_at(&mut f, &checkout, &head);
+    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+}
+
 crate::scenario_table!(
     handoff_landing_regressions,
+    accepted_review_candidate_settles_exact_and_base_refreshed_heads,
+    accepted_review_does_not_cover_a_later_unreviewed_commit,
     owner_lands_green_handoff_and_refusals_change_nothing,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,
@@ -765,4 +1068,6 @@ crate::scenario_table!(
     a_stopped_publication_merged_after_a_base_refresh_settles_at_the_merged_head,
     a_merged_base_refresh_with_an_unavailable_origin_reports_verification_failure,
     a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,
+    hand_resolved_local_merge_has_an_explicit_operator_close,
+    a_merged_delivery_whose_landing_push_was_when_skipped_settles,
 );

@@ -1,11 +1,10 @@
 //! Conservative recovery hints for refused tool names. Suggestions never add routes.
 
-use std::collections::BTreeSet;
-
 use orbit_common::governance::authorization::{self, CallerCapabilities, CallerEnvelope};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::tool::{McpCapability, ToolSessionContext, mcp_advertised_tool_name};
 use orbit_types::workflow::tool_allowed;
+use std::collections::BTreeSet;
 
 use crate::ToolContext;
 

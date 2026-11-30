@@ -20,12 +20,35 @@ operational and contributor procedures, feature designs, and incident reviews.
 
 | Guide | Purpose |
 | --- | --- |
-| [Orbit Configuration](./CONFIG.md) | Orbit Configuration |
-| [Orbit Data Handling](./DATA_HANDLING.md) | Orbit Data Handling — what stays on your machine, what leaves it, and to whom |
+| [Orbit Configuration](./config/README.md) | Reference for Orbit's runtime configuration and environment variables. |
 | [Development Reference](./DEVELOPMENT.md) | Orbit development reference: validation, tests, docs index, MSRV, supply chain, vendored JS |
-| [Lessons Learned While Building Orbit](./LESSONS.md) | Lessons Learned While Building Orbit |
-| [Optimistic Merging](./OPTIMISTIC_MERGING.md) | Optimistic Merging: Orbit's preferred delivery mode. Merge fast, review after landing, keep the queue draining |
-| [Orbit Positioning](./POSITIONING.md) | Orbit Positioning |
+
+### Principles
+
+Stances Orbit holds across features, with the reason and the cost, one page each under
+`docs/principles/`. Admission and page shape: [principle conventions](./principles/CONVENTIONS.md).
+
+| Principle | Summary |
+| --- | --- |
+| [Orbit Positioning](./principles/01-positioning.md) | Orbit Positioning |
+| [Orbit Data Handling](./principles/02-data-handling.md) | Orbit Data Handling — what stays on your machine, what leaves it, and to whom |
+| [Optimistic Merging](./principles/03-optimistic-merging.md) | Optimistic Merging: Orbit's preferred delivery mode. Merge fast, review after landing, keep the queue draining |
+| [Declared Footprints](./principles/04-declared-footprints.md) | Declared footprints normally keep parallel work on non-overlapping files, with operator overrides for local context-lock waits |
+| [Operator Admission](./principles/05-operator-admission.md) | Operator admission: agents propose work and the operator controls its admission and authority |
+| [Pilot Before Promote](./principles/06-pilot-before-promote.md) | Pilot before promote: a task is checked against the current code before it enters the backlog, and the pilot holds it when the brief contradicts the tree |
+| [Refuse, Not Degrade](./principles/07-refuse-not-degrade.md) | Refuse, not degrade: when Orbit cannot verify a fact a step depends on, it refuses with a remediation hint and does not substitute a weaker path |
+
+### Lessons
+
+Lessons learned while building Orbit, one file each under `docs/lessons/`. They may not
+apply to everyone or in every case, but they shaped some of the decisions we made.
+
+| Lesson | Summary |
+| --- | --- |
+| [L01. Tool surface decides which fight your tool has to win](./lessons/L01-tool-surface-decides-which-fight-your-tool-has-to-win.md) | A specialized tool wins use only where it does not compete with familiar primitives; the access surface, not the backend, decides it. |
+| [L02. The May 2026 Artifact Loss Incident](./lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. |
+| [L03. The September 2026 Test Fixture Fork Storm](./lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. |
+| [L04. A measurement protocol can make a task impossible](./lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. |
 
 ### Architecture
 
@@ -73,12 +96,12 @@ These records describe evidence at the recorded commit or date; they do not cert
 
 | Record | Purpose |
 | --- | --- |
-| [QA evidence](./dev/qa/README.md) | This directory holds coverage records from QA passes. |
-| [CLI command evidence](./dev/qa/cli-command-evidence.md) | The help inventory contains 173 command nodes: 147 terminal paths and 26 parent groups. |
-| [Orbit desktop control-center validation](./dev/qa/mcp-apps-probe.md) | The candidate provides Tasks, Runs, Review, Auto-drain and Automation views in the existing Orbit plugin. |
-| [MCP behavioral evidence](./dev/qa/mcp-tool-evidence.md) | Behavioral evidence matrix for the advertised MCP tools and their verified limits. |
-| [Path-lease listener sudo on a disposable host](./dev/qa/path-leases-listener-sudo.md) | Disposable-guest recipe: a warmed sudo timestamp lets a noninteractive child become the listener user, and timestamp_timeout=0 denies that child. |
-| [Shipped workflow evidence](./dev/qa/workflow-evidence.md) | Evidence map for shipped Orbit jobs and the coverage boundaries of their named tests. |
+| [QA evidence](./agents/records/qa/README.md) | This directory holds coverage records from QA passes. |
+| [CLI command evidence](./agents/records/qa/cli-command-evidence.md) | The help inventory contains 173 command nodes: 147 terminal paths and 26 parent groups. |
+| [Orbit desktop control-center validation](./agents/records/qa/mcp-apps-probe.md) | The candidate provides Tasks, Runs, Review, Auto-drain and Automation views in the existing Orbit plugin. |
+| [MCP behavioral evidence](./agents/records/qa/mcp-tool-evidence.md) | Behavioral evidence matrix for the advertised MCP tools and their verified limits. |
+| [Path-lease listener sudo on a disposable host](./agents/records/qa/path-leases-listener-sudo.md) | Disposable-guest recipe: a warmed sudo timestamp lets a noninteractive child become the listener user, and timestamp_timeout=0 denies that child. |
+| [Shipped workflow evidence](./agents/records/qa/workflow-evidence.md) | Evidence map for shipped Orbit jobs and the coverage boundaries of their named tests. |
 
 ## Runbooks
 
@@ -90,36 +113,36 @@ CLI behavior, state layout, or recovery semantics change.
 
 | Runbook | Purpose |
 | --- | --- |
-| [Inspect the Audit Trail](./runbooks/audit-trail.md) | Query and interpret Orbit invocation, run, step, and activity audit history. |
-| [Verify and Recover Claimed-Review Artifacts](./runbooks/claimed-review-artifacts.md) | Verify and recover a distributed-drain follower's before-PR reviewer, whose review-artifact reads and report write reach the owner through the run's coordinator instead of SSH inside the sandbox. |
-| [Recover a Corrupted Database](./runbooks/database-recovery.md) | Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration. |
-| [Set Up and Recover a Single-Owner Distributed Drain](./runbooks/distributed-drain.md) | Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges. |
-| [Onboard an Executor](./runbooks/executor-onboarding.md) | Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state. |
-| [Evaluate a forecast cohort](./runbooks/forecast-accuracy.md) | Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy. |
-| [Check Orbit Health](./runbooks/health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
-| [Linux sandbox onboarding and diagnostics](./runbooks/linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
-| [Inspect and Retain Logs](./runbooks/logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
-| [Operate the Review Gate](./runbooks/review-gate.md) | Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task. |
-| [Inventory and Protect Orbit State](./runbooks/state-and-backup.md) | Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations. |
-| [Recover Stuck Job Runs](./runbooks/stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
-| [Publish Orbit Tasks to a Dedicated Repository](./runbooks/task-publication.md) | Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository. |
-| [Upgrade Orbit Safely](./runbooks/upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
-| [Run Orbit on Windows through WSL2](./runbooks/windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
-| [Reclaim kept worktree output](./runbooks/worktree-reclaim.md) | Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output. |
+| [Inspect the Audit Trail](./runbooks/RB-01-audit-trail.md) | Query and interpret Orbit invocation, run, step, and activity audit history. |
+| [Verify and Recover Claimed-Review Artifacts](./runbooks/RB-03-claimed-review-artifacts.md) | Verify and recover a distributed-drain follower's before-PR reviewer, whose review-artifact reads and report write reach the owner through the run's coordinator instead of SSH inside the sandbox. |
+| [Recover a Corrupted Database](./runbooks/RB-06-database-recovery.md) | Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration. |
+| [Set Up and Recover a Single-Owner Distributed Drain](./runbooks/RB-07-distributed-drain.md) | Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges. |
+| [Onboard an Executor](./runbooks/RB-08-executor-onboarding.md) | Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state. |
+| [Evaluate a forecast cohort](./runbooks/RB-09-forecast-accuracy.md) | Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy. |
+| [Check Orbit Health](./runbooks/RB-10-health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
+| [Linux sandbox onboarding and diagnostics](./runbooks/RB-11-linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
+| [Inspect and Retain Logs](./runbooks/RB-12-logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
+| [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task. |
+| [Inventory and Protect Orbit State](./runbooks/RB-17-state-and-backup.md) | Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations. |
+| [Recover Stuck Job Runs](./runbooks/RB-18-stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
+| [Publish Orbit Tasks to a Dedicated Repository](./runbooks/RB-19-task-publication.md) | Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository. |
+| [Upgrade Orbit Safely](./runbooks/RB-20-upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
+| [Run Orbit on Windows through WSL2](./runbooks/RB-23-windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
+| [Reclaim kept worktree output](./runbooks/RB-24-worktree-reclaim.md) | Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output. |
 
 ### Develop and release
 
 | Runbook | Purpose |
 | --- | --- |
 | [Runbook Conventions](./runbooks/CONVENTIONS.md) | Authoring and maintenance conventions for Orbit operator, contributor, and release runbooks. |
-| [Bound Concurrent Orbit Repository Builds](./runbooks/build-budget.md) | Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget. |
-| [Run local Rust CodeQL for code-scanning repairs and security changes](./runbooks/codeql-local.md) | Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction. |
-| [Share Rust dependency compilation across worker worktrees](./runbooks/compiler-cache.md) | Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches. |
-| [Measure a Perf Task With the Paired Timing Protocol](./runbooks/perf-timing-protocol.md) | Produce hard-timing evidence for a perf task — frozen store fixture, exact release build pair, serial base/candidate/control runs — and attach it for review. |
-| [Full pre-release QA sweep](./runbooks/qa-full-sweep.md) | Mint, execute, and judge the workspace-local complete pre-release Orbit QA sign-off. |
-| [Release Orbit](./runbooks/release.md) | Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up. |
-| [Soak-Test Dashboard Memory](./runbooks/web-memory-soak.md) | Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux). |
-| [Validate Website Changes in a Job-Run Sandbox](./runbooks/website-validation.md) | Build, preview, and validate Orbit website changes with Playwright inside a job-run sandbox. |
+| [Bound Concurrent Orbit Repository Builds](./runbooks/RB-02-build-budget.md) | Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget. |
+| [Run local Rust CodeQL for code-scanning repairs and security changes](./runbooks/RB-04-codeql-local.md) | Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction. |
+| [Share Rust dependency compilation across worker worktrees](./runbooks/RB-05-compiler-cache.md) | Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches. |
+| [Measure a Perf Task With the Paired Timing Protocol](./runbooks/RB-13-perf-timing-protocol.md) | Produce hard-timing evidence for a perf task — frozen store fixture, exact release build pair, serial base/candidate/control runs — and attach it for review. |
+| [Full pre-release QA sweep](./runbooks/RB-14-qa-full-sweep.md) | Mint, execute, and judge the workspace-local complete pre-release Orbit QA sign-off. |
+| [Release Orbit](./runbooks/RB-15-release.md) | Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up. |
+| [Soak-Test Dashboard Memory](./runbooks/RB-21-web-memory-soak.md) | Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux). |
+| [Validate Website Changes in a Job-Run Sandbox](./runbooks/RB-22-website-validation.md) | Build, preview, and validate Orbit website changes with Playwright inside a job-run sandbox. |
 
 Authoring rules live in [runbook conventions](./runbooks/CONVENTIONS.md).
 
@@ -132,179 +155,12 @@ Incident reviews preserve impact, timelines, causal evidence, uncertainty, and f
 
 | Incident | Date | Summary |
 | --- | --- | --- |
-| [Run failure log](./dev/rca/failure-log.md) | 2026-09-27 | Open causes of Orbit task-run failures and blocks, one entry per distinct cause, each with the task that will close it; resolved causes are removed. |
-| [Cross-crate recursive test-worker OOM](./dev/rca/2026-09-23-cross-crate-test-worker-oom.md) | 2026-09-23 | Root cause analysis of the cross-crate recursive test-worker fork bomb that exhausted memory and forced a hard reset of the Linux execution host. |
-| [Recursive test-worker fork storm](./dev/rca/2026-09-06-recursive-test-worker-fork-storm.md) | 2026-09-06 | Root cause analysis of the recursive Orbit test-worker fork storm that saturated a 14-CPU Linux host. |
-
-## Feature board
-
-Where each feature in `docs/design/` stands, from the `stage` and `next` fields of its
-entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
-Live task progress is in Orbit; this board records what the feature lead last set.
-
-### Building (9)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Application Approvals](./design/application-approvals/1_scope.md) | Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043 | claude |
-| [Backlog Forecast](./design/backlog-forecast/1_scope.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
-| [Condition Triggers](./design/condition-triggers/1_scope.md) | File phase 3: host scope and notifications | claude |
-| [Experiments](./design/experiments/1_scope.md) | The horizon decision-channel step remains unfiled | claude |
-| [Model Ranking](./design/model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
-| [Operations as Data](./design/operations-as-data/1_overview.md) | Restore ORB-15934 after 2026-11-12 to refuse unknown fields | claude |
-| [Resident Orchestrator](./design/resident-orchestrator/1_overview.md) | Re-file the slice 10 pilot (ORB-21251 archived 2026-11-03, not done) once a bounded mandate with an operator authority grant and a manager session is ready | claude |
-| [Script Steps](./design/script-steps/1_scope.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
-| [Standing Drain](./design/standing-drain/1_scope.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
-
-### Designing (6)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Cloud Dispatch](./design/cloud-dispatch/1_scope.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
-| [Context Index](./design/context-index/1_overview.md) | Decide from the [ORB-24866] measurement whether to file 2_design.md §13 tasks 1–5 in ws_orbit-graph | claude |
-| [Eval Harness](./design/eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
-| [Owner Failover](./design/owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
-| [Symbol Risk Index](./design/symbol-risk-index/1_scope.md) | Daniel reviews this scope and 2_design.md; implementation tasks are filed after acceptance | claude |
-| [Task Risk](./design/task-risk/1_scope.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
-
-### Shipped (38)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Activity / Job](./design/activity-job/1_overview.md) | Release-readiness example stays disabled until owner prerequisites (ORB-20166) | codex |
-| [Agent Families](./design/agent-families/1_overview.md) | — | grok |
-| [Agent Scorecards](./design/agent-scorecards/1_overview.md) | — | claude |
-| [Auditability](./design/auditability/1_overview.md) | — | codex |
-| [Auto-concurrency](./design/auto-concurrency/1_overview.md) | Operator decides when admission moves from shadow to forecast mode | claude |
-| [Auto-tasks](./design/auto-tasks/1_overview.md) | — | claude |
-| [Automation Triggers](./design/automation-triggers/1_overview.md) | — | codex |
-| [Crew Credentials](./design/crew-credentials/1_scope.md) | — | claude |
-| [Distributed Drain](./design/distributed-drain/1_overview.md) | — | claude |
-| [Distributions](./design/distributions/1_scope.md) | — | claude |
-| [Executors](./design/executors/4_decisions.md) | — | claude |
-| [Federated MCP](./design/federated-mcp/1_overview.md) | — | grok |
-| [Fleet Notices](./design/fleet-notices/1_overview.md) | — | claude |
-| [Granted Tools](./design/granted-tools/1_scope.md) | — | claude |
-| [Host Registry](./design/host-registry/1_overview.md) | — | codex |
-| [Human Decision Channel](./design/human-decision-channel/1_scope.md) | Review the plugin-raised decision design (ORB-22824), then file its slices | claude |
-| [Orbit MCP](./design/mcp-bridge/1_overview.md) | — | codex |
-| [MCP Session Context](./design/mcp-session-context/1_overview.md) | — | codex |
-| [Mid-Run Operator Steering](./design/mid-run-steering/1_overview.md) | — | codex |
-| [Operator Attention](./design/operator-attention/1_overview.md) | — | claude |
-| [Orbit Core](./design/orbit-core/1_overview.md) | — | codex |
-| [Task Search](./design/orbit-search/1_overview.md) | — | codex |
-| [Plugins](./design/plugins/1_scope.md) | — | claude |
-| [Policy & Sandboxing](./design/policy-sandbox/1_overview.md) | — | claude |
-| [Process Supervision](./design/process-supervision/1_overview.md) | — | claude |
-| [Remote Access](./design/remote-access/1_overview.md) | — | codex |
-| [Review Gate](./design/review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
-| [Routines](./design/routines/1_overview.md) | — | claude |
-| [Scheduled Tasks](./design/scheduled-tasks/1_scope.md) | Consumer calendar and Schedule picker in orbit-office | claude |
-| [State Compatibility](./design/state-compatibility/1_overview.md) | — | claude |
-| [Task Artifacts](./design/task-artifacts/1_overview.md) | — | codex |
-| [Task Migration](./design/task-migration/1_overview.md) | — | claude |
-| [Task Pilot](./design/task-pilot/1_scope.md) | — | orbit |
-| [Task Publication](./design/task-publication/1_overview.md) | — | codex |
-| [Terminal Interface](./design/terminal-interface/1_overview.md) | — | claude |
-| [Usage Pressure](./design/usage-pressure/1_scope.md) | — | claude |
-| [User Interface](./design/user-interface/1_overview.md) | — | gemini |
-| [Workspace Agent Corpus](./design/workspace-agent-corpus/1_scope.md) | — | Orbit |
-
-### Parked (4)
-
-| Feature | Next | Lead |
-| --- | --- | --- |
-| [Conflict Budget](./design/conflict-budget/1_scope.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Crew Memory](./design/crew-memory/1_overview.md) | Parked after exp-5342a4d6's no-difference readout (2026-11-21); on pickup, run a variant experiment on the dormant machinery, such as the consolidation redesign in specs/consolidation.md | claude |
-| [Path Leases](./design/path-leases/1_overview.md) | Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases | claude |
-| [Project Learnings](./design/project-learnings/4_decisions.md) | Retired by decision (ORB-10736); candidate to move under _archived | claude |
+| [Run failure log](./agents/records/rca/failure-log.md) | 2026-09-27 | Open causes of Orbit task-run failures and blocks, one entry per distinct cause, each with the task that will close it; resolved causes are removed. |
+| [Cross-crate recursive test-worker OOM](./agents/records/rca/2026-09-23-cross-crate-test-worker-oom.md) | 2026-09-23 | Root cause analysis of the cross-crate recursive test-worker fork bomb that exhausted memory and forced a hard reset of the Linux execution host. |
+| [Recursive test-worker fork storm](./agents/records/rca/2026-09-06-recursive-test-worker-fork-storm.md) | 2026-09-06 | Root cause analysis of the recursive Orbit test-worker fork storm that saturated a 14-CPU Linux host. |
 
 ## Designs
 
-Active feature designs live under `docs/design/<feature>/`. Each row links to
-`1_overview.md` (full track) or `1_scope.md` (scope track) when present, or to the
-folder's best available top-level entry doc.
-Metadata comes from that document's frontmatter; folders without frontmatter use
-a conservative title/status fallback.
-
-| Feature | Summary | Status | Lead |
-| --- | --- | --- | --- |
-| [Activity / Job](./design/activity-job/1_overview.md) | Activity / Job is Orbit's execution substrate. | Draft | codex |
-| [Agent Families](./design/agent-families/1_overview.md) | Orbit models AI coding systems as first-class agent families and groups concrete provider-model assignments into named crews. | Draft | grok |
-| [Agent Scorecards](./design/agent-scorecards/1_overview.md) | One scorecard per agent role (implementers, reviewers, task pilots), ranked by model and recorded effort, where each problem counts against exactly one role. | Draft | claude |
-| [Application Approvals](./design/application-approvals/1_scope.md) | Scope: parameterised application consent scopes (typed per-field constraints bound to live task state, bound read callbacks, named transitions) so an app can carry a user's approvals without operator authority | Draft | claude |
-| [Auditability](./design/auditability/1_overview.md) | Auditability is Orbit's answer to the operator question that matters after an agent touches a real repository: what happened, why, and who is accountable? | Draft | codex |
-| [Auto-concurrency](./design/auto-concurrency/1_overview.md) | Shipped predictive admission — Orbit records per-task CPU and memory samples, builds resource profiles, forecasts host load, and supports shadow or forecast-based admission for local and pull drains; operational accuracy evidence remains limited. | Draft | claude |
-| [Auto-tasks](./design/auto-tasks/1_overview.md) | Dynamically-defined recurring task templates minted by the host clock tick — periodic work as data, not code. | Implemented | claude |
-| [Automation Triggers](./design/automation-triggers/1_overview.md) | Bounded delivery and preparation triggers for routines and auto-tasks, with durable work identity and honest coverage. | Draft | codex |
-| [Backlog Forecast](./design/backlog-forecast/1_scope.md) | Scope: simulate real drain admission, review modes, retry outcomes, host resource fit and regression rework; expose task riskiness, score each forecast model version separately, and correct per-metric quantiles from scored residuals | Accepted | claude |
-| [Cloud Dispatch](./design/cloud-dispatch/1_scope.md) | Proposed Claude cloud task delivery, with a companion scope for Copilot repair of existing PRs under shared repair ownership, budgets and exact-head evidence. | Draft | claude |
-| [Condition Triggers](./design/condition-triggers/1_scope.md) | Scope: a condition trigger kind whose predicate is a type-checked CEL expression over task, workspace, host and file state, fired once per subject edge with a durable fire identity, beside the typed trigger kinds | Draft | claude |
-| [Conflict Budget](./design/conflict-budget/1_scope.md) | Scope: let footprint admission run overlapping tasks together when the expected cost of repairing their landing conflicts fits an operator budget that can be high by day and low at night, scored per path from recorded conflict history | Draft | claude |
-| [Context Index](./design/context-index/1_overview.md) | An inverted index, built in the orbit-graph plugin, from the words of landed tasks to the symbols and files their merged diffs changed, queried with a new task's wording to predict its context_files, and shipped only if a time-split evaluation beats BM25 over code | Draft | claude |
-| [Crew Credentials](./design/crew-credentials/1_scope.md) | Scope: a crew-level env list, so one crew can run on a different provider account (an API key with prepaid credits) than the rest of its provider | Draft | claude |
-| [Crew Memory](./design/crew-memory/1_overview.md) | Parked: the memory-on vs memory-off experiment found no difference (2026-11-21), so the operator surface was removed and the storage, delivery and dreaming machinery kept dormant, switched on only by an experiment with a memory arm. | Accepted | claude |
-| [Distributed Drain](./design/distributed-drain/1_overview.md) | Run the workspace drain on more than one host against one owner store — followers pull one task at a time from the owner's ready queue over federated MCP, validate where they built, and land through the owner. | Draft | claude |
-| [Distributions](./design/distributions/1_scope.md) | Scope: name the role of an app built on Orbit (a distribution), and let it choose which shipped default routines and auto-tasks its workspaces carry through a persistent seeding policy and a TOML preset | Implemented | claude |
-| [Eval Harness](./design/eval-harness/1_overview.md) | An evaluation plugin with two jobs: replay closed tasks against chosen crews and score the candidates, and bake off one new task across crews as candidate pull requests a person picks from | Draft | claude |
-| [Executors](./design/executors/4_decisions.md) | Decision log for executor registration, the local-shell executor, and the (now retired) External Executor Protocol. | Draft | claude |
-| [Experiments](./design/experiments/1_scope.md) | Scope: operator-defined experiments whose arms overlay instructions, skills, tools, crews, allowlisted config or crew memory on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion | Draft | claude |
-| [Federated MCP](./design/federated-mcp/1_overview.md) | Mux that presents one MCP namespace over the accepting machine plus operator-configured SSH remotes, keyed by machine_id, without becoming a fleet registry. | Draft | grok |
-| [Fleet Notices](./design/fleet-notices/1_overview.md) | Fleet notices: short-lived, scoped, authored coordination notes (warn, incident, maintenance, info) held by the owner, reached through an opt-in notice MCP toolset and quoted into agent briefs as untrusted data | Draft | claude |
-| [Granted Tools](./design/granted-tools/1_scope.md) | Scope: an operator-only `granted_tools` task field that lifts the implementing activity's deny list for named tools, without granting capability, placement or live side effects | Implemented | claude |
-| [Host Registry](./design/host-registry/1_overview.md) | The live host-registry feature is a machine-local identity and workspace catalog. | Implemented | codex |
-| [Human Decision Channel](./design/human-decision-channel/1_scope.md) | Scope: a core decision-request record and delegated-human channel, with email as a plugin transport, so held Orbit work can be decided by replying to an email | Draft | claude |
-| [Orbit MCP](./design/mcp-bridge/1_overview.md) | One authoritative Orbit MCP server, reached by local stdio, a byte-transparent direct SSH stdio proxy, or a loopback-default TCP listener. | Implemented | codex |
-| [MCP Session Context](./design/mcp-session-context/1_overview.md) | ToolSessionContext is Orbit's transport-to-Core invocation envelope. | Implemented | codex |
-| [Mid-Run Operator Steering](./design/mid-run-steering/1_overview.md) | Default-off delivery of operator comments written after dispatch to the running agent, gated on the durable task record | Implemented | codex |
-| [Model Ranking](./design/model-ranking/1_overview.md) | Per-model ranking of implementer models, built through R3: quality and reliability measured against the fleet's expectation for the same task mix, noise-scaled, with 95% tie bands ordered by score. Cost breaks exact score ties. CI and recovery measures are not yet scored. | Accepted | claude |
-| [Operations as Data](./design/operations-as-data/1_overview.md) | One spec per operation drives the CLI, MCP, and runtime adapters; dashboard routes remain separately wired. Kernel v2 serves friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase operations, agent scorecards, resident checkpoint and evolution. | Accepted | claude |
-| [Operator Attention](./design/operator-attention/1_overview.md) | orbit attention: one read-only, filterable, federated view of everything waiting on an operator, with a stateless delta cursor for callers | Draft | claude |
-| [Orbit Core](./design/orbit-core/1_overview.md) | Directional runtime, application, adapter, bootstrap, and composition boundaries across orbit-runtime and orbit-core. | Implemented | codex |
-| [Task Search](./design/orbit-search/1_overview.md) | Lexical task search using SQLite FTS5 BM25. | Implemented | codex |
-| [Owner Failover](./design/owner-failover/1_overview.md) | Proposed owner failover — followers mirror owner task changes on every drain call, git publication bootstraps them, and an epoch-fenced handoff or takeover moves ownership while the old owner rejoins as a follower. | Draft | claude |
-| [Path Leases](./design/path-leases/1_overview.md) | Lease storage, queue, notices, the loopback REST routes, orbit-auth credentials, the Unix intake socket and the token-authenticated lease listener are implemented but unreachable: the lease.* config keys, the orbit lease CLI and the orbit.lease.* MCP tools were withdrawn in ORB-22808 and leases stay disabled. | Draft | claude |
-| [Plugins](./design/plugins/1_scope.md) | Implemented plugin manifest, lifecycle, grants, brokered agent calls, consented builds and declarative extensions. | Implemented | claude |
-| [Policy & Sandboxing](./design/policy-sandbox/1_overview.md) | Policy & Sandboxing is Orbit's safety surface for filesystem access and process execution. | Draft | claude |
-| [Process Supervision](./design/process-supervision/1_overview.md) | Record of converging Orbit's child-process supervisors (orbit-common's bounded runner, orbit-exec's SupervisedChild, the engine CLI runner, and two ad-hoc loops) onto one kill-on-drop supervisor in orbit-common, with the caller inventory and the seven-step migration, now landed. | Draft | claude |
-| [Project Learnings](./design/project-learnings/4_decisions.md) | Project Learnings — Decisions: why the native learning subsystem was removed and why leftover .orbit/learnings/ files stay ignored. | Accepted | claude |
-| [Remote Access](./design/remote-access/1_overview.md) | Multi-workspace Orbit Web serving and loopback-safe remote access over an SSH local forward. | Implemented | codex |
-| [Resident Orchestrator](./design/resident-orchestrator/1_overview.md) | One manager session is the human's front door; each mandate gets a resident orchestrator that runs as bounded, checkpointed Orbit activity cycles on the existing clock, coordination only | Draft | claude |
-| [Review Gate](./design/review-gate/1_overview.md) | Independent automatic review with captured timing and exact-tree coverage; shipped staged before-PR deprecation preserves existing runs and evidence; selective before-landing rules were removed. | Implemented | codex |
-| [Routines](./design/routines/1_overview.md) | Durable checkout-local routine definitions dispatch catalog jobs on cron, delivery or state eligibility, with host-local checkpoints. | Accepted | claude |
-| [Scheduled Tasks](./design/scheduled-tasks/1_scope.md) | Scope: let a task wait for a date — an optional not_before instant that every dispatcher honours as a self-lifting admission hold, readable by date range so a calendar can show it | Draft | claude |
-| [Script Steps](./design/script-steps/1_scope.md) | Scope: a job step that runs a workspace script by name inside the executor sandbox, authorized by an operator grant bound to the script's content digest, with JSON stdin/stdout, declared files, audit and the job retry policy | Draft | claude |
-| [Standing Drain](./design/standing-drain/1_scope.md) | Scope: an opt-in, config-gated drain intent that re-submits a bounded auto drain on the owner when none is live, work is waiting and nobody paused it, so deploys and window ends stop leaving ws_orbit idle | Draft | claude |
-| [State Compatibility](./design/state-compatibility/1_overview.md) | How an Orbit binary decides whether it may open workspace state written by a newer Orbit, instead of refusing every command on a version number. | Draft | claude |
-| [Symbol Risk Index](./design/symbol-risk-index/1_scope.md) | Scope: a routine-built per-symbol index of body size, test coverage and regression-site history, read by admission riskiness and a test-priority view, each shipped only if its backtest beats today's model | Draft | claude |
-| [Task Artifacts](./design/task-artifacts/1_overview.md) | Tasks are Orbit's durable intent records: they explain what an agent or human is trying to change, how the work should be validated, what context is relevant, who acted on the work, and how the work connects to other Orbit artifacts. | Draft | codex |
-| [Task Migration](./design/task-migration/1_overview.md) | Move orbit tasks between hosts with export/import (tar.zst); task_prefix identifies each task's canonical owner, while an admitted follower may execute a fenced claim without taking authority. | Draft | claude |
-| [Task Pilot](./design/task-pilot/1_scope.md) | Pilot assessment artifacts, compact receipt comments, and compatibility with inline audits. | Draft | orbit |
-| [Task Publication](./design/task-publication/1_overview.md) | Explicitly publish authority-owned task snapshots to a dedicated Git repository for labelled inspection and deliberate recovery. | Implemented | codex |
-| [Task Risk](./design/task-risk/1_scope.md) | Advisory task-risk estimates separating model-relative complexity, repair burden and escaped regressions. | Draft | codex |
-| [Terminal Interface](./design/terminal-interface/1_overview.md) | House style for orbit-cli terminal output — machine-readable first, borderless single-line tables, semantic color resolved at the sink. | Implemented | claude |
-| [Usage Pressure](./design/usage-pressure/1_scope.md) | Scope: weight crew pool draws by how much of each provider account's usage window would expire unused, so Orbit spends the capacity that is about to reset before the capacity that is not | Implemented | claude |
-| [User Interface](./design/user-interface/1_overview.md) | Orbit UI covers the dashboard and HTTP API owned by `orbit-web`; `orbit-cli` is the thin `orbit web serve` / `connect` command adapter. | Draft | gemini |
-| [Workspace Agent Corpus](./design/workspace-agent-corpus/1_scope.md) | Pinned activity-scoped corpus guidance and deterministic append proposals | Draft | Orbit |
-
-### Archived designs
-
-Superseded, retired or parked designs live under `docs/design/_archived/<feature>/`.
-They are reference only and are not authoritative.
-
-| Feature | Summary | Status | Lead |
-| --- | --- | --- | --- |
-| [Crew Ladder](./design/_archived/crew-ladder/1_scope.md) | Scope: an opt-in, operator-ordered ladder of crews (model and effort) per workspace; each complexity tier continuously trials the next cheaper rung on a small share of its tasks as a system-run experiment, promotes it on a sequential non-inferiority test and keeps going until a rung fails, so each tier settles at the cheapest crew that holds its quality, with demotion on evidence and, once the delivery-quality grader is adopted, a per-dimension code-quality guardrail | Deprecated | claude |
-| [Crew Performance](./design/_archived/crew-performance/1_scope.md) | Scope: weight crew pool draws by each crew's implementer score on the task's type within its complexity tier, either toward the crew that does that type best (absolute) or toward the type each crew does best relative to its own work (comparative) | Deprecated | claude |
-| [Decision Assistance](./design/_archived/decision-assistance/1_scope.md) | Scope: optional typed model judgments, parked rollout, a proposed delivery-quality grader and a proposed precedent-decision consumer. | Deprecated | codex |
-| [Explore Brief](./design/_archived/explore-brief/1_scope.md) | Scope: task-pilot leaves a bounded, revision-keyed code map (explore brief) as a task artifact, and the implementer starts from it instead of exploring cold; includes the three-arm trial and the slice breakdown | Deprecated | claude |
-| [Finding Verification](./design/_archived/finding-verification/1_overview.md) | Review-filed bug findings are rejected by default by the task pilot or the implementer when the defect does not exist; the pooled verifier job is the opt-in gate whose CONFIRMED verdict unlocks backlog and drain admission. | Deprecated | claude |
-| [Hidden Acceptance](./design/_archived/hidden-acceptance/1_scope.md) | Scope: an acceptance lane whose scenarios implementers cannot see or edit, written from the specification by another agent family and run after landing, so a green result is an independent signal rather than the implementer grading its own work | Deprecated | claude |
-| [Ux Rules](./design/_archived/ux-rules/1_scope.md) | Scope: break the ux-review-ui and ux-review-cli prompts into named, executable rules (Playwright measurements for the dashboard and website, PTY captures for the CLI and MCP surface), run them on a routine, and file one open task per declared defect group or, without one, per failing rule and target, so the LLM reviews keep only the judgement work | Deprecated | claude |
-| [Visual Review](./design/_archived/visual-review/1_scope.md) | Scope: for tasks tagged verify-mock-ui, the implementer compares its build against the attached mocks while it works, then Orbit captures the mocked views on the final candidate, runs deterministic checks, and has a vision crew compare each capture with its mock, with findings verified by a different crew | Deprecated | claude |
-| [Web Terminal](./design/_archived/web-terminal/1_scope.md) | Scope: an interactive shell on any registered host from the dashboard — a PTY over a WebSocket, carried by the existing host forward, behind a browser-session credential that a confined agent cannot read. | Deprecated | claude |
-
-Folder layout, frontmatter, ADR, and ownership rules live in
-[design conventions](./design/CONVENTIONS.md).
+Browse the [feature board](./design/FEATURES.md) and [design conventions](./design/CONVENTIONS.md).
 
 Regenerate this file with `scripts/generate-doc-indexes.sh`.
