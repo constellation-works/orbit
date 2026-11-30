@@ -1243,18 +1243,32 @@ class ObservedPipeDrainTests(unittest.TestCase):
         self.assertEqual(bounded.returncode, 0)
 
     def test_executor_sigterm_stops_the_separate_child_session(self):
+        self._assert_sigterm_stops_the_separate_child_session(inside_wait=False)
+
+    def test_sigterm_inside_the_supervisor_wait_leaves_its_lock_consistent(self):
+        """SIGTERM handled while the wait holds a lock must not tear the wait.
+
+        The fixture raises SIGTERM from inside the supervisor's wait while it
+        holds a lock, as Python 3.14's Condition does when it restores its
+        lock. A handler that raises there leaves the lock held and turns the
+        stop into "release unlocked lock"; one that records the stop does not.
+        """
+        self._assert_sigterm_stops_the_separate_child_session(inside_wait=True)
+
+    def _assert_sigterm_stops_the_separate_child_session(self, inside_wait):
         scratch = SCRIPTS.parent / ".orbit" / "tmp"
         scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as temporary:
             root = Path(temporary)
             helper = root / "sigterm.py"
-            helper.write_text(textwrap.dedent(r'''
-                import importlib.util, json, os, signal, subprocess, sys
+            helper.write_text(textwrap.dedent(r"""
+                import importlib.util, json, os, signal, subprocess, sys, threading
                 from pathlib import Path
                 spec = importlib.util.spec_from_file_location("affected", sys.argv[1])
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
                 root = Path(sys.argv[2])
+                inside_wait = sys.argv[3] == "1"
                 children = []
                 real_popen = subprocess.Popen
                 def owned_popen(*args, **kwargs):
@@ -1270,29 +1284,53 @@ class ObservedPipeDrainTests(unittest.TestCase):
                     (root / "child.pid").write_text(str(child.pid))
                     return child
                 module.subprocess.Popen = recording_popen
+                guard = threading.Lock()
+                class TearingEvent(threading.Event):
+                    fired = False
+                    def wait(self, timeout=None):
+                        # Signal once the child ignores SIGTERM, with a lock
+                        # held as Condition holds it while restoring.
+                        if not TearingEvent.fired and (root / "armed").exists():
+                            TearingEvent.fired = True
+                            guard.acquire()
+                            signal.raise_signal(signal.SIGTERM)
+                            guard.release()
+                        return super().wait(timeout)
+                class Threading:
+                    Event = TearingEvent
+                    def __getattr__(self, name):
+                        return getattr(threading, name)
+                if inside_wait:
+                    module.threading = Threading()
                 previous = signal.getsignal(signal.SIGTERM)
+                armed = str(root / "armed")
                 try:
                     module.run_observed([sys.executable, "-u", "-c",
-                        "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                        "os.write(1, b'ready\\n'); signal.pause()"], os.environ)
+                        "import os, signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                        "os.write(1, b'ready\\n'); open(sys.argv[1], 'w').close(); "
+                        "signal.pause()", armed], os.environ)
                 except SystemExit as caught:
                     (root / "child.pid").unlink(missing_ok=True)
                     (root / "result.json").write_text(json.dumps({
                         "code": caught.code, "returncode": children[0].poll(),
-                        "signal_restored": signal.getsignal(signal.SIGTERM) == previous}))
-            ''').lstrip("\n"))
+                        "signal_restored": signal.getsignal(signal.SIGTERM) == previous,
+                        "lock_released": not guard.locked()}))
+            """).lstrip("\n"))
             proc = spawn_fixture_helper(
-                [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(root)])
+                [sys.executable, str(helper), str(SCRIPTS / "ci-test-affected.py"), str(root),
+                 "1" if inside_wait else "0"])
             try:
                 ready, _, _ = select.select([proc.stdout], [], [], self.DEADLINE_SECONDS)
                 self.assertTrue(ready, "observed child did not become ready")
                 self.assertEqual(proc.stdout.readline(), b"ready\n")
-                proc.send_signal(signal.SIGTERM)
+                if not inside_wait:
+                    proc.send_signal(signal.SIGTERM)
                 _, stderr = proc.communicate(timeout=5)
                 self.assertEqual(proc.returncode, 0, stderr.decode(errors="replace"))
                 result = json.loads((root / "result.json").read_text())
                 self.assertEqual(result, {"code": 128 + signal.SIGTERM,
-                                          "returncode": -signal.SIGKILL, "signal_restored": True})
+                                          "returncode": -signal.SIGKILL, "signal_restored": True,
+                                          "lock_released": True})
             finally:
                 stop_owned_helper(proc)
 
