@@ -2,7 +2,7 @@
 title: Crew Memory — Overview
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-27
+updated_date: 2026-11-30
 last_validated: 2026-11-10
 status: Accepted
 stage: parked
@@ -52,11 +52,11 @@ Slices M1–M4 were built and M5 concluded with no difference. M1 provided the s
 | Memory key and the one write path | `crates/orbit-core/src/app/crew_memory/key.rs`, `space.rs` | [ORB-23113] |
 | Memory overlay, receipt capture and dispatch resolution | `crates/orbit-core/src/app/experiment/definition.rs`, `crates/orbit-core/src/app/experiment/capture.rs`, `crates/orbit-core/src/app/experiment/overlay.rs`, `crates/orbit-core/src/app/crew_memory/delivery.rs`, `crates/orbit-engine/src/activity_job/cli_runner/envelope.rs` | [ORB-23114] |
 | Evidence pack from the scorecards | `crates/orbit-core/src/app/agent/memory_evidence.rs` | [ORB-23115] |
-| Weekly dreaming routine | `crates/orbit-core/src/app/crew_memory/dream.rs` | [ORB-23115] |
+| Weekly dreaming routine (no longer a shipped default routine; the job and action remain) | `crates/orbit-core/src/app/crew_memory/dream.rs` | [ORB-23115], [ORB-27813] |
 | Run-bound agent tools (`orbit.memory.show`, `write`, `propose`; unlisted and ungrantable) | `crates/orbit-common/src/governance/memory.rs`, `crates/orbit-core/src/app/crew_memory/agent.rs` | [ORB-23115] |
 | Proposal read (review surface removed; open proposals lapse after four weeks) | `crates/orbit-core/src/app/crew_memory/proposal.rs` | [ORB-23116] |
 | The one switch: a running experiment with a memory arm | `crates/orbit-core/src/app/experiment/memory_arm.rs` | [ORB-26501] |
-| Memory-on vs memory-off experiment: shadow from 2026-11-08 (exp-57f1ef67); live from 2026-11-10 (exp-5342a4d6), readout 2026-11-21 "no difference"; concluded with no winner (M5) | `docs/design/crew-memory/2_design.md` §7 | [ORB-23117] |
+| Memory-on vs memory-off experiment: shadow from 2026-11-08 (exp-57f1ef67); live from 2026-11-10 (exp-5342a4d6), readout 2026-11-21 "no difference"; concluded with no winner (M5); the on-call [ORB-23110] carried the live and conclusion handoff | `docs/design/crew-memory/2_design.md` §7 | [ORB-23117] |
 | Proposed, not built: one consolidator model, trigger-and-action notes and a per-note ledger | [specs/consolidation.md](./specs/consolidation.md) | [ORB-25838] |
 
 ## Task References
@@ -72,6 +72,7 @@ Slices M1–M4 were built and M5 concluded with no difference. M1 provided the s
 - [ORB-25838] — proposes outcome-checked consolidation after the live readout
 - [ORB-26494] — analyses the 2026-11-21 live readout and concludes exp-5342a4d6 with no winner
 - [ORB-26501] — removes the external surface and keeps the machinery dormant
+- [ORB-27813] — retires the `crew_memory_dream` routine from the shipped default routines
 
 M5 ran and concluded the memory-on vs memory-off experiment: shadow started by [ORB-23117]; the live run's 2026-11-21 readout found no difference, and Daniel concluded it with no winner. Memory is not adopted; the machinery stays dormant for variant experiments.
 

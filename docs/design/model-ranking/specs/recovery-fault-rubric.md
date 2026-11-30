@@ -269,5 +269,6 @@ an artifact alone enforces suspension in ranking code.
 - ORB-25064 — supplies the accepted-candidate versus resume-binding disagreement
 - ORB-24812 — supplies the simulation permission and historical-timing disagreement
 - ORB-23550 — supplies the no-competing-repair instruction disagreement
+- ORB-27816 — removes the recovery-fault-audit auto-task from the shipped defaults
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
