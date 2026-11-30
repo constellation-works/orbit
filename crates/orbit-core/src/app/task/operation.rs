@@ -233,7 +233,16 @@ pub(super) fn dispatch(
         TaskVerb::RecoverClaim if resident_cycle_admitted => {
             // The cycle's guard admitted the `recover` right; core decides
             // whether the claim is abandoned enough for a resident.
-            let key = resident_action_key.unwrap_or_default();
+            // The reason names the mandate and cycle, never the call's own
+            // action key: a same-cycle retry must send the same reason to
+            // replay its recorded receipt.
+            let scope = resident_ticket
+                .map(|ticket| ticket.cycle_scope())
+                .ok_or_else(|| {
+                    OrbitError::CapabilityDenied(
+                        "a resident claim recovery needs the cycle's action ledger".into(),
+                    )
+                })?;
             let actor = orbit_types::identity::require_canonical_agent_family(
                 caller.agent.as_deref(),
                 caller.model.as_deref(),
@@ -266,7 +275,7 @@ pub(super) fn dispatch(
                 review::ObservedClaim::inspected(&expected_phase, &claim),
                 status,
                 &actor,
-                &format!("resident {key}: {}", reason.trim()),
+                &format!("{scope}: {}", reason.trim()),
                 (review::RESIDENT_RECOVER_REPLAY_SCOPE, &request_key),
             )?;
             response["task_id"] = Value::from(claim.claim.task_id.clone());

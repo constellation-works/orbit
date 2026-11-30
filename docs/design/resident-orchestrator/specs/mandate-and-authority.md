@@ -237,9 +237,11 @@ recorded any event since that snapshot, even with its phase unchanged, so a remo
 late update keeps the claim. An admitted recovery fences the
 attempt in the same store transaction as an operator's, under the replay scope
 `resident-recover`. The task's history records the run's agent identity as the actor and
-a reason prefixed `resident <action key>`, so the mandate and cycle are named on the task as
-well as on the mandate's ledger; the response carries the `liveness` evidence it used. An
-identical request replays its receipt. See
+a reason prefixed `resident:<mandate>:<cycle>`, so the mandate and cycle are named on the task as
+well as on the mandate's ledger; the response carries the `liveness` evidence it used. The
+prefix names the cycle, not the call's own action key, so an identical retry from the same
+cycle sends the same reason and replays its receipt; a replay's `liveness` reports the claim's
+current state, not the evidence of the first recovery. See
 [Recover also frees an abandoned drain claim](../4_decisions.md#recover-also-frees-an-abandoned-drain-claim).
 
 Only friction updates and `resume_delivery` may write in another catalog

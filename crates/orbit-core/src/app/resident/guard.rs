@@ -109,6 +109,13 @@ impl ResidentActionTicket {
     pub(crate) fn resident_action_key(&self) -> &str {
         &self.row.key
     }
+
+    /// The mandate and cycle a call's key names, without that call's ordinal.
+    /// Every same-cycle call shares it, so a retry sends the same mutation
+    /// reason and replays its recorded receipt.
+    pub(crate) fn cycle_scope(&self) -> String {
+        format!("resident:{}:{}", self.task_id, self.row.cycle)
+    }
 }
 
 impl std::fmt::Debug for ResidentActionTicket {
