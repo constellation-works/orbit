@@ -87,7 +87,7 @@ pub(in crate::application::task) struct ValidatedTaskFieldEdits {
 /// or model is an agent writer even when that envelope is absent, which is
 /// how a user-launched MCP server calls tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::application::task) enum TaskFieldWriter {
+pub(crate) enum TaskFieldWriter {
     /// May add `skip-review` and `skip-validation`.
     Operator,
     /// Attributed agent or tool writer, or any writer inside an agent envelope.

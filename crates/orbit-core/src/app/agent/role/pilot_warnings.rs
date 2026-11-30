@@ -46,9 +46,10 @@ use crate::app::agent::record::spec_documents;
 use crate::app::agent::score::{Denominator, Occurrence, Stat, Tally, number};
 use crate::app::agent::{AgentFacts, WindowBounds};
 use crate::app::codebase::PilotRun;
+use crate::app::task::pilot::warning_hold_findings;
 use crate::application::statistics;
+use crate::application::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::application::task::blocked_recovery::{self, LegacyBlockedTriageDisposition};
-use crate::application::task::{BLOCKED_TASK_TRIAGED_EVENT, warning_hold_findings};
 
 /// The actor that writes task-pilot receipts.
 const PILOT_ACTOR: &str = "task-pilot";

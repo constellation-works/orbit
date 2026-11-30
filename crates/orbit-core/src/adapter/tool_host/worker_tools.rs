@@ -402,7 +402,7 @@ fn worker_read(
             if input["pilot_artifacts"] == true && id == binding.task_id {
                 runtime.get_task_comments(id)?
             } else {
-                runtime.get_task_pilot_comments(id)?
+                crate::app::task::pilot::get_task_pilot_comments(runtime, id)?
             },
         ),
         "history" => serde_json::to_value(runtime.get_task_history(id)?),

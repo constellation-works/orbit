@@ -9,12 +9,12 @@ use orbit_types::task::{
 
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::{TaskAddParams, TaskUpdateParams};
 use crate::application::task::{
-    OwnerQuestionEvidence, PilotAdmissionHold, TaskJobPort, TaskRecords, TaskReviewPort,
-    TriageTarget, pilot_assessable_status,
+    OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort, TriageTarget,
 };
 
 impl OrbitRuntime {
@@ -322,7 +322,7 @@ impl OrbitRuntime {
             if pilot_assessable_status(task.status)
                 && !self.is_human_crew(task.crew.as_deref())
                 && matches!(
-                    self.pilot_admission_hold(task_id)?,
+                    crate::app::task::pilot::pilot_admission_hold(self, task_id)?,
                     Some(PilotAdmissionHold::StaleAssessment(_))
                 )
             {
@@ -375,7 +375,7 @@ impl OrbitRuntime {
             // The approval path itself reports the wrong status.
             return Ok(());
         }
-        if let Some(hold) = self.pilot_admission_hold(task_id)? {
+        if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(self, task_id)? {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::AnswerNotApplicable,
                 format!(
@@ -384,8 +384,7 @@ impl OrbitRuntime {
                 ),
             ));
         }
-        if self
-            .verified_no_diff(task_id, task.status, &task.tags)?
+        if crate::app::task::pilot::verified_no_diff(self, task_id, task.status, &task.tags)?
             .is_some()
         {
             return Err(OrbitError::decision_refused(

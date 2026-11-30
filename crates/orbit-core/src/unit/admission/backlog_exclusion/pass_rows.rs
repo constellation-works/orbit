@@ -49,9 +49,11 @@ pub(super) fn prepare_pass_rows(
         observe_backlog_rows(runtime, &order, &mut rows);
     }
     if admission && !recorded_early {
-        let written = runtime
-            .record_pilot_handoffs_from_rows(&rows, &order)
-            .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
+        let written =
+            crate::app::task::pilot::record_pilot_handoffs_from_rows(runtime, &rows, &order)
+                .map_err(|error| {
+                    PassError::store(action, "record pilot operator handoffs", error)
+                })?;
         refresh_rows(runtime, action, &written, &mut rows)?;
     }
     if admission {

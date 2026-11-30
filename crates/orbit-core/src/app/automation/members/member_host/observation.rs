@@ -13,7 +13,7 @@ use super::super::Host;
 use super::host::{already_preparing, incident_crew};
 use crate::app::automation::SourceCache;
 use crate::app::automation::preparation;
-use crate::application::task::pilot;
+use crate::app::task::pilot;
 
 /// Statuses the shared per-request snapshot carries: every status any state
 /// trigger observes (`Host::observed_statuses`), including `review` for

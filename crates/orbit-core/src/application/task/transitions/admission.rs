@@ -47,25 +47,25 @@ impl OrbitRuntime {
     ) -> Result<Task, OrbitError> {
         let task = self.get_task(id)?;
         if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
-            match self.pilot_admission_hold(id)? {
-                Some(super::super::PilotAdmissionHold::StaleAssessment(detail)) => {
+            match crate::app::task::pilot::pilot_admission_hold(self, id)? {
+                Some(crate::app::task::pilot::PilotAdmissionHold::StaleAssessment(detail)) => {
                     return Err(OrbitError::InvalidInput(detail));
                 }
-                Some(super::super::PilotAdmissionHold::HostOperational(hold)) => {
+                Some(crate::app::task::pilot::PilotAdmissionHold::HostOperational(hold)) => {
                     if task.status == TaskStatus::Backlog {
-                        self.record_host_operational_hold(id, &hold)?;
+                        crate::app::task::pilot::record_host_operational_hold(self, id, &hold)?;
                     }
                     return Err(OrbitError::InvalidInput(hold.detail()));
                 }
-                Some(super::super::PilotAdmissionHold::OperatorValidation(hold)) => {
+                Some(crate::app::task::pilot::PilotAdmissionHold::OperatorValidation(hold)) => {
                     if task.status == TaskStatus::Backlog {
-                        self.record_operator_validation_hold(id, &hold)?;
+                        crate::app::task::pilot::record_operator_validation_hold(self, id, &hold)?;
                     }
                     return Err(OrbitError::InvalidInput(hold.detail()));
                 }
                 // Only a backlog task is judged against this host: a claimed
                 // `in-progress` one was admitted to its executor's OS.
-                Some(super::super::PilotAdmissionHold::NativeOs(hold))
+                Some(crate::app::task::pilot::PilotAdmissionHold::NativeOs(hold))
                     if task.status == TaskStatus::Backlog =>
                 {
                     if let Some(wait) =

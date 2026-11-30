@@ -45,7 +45,6 @@ mod notice_port;
 mod os_readout;
 mod params;
 mod paths;
-pub(crate) mod pilot;
 
 mod plugin_apply_port;
 mod post_deploy;
@@ -174,14 +173,6 @@ pub use os_readout::TaskOsReadout;
 pub(crate) use params::TaskRecordUpdateParams;
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
-pub(crate) use pilot::pilot_assessable_status;
-pub use pilot::task_pilot_warnings;
-pub(crate) use pilot::{
-    HostOperationalHold, MachineRequirement, NativeOsHold, NativeOsRequirement, NoDiffClosure,
-    OperatorValidationHold, OperatorValidationRequirement, PILOT_VERIFIED_NO_DIFF,
-    PilotAdmissionHold, VerifiedNoDiff, normalize_pilot_self_blockers,
-    operator_validation_requirements, pilot_blocker_task_ids, warning_hold_findings,
-};
 pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
@@ -237,7 +228,7 @@ pub(crate) use lifecycle::{
 pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
 pub(crate) use paths::context_workspace_root;
 pub(crate) use resolves::pull_request_delivery;
-pub(crate) use update::admit_agent_artifact;
+pub(crate) use update::{TaskFieldWriter, admit_agent_artifact};
 
 /// What a task write needs from `codebase` [ORB-22625]: the transition into
 /// done records the landed delivery's diff stats. `codebase` owns the landed

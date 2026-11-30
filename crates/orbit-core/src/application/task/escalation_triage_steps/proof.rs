@@ -16,10 +16,10 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::pilot::source::{
+use crate::app::task::pilot::{
     inspection_proof_error, inspection_proof_required, is_commit_id, tree_of,
 };
+use crate::application::task::TaskAutomationPort;
 
 /// The proof fields of one triage decision, as the caller passed them.
 #[derive(Debug, Clone, Default)]

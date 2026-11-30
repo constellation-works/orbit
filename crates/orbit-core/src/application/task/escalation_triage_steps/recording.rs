@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::super::TaskListFilter;
 use super::super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::super::helpers::SYSTEM_ACTOR_LABEL;
-use super::super::pilot::HeldPilotWarnings;
 use crate::OrbitRuntime;
+use crate::app::task::pilot::HeldPilotWarnings;
 use crate::application::task::TaskRecords;
 
 use super::{

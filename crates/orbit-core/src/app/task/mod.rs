@@ -28,6 +28,7 @@ mod decision;
 mod lifecycle;
 mod listing;
 mod operation;
+pub(crate) mod pilot;
 
 mod projection;
 mod publication;
@@ -88,6 +89,13 @@ pub use crate::application::task_bundle::publication::{
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
 pub use crate::unit::backlog_forecast::BacklogForecastHistory;
+
+// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pilot::{
+    has_resolvable_pilot_admission_hold, task_pilot_blocker_warnings, task_pilot_warning_findings,
+};
 
 macro_rules! outcome_accessors {
     ($($(#[$doc:meta])* $method:ident => $variant:ident($inner:ty)),* $(,)?) => {

@@ -103,10 +103,11 @@ fn legacy_listed_show_row(
 }
 
 fn pilot_assessment_unavailable(runtime: &OrbitRuntime, row: &TaskRow) -> bool {
-    runtime
-        .task_pilot_warning_findings(&row.task, &row.comments, &|_| false)
-        .iter()
-        .any(|finding| finding.kind == "pilot_assessment_unavailable")
+    crate::app::task::pilot::task_pilot_warning_findings(runtime, &row.task, &row.comments, &|_| {
+        false
+    })
+    .iter()
+    .any(|finding| finding.kind == "pilot_assessment_unavailable")
 }
 
 fn is_show_not_found(error: &OrbitError) -> bool {

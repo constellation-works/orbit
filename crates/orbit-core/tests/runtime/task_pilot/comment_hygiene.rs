@@ -722,9 +722,12 @@ fn comment_hygiene_missing_ledger_or_footprint_produces_honest_hold_without_prov
         stored.context_files
     );
     let comments = workspace.runtime.get_task_comments(&current.id).unwrap();
-    let warnings = workspace
-        .runtime
-        .task_pilot_warning_findings(&stored, &comments, &|_| false);
+    let warnings = orbit_core::app::task::task_pilot_warning_findings(
+        &workspace.runtime,
+        &stored,
+        &comments,
+        &|_| false,
+    );
     assert!(
         !warnings.is_empty(),
         "held comment-hygiene task must retain a promotion-holding warning"

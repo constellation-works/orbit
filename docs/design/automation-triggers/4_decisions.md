@@ -10,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Standing rules for automation triggers; an operator's `no-pilot` tag skips ordinary pilot holds and leaves a current host-operational hold in place, `readiness-waived` waives backlog readiness gaps, and a disabled task pilot is proposed to waive them for the whole workspace.
 tags: [automation-triggers, pilot]
-paths: ["crates/orbit-core/src/application/task/pilot/**", "crates/orbit-core/src/application/task/readiness_waiver.rs"]
+paths: ["crates/orbit-core/src/app/task/pilot/**", "crates/orbit-core/src/application/task/readiness_waiver.rs"]
 related_features: [routines, user-interface]
 related_artifacts: [ORB-21238, ORB-21767, ORB-25084, ORB-30077]
 ---

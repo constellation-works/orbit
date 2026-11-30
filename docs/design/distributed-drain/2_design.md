@@ -232,7 +232,7 @@ tasks are not all `invalid`, a missing apply envelope, or no unresolved
 tasks — still fails the guard.
 
 **Applied pilot holds.** The latest applied assessment's typed holds are read on
-every admission path from its atomic audit (`OrbitRuntime::pilot_admission_hold`).
+every admission path from its atomic audit (`app::task::pilot::pilot_admission_hold`).
 Operator-validation and `host_operational` holds normally defer the task from every
 executor. [ORB-21238] lets an operator skip ordinary pilot holds with `no-pilot`;
 [ORB-21767] preserves a current host-operational hold before applying that skip.

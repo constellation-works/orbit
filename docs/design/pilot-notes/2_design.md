@@ -181,7 +181,7 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 **Where the owner prepares the prompt.**
 
 1. `prepare` (`crates/orbit-core/assets/jobs/task_pilot_pipeline.yaml:168-169`) selects tasks.
-   The explicit branch (`crates/orbit-core/src/application/task/pilot/prepare/run.rs:150-236`)
+   The explicit branch (`crates/orbit-core/src/app/task/pilot/prepare/run.rs:150-236`)
    records a non-assessable status as `status_not_eligible` (`:188-196`) and reads no execution
    claim. The automatic branch reads the live-claim set (`:256-257`) and uses it in the
    stale-repilot check (`:288-293`).
@@ -227,10 +227,10 @@ A landing-review diagnosis recorded for run `jrun-20261128-0907-c7` reached the 
 sandbox blocks registration of the nested worker. That is run evidence, not a test.
 
 **The live-claim fence on pilot writes.** Apply checks each task under its lock before it writes
-(`crates/orbit-core/src/application/task/pilot/persist/apply_task.rs:203-208`; also
+(`crates/orbit-core/src/app/task/pilot/persist/apply_task.rs:203-208`; also
 `apply/task.rs:88` and `apply/unresolved.rs:77`). `superseded_with_current` settles the write as
 `superseded`, reason `execution_claim`, when the task is `in-progress` or `review` and a
-footprint-protecting execution claim holds it (`crates/orbit-core/src/application/task/pilot/persist/reports.rs:95-105`).
+footprint-protecting execution claim holds it (`crates/orbit-core/src/app/task/pilot/persist/reports.rs:95-105`).
 The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/distributed_drain/pilot.rs:135-161`
 (registered at `:682`) asserts that outcome and that the pipeline still succeeds.
 
@@ -307,9 +307,9 @@ The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/dist
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
 - **A claimed task in backlog has no fence on the explicit branch.** Prepare's explicit branch
-  reads no execution claim (`crates/orbit-core/src/application/task/pilot/prepare/run.rs:150-236`),
+  reads no execution claim (`crates/orbit-core/src/app/task/pilot/prepare/run.rs:150-236`),
   and the apply fence covers only in-progress and review tasks
-  (`crates/orbit-core/src/application/task/pilot/persist/reports.rs:95-105`). Whether a claimed
+  (`crates/orbit-core/src/app/task/pilot/persist/reports.rs:95-105`). Whether a claimed
   task can be in backlog was not traced. This matters only if the registration block is absent.
 - **The CLI explicit path has no replica refusal.** `PilotRequest::submit` and `dispatch_pilot`
   do not call the replica guard in `submit_explicit_task_pilot`

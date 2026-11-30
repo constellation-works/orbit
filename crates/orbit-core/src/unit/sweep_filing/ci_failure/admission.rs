@@ -9,15 +9,14 @@ use orbit_engine::DispatchError;
 use orbit_types::task::{CI_FAILURE_KEY_TAG_PREFIX, TaskStatus};
 use serde_json::{Value, json};
 
-use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::pilot::input::{required_string, required_string_array};
-use crate::application::task::pilot::{
-    PromotionFindings, auto_approval_hold_classification, auto_approval_opted_out,
-    promotion_findings, recommendation_has_evidence,
+use crate::app::task::pilot::{
+    PILOT_VERIFIED_NO_DIFF, PromotionFindings, VerifiedNoDiff, auto_approval_hold_classification,
+    auto_approval_opted_out, promotion_findings, recommendation_has_evidence, required_string,
+    required_string_array,
 };
+use crate::application::contracts::CI_FAILURE_TAG;
 use crate::application::task::{
-    CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PILOT_VERIFIED_NO_DIFF,
-    PromotionDecision, VerifiedNoDiff,
+    CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PromotionDecision,
 };
 
 pub(crate) fn assess_ci_sweep_admission(

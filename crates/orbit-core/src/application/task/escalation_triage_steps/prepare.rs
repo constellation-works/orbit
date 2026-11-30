@@ -13,13 +13,13 @@ use serde_json::{Value, json};
 
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::{
+    SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
+};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 use crate::application::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
 };
-use crate::application::task::pilot::input::requested_workspace_root;
-use crate::application::task::pilot::requested_base_branch;
-use crate::application::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
 use crate::application::task::{TaskAutomationPort, TaskDistributedPort, TaskJobPort};
 use crate::application::task::{TaskListFilter, crew_named_by};
 

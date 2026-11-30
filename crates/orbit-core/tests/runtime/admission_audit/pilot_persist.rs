@@ -764,10 +764,11 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             std::fs::remove_file(&blob).expect("remove blob");
             std::fs::create_dir(&blob).expect("replace blob with directory");
         }
-        let error = workspace
-            .runtime
-            .has_resolvable_pilot_admission_hold(&task.id)
-            .expect_err("admission must fail closed on unreadable evidence");
+        let error = orbit_core::app::task::has_resolvable_pilot_admission_hold(
+            &workspace.runtime,
+            &task.id,
+        )
+        .expect_err("admission must fail closed on unreadable evidence");
         if oversized {
             assert!(
                 matches!(error, orbit_common::OrbitError::InvalidInput(_)),
@@ -840,9 +841,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
             ),
             "variant {variant}: full bundle read must refuse damaged evidence"
         );
-        workspace
-            .runtime
-            .has_resolvable_pilot_admission_hold(&task.id)
+        orbit_core::app::task::has_resolvable_pilot_admission_hold(&workspace.runtime, &task.id)
             .expect_err("variant: admission must refuse damaged evidence");
         let shown = workspace
             .runtime

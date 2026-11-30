@@ -13,10 +13,8 @@ use serde_json::{Value, json};
 use super::item;
 use crate::{
     OrbitRuntime,
-    application::task::{
-        TriageCandidacy,
-        pilot::{self, PilotAdmissionHold},
-    },
+    app::task::pilot::{self, PilotAdmissionHold},
+    application::task::TriageCandidacy,
 };
 
 pub(in super::super) struct Subject<'a> {
@@ -173,7 +171,9 @@ pub(super) fn derive_subject_kind(
     let runtime = subject.runtime;
     let (item, state, high) = match kind {
         AttentionKind::PilotWarning => {
-            let Some(mut held) = runtime.observe_held_pilot_warnings(task, comments)? else {
+            let Some(mut held) =
+                crate::app::task::pilot::observe_held_pilot_warnings(runtime, task, comments)?
+            else {
                 return Ok(None);
             };
             held.findings
@@ -217,7 +217,9 @@ pub(super) fn derive_subject_kind(
                 return Ok(None);
             }
             let Some(hold) =
-                runtime.pilot_admission_hold_in(task, comments, &|| Ok(history.to_vec()))?
+                crate::app::task::pilot::pilot_admission_hold_in(runtime, task, comments, &|| {
+                    Ok(history.to_vec())
+                })?
             else {
                 return Ok(None);
             };

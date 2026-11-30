@@ -558,11 +558,12 @@ impl OrbitRuntime {
     }
 
     fn approval_blocker_warnings(&self, id: &str) -> Result<Vec<String>, OrbitError> {
-        Ok(self
-            .task_pilot_blocker_warnings(id)?
-            .into_iter()
-            .map(|text| format!("Task-pilot blocker: {text}"))
-            .collect())
+        Ok(
+            crate::app::task::pilot::task_pilot_blocker_warnings(self, id)?
+                .into_iter()
+                .map(|text| format!("Task-pilot blocker: {text}"))
+                .collect(),
+        )
     }
 
     fn approval_write(task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {

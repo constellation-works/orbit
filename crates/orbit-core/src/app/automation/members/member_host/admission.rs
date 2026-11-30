@@ -6,7 +6,7 @@ use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind};
 use super::super::Host;
 use super::host::already_preparing;
 use crate::app::automation::preparation;
-use crate::application::task::pilot;
+use crate::app::task::pilot;
 
 impl Host<'_> {
     pub(super) fn admission_for(
@@ -63,9 +63,7 @@ impl Host<'_> {
                 // Pending members can be off the observation page when an
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
-                if self
-                    .runtime
-                    .task_pilot_preparation_assessment(id)?
+                if crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, id)?
                     .is_some()
                 {
                     return Ok(MemberAdmission::Retire("assessment_fresh".into()));

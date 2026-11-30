@@ -148,7 +148,8 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                     os_readout.insert_into(&row.task, &mut object);
                     object.insert(
                         "pilot_warnings".into(),
-                        json!(runtime.task_pilot_warning_findings(
+                        json!(crate::app::task::pilot::task_pilot_warning_findings(
+                            runtime,
                             &row.task,
                             &row.comments,
                             &|id: &str| runtime.warning_prerequisite_is_done(id),

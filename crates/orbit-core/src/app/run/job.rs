@@ -57,7 +57,7 @@ impl PilotRequest {
             self.max_partition_size,
         )?;
         if let Some(branch) = self.base_branch.as_deref() {
-            runtime.validate_task_pilot_base_branch(branch)?;
+            crate::app::task::pilot::validate_task_pilot_base_branch(runtime, branch)?;
         }
         // Refuse the whole explicit selection before submitting a run. Prepare
         // does not refuse on status: a direct pipeline caller, or a status

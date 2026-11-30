@@ -183,7 +183,7 @@ impl OrbitRuntime {
             }
             // [ORB-21238] `no-pilot` on an assessed or preparing task
             // bypasses the pilot gate: an operator decision.
-            self.refuse_unauthorized_pilot_skip(task, &tags, writer)?;
+            crate::app::task::pilot::refuse_unauthorized_pilot_skip(self, task, &tags, writer)?;
             // [ORB-25084] The readiness waiver lifts admission gates: an
             // operator act. Removing it stays open to every writer.
             super::super::readiness_waiver::refuse_unauthorized_readiness_waiver(

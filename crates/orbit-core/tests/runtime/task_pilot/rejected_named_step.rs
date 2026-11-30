@@ -237,9 +237,9 @@ fn public_warnings(
     task: &Task,
 ) -> Vec<orbit_types::workflow::DrainHoldFinding> {
     let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
-    workspace
-        .runtime
-        .task_pilot_warning_findings(task, &comments, &|_| false)
+    orbit_core::app::task::task_pilot_warning_findings(&workspace.runtime, task, &comments, &|_| {
+        false
+    })
 }
 
 crate::scenario_table!(

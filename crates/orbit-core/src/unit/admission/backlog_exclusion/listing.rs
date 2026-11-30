@@ -219,12 +219,12 @@ fn list_backlog_tasks_impl(
         // Discovery records handoffs inside the admission snapshot. An
         // explicit ship never builds that snapshot, so it records here.
         if !preview {
-            runtime
-                .record_backlog_pilot_operator_handoffs()
-                .map_err(|error| DispatchError::DeterministicActionFailed {
+            crate::app::task::pilot::record_backlog_pilot_operator_handoffs(runtime).map_err(
+                |error| DispatchError::DeterministicActionFailed {
                     action: action.into(),
                     message: format!("record pilot operator handoffs: {error}"),
-                })?;
+                },
+            )?;
         }
         let mut tasks = Vec::new();
         let mut excluded = Vec::new();

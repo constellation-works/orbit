@@ -208,8 +208,7 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        self.runtime
-            .task_pilot_preparation_assessment(task_id)
+        crate::app::task::pilot::task_pilot_preparation_assessment(self.runtime, task_id)
             .map_err(Into::into)
     }
 

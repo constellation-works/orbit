@@ -84,7 +84,7 @@ pub(in crate::app::codebase) fn inputs(
     runtime: &OrbitRuntime,
     id: &str,
 ) -> Result<Option<PilotInputs>, OrbitError> {
-    let comments = runtime.get_task_pilot_comments(id)?;
+    let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, id)?;
     // Comments are stored oldest first.
     let receipts: Vec<_> = comments
         .iter()

@@ -1368,8 +1368,8 @@ if dependency_matches -n "crate::application::(${contracts_higher})\\b" \
   echo "orbit-core application contracts must not import the application modules"
   fail=1
 fi
-if ! super_chains_into "$app_src" contracts 'crate::app::automation|crate::app::run' named-path; then
-  echo "orbit-core application contracts must not name app::automation or app::run"
+if ! super_chains_into "$app_src" contracts 'crate::app::automation|crate::app::run|crate::app::task::pilot' named-path; then
+  echo "orbit-core application contracts must not name app::automation, app::run or app::task::pilot"
   fail=1
 fi
 # [ORB-22623] Schedule display state keeps contracts below app::auto_task.
@@ -1676,18 +1676,18 @@ done
 # Runtime is the lowest core layer. It must not name higher layers or call
 # their inherent runtime methods.
 if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition|unit' crate-root ||
-  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run' named-path ||
+  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run|crate::app::task::pilot' named-path ||
   ! inherent_calls_into "$core_src/runtime" "" 'application|adapter|app/run' '' '' "$core_src"; then
-  echo "orbit-core runtime must not name higher layers, including app::run, or call application, adapter or app::run inherent OrbitRuntime methods"
+  echo "orbit-core runtime must not name higher layers, including app::run and app::task::pilot, or call application, adapter or app::run inherent OrbitRuntime methods"
   fail=1
 fi
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
-for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run; do
+for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool app/run app/task/pilot; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
     ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '^app/run/lock_holders\.rs:[0-9]+:.*runtime\.run_tool\("orbit\.task\.locks",' '' "$core_src"; then
-    echo "orbit-core ${moved_subject/\//::} must reach adapters, bootstrap and composition through application-owned ports"
+    echo "orbit-core ${moved_subject//\//::} must reach adapters, bootstrap and composition through application-owned ports"
     fail=1
   fi
 done
@@ -1789,6 +1789,19 @@ if ! super_chains_into "$app_src" task \
   fail=1
 fi
 
+# [ORB-28444] The task pilot lives in `app/task/pilot`. It is task code at a
+# new path, so every upward edge refused to `application/task` above is refused
+# to it here, and the lower-module loops below scan it beside
+# `application/task`. The app entry files next to it are the app's surface:
+# they name higher apps and stay unscanned.
+task_pilot_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory'
+if ! super_chains_into "$core_src" app/task/pilot "$task_pilot_higher" named-path ||
+  ! inherent_calls_into "$core_src" app/task/pilot \
+    'application/tag_instructions|app/automation|app/review' '' '' "$core_src"; then
+  echo "orbit-core app::task::pilot must reach the apps above task through task's ports bound in app::port, must not name tag_instructions, and must not call their inherent methods"
+  fail=1
+fi
+
 # [ORB-17937] `job` reaches the distributed drain and pull settlement only
 # through the ports it owns (`JobDrainPort`, `JobPullSettlementPort`), which
 # `unit::distributed` and `unit::pull_drain` implement on adapters bound in
@@ -1823,7 +1836,7 @@ done
 # Lower application modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in application/contracts application/task unit/crew_pool app/run; do
+for lower_module in application/contracts application/task app/task/pilot unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
     echo "orbit-core ${lower_module//\//::} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
@@ -1894,7 +1907,7 @@ fi
 # Existing run commands query or dispatch the higher drain units directly.
 # The app root also re-exports the distributed command types for surfaces.
 run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submission.rs'
-for lower_module in application/contracts application/task unit/crew_pool app/run; do
+for lower_module in application/contracts application/task app/task/pilot unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path '' "$run_drain_commands"; then
     echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"
     fail=1
@@ -1909,9 +1922,9 @@ fi
 
 # Crew pools sit between task and run. Task still reaches crew selection
 # through TaskJobPort, whose job adapter delegates to unit::crew_pool.
-for lower_module in application/contracts application/task; do
+for lower_module in application/contracts application/task app/task/pilot; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::crew_pool' named-path; then
-    echo "orbit-core ${lower_module/\//::} must not name unit::crew_pool; task uses TaskJobPort"
+    echo "orbit-core ${lower_module//\//::} must not name unit::crew_pool; task uses TaskJobPort"
     fail=1
   fi
 done
@@ -1987,7 +2000,7 @@ if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstr
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in application/task application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
+for experiment_consumer in application/task app/task/pilot application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
   if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path '' app/run/dashboard.rs; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
@@ -2013,7 +2026,7 @@ for review_entry in "$core_src"/app/review/*; do
   [[ -e "$review_entry" && "${review_entry##*/}" != dashboard.rs ]] || continue
   review_landing_scan+=("app/review/${review_entry##*/}")
 done
-for lower_module in application/task unit/crew_pool app/run ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
+for lower_module in application/task app/task/pilot unit/crew_pool app/run ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1

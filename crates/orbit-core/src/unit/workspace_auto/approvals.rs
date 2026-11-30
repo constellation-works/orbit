@@ -58,14 +58,13 @@ use super::pilot_coordination::{
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
 use crate::OrbitRuntime;
-use crate::application::task::pilot::{
-    DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, UNRESOLVED_PILOT_EVENT,
-    approval_disqualification, classify_explicit_assessment_reuse, held_classification,
-    live_execution_claim_tasks, promote_reusable_assessment, unresolved_pilot_run_id,
+use crate::app::task::pilot::{
+    DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, NoDiffClosure,
+    PILOT_VERIFIED_NO_DIFF, UNRESOLVED_PILOT_EVENT, approval_disqualification,
+    classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
+    promote_reusable_assessment, unresolved_pilot_run_id,
 };
-use crate::application::task::{
-    NoDiffClosure, PILOT_VERIFIED_NO_DIFF, TaskAutomationPort, TaskListFilter, metadata_task,
-};
+use crate::application::task::{TaskAutomationPort, TaskListFilter, metadata_task};
 use crate::runtime::engine::crew::normalized_task_crew;
 
 pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed_approvals};
@@ -182,12 +181,18 @@ pub(super) fn approval_snapshot(
             approval_disqualification(&task.tags, &task.context_files, task.complexity);
         if disqualified != Some(NO_AUTO_APPROVE_TAG)
             && disqualified != Some(NO_DRAIN_TAG)
-            && let Some((_, finding)) =
-                runtime.verified_no_diff(&task.id, task.status, &task.tags)?
+            && let Some((_, finding)) = crate::app::task::pilot::verified_no_diff(
+                runtime,
+                &task.id,
+                task.status,
+                &task.tags,
+            )?
         {
             // The close re-reads the finding under the task lock. A failed
             // close leaves the task held rather than failing the pass.
-            let detail = match close.then(|| runtime.close_verified_no_diff(&task.id)) {
+            let detail = match close
+                .then(|| crate::app::task::pilot::close_verified_no_diff(runtime, &task.id))
+            {
                 Some(Ok(Some(NoDiffClosure::Archived { .. }))) => {
                     snapshot.closed.push(task.id.clone());
                     continue;
@@ -225,9 +230,10 @@ pub(super) fn approval_snapshot(
             && !(classification == "changed_since_pilot" && !claimed_tasks.contains(&task.id))
         {
             let findings = if matches!(classification, "warnings" | FOOTPRINT_UNRESOLVED) {
-                runtime.task_pilot_warning_findings(
+                crate::app::task::pilot::task_pilot_warning_findings(
+                    runtime,
                     &task,
-                    &runtime.get_task_pilot_comments(&task.id)?,
+                    &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
                     &|id: &str| runtime.warning_prerequisite_is_done(id),
                 )
             } else {
@@ -293,9 +299,10 @@ pub(super) fn approval_snapshot(
                     // Fall through to the unresolved checks and candidacy.
                 } else {
                     let findings = if matches!(reason, "warnings" | FOOTPRINT_UNRESOLVED) {
-                        runtime.task_pilot_warning_findings(
+                        crate::app::task::pilot::task_pilot_warning_findings(
+                            runtime,
                             &task,
-                            &runtime.get_task_pilot_comments(&task.id)?,
+                            &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
                             &|id: &str| runtime.warning_prerequisite_is_done(id),
                         )
                     } else {

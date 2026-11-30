@@ -364,7 +364,11 @@ pub(in super::super) fn read_attention_sources(
                 history: row_history,
                 ..
             } = row;
-            let comments = runtime.observe_task_pilot_comments(&metadata.id, &raw_comments)?;
+            let comments = crate::app::task::pilot::observe_task_pilot_comments(
+                runtime,
+                &metadata.id,
+                &raw_comments,
+            )?;
             let requests = if needs_decisions {
                 runtime
                     .task_decision_requests_in(&task, &row_history, &comments, now)?

@@ -134,8 +134,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // Before settlement and the snapshot, so a busy task-commit lock stops
     // the pass here, and so the snapshot can reuse these rows.
-    let prepared_rows = runtime
-        .load_backlog_handoff_rows()
+    let prepared_rows = crate::app::task::pilot::load_backlog_handoff_rows(runtime)
         .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
 
     let submitted_max_active_leaf_runs = templated_u64(
