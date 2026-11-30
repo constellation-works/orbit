@@ -259,10 +259,13 @@ const WRITE_LABELS = {
   gitignore: 'one .orbit/ line in .gitignore, a tracked file',
 };
 
-/// Whether a registration for this cell was submitted: in flight or finished.
-export function registrationSubmitted(machineId, workspaceId) {
-  const phase = registrations.get(`${machineId}\u0000${workspaceId}`)?.phase;
-  return phase === 'registering' || phase === 'done';
+/// The owner and source a registration for this cell was submitted with, while
+/// it is in flight or finished; null otherwise. The receipt keeps rendering
+/// from this snapshot, so it survives the drawer closing and reopening and the
+/// row losing its unique owner.
+export function submittedRegistration(machineId, workspaceId) {
+  const state = registrations.get(`${machineId}\u0000${workspaceId}`);
+  return (state?.phase === 'registering' || state?.phase === 'done') && state.sent ? state.sent : null;
 }
 
 export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false) {
@@ -292,7 +295,12 @@ export function registerForm(target, owner, source, workspaceId, register, activ
       .finally(() => { if (state.attempt === attempt) state.show(); });
   };
   const check = () => run('checking', async () => ({ phase: 'review', plan: await request(true) }));
-  const confirm = () => run('registering', async () => {
+  const confirm = () => {
+    // The receipt renders from what was submitted, whatever the row says later.
+    state.sent = { owner, source };
+    run('registering', submit);
+  };
+  const submit = async () => {
     const done = await request(false);
     let report = null;
     let reportError = null;
@@ -305,7 +313,7 @@ export function registerForm(target, owner, source, workspaceId, register, activ
       reportCode = error.code || null;
     }
     return { phase: 'done', done, report, reportError, reportCode };
-  });
+  };
   const input = (label, field, placeholder) => {
     const node = el('input', { type: 'text', class: 'settings-input', 'aria-label': label, placeholder });
     node.value = state[field] || '';
