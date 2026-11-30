@@ -1023,11 +1023,15 @@ Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
 **Remote access**. The address keeps the selected tab (`#fleet/hosts`,
 `#fleet/workspaces`, `#fleet/drains` or `#fleet/remote-access`), so a reload
 or a shared link opens the same tab. Banners about the whole page, and a notice
-naming each host whose membership Fleet cannot read, sit above the tabs. The
-notice says **unreachable** when those hosts did not answer, and **unavailable**
-when at least one answered but reported an error instead of its membership, as
-the serving host does when its workspace catalog cannot be read. Select a name in
-the notice to open that host's drawer.
+naming each host that is down, sit above the tabs. A down host was probed and
+did not answer, or answered with an error instead of its membership, as the
+serving host does when its workspace catalog cannot be read. The notice says
+**unreachable** when every named host did not answer, and **unavailable** when
+at least one answered with an error. Select a name in the notice to open that
+host's drawer. A host that is pending (being checked, never probed, or with a
+discarded reading) or marked offline is not named, even when its membership is
+unknown. On the **Workspaces** tab, its cells show the unknown symbol unless it
+reported membership.
 
 ### Workspaces
 
@@ -1047,8 +1051,8 @@ checkouts across hosts.
   to `ci-runner-5` sit under one `ci-runner` heading and show only their
   numbers. Hover a column to see its full name. The header, the workspace
   column and the counts stay in place while you scroll. A count of `?` means
-  Fleet cannot read that host's membership: the host did not answer, or it is
-  the serving host and its workspace list could not be read.
+  Fleet cannot read that host's membership: the host is down, or it is pending
+  or offline and reported no workspaces.
 - **A host marked offline** shows `offline` under its name. Its cells show the
   unknown symbol unless it reported membership, as the cells of a host not yet
   probed do.
