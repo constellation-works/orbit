@@ -553,6 +553,11 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
         ("null", true, "null default sentinel"),
         ("\"\"", true, "empty-string default sentinel"),
         ("\"   \"", true, "whitespace-only default sentinel"),
+        // [ORB-31176] A quoted null renders to the characters `null`, which
+        // `render_value` reparses as JSON null before admission, so it
+        // resolves to the five-slot default like literal null does.
+        ("\"null\"", true, "quoted null default sentinel"),
+        ("\" null \"", true, "whitespace-padded quoted null sentinel"),
     ] {
         assert_eq!(
             tool_pilot_note_present(literal, None),

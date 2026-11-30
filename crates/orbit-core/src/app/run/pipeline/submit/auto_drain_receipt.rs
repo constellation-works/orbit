@@ -414,12 +414,16 @@ fn recorded_auto_drain_limit(rt: &OrbitRuntime, run: &JobRun) -> Result<Value, O
 
 /// Slots a recorded drain ceiling contributes to the task-pilot-off note.
 ///
-/// Mirrors admission's `templated_u64` default (`crate::unit::workspace_auto::classify::pool`):
-/// a step template renders `5` as `"5"`, and a quoted catalog default stays a
-/// string, so both count. A present-but-empty catalog default (`null` or a
-/// blank string) is the admission default, so it counts the effective
-/// default ceiling. Anything else unparseable falls back to one slot (no
-/// note), as before.
+/// Mirrors the ceiling the admission step receives after template rendering
+/// (`crate::unit::workspace_auto::classify::pool::templated_u64`): the raw
+/// catalog value here is pre-rendering, while the step input is
+/// post-rendering. A step template renders `5` as `"5"`, and
+/// `render_value` reparses a rendered `"null"` as JSON `null`, so a quoted
+/// catalog default arrives at admission as `null` (the five-slot default)
+/// even though it stays a string here. Both count. A present-but-empty
+/// catalog default (`null` or a blank string) is likewise the admission
+/// default, so it counts the effective default ceiling. Anything else
+/// unparseable falls back to one slot (no note), as before.
 fn recorded_limit_slots(value: &Value) -> u64 {
     match value {
         Value::Null => u64::from(DEFAULT_AUTO_DRAIN_CONCURRENCY),
@@ -427,6 +431,9 @@ fn recorded_limit_slots(value: &Value) -> u64 {
         Value::String(text) => {
             let trimmed = text.trim();
             if trimmed.is_empty() {
+                return u64::from(DEFAULT_AUTO_DRAIN_CONCURRENCY);
+            }
+            if trimmed == "null" {
                 return u64::from(DEFAULT_AUTO_DRAIN_CONCURRENCY);
             }
             trimmed.parse::<u64>().unwrap_or(1)
