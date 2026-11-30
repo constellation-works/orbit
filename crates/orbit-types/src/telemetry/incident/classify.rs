@@ -41,6 +41,7 @@ const TASK_PILOT_REFUSAL_CODES: &[&str] = &[
     "task_pilot_already_running",
     "task_pilot_delivery_running",
     "task_pilot_replica_checkout",
+    "task_pilot_no_diff_task",
 ];
 
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).

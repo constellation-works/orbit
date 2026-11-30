@@ -176,12 +176,12 @@ pub use metrics::{
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pilot_submit::submit_explicit_task_pilot;
+pub(crate) use pilot_submit::{
+    PilotRequestMode, check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,
+    submit_explicit_task_pilot_in_mode, validate_pilot_string_task_ids_input,
+};
 pub use pilot_submit::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
-};
-pub(crate) use pilot_submit::{
-    check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,
-    submit_explicit_task_pilot_in_mode, validate_pilot_string_task_ids_input,
 };
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;

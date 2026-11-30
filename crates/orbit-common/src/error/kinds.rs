@@ -803,6 +803,10 @@ pub enum TaskPilotRefusalCode {
     DeliveryRunning,
     /// This checkout is a replica; the owner machine pilots.
     ReplicaCheckout,
+    /// The task is tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`:
+    /// its result lies outside the repository or an operator skipped its
+    /// pilot, so only a forced request pilots it.
+    NoDiffTask,
 }
 
 impl TaskPilotRefusalCode {
@@ -814,6 +818,7 @@ impl TaskPilotRefusalCode {
             Self::AlreadyRunning => "task_pilot_already_running",
             Self::DeliveryRunning => "task_pilot_delivery_running",
             Self::ReplicaCheckout => "task_pilot_replica_checkout",
+            Self::NoDiffTask => "task_pilot_no_diff_task",
         }
     }
 }

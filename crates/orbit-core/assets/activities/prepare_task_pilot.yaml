@@ -37,7 +37,10 @@ spec:
     `pilot_mode_reason`. A re-check task carries its `recheck` input (prior
     assessment, holding findings, source revision and field-level task diff),
     which its partition repeats under `rechecks`. `full_pilot` forces full
-    pilots; `recheck_max_age_hours` bounds a re-checked assessment's age.
+    pilots; `recheck_max_age_hours` bounds a re-checked assessment's age. An
+    explicit selection excludes a task tagged `no-diff-expected`,
+    `no-diff-needed` or `no-pilot` as `no_diff_task` unless `force_no_diff` is
+    set.
     For a selector-free `comment-hygiene` chore, preparation also runs the
     deterministic batch-selection route against the pinned source revision,
     carried attempt ledgers and open-task footprints, attaching
@@ -72,6 +75,8 @@ spec:
         minimum: 1
         maximum: 5
       full_pilot:
+        type: boolean
+      force_no_diff:
         type: boolean
       recheck_max_age_hours:
         type: number

@@ -31,6 +31,7 @@ mod malformed_input;
 #[cfg(unix)]
 mod mixed_crews;
 mod native_os;
+mod no_diff_exemption;
 
 mod pilot_note;
 mod pilot_output;

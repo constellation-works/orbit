@@ -144,7 +144,9 @@ pub(crate) use reuse::{
     pilot_context_files_edit_history, pilot_requirement_edit_history,
     task_pilot_preparation_assessment,
 };
-pub(crate) use skip::{pilot_skip_history, refuse_unauthorized_pilot_skip};
+pub(crate) use skip::{
+    is_no_diff_task, pilot_exempt_tag, pilot_skip_history, refuse_unauthorized_pilot_skip,
+};
 pub(crate) use source::{
     INSPECTION_PROOF_KEY, SourceSnapshot, inspection_proof_error, inspection_proof_required,
     is_commit_id, requested_base_branch, resolve_source_snapshot, tree_of,

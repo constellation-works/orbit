@@ -130,7 +130,7 @@ pub fn task_pilot_warning_findings(
     comments: &[TaskComment],
     is_done: &dyn Fn(&str) -> bool,
 ) -> Vec<DrainHoldFinding> {
-    if task.status != TaskStatus::Proposed {
+    if task.status != TaskStatus::Proposed || super::is_no_diff_task(&task.tags) {
         return Vec::new();
     }
     match crate::app::task::pilot::resolve_task_pilot_comments(rt, &task.id, comments) {
@@ -150,7 +150,7 @@ pub(crate) fn observe_task_pilot_warning_findings(
     task: &Task,
     comments: &[TaskComment],
 ) -> Vec<DrainHoldFinding> {
-    if task.status != TaskStatus::Proposed {
+    if task.status != TaskStatus::Proposed || super::is_no_diff_task(&task.tags) {
         return Vec::new();
     }
     let Ok(comments) = crate::app::task::pilot::observe_task_pilot_comments(rt, &task.id, comments)
@@ -176,6 +176,9 @@ pub(crate) fn observe_held_pilot_warnings(
     task: &Task,
     comments: &[TaskComment],
 ) -> Result<Option<HeldPilotWarnings>, OrbitError> {
+    if super::is_no_diff_task(&task.tags) {
+        return Ok(None);
+    }
     let Some((operation_id, audit)) = latest_warning_audit(task.status, comments) else {
         return Ok(None);
     };

@@ -85,6 +85,12 @@ pub(crate) fn pilot_admission_hold_with_audit(
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
     audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<Value, OrbitError>,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
+    // A no-diff task's result lies outside the repository, so its pilot
+    // assessment no longer applies and holds nothing, `host_operational`
+    // included.
+    if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+        return Ok(None);
+    }
     // [ORB-21238] An operator's `no-pilot` skip bypasses stale assessments
     // and ordinary pilot findings. A current host-operational hold is
     // checked below first because skipping a pilot cannot resolve the

@@ -56,6 +56,20 @@ pub(super) fn recheck_request(
     })
 }
 
+/// Whether the run's operator forced a pilot of tasks tagged `no-diff-expected`,
+/// `no-diff-needed` or `no-pilot`, which an explicit selection excludes
+/// otherwise.
+pub(super) fn force_no_diff(action: &str, input: &Value) -> Result<bool, DispatchError> {
+    match input.get("force_no_diff") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(force)) => Ok(*force),
+        Some(_) => Err(DispatchError::action_failed(
+            action,
+            "`force_no_diff` must be a boolean",
+        )),
+    }
+}
+
 /// The pilot run this preparation belongs to. The dispatcher names it
 /// `run_id`, or `job_run_id` when the input already carried a `run_id` token.
 pub(super) fn pilot_run_id(input: &Value) -> Option<&str> {

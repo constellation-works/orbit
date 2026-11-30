@@ -25,6 +25,10 @@ use crate::application::task::{TaskFieldWriter, TaskUpdateParams};
 /// The tag an operator adds to dispatch a task without a new pilot.
 const NO_PILOT_TAG: &str = "no-pilot";
 
+/// The tags whose result lies outside the repository, so a footprint, crew
+/// and complexity assessment buys nothing and its holds only stall the task.
+const NO_DIFF_PILOT_TAGS: [&str; 2] = ["no-diff-expected", "no-diff-needed"];
+
 /// History event an operator's pilot skip records.
 const PILOT_SKIPPED_EVENT: &str = "pilot_skipped";
 
@@ -130,6 +134,22 @@ pub(crate) fn pilot_skip_history(
         surface: None,
         caller: None,
     }))
+}
+
+/// The tag that exempts a task from every pilot started for it alone: a
+/// no-diff tag, or the operator's `no-pilot` skip. Only a forced request
+/// pilots such a task.
+pub(crate) fn pilot_exempt_tag(tags: &[String]) -> Option<&str> {
+    tags.iter()
+        .map(String::as_str)
+        .find(|tag| NO_DIFF_PILOT_TAGS.contains(tag) || *tag == NO_PILOT_TAG)
+}
+
+/// Whether `tags` carry a no-diff tag. The task's pilot assessment no longer
+/// applies, so it shows no pilot hold or warning.
+pub(crate) fn is_no_diff_task(tags: &[String]) -> bool {
+    tags.iter()
+        .any(|tag| NO_DIFF_PILOT_TAGS.contains(&tag.as_str()))
 }
 
 /// Whether `tags` carry the operator's pilot skip.

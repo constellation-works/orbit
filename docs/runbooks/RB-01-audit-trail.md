@@ -215,7 +215,8 @@ finishing records the error itself and stays unexpected.
 
 Typed task-pilot refusals (`task_pilot_already_running`,
 `task_pilot_delivery_running`, `task_pilot_replica_checkout`,
-`task_pilot_unsupported_status` and `task_pilot_human_crew`) are documented
+`task_pilot_unsupported_status`, `task_pilot_human_crew` and
+`task_pilot_no_diff_task`) are documented
 guards, so Incidents classes them as expected. The match is on the code at the
 start of the message, not on the prose around it: a failure that quotes a code
 in its own text, such as a plugin relaying backend stderr, stays unexpected.

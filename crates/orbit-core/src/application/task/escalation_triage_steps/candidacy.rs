@@ -114,10 +114,13 @@ pub(crate) fn pilot_warning_candidacy(
     dependencies: &[String],
     is_done: &dyn Fn(&str) -> bool,
 ) -> PilotWarningCandidacy {
-    classify_pilot_warning_candidacy(
-        held_pilot_warnings(task.status, comments, dependencies, is_done),
-        history,
-    )
+    // A no-diff task's pilot assessment no longer applies.
+    let held = if crate::app::task::pilot::is_no_diff_task(&task.tags) {
+        None
+    } else {
+        held_pilot_warnings(task.status, comments, dependencies, is_done)
+    };
+    classify_pilot_warning_candidacy(held, history)
 }
 
 fn classify_pilot_warning_candidacy(

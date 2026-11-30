@@ -2,8 +2,8 @@
 title: Automation Triggers — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-11-30
+last_validated: 2026-11-30
 status: Draft
 feature: automation-triggers
 doc_role: decisions
@@ -12,7 +12,7 @@ summary: Standing rules for automation triggers; an operator's `no-pilot` tag sk
 tags: [automation-triggers, pilot]
 paths: ["crates/orbit-core/src/app/task/pilot/**", "crates/orbit-core/src/application/task/readiness_waiver.rs"]
 related_features: [routines, user-interface]
-related_artifacts: [ORB-21238, ORB-21767, ORB-25084, ORB-30077]
+related_artifacts: [ORB-21238, ORB-21767, ORB-25084, ORB-30077, ORB-30933]
 ---
 
 # Automation Triggers — Decisions
@@ -106,8 +106,33 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 - Cost: with the pilot off, a drain with several slots admits tasks that hold no file lock beside each other, as on 2026-10-10 when three such tasks edited one stylesheet and two runs were cancelled. The warning explains a conflict afterwards and does not prevent it.
 - Cost: disabling the pilot to save provider runs also removes the run-alone guard. A workspace that wants the pilot off and no unlocked parallel work has to run a single-slot drain or file tasks with selectors.
 
+## A task pilot skips no-diff tasks unless an operator forces one
+
+**Recorded:** 2026-11-30 · [ORB-30933] · approved by Daniel (2026-11-30, "Yes, file all three")
+
+**Code anchors:** `crates/orbit-core/src/app/run/pilot_submit.rs::check_task_pilot_request`, `crates/orbit-core/src/app/task/pilot/prepare/run.rs`
+
+### Context
+
+The scheduled routine already excludes `no-diff-expected`, `no-diff-needed` and `no-pilot` through `eligibility` ([ORB-12745]), and the operations reference recorded "Explicit task-ID runs do not consult it." On 2026-11-28 ORB-28666 was tagged `no-diff-expected`; a pilot run started by an earlier edit still piloted it and left a `host_operational` hold that stayed in attention. A no-diff task's durable result lies outside the repository, so the assessment buys nothing and its holds only stall it.
+
+### Decision
+
+This changes the recorded rule for no-diff tasks only. A pilot started for one task id skips a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`:
+
+- `orbit task repilot`, `orbit.task.repilot`, task update `repilot: true`, a decision `re_pilot` and the explicit submit refuse it with `task_pilot_no_diff_task`, an expected refusal ([ORB-30781]).
+- Prepare excludes it from any explicit selection as `no_diff_task`, so a claimed run whose task was tagged after the claim records no failure.
+- An operator forces a pilot with `orbit task repilot <id> --force`; the run carries `force_no_diff`. Explicit runs of other tasks keep ignoring the routine's `eligibility`.
+- A task tagged `no-diff-expected` or `no-diff-needed` shows no pilot hold or warning: the assessment no longer applies, a `host_operational` hold included. `no-pilot` keeps its documented skip, which leaves a current host-operational hold in place.
+
+### Consequences
+
+- The routine's eligibility behaviour is unchanged; only explicit and claimed runs gain the check.
+- Cost: a forced pilot of a no-diff task produces an assessment whose holds and warnings are not shown, and a no-diff task with a real owner-side prerequisite no longer waits on a `host_operational` hold, so the operator must track that prerequisite themselves.
+
 ## Task References
 
+- [ORB-30933] — made explicit and edit-triggered pilots skip no-diff-tagged tasks unless an operator forces one.
 - [ORB-21238] — made the `no-pilot` tag an operator skip of stale pilot holds, with a Readiness "Skip pilot" button.
 - [ORB-21767] — kept a current host-operational hold when `no-pilot` is added.
 - [ORB-24879] — stopped the dashboard from offering Skip pilot for that hold, and from saying dispatch proceeds while it remains.

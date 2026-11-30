@@ -3449,6 +3449,12 @@
         "required": false
       },
       {
+        "name": "force",
+        "description": "repilot: Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot.",
+        "param_type": "boolean",
+        "required": false
+      },
+      {
         "name": "handoff_id",
         "description": "retry_handoff, revoke_handoff: Accepted handoff ID.",
         "param_type": "string",

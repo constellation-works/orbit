@@ -23,7 +23,10 @@ fn assess_with(fx: &Fixture, runtime: &OrbitRuntime, task: &str, overrides: Valu
     };
     let prepared = action(
         "prepare_task_pilot",
-        json!({"task_ids": [task], "workspace_path": fx.repo, "base_branch": "main"}),
+        json!({
+            "task_ids": [task], "workspace_path": fx.repo, "base_branch": "main",
+            "force_no_diff": true,
+        }),
     );
     assert_eq!(prepared["task_ids"], json!([task]), "{prepared}");
     let revision = prepared["source"]["source_revision"].as_str().unwrap();

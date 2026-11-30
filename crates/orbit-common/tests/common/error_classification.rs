@@ -70,6 +70,7 @@ fn every_task_pilot_refusal_code_classifies_as_expected() {
         TaskPilotRefusalCode::AlreadyRunning,
         TaskPilotRefusalCode::DeliveryRunning,
         TaskPilotRefusalCode::ReplicaCheckout,
+        TaskPilotRefusalCode::NoDiffTask,
     ];
     for code in codes {
         match code {
@@ -77,7 +78,8 @@ fn every_task_pilot_refusal_code_classifies_as_expected() {
             | TaskPilotRefusalCode::HumanCrew
             | TaskPilotRefusalCode::AlreadyRunning
             | TaskPilotRefusalCode::DeliveryRunning
-            | TaskPilotRefusalCode::ReplicaCheckout => {}
+            | TaskPilotRefusalCode::ReplicaCheckout
+            | TaskPilotRefusalCode::NoDiffTask => {}
         }
         // The audit row stores the rendered refusal, so classify that text.
         let rendered =
