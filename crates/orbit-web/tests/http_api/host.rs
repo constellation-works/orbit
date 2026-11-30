@@ -573,3 +573,57 @@ exit 99
         },
     );
 }
+
+#[test]
+fn hosts_diagnose_truncation_even_after_an_earlier_schema_type_error() {
+    isolated(
+        "host::hosts_diagnose_truncation_even_after_an_earlier_schema_type_error",
+        || {
+            let fixture = Fixture::new();
+            let path = fixture.global.join("workspaces.json");
+            // The server refuses to start on a malformed catalog, so the bad
+            // bytes arrive after startup, as a replacement the reads observe.
+            let server = fixture.server_with_envs(false, &[]);
+
+            // `schema_version` has the wrong type before the document is cut
+            // off. A typed probe that stops at the type error must not read
+            // this as a validation failure.
+            std::fs::write(&path, r#"{"schema_version":"1""#).unwrap();
+            let truncated = get_hosts(&server.origin);
+            assert_eq!(truncated["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                truncated["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let truncated_message = truncated["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                truncated_message.contains("malformed"),
+                "{truncated_message}"
+            );
+            assert!(
+                !truncated_message.contains("schema_version"),
+                "the diagnostic must not echo catalog contents: {truncated_message}"
+            );
+
+            // The well-formed control has the same wrong-typed field and keeps
+            // the generic validation diagnosis.
+            std::fs::write(&path, r#"{"schema_version":"1"}"#).unwrap();
+            let control = get_hosts(&server.origin);
+            assert_eq!(control["hosts"][0]["workspaces"], json!([]));
+            assert_eq!(
+                control["hosts"][0]["error"]["code"],
+                json!("workspace_catalog_unreadable")
+            );
+            let control_message = control["hosts"][0]["error"]["message"].as_str().unwrap();
+            assert!(
+                control_message.contains("not a valid workspace catalog"),
+                "{control_message}"
+            );
+            assert!(!control_message.contains("malformed"), "{control_message}");
+            assert!(
+                !control_message.contains("schema_version"),
+                "the diagnostic must not echo catalog contents: {control_message}"
+            );
+        },
+    );
+}

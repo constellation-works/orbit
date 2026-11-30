@@ -234,8 +234,12 @@ fn rejected_catalog_reason(content: &str) -> String {
     struct SchemaProbe {
         schema_version: Option<u64>,
     }
+    // Check the whole document's JSON syntax before the typed probe: the probe
+    // stops at the first field type error, so a truncation after it is unseen.
+    if serde_json::from_str::<serde::de::IgnoredAny>(content).is_err_and(|error| !error.is_data()) {
+        return "the registry file is malformed".to_string();
+    }
     match serde_json::from_str::<SchemaProbe>(content) {
-        Err(error) if !error.is_data() => "the registry file is malformed".to_string(),
         Ok(SchemaProbe {
             schema_version: Some(version),
         }) if version > u64::from(WORKSPACE_REGISTRY_SCHEMA_VERSION) => format!(
