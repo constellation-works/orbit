@@ -474,6 +474,7 @@ pub(super) fn backlog_snapshot_in_mode(
             env: runtime.env(),
             repo_root: dependency_repo_root,
             base: &dependency_base,
+            statuses: &status_by_id,
         },
         mode,
         matches!(read_mode, BacklogReadMode::Admission { .. }),

@@ -123,8 +123,9 @@ pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub(super) use worktree::setup_worktree;
 pub use worktree::{
-    WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult,
-    WorktreeReclaimReport, collect_worktrees, run_worktree_has_reclaim_output, run_worktree_paths,
+    DependencyDeliveryEvidence, DependencyDeliveryScan, WORKTREE_IDENTITY_INPUT_KEYS,
+    WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult, WorktreeReclaimReport,
+    collect_worktrees, run_worktree_has_reclaim_output, run_worktree_paths,
     undelivered_dependency_for_admission,
 };
 

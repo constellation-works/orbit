@@ -14,6 +14,8 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::{Trailer, TrailerKey};
+use regex::RegexSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::git::git_output;
@@ -38,13 +40,89 @@ pub(super) fn commits_matching(
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
         .unwrap_or(marker);
-    let escaped_id = escape_extended_regex(id);
+    let grep = delivery_grep(&escape_extended_regex(id), "[^][]");
+    let history = matching_messages(process_env, repo_root, &grep, scope)?;
+    let mut fields = history.split_terminator('\0');
+    Ok(std::iter::from_fn(|| fields.next().zip(fields.next()))
+        .filter(|(_, message)| {
+            let mut owned = false;
+            // Known ids need not satisfy the conservative discovery grammar.
+            visit_owned_delivery_tokens(message, |token| owned |= token == id);
+            owned
+        })
+        .take(max_count.unwrap_or(usize::MAX))
+        .map(|(sha, _)| sha.to_string())
+        .collect())
+}
+
+/// Search for several known ids in one history walk per batch. Keep each
+/// id's independent grep and ownership test, and keep Git's evidence order.
+pub(super) fn commits_matching_ids(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+    ids: &BTreeSet<String>,
+    scope: &[&str],
+    max_count: usize,
+) -> Result<BTreeMap<String, Vec<String>>, OrbitError> {
+    // Bound the regex and retained Git output for an unusually large backlog.
+    const IDS_PER_WALK: usize = 32;
+    let ids = ids.iter().collect::<Vec<_>>();
+    let mut by_id = BTreeMap::<String, Vec<String>>::new();
+    for batch in ids.chunks(IDS_PER_WALK) {
+        let alternatives = batch
+            .iter()
+            .map(|id| escape_extended_regex(id))
+            .collect::<Vec<_>>();
+        let grep = delivery_grep(&format!("({})", alternatives.join("|")), "[^][]");
+        let per_id = RegexSet::new(
+            alternatives
+                .iter()
+                .map(|id| format!("(?m:{})", delivery_grep(id, r"[^\[\]\n]"))),
+        )
+        .map_err(|error| {
+            OrbitError::Execution(format!("compile delivery marker lookup: {error}"))
+        })?;
+        let history = matching_messages(process_env, repo_root, &grep, scope)?;
+        if !history.is_empty() && !history.ends_with('\0') {
+            return Err(OrbitError::Execution(
+                "incomplete Git delivery history".into(),
+            ));
+        }
+        let mut fields = history.split_terminator('\0');
+        while let Some((sha, message)) = fields.next().zip(fields.next()) {
+            // A message selected for one id might name another in a form
+            // that its own Git grep would skip. Retest each id independently.
+            let matches = per_id.matches(message);
+            visit_owned_delivery_tokens(message, |token| {
+                if let Ok(index) = batch.binary_search_by(|id| id.as_str().cmp(token))
+                    && matches.matched(index)
+                {
+                    let commits = by_id.entry(token.to_string()).or_default();
+                    if commits.len() < max_count && commits.last().is_none_or(|last| last != sha) {
+                        commits.push(sha.to_string());
+                    }
+                }
+            });
+        }
+    }
+    Ok(by_id)
+}
+
+fn delivery_grep(escaped_id: &str, list_item: &str) -> String {
     // Anchor the comma-list alternative inside brackets: an id is a list
     // member only between `[` and the matching `]`, with no other `[` in
     // between (each `[` opens its own candidate, as in `delivery_markers`),
     // never in prose such as `Related work: ORB-111, ORB-222, ORB-333`.
-    let grep =
-        format!("--grep=\\[([^][]*, ?)?{escaped_id}(, ?[^][]*)?\\]|^Orbit-Task: {escaped_id}$");
+    format!(r"\[({list_item}*, ?)?{escaped_id}(, ?{list_item}*)?\]|^Orbit-Task: {escaped_id}$")
+}
+
+fn matching_messages(
+    process_env: &orbit_common::Env,
+    repo_root: &Path,
+    grep: &str,
+    scope: &[&str],
+) -> Result<String, OrbitError> {
+    let grep = format!("--grep={grep}");
     let mut args = vec![
         "log",
         "--no-color",
@@ -58,21 +136,7 @@ pub(super) fn commits_matching(
     // subjects. Keep messages paired with their SHAs using NUL separators,
     // then apply the shared ownership parser before counting matches. Passing
     // --max-count to Git would let newer quotes hide an older owned delivery.
-    let history = git_output(process_env, repo_root, &args)?;
-    let mut fields = history.split('\0');
-    Ok(
-        std::iter::from_fn(|| Some((fields.next()?, fields.next()?)))
-            .filter(|(_, message)| {
-                let mut owned = false;
-                // The caller already knows the task id. Keep accepting ids
-                // that the conservative marker-discovery grammar would omit.
-                visit_owned_delivery_tokens(message, |token| owned |= token == id);
-                owned
-            })
-            .take(max_count.unwrap_or(usize::MAX))
-            .map(|(sha, _)| sha.to_string())
-            .collect(),
-    )
+    git_output(process_env, repo_root, &args)
 }
 
 /// Whether any commit reachable from `from` carries `marker`.

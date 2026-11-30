@@ -177,6 +177,7 @@ pub(crate) fn git_run(
     args: &[&str],
 ) -> Result<GitOutcome, OrbitError> {
     let timeout_ms = command_timeout(args)?;
+    tracing::trace!(target: "orbit.engine.git", "run Git command");
     let result = run_process(
         process_env,
         &git_request(process_env, current_dir, args, timeout_ms),
