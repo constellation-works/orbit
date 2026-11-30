@@ -228,14 +228,23 @@ export function replicaPanel(host, workspaceId, ownerMachineId, register, confli
     const again = fleetButton(state.reading ? 'Checking…' : 'Check again', `Read the readiness report from ${host.name} again`, read);
     again.disabled = Boolean(state.reading);
     const nodes = [];
-    if (state.payload) nodes.push(readinessReport(state.payload), again, pullStart(host, workspaceId, host.machine_id && workspaceId ? (state.payload.pull_selector || selector) : '', register, conflict));
-    else if (state.error) {
+    if (state.payload) {
+      nodes.push(readinessReport(state.payload), again);
+      // The replica drawer's Conflict section already explains why pulls are
+      // withheld; keep that note out of the Readiness section.
+      if (!conflict) {
+        const pullSelector = host.machine_id && workspaceId ? state.payload.pull_selector || selector : '';
+        nodes.push(pullStart(host, workspaceId, pullSelector, register));
+      }
+    } else if (state.error) {
       nodes.push(el('p', { class: 'fleet-membership-conflict', text: state.error.message || 'Readiness unavailable' }), again);
       // The target's own refusals say the controls cannot work for this
       // workspace, and its start would resolve the same binding and refuse it. A
       // route-missing 404 or a transient read failure says nothing about the
       // workspace, so those keep the fallback.
-      if (!PULL_WITHHELD_CODES.has(state.error.code)) nodes.push(pullStart(host, workspaceId, selector, register, conflict));
+      if (!PULL_WITHHELD_CODES.has(state.error.code) && !conflict) {
+        nodes.push(pullStart(host, workspaceId, selector, register));
+      }
     } else nodes.push(el('p', { class: 'muted', text: 'Reading readiness…' }));
     body.replaceChildren(...nodes);
   };
