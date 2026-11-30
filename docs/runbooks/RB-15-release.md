@@ -208,13 +208,17 @@ object, removing a root type constraint, and inserting a provably disjoint
 
    Review the result of every job. These jobs run after the tag exists, so they
    are not PR checks and cannot gate the release preparation PR; the four
-   required checks in step 6 are the merge gates on `agent-main`. Failures are
-   queued for asynchronous remediation by the `qa-sweep` auto-task. The desktop
-   jobs never block the CLI release, so a desktop failure does not hold steps 9
-   and 10 or the promotion. Promotion waits for the applicable CLI checks: every
-   bullet except the desktop one. On a prerelease tag the Homebrew tap update is
-   skipped by design, since `bump-homebrew-tap` runs only when `prerelease` is
-   `false`; that skipped result is expected, not a failure.
+   required checks in step 6 are the merge gates on `agent-main`. No sweep is
+   guaranteed to queue a failed job: `qa-sweep` validates recent changes by
+   hand, not CI results, and the `ci-failure-sweep` routine that files GitHub
+   Actions failures is seeded disabled and applies its own current-failure
+   rules. For each failed job, verify that an open repair task covers it, or
+   file one. The desktop jobs never block the CLI release, so a desktop failure
+   does not hold steps 9 and 10 or the promotion. Promotion waits for the
+   applicable CLI checks: every bullet except the desktop one. On a prerelease
+   tag the Homebrew tap update is skipped by design, since `bump-homebrew-tap`
+   runs only when `prerelease` is `false`; that skipped result is expected, not
+   a failure.
 
 9. **Publish npm manually** from the merged commit:
 

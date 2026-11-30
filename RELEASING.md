@@ -307,7 +307,7 @@ Nothing printed means `main` holds content the promoted commit lacks, usually a 
 
 `agent-main` may be ahead of `main` by development commits landed since the tag; that is expected. `main` never becomes an ancestor of `agent-main`: each promotion merge is a commit `agent-main` lacks, so an ancestry check cannot pass. The tree check above is what confirms `main`.
 
-The `agent-main` ruleset is a repository ruleset (Settings → Rules), not classic branch protection. It blocks deletion and merge commits and requires the `Check / Clippy / Test` and `Test shard 1/3`, `Test shard 2/3`, and `Test shard 3/3` checks before merge. The `qa-sweep` auto-task picks up CI failures. Read it with `gh api repos/constellation-works/orbit/rules/branches/agent-main`. If `agent-main` goes missing from origin, an admin restores it with `git push origin origin/main:refs/heads/agent-main` and checks the ruleset again.
+The `agent-main` ruleset is a repository ruleset (Settings → Rules), not classic branch protection. It blocks deletion and merge commits and requires the `Check / Clippy / Test` and `Test shard 1/3`, `Test shard 2/3`, and `Test shard 3/3` checks before merge. A failing required check blocks its PR and is fixed in that PR; `qa-sweep` validates recent changes by hand and does not triage CI results. Read it with `gh api repos/constellation-works/orbit/rules/branches/agent-main`. If `agent-main` goes missing from origin, an admin restores it with `git push origin origin/main:refs/heads/agent-main` and checks the ruleset again.
 
 ### 11. Mark the Orbit task done
 
