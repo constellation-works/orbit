@@ -70,7 +70,7 @@ const RUN_AUDITS: &[GroupedRow] = &[
 ];
 
 const RUN_MAINTENANCE: &[GroupedRow] = &[
-    ("cancel", "Cancel a pending or running job run"),
+    ("cancel", "Cancel a pending, running or retrying job run"),
     ("concurrency", "Retune a running drain's admission ceiling"),
     (
         "extend",

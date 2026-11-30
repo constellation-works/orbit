@@ -1,4 +1,4 @@
-Cancel a pending or running job run
+Cancel a pending, running or retrying job run
 
 Usage: orbit run cancel [OPTIONS] <RUN_ID>
 
@@ -29,7 +29,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Stops a pending or running run, releases its task reservations and marks it `cancelled`. Without --confirm it changes nothing. A finished run reports `already_terminal`. A cancelled task leaf returns its task to the backlog unless `--block`. Exits 1 if a stop cannot be confirmed.
+Stops a pending, running or retrying run, releases its task reservations and marks it `cancelled`. Without --confirm it changes nothing. A finished run reports `already_terminal`. A cancelled task leaf returns its task to the backlog unless `--block`. Exits 1 if a stop cannot be confirmed.
 
 A pull drain waits for launched leaves unless `--force`. What `--force` also stops: installed orbit-orchestrate skill `references/workflows-cancel-and-diagnose.md`.
 

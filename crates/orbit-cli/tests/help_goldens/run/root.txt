@@ -18,7 +18,7 @@ Audits:
   settlements-hydrate  Keep settled leaf run evidence from its follower (operator)
 
 Maintenance:
-  cancel               Cancel a pending or running job run
+  cancel               Cancel a pending, running or retrying job run
   concurrency          Retune a running drain's admission ceiling
   extend               Lengthen a running drain's window, and optionally retune it
   readiness            Explain why backlog tasks are waiting in auto-drain
