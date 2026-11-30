@@ -950,7 +950,10 @@ spec:
       holding `utility_warnings` finding naming the criterion and suggest a
       criterion requiring harness evidence instead. Single-host manual QA
       remains feasible. Do not hold a criterion that uses a harness or mock
-      instead of requiring the real multi-host interaction.
+      instead of requiring the real multi-host interaction. Do not hold a
+      criterion you type under **Post-deploy**: only the deployed build can
+      evidence it, so it is owed after deploy and holds no admission. A
+      distinct pre-delivery multi-host criterion stays held.
     - **Evidence reachability.** An implementing agent leaf runs on one host
       with only its granted authority. When a criterion requires owner-only or
       operator-only evidence the leaf cannot produce on its own host through
