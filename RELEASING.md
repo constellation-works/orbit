@@ -256,10 +256,10 @@ After release CI is green, promote the tagged commit to `main` through a pull re
 ```sh
 git fetch origin &&
 tag=v<X.Y.Z> &&
-release=$(git rev-parse --verify "refs/tags/$tag^{commit}") &&
+release=$(git rev-parse --verify "refs/tags/${tag}^{commit}") &&
 git merge-base --is-ancestor "$release" origin/agent-main &&
-test "$(git merge-tree --write-tree origin/main "$release" | head -n 1)" = "$(git rev-parse "$release^{tree}")" &&
-git push origin "$release:refs/heads/promote/$tag"
+test "$(git merge-tree --write-tree origin/main "$release" | head -n 1)" = "$(git rev-parse "${release}^{tree}")" &&
+git push origin "${release}:refs/heads/promote/${tag}"
 ```
 
 The gate checks that the release is on `agent-main`, and that merging `main` into the release yields exactly the release's tree. So `main` holds nothing the release lacks. `git merge-tree --write-tree` needs Git 2.38 or later.
@@ -284,7 +284,7 @@ git diff --quiet "$promoted" origin/main &&
 echo "promoted $promoted"
 ```
 
-`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/$tag^{commit}"`. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
+`origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
 
 Nothing printed means `main` holds content the promoted commit lacks, usually a hotfix that reached `main` after the gate ran or was never back-ported. Don't revert `main` or force-push either branch. Back-port the hotfix to `agent-main` ([hotfix flow](#hotfix-flow), step 4). The next promotion's gate refuses until that lands.
 
