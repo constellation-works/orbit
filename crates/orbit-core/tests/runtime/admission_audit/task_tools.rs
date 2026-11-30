@@ -776,6 +776,7 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         for file in files {
             index.add_path(std::path::Path::new(file)).expect("stage");
         }
+        index.write().expect("write index");
         let tree = repo
             .find_tree(index.write_tree().expect("write tree"))
             .expect("tree");
@@ -796,16 +797,45 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         std::fs::write(full, b"// fixture\n").expect("write");
     };
     write("src/main.rs");
-    let old = commit(&["src/main.rs"], "refs/heads/main", &[]);
+    write("becomes_file/child.rs");
+    write("becomes_dir");
+    let old = commit(
+        &["src/main.rs", "becomes_file/child.rs", "becomes_dir"],
+        "refs/heads/main",
+        &[],
+    );
     repo.set_head("refs/heads/main").expect("head");
     let old_commit = repo.find_commit(old).expect("old commit");
+    std::fs::remove_dir_all(repo_root.join("becomes_file")).expect("remove old directory");
+    std::fs::remove_file(repo_root.join("becomes_dir")).expect("remove old file");
+    let mut index = repo.index().expect("index");
+    index
+        .remove_path(std::path::Path::new("becomes_file/child.rs"))
+        .expect("remove old child");
+    index
+        .remove_path(std::path::Path::new("becomes_dir"))
+        .expect("remove old file");
+    index.write().expect("write index");
+    write("becomes_file");
+    write("becomes_dir/child.rs");
     write("crates/new/lib.rs");
     let base = commit(
-        &["src/main.rs", "crates/new/lib.rs"],
+        &[
+            "src/main.rs",
+            "crates/new/lib.rs",
+            "becomes_file",
+            "becomes_dir/child.rs",
+        ],
         "refs/remotes/origin/main",
         &[&old_commit],
     );
     std::fs::remove_dir_all(repo_root.join("crates")).expect("rewind the checkout");
+    std::fs::remove_file(repo_root.join("becomes_file")).expect("rewind file");
+    std::fs::remove_dir_all(repo_root.join("becomes_dir")).expect("rewind directory");
+    write("becomes_file/child.rs");
+    write("becomes_dir");
+    repo.reset(old_commit.as_object(), git2::ResetType::Mixed, None)
+        .expect("rewind index");
     write("src/unpushed.rs");
 
     let file = |selector: &str, allow: bool| {
@@ -823,6 +853,8 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         "file:crates/new/lib.rs",
         "dir:crates/new",
         "file:src/unpushed.rs",
+        "file:becomes_file",
+        "dir:becomes_dir",
     ] {
         let task = file(selector, false).unwrap_or_else(|e| panic!("`{selector}`: {e}"));
         assert_eq!(task["context_files"], json!([selector]));
@@ -836,12 +868,14 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         );
     }
     let task = file("file:src/main.rs", false).expect("add");
-    run_tool_as_operator(
-        &runtime,
-        "orbit.task.update",
-        json!({"id": task["id"], "context_files": ["dir:crates/new"]}),
-    )
-    .expect("update accepts a base-only dir");
+    for selector in ["file:becomes_file", "dir:becomes_dir", "dir:crates/new"] {
+        run_tool_as_operator(
+            &runtime,
+            "orbit.task.update",
+            json!({"id": task["id"], "context_files": [selector]}),
+        )
+        .expect("update accepts a base selector");
+    }
 
     for selector in ["file:crates/old/gone.rs", "dir:crates/old"] {
         let error = file(selector, false)
@@ -853,7 +887,11 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
             "{error}"
         );
     }
-    for selector in ["file:crates", "dir:crates/new/lib.rs"] {
+    for selector in [
+        "file:crates",
+        "dir:crates/new/lib.rs",
+        "dir:becomes_file/child.rs",
+    ] {
         for allow in [false, true] {
             let error = file(selector, allow)
                 .expect_err("wrong kind on add")

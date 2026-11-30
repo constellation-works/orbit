@@ -317,8 +317,12 @@ enum SelectorRejection {
         canonical: String,
         error: Box<OrbitError>,
     },
-    /// Malformed, unsupported kind, outside the workspace, or the wrong
-    /// target kind: never relaxed.
+    /// Existing anchor with a different kind, potentially stale relative to the base.
+    WrongKind {
+        canonical: String,
+        error: Box<OrbitError>,
+    },
+    /// Malformed, unsupported kind or outside the workspace: never relaxed.
     Invalid(OrbitError),
 }
 
@@ -326,6 +330,7 @@ impl SelectorRejection {
     fn into_error(self) -> OrbitError {
         match self {
             Self::Missing { error, .. } => *error,
+            Self::WrongKind { error, .. } => *error,
             Self::Invalid(error) => error,
         }
     }
@@ -429,8 +434,8 @@ fn missing_file_has_parent(selector: &str, roots: &ContextSelectorRoots) -> bool
 /// A worktree that finds the anchor with the wrong kind outranks a registered
 /// checkout that merely lacks it, so the relaxation cannot wave through a
 /// selector the caller's own checkout contradicts. The fetched base tip answers
-/// last: the owner checkout may lag `origin/<base>`, so a path that exists
-/// there is not dead.
+/// last for missing or wrong-kind anchors: the owner checkout may lag
+/// `origin/<base>`, where a path can exist or have a different kind.
 fn ensure_selector_resolves(
     entry: &str,
     roots: &ContextSelectorRoots,
@@ -452,7 +457,9 @@ fn ensure_selector_resolves(
             Some(worktree) => {
                 resolve_selector_in(entry, trimmed, worktree).map_err(|worktree_failure| {
                     match worktree_failure {
-                        SelectorRejection::Invalid(_) => worktree_failure,
+                        SelectorRejection::Invalid(_) | SelectorRejection::WrongKind { .. } => {
+                            worktree_failure
+                        }
                         SelectorRejection::Missing { .. } => registered_failure,
                     }
                 })
@@ -473,6 +480,18 @@ fn ensure_selector_resolves(
                     format!("selector `{entry}` does not match the target's file/directory kind"),
                 ))),
                 None => Err(SelectorRejection::Missing { canonical, error }),
+            }
+        }
+        Err(SelectorRejection::WrongKind { canonical, error }) => {
+            let expected = if canonical.starts_with("dir:") {
+                TreeEntryKind::Dir
+            } else {
+                TreeEntryKind::File
+            };
+            if roots.base_entry_kind(&canonical) == Some(expected) {
+                Ok(())
+            } else {
+                Err(SelectorRejection::WrongKind { canonical, error })
             }
         }
         other => other,
@@ -521,9 +540,12 @@ fn resolve_selector_in(
     };
 
     if !matches_target_kind {
-        return Err(SelectorRejection::Invalid(OrbitError::InvalidInput(
-            format!("selector `{entry}` does not match the target's file/directory kind"),
-        )));
+        return Err(SelectorRejection::WrongKind {
+            canonical,
+            error: Box::new(OrbitError::InvalidInput(format!(
+                "selector `{entry}` does not match the target's file/directory kind"
+            ))),
+        });
     }
 
     Ok(())
