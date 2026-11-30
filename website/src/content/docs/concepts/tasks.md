@@ -116,12 +116,13 @@ move as a `forced` history event whose note names the human-crew bypass.
 
 Two limits stay in force. Leaving `done` or `archived` still needs `--force`,
 and agents and MCP callers keep the transition rules on these tasks. Only an
-operator can set `done` on one. A non-terminal local run that owns the task
-still refuses the move: the ownership check runs before the human-crew bypass,
-so stop the run first or retry with `--force`. In the dashboard the refused
-move offers a force confirmation and retries with force only if accepted; the
-forced retry records a normal `forced` event, without the human-crew bypass
-note.
+operator can set `done` on one. For a target other than `done`, a non-terminal
+local run that owns the task can refuse the ordinary move; an operator can
+retry it with `--force`. In the dashboard, accepting the force confirmation
+retries that move and records a normal `forced` event, without the human-crew
+bypass note. Completion to `done` has a separate guard: even with `--force`,
+Orbit refuses while a linked run or recorded child has a verified live owner.
+Stop that owner before completing.
 
 ## Dependencies and relations
 

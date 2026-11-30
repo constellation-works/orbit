@@ -344,11 +344,12 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--status` on a task assigned to a human crew takes any status directly,
   with no plan, evidence or review and no `--force`; task history records it
   as a human-crew bypass. Such a task needs `--force` only to leave `done` or
-  `archived`, unless a non-terminal local run owns it: the ownership check
-  runs before the bypass and refuses the move as `force_overridable`, so stop
-  the run first or retry with `--force`. The dashboard asks for confirmation
-  before retrying a refused move with force; the forced retry records a normal
-  `forced` event, without the human-crew bypass note.
+  `archived`. For a target other than `done`, a run-owned refusal can be
+  retried with `--force`; the dashboard asks before retrying. That retry
+  records a normal `forced` event, without the human-crew bypass note.
+  Completion to `done` has a separate guard: even with `--force`, it is
+  refused while a linked run or recorded child has a verified live owner.
+  Stop that owner before completing.
 - `--force` applies `--status` even when the task lifecycle refuses the
   transition (for example reopening a `done` task). It is a human-operator
   override, recorded in task history as `forced`; `orbit.task.update` refuses
