@@ -12,12 +12,8 @@ use crate::workflow::PROVIDER_LIMIT_MARKER;
 /// `OrbitError` variant's `Display` rendering in `orbit-common`; the
 /// auto-fix marker identifies a held stop recorded by the pipeline worker,
 /// as does the stale-base marker for a `delivery_stale_branch` worktree
-/// setup refusal whose audit row carries no typed code. The task-pilot
-/// codes are the wire names of `TaskPilotRefusalCode` in `orbit-common`,
-/// which renders them as the message prefix; that crate's test pins every
-/// variant here.
-/// Matching is lowercase substring, so a wrapped/prefixed message still
-/// classifies.
+/// setup refusal whose audit row carries no typed code. Matching is lowercase
+/// substring, so a wrapped/prefixed message still classifies.
 const EXPECTED_FAILURE_MARKERS: &[&str] = &[
     "invalid input",
     "not found",
@@ -32,6 +28,14 @@ const EXPECTED_FAILURE_MARKERS: &[&str] = &[
     "companion not installed",
     "auto_fix_stopped:",
     "worktree setup refusing stale base:",
+];
+
+/// Wire names of `TaskPilotRefusalCode` in `orbit-common`, which renders a
+/// refusal as the message prefix `{code}: {message}`; that crate's test pins
+/// every variant here. Unlike the markers above these match only at the start
+/// of the message: a code quoted inside another failure's text, such as a
+/// plugin's stderr, does not make that failure a documented refusal.
+const TASK_PILOT_REFUSAL_CODES: &[&str] = &[
     "task_pilot_unsupported_status",
     "task_pilot_human_crew",
     "task_pilot_already_running",
@@ -106,10 +110,22 @@ pub fn classify_failure(
     if EXPECTED_FAILURE_MARKERS
         .iter()
         .any(|marker| message.contains(marker))
+        || is_task_pilot_refusal(&message)
     {
         return FailureClass::Expected;
     }
     FailureClass::Unexpected
+}
+
+/// True when the message is a typed task-pilot refusal as the primary error:
+/// it begins with a refusal code and the `: ` separator the error renders.
+fn is_task_pilot_refusal(message: &str) -> bool {
+    let message = message.trim_start();
+    TASK_PILOT_REFUSAL_CODES.iter().any(|code| {
+        message
+            .strip_prefix(code)
+            .is_some_and(|rest| rest.starts_with(':'))
+    })
 }
 
 // Audit rows retain the action and message, but not the typed refusal. Match
