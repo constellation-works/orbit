@@ -120,7 +120,7 @@
 .fleet-tabs:is([data-fit="short"], [data-fit="min"]) .fleet-tab-long,
 .fleet-tabs[data-fit="min"] .fleet-tab-count.plain { display: none; }
 .fleet-tabs[data-fit="min"] .subtab { padding-inline: var(--space-8); }
-.fleet-tabs .subtab[data-reveal]:is(:hover, :focus)::after { content: attr(data-reveal); position: fixed; top: var(--fleet-reveal-top); right: var(--fleet-reveal-right); z-index: 20; max-width: calc(100vw - 2 * var(--space-8)); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: normal; pointer-events: none; }
+.fleet-tabs .subtab[data-reveal]:not([data-reveal-dismissed]):is(:hover, :focus)::after { content: attr(data-reveal); position: fixed; top: var(--fleet-reveal-top); right: var(--fleet-reveal-right); z-index: 20; max-width: calc(100vw - 2 * var(--space-8)); padding: var(--space-4) var(--space-8); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-control); color: var(--fg-soft); font: 400 var(--text-sm)/1.4 var(--font-sans); white-space: normal; pointer-events: none; }
 .fleet-panel { display: grid; gap: var(--space-24); min-width: 0; }
 .fleet-down-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-8); padding: var(--space-8) var(--space-12); border: 1px solid var(--danger-line); border-radius: var(--radius); background: var(--danger-wash); color: var(--fg-soft); font-size: var(--text-sm); }
 .fleet-down-lead { color: var(--danger-fg); font-weight: 500; }
