@@ -445,23 +445,6 @@ STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and 
 
 At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
 
-## Rustfmt's order within STD-12@6 §R27 group 1
-
-**Recorded:** 2026-11-29 · [ORB-30772]
-
-### Context
-
-`STD-12@6 §R27` lists group 1's external imports as `std`, `core`, `alloc`, then other crates. The canon amendment to STD-12@7 at commit `9982422` changes that parenthetical to follow rustfmt's sort. Orbit has not yet re-pinned the vendored standard.
-
-### Decision
-
-Orbit follows rustfmt's alphabetical sort within the group 1 run, as the source-style fixer, the R27 guard and `cargo fmt --check` already do. Daniel settled the canon change in the 0-chief chat on 2026-11-29: “Yes, amend to v7”, then “Commit v7”. This deviation retires when Orbit re-pins STD-12 to v7, and that re-pin change deletes this entry.
-
-### Consequences
-
-- Until the re-pin, reviewers read this entry alongside the vendored v6 ordering to understand the order the fixer and checks enforce.
-- Cost: the temporary mismatch between the vendored rule and Orbit's formatter order remains documented until the re-pin.
-
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`

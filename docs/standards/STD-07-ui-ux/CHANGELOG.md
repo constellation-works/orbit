@@ -26,3 +26,4 @@ Version history of [STD-07](STD-07.md). Adopting repos pin the `version:` in its
 - **Editorial (2026-11-27, version unchanged):** existing lines in `why.md` and `CHANGELOG.md` that quoted a person's chat words now record them as facts (the role or owner, the date, the decision), with the raw words kept in the scribe entries and tasks (scribe standard-29).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **Editorial (2026-11-29, version unchanged):** frontmatter `summary` double-quoted so the block parses as YAML; the words are unchanged.
+- **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).

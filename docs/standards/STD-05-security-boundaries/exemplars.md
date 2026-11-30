@@ -13,17 +13,17 @@ Paths are relative to `codebases/orbit/`.
 - R7 — `crates/orbit-exec/src/path_identity.rs#create_write_root`; `crates/orbit-common/src/fs/io/private.rs#open_read_only_no_follow`; `crates/orbit-exec/src/linux_sandbox/write_grants.rs#inspect_host_owned_anchor` (refuses a symlinked anchor).
 - R8 — `crates/orbit-common/src/fs/io/private.rs#create_private_dir_all` and `#create_new_private_file` (`PRIVATE_FILE_MODE`, `PRIVATE_DIR_MODE`); `crates/orbit-common/src/storage/sqlite/connection.rs#open_private`.
 - R9 — `crates/orbit-common/src/storage/sqlite/connection.rs#open_private` (repairs existing files to owner-only, `SQLITE_OPEN_NOFOLLOW`); `crates/orbit-common/src/storage/sqlite/hardening.rs#validated_sqlite_path`; `crates/orbit-core/src/app/doctor/permission.rs#state_directory_permissions_row` and `#repair_state_directory_permissions` (group- or world-writable state directory check and repair).
-- R10 — `crates/orbit-common/src/security/child_env.rs#allowlisted_child_env_from` (`AGENT_SUBPROCESS_BASELINE_VARS`); `docs/principles/data-handling.md#Credentials and secrets`.
+- R10 — `crates/orbit-common/src/security/child_env.rs#allowlisted_child_env_from` (`AGENT_SUBPROCESS_BASELINE_VARS`); `docs/principles/02-data-handling.md#Credentials and secrets`.
 - R11 — `crates/orbit-common/src/security/child_env.rs#is_privilege_bearing_orbit_name`.
 - R12 — `crates/orbit-tools/src/plugin/callback/session.rs#PLUGIN_CALLBACK_FD` (the credential travels as an inherited descriptor, not argv or env).
 - R13 — `crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs#policy_for_action` and `#is_covered_mutating_action`; `docs/design/auditability/specs/artifact-redaction.md`.
 - R14 — `crates/orbit-common/src/security/redaction/env.rs#redact_sensitive_env_text` and `#is_redactable_value`.
-- R15 — `docs/principles/positioning.md#Non-negotiables`; `docs/principles/data-handling.md#Credentials and secrets`.
+- R15 — `docs/principles/01-positioning.md#Non-negotiables`; `docs/principles/02-data-handling.md#Credentials and secrets`.
 - R16 — `crates/orbit-web/src/api/origin.rs#require_localhost_origin` (gate 1, `Host`).
 - R17 — `crates/orbit-web/src/api/origin.rs#require_localhost_origin` (gate 2, `Origin`) and `#localhost_origin_matches_authority`.
 - R18 — `crates/orbit-mcp/src/listener.rs#serve_connection` (first-byte peek) and the module doc.
 - R19 — `crates/orbit-mcp/src/listener.rs#ensure_bind_allowed` (`ListenerExposure`); `docs/design/remote-access/4_decisions.md`.
-- R20 — `docs/principles/data-handling.md#What leaves the machine`; `docs/principles/positioning.md#What Orbit is NOT for`.
+- R20 — `docs/principles/02-data-handling.md#What leaves the machine`; `docs/principles/01-positioning.md#What Orbit is NOT for`.
 - R21 — `crates/orbit-runtime/src/plugin/host.rs#digest_mismatch_diagnostic`; `crates/orbit-tools/src/plugin/loader/load.rs` (`manifest_digest` computed from the bytes read); `docs/design/plugins/1_scope.md`.
 - R22 — `crates/orbit-runtime/src/plugin/host.rs` (module doc: a colliding namespace is registered inactive); `crates/orbit-runtime/src/plugin/discovery.rs#host_plugin_registry`.
 - R23 — `.github/workflows/ci.yml` (actions pinned by SHA; `CARGO_DENY_LINUX_SHA256` checked with `sha256sum -c`); `deny.toml#[sources]`; `crates/orbit-common/src/security/release.rs#verify_checksum_signature`.
