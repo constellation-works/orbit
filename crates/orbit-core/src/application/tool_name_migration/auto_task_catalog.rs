@@ -6,7 +6,9 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_common::security::release::sha256_hex;
-use orbit_types::tool::{family_action_tool_names, is_tool_family_operation};
+use orbit_types::tool::{
+    family_action_tool_names, is_tool_family_operation, tool_requirement_name,
+};
 use std::fs;
 use std::path::Path;
 
@@ -62,17 +64,21 @@ pub(super) fn rewrite_yaml_keyed_list(
     rewritten
 }
 
-/// Replace each operation name on `line` that stands as a whole list item:
-/// after `-`, `[` or `,` and before `,`, `]`, `#` or the line end, optionally
-/// quoted.
-fn rewrite_line_tool_names(line: &str) -> String {
-    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+/// Rewrite each whole list item on `line` that `map` changes. An item is a
+/// token after `-`, `[` or `,` and before `,`, `]`, `#` or the line end,
+/// optionally quoted. `token_len` gives the byte length of the token at the
+/// start of its argument. `map` sees only items and returns the replacement,
+/// or `None` to keep the token. Every other byte is copied as it is.
+pub(super) fn rewrite_yaml_list_item_tokens(
+    line: &str,
+    token_len: impl Fn(&str) -> usize,
+    mut map: impl FnMut(&str) -> Option<String>,
+) -> String {
     let mut rewritten = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(start) = rest.find(is_name_char) {
+    while let Some(start) = rest.find(is_tool_name_char) {
         let (before, tail) = rest.split_at(start);
-        let end = tail.find(|c: char| !is_name_char(c)).unwrap_or(tail.len());
-        let (token, after) = tail.split_at(end);
+        let (token, after) = tail.split_at(token_len(tail));
         rewritten.push_str(before);
         let opened = rewritten
             .trim_end()
@@ -85,15 +91,29 @@ fn rewrite_line_tool_names(line: &str) -> String {
             .chars()
             .next()
             .is_none_or(|next| matches!(next, ',' | ']' | '#' | '\n' | '\r'));
-        if opened && closed && is_tool_family_operation(token) {
-            rewritten.push_str(&orbit_types::tool::tool_requirement_name(token));
-        } else {
-            rewritten.push_str(token);
-        }
+        let replacement = if opened && closed { map(token) } else { None };
+        rewritten.push_str(replacement.as_deref().unwrap_or(token));
         rest = after;
     }
     rewritten.push_str(rest);
     rewritten
+}
+
+/// The byte length of the plain tool-name token at the start of `text`.
+pub(super) fn tool_name_len(text: &str) -> usize {
+    text.find(|c: char| !is_tool_name_char(c))
+        .unwrap_or(text.len())
+}
+
+fn is_tool_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '.'
+}
+
+/// Replace each operation name on `line` that stands as a whole list item.
+fn rewrite_line_tool_names(line: &str) -> String {
+    rewrite_yaml_list_item_tokens(line, tool_name_len, |token| {
+        is_tool_family_operation(token).then(|| tool_requirement_name(token).into_owned())
+    })
 }
 
 /// Rewrite one auto-task definition file whose `template.required_tools`

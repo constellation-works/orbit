@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::ToolNameRewrite;
-use super::auto_task_catalog::rewrite_yaml_keyed_list;
+use super::auto_task_catalog::{
+    rewrite_yaml_keyed_list, rewrite_yaml_list_item_tokens, tool_name_len,
+};
 use super::plugin_manifest::plugin_manifest_tool_rewrite;
 
 /// Bound compatibility work for writes made before originals were retained.
@@ -121,44 +123,25 @@ fn reverse_yaml_list_tool_names(
 /// Offer each known family-action list item for reversal, with the same item
 /// boundaries as the forward rewrite. Prose and other tokens stay untouched.
 fn reverse_line_tool_names(line: &str, reverse: &mut impl FnMut() -> bool) -> String {
-    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
-    let is_action_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let mut rewritten = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(start) = rest.find(is_name_char) {
-        let (before, tail) = rest.split_at(start);
-        let name_end = tail.find(|c: char| !is_name_char(c)).unwrap_or(tail.len());
-        let mut end = name_end;
-        if tail[name_end..].starts_with(':') {
-            let action = &tail[name_end + 1..];
-            let action_len = action
-                .find(|c: char| !is_action_char(c))
-                .unwrap_or(action.len());
-            if action_len > 0 {
-                end = name_end + 1 + action_len;
-            }
-        }
-        let (token, after) = tail.split_at(end);
-        rewritten.push_str(before);
-        let opened = rewritten
-            .trim_end()
-            .trim_end_matches(['"', '\''])
-            .trim_end()
-            .ends_with(['-', '[', ',']);
-        let closed = after
-            .trim_start_matches(['"', '\''])
-            .trim_start()
-            .chars()
-            .next()
-            .is_none_or(|next| matches!(next, ',' | ']' | '#' | '\n' | '\r'));
+    rewrite_yaml_list_item_tokens(line, family_action_len, |token| {
         let old = pre_family_tool_name(token);
-        if opened && closed && old != token && reverse() {
-            rewritten.push_str(old);
-        } else {
-            rewritten.push_str(token);
-        }
-        rest = after;
+        (old != token && reverse()).then(|| old.to_string())
+    })
+}
+
+/// The byte length of a family action such as `orbit.task.artifact:put`: the
+/// name, extended across its colon only when a nonempty action follows.
+fn family_action_len(tail: &str) -> usize {
+    let name_end = tool_name_len(tail);
+    let Some(action) = tail[name_end..].strip_prefix(':') else {
+        return name_end;
+    };
+    let action_len = action
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(action.len());
+    if action_len > 0 {
+        name_end + 1 + action_len
+    } else {
+        name_end
     }
-    rewritten.push_str(rest);
-    rewritten
 }
