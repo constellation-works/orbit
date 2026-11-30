@@ -175,3 +175,32 @@ on the host is skipped, not created.
 For a non-default cache location, pass it through `[execution.env].pass`; to
 change what a worker may write, change the activity's filesystem profile, not
 the executor. Dry-run a path with `orbit doctor fs-access <profile> <path>`.
+
+`$CARGO_HOME/advisory-dbs` stays read-only: only `registry`, `git` and the
+two `.package-cache*` locks are writable. A bare `cargo deny check` therefore
+locks the default database and fails inside every sandboxed worker with an
+exclusive-lock error on `$CARGO_HOME/advisory-dbs/db.lock`.
+
+For a profile that already grants some write, dispatch creates a per-run
+writable directory under the run's scratch dir and injects `CARGO_DENY_DB_PATH`
+pointing at it. A read-only profile (`reviewer`, `pure_compute`) receives no
+injection, so a deny check there still fails closed.
+
+cargo-deny never reads `CARGO_DENY_DB_PATH` itself: the repository's deny
+runner must write its value into `[advisories] db-path` of a temporary config
+passed with `--config`. When the variable is unset (unsandboxed runs, CI),
+fall back to another writable directory, for example under `target/`, instead
+of the default cache:
+
+```bash
+db_path="${CARGO_DENY_DB_PATH:-$PWD/target/cargo-deny-advisory-db}"
+mkdir -p "$db_path"
+tmp_cfg="$(mktemp -d)/deny.toml"
+DB_PATH="$db_path" awk '
+  /^\[advisories\]/ { print; print "db-path = \"" ENVIRON["DB_PATH"] "\""; in_advisories = 1; next }
+  /^\[/ { in_advisories = 0 }
+  in_advisories && /^[[:space:]]*db-path[[:space:]]*=/ { next }
+  { print }
+' deny.toml > "$tmp_cfg"
+cargo deny --config "$tmp_cfg" check
+```
