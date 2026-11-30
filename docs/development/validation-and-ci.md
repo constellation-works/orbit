@@ -70,7 +70,8 @@ asks for it. Keep the brief's evidence artifacts and execution summary.
   intact saved source fixtures for revisions missing from shallow Git history and
   recomputes the revisions available locally. Substituted fixtures cannot reproduce
   the original digest: shallow checks compare their record, fixture and marker
-  against a committed integration ref (or HEAD without one). A mismatch reports
+  against a committed integration ref (or HEAD without one). Removing such a
+  record, fixture or marker also fails. A mismatch reports
   the historical revision to fetch. This comparison does not independently verify
   the baseline itself; full history is needed for that.
   The QA inventory uses `--check --static`

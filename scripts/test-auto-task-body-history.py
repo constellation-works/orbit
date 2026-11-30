@@ -432,6 +432,73 @@ template:
         self.assertIn("make historical revision", failure.stderr)
         self.assertEqual(tuple(path.read_bytes() for path in paths), corrected)
 
+    def shallow_substituted_clone(self, name):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / name
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        paths = (
+            clone / ASSETS / "body-history.json",
+            clone / SOURCES,
+            clone / SOURCES.with_name("substituted.json"),
+        )
+        self.run_generator("--check", root=clone)
+        return revision, clone, paths
+
+    def test_shallow_check_rejects_removed_substituted_entries(self):
+        revision, clone, paths = self.shallow_substituted_clone("shallow-removed")
+        history_path, sources_path, marker_path = paths
+        original = tuple(path.read_bytes() for path in paths)
+
+        def write(path, value):
+            path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+        # Drop the history entry, the source fixture and the marker together.
+        history = json.loads(original[0])
+        history["example"] = [e for e in history["example"] if e["revision"] != revision]
+        write(history_path, history)
+        sources = json.loads(original[1])
+        del sources["example"][revision]
+        write(sources_path, sources)
+        write(marker_path, {})
+        removed = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), removed)
+
+        # Dropping only the marker and regenerating from the redacted fixture
+        # changes the recognized digest; the check must still reject it.
+        for path, content in zip(paths, original):
+            path.write_bytes(content)
+        write(marker_path, {})
+        self.run_generator(root=clone)
+        regenerated = json.loads(history_path.read_text())["example"]
+        self.assertNotEqual(regenerated, json.loads(original[0])["example"])
+        remarked = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("substitution marker", failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), remarked)
+
+        # Restoring the committed bytes validates again.
+        for path, content in zip(paths, original):
+            path.write_bytes(content)
+        self.run_generator("--check", root=clone)
+
+    def test_full_history_regenerates_removed_substituted_entries(self):
+        revision = self.create_substituted_history()
+        paths = (self.history, self.sources, self.substituted)
+        original = tuple(path.read_bytes() for path in paths)
+        self.substituted.write_text("{}\n")
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
+        self.run_generator()
+        self.assertEqual(tuple(path.read_bytes() for path in paths), original)
+        self.assertIn(revision, json.loads(self.substituted.read_text())["example"])
+
     def test_substituted_baseline_is_read_from_one_commit_when_ref_advances(self):
         revision = self.create_substituted_history()
         clone = self.root.parent / "shallow-race"
