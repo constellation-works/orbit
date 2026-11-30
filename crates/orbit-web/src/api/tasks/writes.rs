@@ -441,8 +441,21 @@ fn parse_web_hold(value: Option<Value>) -> Result<Option<TaskHoldInput>, String>
     if value.as_object().is_some_and(serde_json::Map::is_empty) {
         return Ok(Some(TaskHoldInput::Release));
     }
-    let text: TaskHoldText = serde_json::from_value(value)
-        .map_err(|_| "hold requires reason and until, or an empty object to release".to_string())?;
+    let invalid = || "hold requires reason and until, or an empty object to release".to_string();
+    let (reason, until) = match value {
+        Value::Object(mut fields) if fields.len() == 2 => {
+            (fields.remove("reason"), fields.remove("until"))
+        }
+        Value::Array(fields) if fields.len() == 2 => {
+            let mut fields = fields.into_iter();
+            (fields.next(), fields.next())
+        }
+        _ => return Err(invalid()),
+    };
+    let (Some(Value::String(reason)), Some(Value::String(until))) = (reason, until) else {
+        return Err(invalid());
+    };
+    let text = TaskHoldText { reason, until };
     text.validate().map_err(|error| error.to_string())?;
     Ok(Some(TaskHoldInput::Set(text)))
 }

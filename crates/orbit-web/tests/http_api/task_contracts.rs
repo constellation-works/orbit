@@ -2520,3 +2520,38 @@ fn scheduled_task_patch_sets_clears_and_reports_actual_start() {
         },
     );
 }
+
+#[test]
+fn task_hold_validation_over_http() {
+    isolated("task_contracts::task_hold_validation_over_http", || {
+        let fixture = Fixture::new();
+        let server = fixture.server(true);
+        let task = seed_backlog_task(&fixture.runtime, "Hold validation");
+        for hold in [
+            json!({"reason": "waiting", "until": "tomorrow"}),
+            json!(["waiting", "tomorrow"]),
+        ] {
+            let response = patch_task(&server, &task.id, json!({"hold": hold}));
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = body_json(response);
+            assert_eq!(body["hold"]["reason"], "waiting");
+            assert_eq!(body["hold"]["until"], "tomorrow");
+        }
+        for hold in [
+            json!({"reason": "waiting"}),
+            json!({"reason": "waiting", "until": "tomorrow", "extra": true}),
+            json!({"reason": 1, "until": "tomorrow"}),
+            json!(["waiting"]),
+            json!({"reason": " ", "until": "tomorrow"}),
+            json!({"reason": "waiting\nnow", "until": "tomorrow"}),
+        ] {
+            assert_eq!(
+                patch_task(&server, &task.id, json!({"hold": hold})).status(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+        let released = patch_task(&server, &task.id, json!({"hold": {}}));
+        assert_eq!(released.status(), StatusCode::OK);
+        assert!(body_json(released)["hold"].is_null());
+    });
+}
