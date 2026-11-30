@@ -30,7 +30,7 @@ Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go
 - **[Ratchets first, and the surface boundary before the inside of core](#ratchets-first-and-the-surface-boundary-before-the-inside-of-core)** — Accepted.
 - **[A worker's routed tool calls get their own path in `Run`](#a-workers-routed-tool-calls-get-their-own-path-in-run)** — Accepted.
 - **[Composition routes the workspace before it opens](#composition-routes-the-workspace-before-it-opens)** — Accepted.
-- **[Apps sit in three tiers above a frame](#apps-sit-in-three-tiers-above-a-frame)** — Proposed.
+- **[Apps sit in three tiers above a frame](#apps-sit-in-three-tiers-above-a-frame)** — Accepted.
 
 ## Surfaces hold an opaque `Core` and call one `exec`
 
@@ -374,7 +374,7 @@ The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invo
 
 ## Apps sit in three tiers above a frame
 
-**Recorded:** 2026-11-30 · [ORB-31016] · proposed, not approved, not built
+**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; not built
 **Code anchors:** `crates/orbit-core/src/app/`, `scripts/check-dependency-direction.sh`, `scripts/check-architecture-ratchet.py`
 
 ### Context
@@ -541,7 +541,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 ## Task References
 
 - [ORB-28318] — carried the proposal to Daniel's approval.
-- [ORB-31016] — proposed the app tiers.
+- [ORB-31016] — designed the app tiers and carried them to the operator's approval.
 - [ORB-27886] — recorded the STD-02 deviations this restructure answers.
 - [ORB-28969] — adopted the STD-12 declaration and literal order gate with a shrinking root baseline.
 - [ORB-29039] — added the written module-order guard and review rules for remaining lint gaps.

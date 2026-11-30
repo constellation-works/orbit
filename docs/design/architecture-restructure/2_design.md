@@ -327,7 +327,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 ### App tiers
 
-**Status.** Proposed on 2026-11-30 [ORB-31016]. The operator has not approved it and none of it is built. It extends the declared order above; it replaces none of it.
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. None of it is built. It extends the declared order above; it replaces none of it.
 
 **Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside the chain, so nothing says which apps stand alone and which rely on others, and nothing stops two of them from naming each other. Measured at `2c351f203d`, in production code only:
 
@@ -385,7 +385,7 @@ Against that order, 20 pairs at 60 places point the wrong way. The largest are `
 
 **Limits.**
 
-- **The order is over whole app folders.** A core app's command files that compose higher apps and units count as wrong edges, and each needs one of the three removals. Splitting a core app into a machinery unit and an entry app would remove them at once. It is not proposed, for the reasons in the [decisions](4_decisions.md#apps-sit-in-three-tiers-above-a-frame).
+- **The order is over whole app folders.** A core app's command files that compose higher apps and units count as wrong edges, and each needs one of the three removals. Splitting a core app into a machinery unit and an entry app would remove them at once. It was not chosen, for the reasons in the [decisions](4_decisions.md#apps-sit-in-three-tiers-above-a-frame).
 - **A port lowers the count without untangling anything.** The task that removes an edge says which of the three ways it used.
 - **The counts are from one scan, not from the gate.** It used the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`. It does not follow a glob import or a name re-exported through a third module, so it undercounts there. The gate's own count replaces these figures when it lands.
 - **Test code is not covered**, as with the existing path checks.
@@ -483,7 +483,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
 | An app exposes `Command`, `Outcome`, `Error`, `exec`; its flows are private | private child modules; the map script checks each `app/<subject>/` has the four | visibility and `check-architecture-map.py` |
 | Apps and subsystem units follow one declared order | import rule per unit | `check-dependency-direction.sh` |
-| An app names only apps below it, and a leaf app and the frame name none (proposed, §5) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count until it is zero |
+| An app names only apps below it, and a leaf app and the frame name none (§5, not built) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count until it is zero |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
 | Only stores that own a database use SQLite | `rusqlite` in four manifests | crate edge |
@@ -561,7 +561,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 ## Task References
 
 - [ORB-28318] — carried this proposal to Daniel's approval.
-- [ORB-31016] — proposed the app tiers in §5.
+- [ORB-31016] — designed the app tiers in §5.
 - [ORB-28362] — added the ratchet check and its baseline; the first of the filed tasks (`orbit task list --tag architecture-restructure`).
 - [ORB-28364] — wrote the app and unit table.
 - [ORB-28365] — added the one environment capture in `main`.
