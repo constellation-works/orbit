@@ -45,6 +45,7 @@ use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::CrewCandidate;
 use crate::application::contracts::CrewPoolDraw;
 use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
@@ -177,7 +178,7 @@ pub(crate) fn draw_review_crew(
     implementers: &BTreeSet<String>,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<CrewPoolDraw, OrbitError> {
-    let gate = rt.provider_limit_gate(Utc::now());
+    let gate = task::provider_limit_gate(rt, Utc::now());
     let candidates = prefer(candidates, |candidate| {
         gate.limit_for(&candidate.crew).is_none()
     });

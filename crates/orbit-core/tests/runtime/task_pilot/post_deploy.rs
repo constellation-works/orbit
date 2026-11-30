@@ -6,10 +6,9 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskActivityUpdate;
@@ -814,7 +813,7 @@ fn attempt_completion(
             let request = FinalRecoveryRequest {
                 task_id: task.id.clone(),
                 run_id: task.job_run_id.clone().unwrap(),
-                observed: runtime.final_recovery_revision(&current)?,
+                observed: task::final_recovery_revision(runtime, &current)?,
                 repo_root: workspace.repo.clone(),
                 base_ref: "main".into(),
                 completion: FinalRecoveryCompletion::Done,
@@ -825,7 +824,7 @@ fn attempt_completion(
                 "evidence_commit": workspace.git(&["rev-parse", "HEAD"]),
                 "rationale": "Delivered on base.",
             });
-            let outcome = runtime.apply_final_recovery(&request, Some(&decision))?;
+            let outcome = task::apply_final_recovery(runtime, &request, Some(&decision))?;
             assert!(
                 matches!(
                     outcome,
@@ -953,7 +952,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     let request = FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: "jrun-terminal-owed-recovery".into(),
-        observed: workspace.runtime.final_recovery_revision(&current).unwrap(),
+        observed: task::final_recovery_revision(&workspace.runtime, &current).unwrap(),
         repo_root: workspace.repo.clone(),
         base_ref: "main".into(),
         completion: FinalRecoveryCompletion::Done,
@@ -964,10 +963,8 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         "evidence_commit": workspace.git(&["rev-parse", "HEAD"]),
         "rationale": "Delivered on base.",
     });
-    let outcome = workspace
-        .runtime
-        .apply_final_recovery(&request, Some(&decision))
-        .unwrap();
+    let outcome =
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap();
     assert!(
         matches!(outcome, FinalRecoveryOutcome::Refused { ref reason } if reason.contains("already done")),
         "{outcome:?}"
@@ -986,10 +983,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     assert!(history.iter().any(|entry| matches!(&entry.decision,
         Some(orbit_types::task::TaskDecision::FinalRecovery { run_id, .. }) if run_id == &request.run_id)));
     assert_eq!(
-        workspace
-            .runtime
-            .apply_final_recovery(&request, Some(&decision))
-            .unwrap(),
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap(),
         outcome
     );
 }

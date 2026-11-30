@@ -3,7 +3,8 @@
 //! task, and a human-acting runtime.
 
 use orbit_common::OrbitError;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
@@ -110,24 +111,23 @@ impl Fixture {
 
     /// Final recovery's `decision` on run `run_id` of the in-progress `task`.
     pub(super) fn final_recovery_of(&self, task: &str, run_id: &str, decision: Value) {
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(task).unwrap())
-            .unwrap();
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: task.to_string(),
-                    run_id: run_id.to_string(),
-                    observed,
-                    repo_root: self.repo.clone(),
-                    base_ref: "main".to_string(),
-                    completion: FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&decision),
-            )
-            .unwrap();
+        let observed =
+            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(task).unwrap())
+                .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: task.to_string(),
+                run_id: run_id.to_string(),
+                observed,
+                repo_root: self.repo.clone(),
+                base_ref: "main".to_string(),
+                completion: FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&decision),
+        )
+        .unwrap();
     }
 
     /// Start `task` and let final recovery escalate its failed run: one new

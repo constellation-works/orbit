@@ -6,7 +6,8 @@
 //! pull request's current head caused its current block.
 
 use orbit_common::OrbitError;
-use orbit_core::application::task::RecheckKind;
+use orbit_core::app::task;
+use orbit_core::app::task::RecheckKind;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, TaskPrForge,
 };
@@ -67,12 +68,12 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
         merged: Mutex::new(None),
     });
     fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
-    assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
     assert_eq!(fx.status(&task), "blocked");
 
     // The operator merges the PR outside Orbit.
     *forge.merged.lock().unwrap() = Some(merged_delivery(&task, "main"));
-    let settled = fx.runtime.recheck_blocked_tasks().unwrap();
+    let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
     assert_eq!(settled.len(), 1, "{settled:?}");
     assert_eq!(settled[0].task_id, task);
     assert_eq!(settled[0].kind, RecheckKind::ExternalMerge);
@@ -97,7 +98,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     );
 
     // Nothing is left to settle.
-    assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
 }
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -241,7 +242,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
             HEAD,
             "{storage:?}"
         );
-        let settled = fx.runtime.recheck_blocked_tasks().unwrap();
+        let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
         assert_eq!(settled.len(), 1, "{settled:?}");
         assert_eq!(settled[0].kind, RecheckKind::ChecksGreen);
         assert_eq!(fx.status(&task), "backlog");
@@ -295,7 +296,7 @@ fn a_block_that_base_red_history_did_not_cause_stays_blocked_with_green_checks()
         fx.update(json!({"id": escalated, "status": "backlog"}));
         fx.escalate(&escalated);
 
-        assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+        assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
         for task in [&earlier, &moved, &escalated] {
             assert_eq!(fx.status(task), "blocked", "{task}");
         }

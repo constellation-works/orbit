@@ -5,6 +5,7 @@ mod review_conflict;
 mod validation_repair;
 
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{DeliveryRefusal, JobRun, JobTargetType, source_repair_reservations};
@@ -1292,25 +1293,27 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         // Mark the resident recovery leaf requeued by final recovery, stop it as Failed,
         // and verify `owner_published_candidate` and `candidate_resume` on the successor run adopt it.
         let task2 = f2.runtime.get_task(&f2.task).unwrap();
-        let observed2 = f2.runtime.final_recovery_revision(&task2).unwrap();
-        let outcome = f2
-            .runtime
-            .apply_final_recovery(
-                &orbit_core::application::task::FinalRecoveryRequest {
-                    task_id: f2.task.clone(),
-                    run_id: id2.clone(),
-                    observed: observed2,
-                    repo_root: f2.repo.clone(),
-                    base_ref: "origin/main".into(),
-                    completion: orbit_core::application::task::FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({"decision": "requeue", "reason": "retry delivery on published resident leaf"})),
-            )
-            .unwrap();
+        let observed2 = task::final_recovery_revision(&f2.runtime, &task2).unwrap();
+        let outcome = task::apply_final_recovery(
+            &f2.runtime,
+            &orbit_core::app::task::FinalRecoveryRequest {
+                task_id: f2.task.clone(),
+                run_id: id2.clone(),
+                observed: observed2,
+                repo_root: f2.repo.clone(),
+                base_ref: "origin/main".into(),
+                completion: orbit_core::app::task::FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "requeue",
+                "reason": "retry delivery on published resident leaf",
+            })),
+        )
+        .unwrap();
         assert_eq!(
             outcome,
-            orbit_core::application::task::FinalRecoveryOutcome::Requeued
+            orbit_core::app::task::FinalRecoveryOutcome::Requeued
         );
         let mut run2 = orbit_core::app::run::show_job_run_observed(&f2.runtime, &id2).unwrap();
         run2.state = JobRunState::Failed;

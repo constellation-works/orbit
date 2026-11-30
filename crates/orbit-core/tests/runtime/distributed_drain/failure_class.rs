@@ -3,6 +3,7 @@
 //! release evidence; transient failures still release within a per-task budget.
 
 use orbit_core::app::run::JobRunCancelOutcome;
+use orbit_core::app::task;
 use orbit_core::unit::distributed::{
     FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PullCrewWindow,
 };
@@ -1344,9 +1345,7 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
         assert_eq!(settlement["Release"]["failure"]["class"], class);
         assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
         assert!(
-            pair.wire
-                .owner
-                .blocked_recovery_view(Utc::now())
+            task::blocked_recovery_view(&pair.wire.owner, Utc::now())
                 .unwrap()
                 .is_empty(),
             "operator prerequisites must not spend another recovery agent"
@@ -1432,10 +1431,13 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             "{class}: another drain gets unrelated work, never the held task: {other:#}"
         );
         assert_eq!(pair.owner_status(&task), "blocked");
-        pair.wire
-            .owner
-            .requeue_blocked_task(&task, "operator resolved the prerequisite", false)
-            .expect("operator requeues the held candidate");
+        task::requeue_blocked_task(
+            &pair.wire.owner,
+            &task,
+            "operator resolved the prerequisite",
+            false,
+        )
+        .expect("operator requeues the held candidate");
         let resumed = replay_pull(&pair, &format!("operator-requeued-{class}"), true);
         assert_eq!(resumed["receipt"]["claim"]["task_id"], task, "{resumed:#}");
     }
@@ -2765,9 +2767,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         "{settlement}"
     );
     assert!(
-        pair.wire
-            .owner
-            .blocked_recovery_view(Utc::now())
+        task::blocked_recovery_view(&pair.wire.owner, Utc::now())
             .unwrap()
             .is_empty(),
         "stale-branch hold must not spawn blocked recovery"

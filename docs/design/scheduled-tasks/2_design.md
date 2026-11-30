@@ -145,7 +145,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     claim's task (`review`) reaches `blocked`, `backlog`, `review`,
     `archived` and `rejected`, and `done` once the ordinary completion gates
     pass: completion evidence, owed post-deploy criteria, a stopped run and
-    applied mutation proposals. Requeue (`application/task/requeue/`) moves a
+    applied mutation proposals. Requeue (`app/task/requeue/`) moves a
     task to `backlog` only.
   - **Outside admission.** A human `orbit task update --status in-progress`
     is a manual transition, not a dispatch, and stays available.

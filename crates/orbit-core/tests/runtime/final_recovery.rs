@@ -340,18 +340,15 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(self.status(&task), "blocked");
-        let view = self
-            .runtime
-            .blocked_recovery_view(Utc::now())
+        let view = task::blocked_recovery_view(&self.runtime, Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task)
             .expect("blocked episode");
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(&task).unwrap())
-            .unwrap();
-        let episode = orbit_core::application::task::BlockedRecoveryInput {
+        let observed =
+            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(&task).unwrap())
+                .unwrap();
+        let episode = orbit_core::app::task::BlockedRecoveryInput {
             task_id: task.clone(),
             episode_key: view.episode.key(),
             block_source: "run_failed".to_string(),

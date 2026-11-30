@@ -29,6 +29,7 @@ use super::entry::{
     LockedTaskUpdate, StatusAuthority, TaskFieldWriter, TaskUpdateContext, task_field_writer,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{
     TaskAutomationPort, TaskEvolutionPort, TaskJobPort, TaskResidentPort, TaskReviewPort, TaskRow,
 };
@@ -373,7 +374,7 @@ impl OrbitRuntime {
             if let Some(complexity) = params.complexity {
                 preview.complexity = Some(complexity);
             }
-            self.authenticate_published_backlog_return(&preview)?
+            task::authenticate_published_backlog_return(self, &preview)?
         } else {
             None
         };

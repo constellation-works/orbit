@@ -2,9 +2,8 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::RunLifecycle;
@@ -87,21 +86,21 @@ fn requeued_publisher() -> Fixture {
     let recovery = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
-        observed: f.runtime.final_recovery_revision(&task).unwrap(),
+        observed: task::final_recovery_revision(&f.runtime, &task).unwrap(),
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
         completion: FinalRecoveryCompletion::Done,
         requeue_bound: Default::default(),
     };
     assert_eq!(
-        f.runtime
-            .apply_final_recovery(
-                &recovery,
-                Some(&json!({
-                    "decision": "requeue", "reason": "Completion wait expired with checks pending"
-                }))
-            )
-            .unwrap(),
+        task::apply_final_recovery(
+            &f.runtime,
+            &recovery,
+            Some(&json!({
+                "decision": "requeue", "reason": "Completion wait expired with checks pending"
+            }))
+        )
+        .unwrap(),
         FinalRecoveryOutcome::Requeued
     );
     f.source.state = JobRunState::Failed;

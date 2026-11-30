@@ -1,7 +1,6 @@
 //! Public lifecycle regression: publication, observation failure, requeue, adoption.
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::ReviewGate;
 use orbit_engine::{Dispatch, HostEnvironment, RunLifecycle};
 use orbit_types::workflow::{JobRun, PipelineState};
@@ -339,10 +338,8 @@ esac
 }
 
 pub(super) fn requeue(f: &mut Fixture) {
-    let observed = f
-        .runtime
-        .final_recovery_revision(&f.runtime.get_task(&f.task).unwrap())
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &f.runtime.get_task(&f.task).unwrap()).unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -359,9 +356,7 @@ pub(super) fn requeue(f: &mut Fixture) {
     std::thread::scope(|scope| {
         let apply = || {
             barrier.wait();
-            runtime
-                .apply_final_recovery(&request, Some(&output))
-                .unwrap()
+            task::apply_final_recovery(runtime, &request, Some(&output)).unwrap()
         };
         let first = scope.spawn(apply);
         let second = scope.spawn(apply);
@@ -369,9 +364,7 @@ pub(super) fn requeue(f: &mut Fixture) {
         assert_eq!(second.join().unwrap(), FinalRecoveryOutcome::Requeued);
     });
     assert_eq!(
-        f.runtime
-            .apply_final_recovery(&request, Some(&output))
-            .unwrap(),
+        task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap(),
         FinalRecoveryOutcome::Requeued,
         "lost reply replays the same durable decision"
     );

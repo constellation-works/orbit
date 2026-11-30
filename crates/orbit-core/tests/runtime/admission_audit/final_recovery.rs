@@ -2,10 +2,11 @@
 //! that keep an agent's proposal from overriding the base branch, the requeue
 //! bound, or a human.
 
-use orbit_core::application::task::{
+use orbit_core::app::task;
+use orbit_core::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
-    TaskAddParams, TaskUpdateParams,
 };
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -165,7 +166,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: runtime.final_recovery_revision(task).expect("observe task"),
+        observed: task::final_recovery_revision(runtime, task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -178,9 +179,7 @@ fn apply(
     request: &FinalRecoveryRequest,
     output: Value,
 ) -> FinalRecoveryOutcome {
-    runtime
-        .apply_final_recovery(request, Some(&output))
-        .expect("apply decision")
+    task::apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.
@@ -494,12 +493,12 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         ("no result", None),
     ] {
         let task = failed_task(&runtime, label);
-        let outcome = runtime
-            .apply_final_recovery(
-                &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
-                output.as_ref(),
-            )
-            .expect("apply malformed output");
+        let outcome = task::apply_final_recovery(
+            &runtime,
+            &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
+            output.as_ref(),
+        )
+        .expect("apply malformed output");
         assert_eq!(
             outcome,
             FinalRecoveryOutcome::Escalated { reason: None },
@@ -525,12 +524,9 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         }
     );
     assert_eq!(
-        runtime
-            .final_recovery_revision(&runtime.get_task(&task.id).expect("read task"))
+        task::final_recovery_revision(&runtime, &runtime.get_task(&task.id).expect("read task"))
             .expect("read revision"),
-        runtime
-            .final_recovery_revision(&task)
-            .expect("read revision"),
+        task::final_recovery_revision(&runtime, &task).expect("read revision"),
         "resume is the engine's to apply; the applier writes nothing"
     );
 }

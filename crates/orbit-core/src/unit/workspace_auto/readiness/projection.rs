@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
-use crate::application::task::provider_limit::ProviderLimitWaits;
+use crate::app::task::ProviderLimitWaits;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;

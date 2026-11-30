@@ -3,9 +3,8 @@
 //! the typed field existed still answers for its run.
 
 use chrono::Utc;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{RecordedFinalRecovery, TaskComment, TaskDecision};
@@ -30,25 +29,23 @@ fn requeue() -> Value {
 
 /// Apply `decision` as `RUN`'s final recovery, through the task applier.
 fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome {
-    let observed = fixture
-        .runtime
-        .final_recovery_revision(&fixture.runtime.get_task(task).unwrap())
-        .unwrap();
-    fixture
-        .runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: task.to_string(),
-                run_id: RUN.to_string(),
-                observed,
-                repo_root: fixture.repo.clone(),
-                base_ref: "main".to_string(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&decision),
-        )
-        .unwrap()
+    let observed =
+        task::final_recovery_revision(&fixture.runtime, &fixture.runtime.get_task(task).unwrap())
+            .unwrap();
+    task::apply_final_recovery(
+        &fixture.runtime,
+        &FinalRecoveryRequest {
+            task_id: task.to_string(),
+            run_id: RUN.to_string(),
+            observed,
+            repo_root: fixture.repo.clone(),
+            base_ref: "main".to_string(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&decision),
+    )
+    .unwrap()
 }
 
 /// The typed final-recovery decisions recorded on `task`, oldest first.

@@ -9,13 +9,13 @@ use orbit_types::task::{
 
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::is_application_consent_actor;
-use crate::application::task::{
-    OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort, TriageTarget,
-};
+use crate::application::task::{OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// Apply a one-click option as the human: its rewrite, then its action,
@@ -103,7 +103,8 @@ pub(super) fn apply_option_answer(
     // answer discards it with the rewrite instead, and says so.
     let discards = blocked
         && rewrites
-        && rt.rewrite_strands_candidate(
+        && task::rewrite_strands_candidate(
+            rt,
             &task,
             params.description.as_deref(),
             params.acceptance_criteria.as_deref(),
@@ -166,7 +167,7 @@ pub(super) fn apply_option_answer(
             )));
         }
         let mut preview = task.clone();
-        if rt.unsettled_run(&task)?.is_none() {
+        if task::unsettled_run(rt, &task)?.is_none() {
             if let Some(description) = &params.description {
                 preview.description.clone_from(description);
             }
@@ -174,7 +175,7 @@ pub(super) fn apply_option_answer(
                 preview.acceptance_criteria.clone_from(criteria);
             }
         }
-        rt.authenticate_published_backlog_return(&preview)?;
+        task::authenticate_published_backlog_return(rt, &preview)?;
     }
 
     let mut consequence = format!("Consequence: {}", answer.consequence);

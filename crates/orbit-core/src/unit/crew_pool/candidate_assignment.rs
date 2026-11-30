@@ -16,6 +16,7 @@ use super::purpose::purpose_pool_candidates;
 use super::purpose::task_crew_purpose;
 use super::task_type::{task_type_pool_route, type_pool_candidates};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::run_input::non_empty;
 
@@ -297,7 +298,7 @@ fn creation_pool_filtered(
     rt: &OrbitRuntime,
     mut candidates: Vec<CrewCandidate>,
 ) -> Option<Vec<CrewCandidate>> {
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     candidates
         .retain(|candidate| candidate.weight > 0 && gate.limit_for(&candidate.crew).is_none());
     (!candidates.is_empty()).then_some(candidates)
@@ -310,7 +311,7 @@ fn creation_weighted(rt: &OrbitRuntime, mut candidates: Vec<CrewCandidate>) -> V
         &mut candidates,
         None,
         &rt.provider_limit_policy().usage_pressure,
-        || rt.usage_pressure_read(chrono::Utc::now()),
+        || task::usage_pressure_read(rt, chrono::Utc::now()),
     );
     candidates
 }

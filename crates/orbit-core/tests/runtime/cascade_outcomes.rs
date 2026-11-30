@@ -13,6 +13,7 @@
 
 use chrono::Utc;
 use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -661,7 +662,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
 /// no recovery agent is spent on a wait only the operator can clear. A real
 /// failed run's block is still recovered.
 fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
-    use orbit_core::application::task::EpisodeDisposition;
+    use orbit_core::app::task::EpisodeDisposition;
     use orbit_engine::blocked_workflow_failure_update;
     use orbit_store::contract::TaskReservationReleaseReason;
 
@@ -736,7 +737,7 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
         )
         .unwrap();
 
-    let views = fixture.runtime.blocked_recovery_view(Utc::now()).unwrap();
+    let views = task::blocked_recovery_view(&fixture.runtime, Utc::now()).unwrap();
     assert!(
         views.iter().all(|view| view.episode.task_id != held_task),
         "an owner sign-off hold is not a recovery episode: {views:?}"

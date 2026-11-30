@@ -7,6 +7,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::run::ShipMode;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -110,9 +111,8 @@ impl Fixture {
     }
 
     /// The live readings of `provider` in the shared view.
-    fn readings(&self, provider: &str) -> Vec<orbit_core::application::task::ProviderLimitReading> {
-        self.runtime
-            .provider_limits_view(Utc::now())
+    fn readings(&self, provider: &str) -> Vec<orbit_core::app::task::ProviderLimitReading> {
+        task::provider_limits_view(&self.runtime, Utc::now())
             .provider_readings(provider, None)
             .cloned()
             .collect()

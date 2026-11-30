@@ -545,11 +545,11 @@ class RelativeImportTests(unittest.TestCase):
         # first hit.
         core_src = self.root / "crates/orbit-core/src"
         for rows in (
-            [("task/blocked_recovery/readout.rs",
+            [("../app/task/blocked_recovery/readout.rs",
               "use crate::app::codebase::{BlockCause, classify_block};\n")],
             [("task/probe.rs", "use crate::app::{\n    codebase::Probe,\n};\n")],
             [("task/mod.rs", "use super::super::app::codebase::Probe;\n"),
-             ("task/blocked_recovery/probe.rs",
+             ("../app/task/blocked_recovery/probe.rs",
               "use super::super::super::super::app::{codebase::Probe};\n")],
         ):
             self.check_rows(rows, rejected=True)
@@ -954,11 +954,11 @@ class RelativeImportTests(unittest.TestCase):
                 "impl JobExperimentPort for JobPort<'_> {\n"
                 "    fn job_experiment_crew_pool(&self) {\n"
                 "        super::run_policy::experiment_crew_pool(self.0);\n    }\n}\n",
-            "application/task/provider_limit/gate.rs":
+            "app/task/provider_limit/gate.rs":
                 "use crate::application::task::TaskExperimentPort;\n"
-                "impl OrbitRuntime {\n    fn gate(&self) {\n"
-                "        crate::app::port::TaskExperiment(self).task_has_experiment_crew_pool();\n"
-                "    }\n}\n",
+                "fn gate(rt: &OrbitRuntime) {\n"
+                "    crate::app::port::TaskExperiment(rt).task_has_experiment_crew_pool();\n"
+                "}\n",
             "unit/crew_pool/admission.rs":
                 "use crate::unit::crew_pool::CrewPoolExperimentPort;\n"
                 "fn admit(rt: &OrbitRuntime) {\n"

@@ -22,6 +22,7 @@ use super::observe::{contract, observe};
 use super::{RECONCILIATION_AUDIT, next_step};
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
+use crate::app::task;
 use crate::application::contracts::{EngineHostPort, RetryKey};
 use crate::application::task::TaskUpdateParams;
 
@@ -664,7 +665,7 @@ fn run_remediation_command(
         &key[..16],
         std::process::id()
     );
-    let checkout = runtime.create_recovery_checkout(&checkout_id, remediation_commit)?;
+    let checkout = task::create_recovery_checkout(runtime, &checkout_id, remediation_commit)?;
     // Leased like every recovery checkout's host validation target.
     let run = (!runtime.validation_env_policy().build_output_env.is_empty())
         .then(|| {
@@ -678,7 +679,7 @@ fn run_remediation_command(
         .and_then(|_lease| {
             review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
         });
-    let cleanup = runtime.remove_recovery_checkout(&checkout_id);
+    let cleanup = task::remove_recovery_checkout(runtime, &checkout_id);
     let run: RequiredValidationRun = run?;
     cleanup?;
     let mut value = json!({

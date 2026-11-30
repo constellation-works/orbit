@@ -5,7 +5,7 @@
 //! stays the operator's.
 
 use orbit_core::app::task;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_types::task::DecisionRequestState;
 
 use super::*;
@@ -45,24 +45,22 @@ fn blocked_on(fx: &Fixture, title: &str, decision: Value) -> (String, String) {
             ..Default::default()
         },
     );
-    let observed = fx
-        .runtime
-        .final_recovery_revision(&fx.runtime.get_task(&task).unwrap())
-        .unwrap();
-    fx.runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: task.clone(),
-                run_id: format!("jrun-triage-{task}"),
-                observed,
-                repo_root: fx.repo.clone(),
-                base_ref: "main".to_string(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&decision),
-        )
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(&fx.runtime, &fx.runtime.get_task(&task).unwrap()).unwrap();
+    task::apply_final_recovery(
+        &fx.runtime,
+        &FinalRecoveryRequest {
+            task_id: task.clone(),
+            run_id: format!("jrun-triage-{task}"),
+            observed,
+            repo_root: fx.repo.clone(),
+            base_ref: "main".to_string(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&decision),
+    )
+    .unwrap();
     assert_eq!(
         fx.runtime.get_task(&task).unwrap().status,
         TaskStatus::Blocked

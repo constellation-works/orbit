@@ -1,7 +1,6 @@
 //! Stopped failed publications receive fresh authority through the public tool.
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::{Recovery, RunLifecycle};
 use std::path::Path;
 
@@ -12,14 +11,22 @@ pub(super) fn escalate(f: &Fixture, id: &str) {
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: id.into(),
-        observed: f.runtime.final_recovery_revision(&task).unwrap(),
+        observed: task::final_recovery_revision(&f.runtime, &task).unwrap(),
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: Default::default(),
     };
-    let outcome = f.runtime.apply_final_recovery(&request, Some(&json!({"decision":"escalate",
-        "diagnosis":"publication needs explicit source repair", "human_action":"inspect retained host publication"}))).unwrap();
+    let outcome = task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": "publication needs explicit source repair",
+            "human_action": "inspect retained host publication",
+        })),
+    )
+    .unwrap();
     assert!(matches!(outcome, FinalRecoveryOutcome::Escalated { .. }));
 }
 

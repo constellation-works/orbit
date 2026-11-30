@@ -15,9 +15,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::FinalRecoveryDecision;
 
 use crate::OrbitRuntime;
-use crate::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecoveryRequeueBound,
-};
+use crate::app::task;
+use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecoveryRequeueBound};
 
 /// Apply `final_recovery` after `result` settled `claim` as failed.
 ///
@@ -88,7 +87,7 @@ fn try_apply_settled_final_recovery(
         .map_err(|error| {
             orbit_common::OrbitError::Execution(format!("encode decision: {error}"))
         })?;
-    let outcome = rt.apply_final_recovery(&request, Some(&output))?;
+    let outcome = task::apply_final_recovery(rt, &request, Some(&output))?;
     tracing::info!(
         target: "orbit.distributed.final_recovery",
         task_id = claim.task_id.as_str(),

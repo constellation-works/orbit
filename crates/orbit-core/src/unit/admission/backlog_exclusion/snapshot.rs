@@ -33,6 +33,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
+use crate::app::task;
 use crate::application::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
@@ -439,9 +440,9 @@ pub(super) fn backlog_snapshot_in_mode(
     // unlimited crew left is admitted and drawn onto it.
     // The readings are host-wide, so one read serves the whole pass, and a pass
     // with no backlog reads none.
-    let provider_limit_gate = LazyCell::new(|| runtime.provider_limit_gate(Utc::now()));
+    let provider_limit_gate = LazyCell::new(|| task::provider_limit_gate(runtime, Utc::now()));
     backlog.retain(|task| {
-        match runtime.provider_limit_deferral(task, pools, &provider_limit_gate) {
+        match task::provider_limit_deferral(runtime, task, pools, &provider_limit_gate) {
             Ok(None) => true,
             Ok(Some(why)) => {
                 excluded.push(BacklogTaskExclusion {

@@ -319,7 +319,7 @@ chore of a later sweep can shadow the last decided sweep.
 evaluated after `skip_if_unchanged` on `Fire` only. The host's
 `probe_blocked_candidates` reads every blocked task and applies the
 the block-episode candidate rule (`triage_candidacy` in
-`crates/orbit-core/src/application/task/blocked_recovery/triage.rs`): the
+`crates/orbit-core/src/app/task/blocked_recovery/triage.rs`): the
 latest transition into `blocked` is one episode, and it qualifies when its
 claimed leaf requires an operator-resolved external prerequisite, its final-recovery
 decision escalated, or it has no decision and is older than the backstop's 72 hours, unless a human set or touched it or it was already

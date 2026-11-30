@@ -25,9 +25,10 @@ use super::pool::{
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::ProviderLimit;
 use crate::application::contracts::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
 use crate::application::task::TaskRecords;
-use crate::application::task::provider_limit::ProviderLimit;
 use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
@@ -335,7 +336,7 @@ pub(crate) fn capture_task_crew_selection(
             &mut members,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || rt.usage_pressure_read(chrono::Utc::now()),
+            || task::usage_pressure_read(rt, chrono::Utc::now()),
         );
         let members = permitted_candidates(members, &pool.source, allowlist.as_ref())?;
         Some(
@@ -363,7 +364,7 @@ pub(crate) fn capture_task_crew_selection(
             &mut crews,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || rt.usage_pressure_read(chrono::Utc::now()),
+            || task::usage_pressure_read(rt, chrono::Utc::now()),
         )
     } else {
         None
@@ -426,7 +427,7 @@ pub(crate) fn capture_task_crew_selection(
     // [ORB-14697] An explicit run crew is not gated; the selection
     // records the provider limit it runs against.
     let provider_limit = explicit.and_then(|_| {
-        rt.provider_limit_gate(chrono::Utc::now())
+        task::provider_limit_gate(rt, chrono::Utc::now())
             .limit_for(&selected.crew)
             .map(ProviderLimit::describe)
     });
@@ -509,7 +510,7 @@ pub(crate) fn capture_task_crew_selection(
 /// The reassignment [ORB-17638] calls for on `task`, if any: an
 /// auto-task task, not yet running, whose explicit crew is gated by a
 /// live usage-limit reading. A `<provider>:off` override gates nothing
-/// in [`OrbitRuntime::provider_limit_gate`], so it plans nothing here either.
+/// in [`task::provider_limit_gate`], so it plans nothing here either.
 fn provider_limit_reassignment_plan(
     rt: &OrbitRuntime,
     task: &Task,
@@ -519,7 +520,7 @@ fn provider_limit_reassignment_plan(
     {
         return None;
     }
-    match rt.explicit_task_crew(task) {
+    match task::explicit_task_crew(rt, task) {
         Ok(true) => {}
         Ok(false) => return None,
         Err(error) => {
@@ -542,9 +543,9 @@ fn provider_limit_reassignment_plan(
             return None;
         }
     };
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     let limit = gate.limit_for(&crew)?.describe();
-    match rt.provider_limit_reassignment_overridden(task) {
+    match task::provider_limit_reassignment_overridden(rt, task) {
         Ok(true) => return None,
         Ok(false) => {}
         Err(error) => {
@@ -591,7 +592,7 @@ fn persist_provider_limit_reassignment(
     else {
         return Ok(false);
     };
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     if gate.limit_for(&replacement_candidate.crew).is_some() {
         return Ok(false);
     }
@@ -610,8 +611,8 @@ fn persist_provider_limit_reassignment(
         if current.crew.as_deref() != Some(plan.original.as_str())
             || !matches!(current.status, TaskStatus::Backlog | TaskStatus::Proposed)
             || !auto_task_minted(&current.tags)
-            || !rt.explicit_task_crew(&current)?
-            || rt.provider_limit_reassignment_overridden(&current)?
+            || !task::explicit_task_crew(rt, &current)?
+            || task::provider_limit_reassignment_overridden(rt, &current)?
         {
             return Ok(());
         }

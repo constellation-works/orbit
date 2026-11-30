@@ -16,6 +16,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
+use crate::app::task;
 use crate::application::task::{TaskAddParams, TaskListFilter};
 
 pub use orbit_automation::auto_tasks::scheduler::{
@@ -118,13 +119,13 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         _definition: &AutoTaskDefinition,
         now: DateTime<Utc>,
     ) -> Result<BlockedCandidateProbe, OrbitError> {
-        let views = self.runtime.blocked_triage_view(now)?;
+        let views = task::blocked_triage_view(self.runtime, now)?;
         let task_ids = views
             .iter()
             .filter(|view| {
                 matches!(
                     view.candidacy,
-                    crate::application::task::TriageCandidacy::Qualifies(_)
+                    crate::app::task::TriageCandidacy::Qualifies(_)
                 )
             })
             .map(|view| view.task.id.clone())

@@ -7,7 +7,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::app::task;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
@@ -121,32 +121,39 @@ impl Fixture {
     fn escalate(&self, task: &str) {
         self.update(json!({"id": task, "status": "in_progress"}));
         self.runs.set(self.runs.get() + 1);
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(task).unwrap())
-            .unwrap();
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: task.to_string(),
-                    run_id: format!("jrun-decision-{}", self.runs.get()),
-                    observed,
-                    repo_root: self.repo.clone(),
-                    base_ref: "main".to_string(),
-                    completion: FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({
-                    "decision": "decide",
-                    "summary": "Criterion 2 contradicts the retired API.",
-                    "options": [
-                        {"summary": "Drop criterion 2", "consequence": "the old API stays retired", "rewrite": {"acceptance_criteria": ["Recovered."]}},
-                        {"summary": "Keep the API", "consequence": "the retirement is reverted", "rewrite": {"acceptance_criteria": ["Recovered.", "The API answers."]}},
-                    ],
-                    "recommended": 1,
-                })),
-            )
-            .unwrap();
+        let observed =
+            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(task).unwrap())
+                .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: task.to_string(),
+                run_id: format!("jrun-decision-{}", self.runs.get()),
+                observed,
+                repo_root: self.repo.clone(),
+                base_ref: "main".to_string(),
+                completion: FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "decide",
+                "summary": "Criterion 2 contradicts the retired API.",
+                "options": [
+                    {
+                        "summary": "Drop criterion 2",
+                        "consequence": "the old API stays retired",
+                        "rewrite": {"acceptance_criteria": ["Recovered."]},
+                    },
+                    {
+                        "summary": "Keep the API",
+                        "consequence": "the retirement is reverted",
+                        "rewrite": {"acceptance_criteria": ["Recovered.", "The API answers."]},
+                    },
+                ],
+                "recommended": 1,
+            })),
+        )
+        .unwrap();
         assert_eq!(
             self.runtime.get_task(task).unwrap().status,
             TaskStatus::Blocked

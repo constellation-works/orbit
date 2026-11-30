@@ -6,10 +6,9 @@ use orbit_common::storage::blob_store::BlobStore;
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::auto_task::cursor_state_path;
 use orbit_core::app::routine::pause_routine;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -1506,7 +1505,7 @@ fn block_with_final_recovery(
         .apply_task_automation_update(id, update)
         .unwrap();
     let task = runtime.get_task(id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
+    let observed = task::final_recovery_revision(runtime, &task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: id.to_string(),
         run_id: run_id.to_string(),
@@ -1517,9 +1516,7 @@ fn block_with_final_recovery(
         requeue_bound: Default::default(),
     };
     let decision = json!({"decision": "escalate", "diagnosis": "the failure needs an operator", "human_action": "move the task back to backlog after fixing the cause"});
-    let outcome = runtime
-        .apply_final_recovery(&request, Some(&decision))
-        .unwrap();
+    let outcome = task::apply_final_recovery(runtime, &request, Some(&decision)).unwrap();
     check_eq!(outcome => FinalRecoveryOutcome::Escalated { reason: None }; "final recovery outcome for {id}");
 }
 

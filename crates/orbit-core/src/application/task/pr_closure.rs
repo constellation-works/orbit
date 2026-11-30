@@ -418,7 +418,7 @@ impl OrbitRuntime {
         let Ok(history) = self.get_task_history(&task.id) else {
             return true;
         };
-        if super::requeue::current_run_requeue_stands(task, &history) {
+        if crate::app::task::current_run_requeue_stands(task, &history) {
             return true;
         }
         for entry in history.iter().rev() {

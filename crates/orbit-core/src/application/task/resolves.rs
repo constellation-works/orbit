@@ -27,14 +27,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
+use crate::app::task::FINAL_RECOVERY_COMPLETED_EVENT;
 use crate::application::task::TaskRecords;
-use crate::application::task::final_recovery::FINAL_RECOVERY_COMPLETED_EVENT;
 
 const RESOLVES_LANDING_EVENT: &str = "friction_resolved_on_landing";
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static FAIL_HISTORY_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static FAIL_HISTORY_READ: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 /// Evidence retained on the transition that delivered the task. Later retry

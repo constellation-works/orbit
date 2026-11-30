@@ -8,9 +8,8 @@ use orbit_common::OrbitError;
 use orbit_core::app::task::{
     self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
 };
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryRequest, TaskUpdateParams,
-};
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::HostEnvironment;
@@ -211,29 +210,28 @@ impl Fixture {
 
     fn escalate(&self, task: &str) {
         self.update(json!({"id": task, "status": "in_progress"}));
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(task).unwrap())
-            .unwrap();
+        let observed =
+            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(task).unwrap())
+                .unwrap();
         self.runs.set(self.runs.get() + 1);
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: task.to_string(),
-                    run_id: format!("jrun-channel-{}", self.runs.get()),
-                    observed,
-                    repo_root: self.repo.clone(),
-                    base_ref: "main".to_string(),
-                    completion: FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({
-                    "decision": "escalate",
-                    "diagnosis": "the worker crashed while the host was rebooting",
-                    "human_action": "decide how to proceed",
-                })),
-            )
-            .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: task.to_string(),
+                run_id: format!("jrun-channel-{}", self.runs.get()),
+                observed,
+                repo_root: self.repo.clone(),
+                base_ref: "main".to_string(),
+                completion: FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "escalate",
+                "diagnosis": "the worker crashed while the host was rebooting",
+                "human_action": "decide how to proceed",
+            })),
+        )
+        .unwrap();
         assert_eq!(self.status(task), TaskStatus::Blocked);
     }
 

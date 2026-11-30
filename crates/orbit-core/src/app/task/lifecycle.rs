@@ -3,6 +3,7 @@ use super::listing::statuses;
 use super::write::{TaskWriteOutput, write_response_fields};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::json::{serialize_error, serialize_task_lint_report};
+use crate::app::task;
 use crate::application::task::{
     TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json,
 };
@@ -19,8 +20,8 @@ pub(super) fn block_triage(
     caller: ToolCaller<'_>,
     input: &OperationInput,
 ) -> Result<(Value, Option<String>), OrbitError> {
-    use crate::application::task::escalation_triage_steps::TriageInspectionProof;
-    use crate::application::task::{PilotWarningDecision, PilotWarningTriageRequest};
+    use crate::app::task::TriageInspectionProof;
+    use crate::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
 
     let action = input.required_string("action")?;
     match input.optional_string("subject")?.as_deref() {
@@ -39,7 +40,7 @@ pub(super) fn block_triage(
         }
     }
     if action == "candidates" {
-        return Ok((runtime.pilot_warning_candidates_json()?, None));
+        return Ok((task::pilot_warning_candidates_json(runtime)?, None));
     }
     let id = input.required_string("id")?;
     let reason = || {
@@ -73,7 +74,8 @@ pub(super) fn block_triage(
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
     // The decision is validated in full before the inspection proof, so a
     // malformed call reports its own error and spends no `git` process.
-    runtime.check_triage_inspection_proof(
+    task::check_triage_inspection_proof(
+        runtime,
         &id,
         &TriageInspectionProof {
             source_revision: input.optional_string("source_revision")?,
@@ -81,11 +83,14 @@ pub(super) fn block_triage(
             observed_tree: input.optional_string("observed_tree")?,
         },
     )?;
-    let response = runtime.record_pilot_warning_triage(&PilotWarningTriageRequest {
-        task_id: id.clone(),
-        decision,
-        requested_by,
-    })?;
+    let response = task::record_pilot_warning_triage(
+        runtime,
+        &PilotWarningTriageRequest {
+            task_id: id.clone(),
+            decision,
+            requested_by,
+        },
+    )?;
     Ok((response, Some(id)))
 }
 

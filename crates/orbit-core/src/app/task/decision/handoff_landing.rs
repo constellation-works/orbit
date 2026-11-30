@@ -10,6 +10,7 @@ use orbit_types::workflow::COMPLETION_HELD_EVENT;
 
 use super::answering::decision_comment;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{
     EXTERNAL_MERGE_SETTLED_EVENT, PullRequestMergeAttribution, TaskJobPort, TaskRecordUpdateParams,
     TaskRecords, TaskReviewPort, audited_forge_merge,
@@ -65,7 +66,7 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
         if !accepted {
             // Landing merges a published failure handoff; without its receipt
             // there is no candidate to land, so no `land` answer is derived.
-            let Some(receipt) = rt.handoff_receipt(task)? else {
+            let Some(receipt) = task::handoff_receipt(rt, task)? else {
                 continue;
             };
             let review_ready = if observational {
@@ -141,11 +142,10 @@ pub(super) fn land_handoff_decision(
             "the task is not blocked on a block decision",
         ));
     }
-    if let Some(live) = rt.unsettled_run(&task)? {
+    if let Some(live) = task::unsettled_run(rt, &task)? {
         return Err(handoff_answer_refused(live));
     }
-    let receipt = rt
-        .handoff_receipt(&task)?
+    let receipt = task::handoff_receipt(rt, &task)?
         .ok_or_else(|| handoff_answer_refused("no failure-handoff receipt binds a candidate"))?;
     if !task.spec_digest_matches(&receipt.task_spec_digest) {
         return Err(handoff_answer_refused(

@@ -7,6 +7,7 @@
 //! that only the `orbit doctor` repair flags run.
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use orbit_common::Env;
 use orbit_config::{ConfigRoots, ResolvedConfig, canonical_crew_pool};
 use orbit_types::task::{HostOs, quoted_labels};
@@ -486,7 +487,7 @@ fn provider_limit_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
 pub(super) fn provider_limit_findings(
     runtime: &OrbitRuntime,
 ) -> Vec<(Option<String>, WorkspaceDoctorResult)> {
-    let view = runtime.provider_limits_view(chrono::Utc::now());
+    let view = task::provider_limits_view(runtime, chrono::Utc::now());
     let now = view.as_of;
     let row = |check_name: String, status, message: String, remediation: Option<&str>| {
         WorkspaceDoctorResult {
@@ -606,7 +607,7 @@ pub(super) fn provider_limit_findings(
                     lane.setting,
                     lane.crew,
                     lane.provider,
-                    crate::application::task::short_time(lane.until, now),
+                    crate::app::task::short_time(lane.until, now),
                 ),
                 Some(
                     "Wait for the reset, or point this setting at a crew on another provider \

@@ -3,10 +3,9 @@
 //! and a visible failure when application cannot happen. Every case runs on
 //! a disposable workspace in a temporary directory.
 
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::Dispatch;
@@ -505,25 +504,25 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     git(&["commit", "--allow-empty", "-q", "-m", "landed"]);
     let commit = git(&["rev-parse", "HEAD"]);
     let task = runtime.get_task(&task_id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
-    let error = runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: task_id.clone(),
-                run_id: "jrun-fr-unapplied".to_string(),
-                observed,
-                repo_root: repo.clone(),
-                base_ref: "main".to_string(),
-                completion: FinalRecoveryCompletion::Done,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "complete_no_diff",
-                "evidence_commit": commit,
-                "rationale": "already landed"
-            })),
-        )
-        .expect_err("final recovery to done must refuse an unapplied proposal");
+    let observed = task::final_recovery_revision(&runtime, &task).unwrap();
+    let error = task::apply_final_recovery(
+        &runtime,
+        &FinalRecoveryRequest {
+            task_id: task_id.clone(),
+            run_id: "jrun-fr-unapplied".to_string(),
+            observed,
+            repo_root: repo.clone(),
+            base_ref: "main".to_string(),
+            completion: FinalRecoveryCompletion::Done,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "complete_no_diff",
+            "evidence_commit": commit,
+            "rationale": "already landed"
+        })),
+    )
+    .expect_err("final recovery to done must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
         runtime.get_task(&task_id).unwrap().status,
@@ -570,27 +569,25 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
         "the fixture's resolves are workspace-local because it names none"
     );
     assert!(task.job_run_id.is_none(), "the completion run is stopped");
-    let observed = runtime.final_recovery_revision(&task).unwrap();
-    let outcome = runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: task_id.clone(),
-                run_id: "jrun-fr-already-done".to_string(),
-                observed,
-                repo_root: repo,
-                base_ref: "main".to_string(),
-                completion: FinalRecoveryCompletion::Done,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "complete_no_diff",
-                "evidence_commit": commit,
-                "rationale": "already landed"
-            })),
-        )
-        .unwrap_or_else(|error| {
-            panic!("an already-done task must be refused, not denied: {error}")
-        });
+    let observed = task::final_recovery_revision(&runtime, &task).unwrap();
+    let outcome = task::apply_final_recovery(
+        &runtime,
+        &FinalRecoveryRequest {
+            task_id: task_id.clone(),
+            run_id: "jrun-fr-already-done".to_string(),
+            observed,
+            repo_root: repo,
+            base_ref: "main".to_string(),
+            completion: FinalRecoveryCompletion::Done,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "complete_no_diff",
+            "evidence_commit": commit,
+            "rationale": "already landed"
+        })),
+    )
+    .unwrap_or_else(|error| panic!("an already-done task must be refused, not denied: {error}"));
     let FinalRecoveryOutcome::Refused { reason } = outcome else {
         panic!("an already-done task must be refused, got {outcome:?}");
     };
@@ -774,26 +771,25 @@ fn applied_proposals_still_complete_case() {
     let commit = git(&["rev-parse", "main"]);
     move_to_review(&fixture.runtime, &fixture.task_id);
     let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
-    let observed = fixture.runtime.final_recovery_revision(&task).unwrap();
-    fixture
-        .runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: fixture.task_id.clone(),
-                run_id: "jrun-fr-applied".to_string(),
-                observed,
-                repo_root: fixture.repo.clone(),
-                base_ref: "main".to_string(),
-                completion: FinalRecoveryCompletion::Done,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "complete_no_diff",
-                "evidence_commit": commit,
-                "rationale": "already landed"
-            })),
-        )
-        .unwrap();
+    let observed = task::final_recovery_revision(&fixture.runtime, &task).unwrap();
+    task::apply_final_recovery(
+        &fixture.runtime,
+        &FinalRecoveryRequest {
+            task_id: fixture.task_id.clone(),
+            run_id: "jrun-fr-applied".to_string(),
+            observed,
+            repo_root: fixture.repo.clone(),
+            base_ref: "main".to_string(),
+            completion: FinalRecoveryCompletion::Done,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "complete_no_diff",
+            "evidence_commit": commit,
+            "rationale": "already landed"
+        })),
+    )
+    .unwrap();
     assert_eq!(
         fixture.runtime.get_task(&fixture.task_id).unwrap().status,
         TaskStatus::Done

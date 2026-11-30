@@ -1,9 +1,8 @@
 //! [ORB-24075] A final-recovery requeue applies the source identity the next
 //! run's candidate resume applies, so it never admits a successor that fails
 //! there, and every identity refusal names its predicate.
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 
 use super::published_owner::{checkpoint, next, publication, requeue, save_run};
 use super::*;
@@ -40,10 +39,8 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
 }
 
 fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
-    let observed = f
-        .runtime
-        .final_recovery_revision(&f.runtime.get_task(&f.task).unwrap())
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &f.runtime.get_task(&f.task).unwrap()).unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -53,12 +50,12 @@ fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: Default::default(),
     };
-    f.runtime
-        .apply_final_recovery(
-            &request,
-            Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
-        )
-        .unwrap()
+    task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
+    )
+    .unwrap()
 }
 
 /// The ORB-23890 shape: a stopped, published owner run whose source fails

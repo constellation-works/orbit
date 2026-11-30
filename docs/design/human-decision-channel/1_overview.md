@@ -27,7 +27,7 @@ overview with [2_design.md](./2_design.md), which carries the mechanisms, and wi
 ## 1. Motivation
 
 Bearing: block triage
-(`crates/orbit-core/src/application/task/blocked_recovery/triage.rs`), task-pilot
+(`crates/orbit-core/src/app/task/blocked_recovery/triage.rs`), task-pilot
 admission holds (`crates/orbit-core/src/app/task/pilot/admission/backlog.rs`), the
 human update path (`update_task_as_human`,
 `crates/orbit-core/src/application/task/update/entry.rs`), the authorization catalog
