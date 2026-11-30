@@ -256,8 +256,10 @@ require operator capability; agent sessions are refused. `show`, `list` and
   recording the chosen arm (or none), the reason, and the readout JSON at that
   moment on the conclusion event (which `orbit experiment show` returns). A
   chosen arm files one proposed task naming the experiment, arm, readout
-  verdict and overlay; no arm files nothing. Assignment stops; fresh admissions
-  apply no overlay while already-admitted runs and claims keep their captured
+  verdict and overlay; no arm files nothing. Assignment stops. A fresh admission
+  gets no overlay from the concluded experiment, but another running live
+  experiment whose population the task matches can still apply its overlay to
+  that admission. Already-admitted runs and claims keep their captured
   treatment, including on resume. Crew memory is the exception: a captured block
   from a live memory arm is sent only when the dispatch role and model match and
   any running shadow or live experiment in the workspace has a memory arm; that
