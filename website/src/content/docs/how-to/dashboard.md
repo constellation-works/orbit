@@ -242,6 +242,9 @@ revision-bound decision takes the action cell; **Decision** opens the task
 detail. Otherwise, a review row links to its pull request when available and
 falls back to **Approve** when it has neither a decision nor a PR link.
 
+A task with a recorded hold shows its reason, release condition,
+and setter in its detail. Long text expands with **Show full hold**.
+
 To find work, search the top bar from any dashboard page. It covers every
 active workspace you own. Task ID-prefix matches rank before title or text
 matches, and the selected workspace is preferred within each group. For
@@ -526,7 +529,7 @@ To start a window:
 | Control | Effect |
 |---|---|
 | **Window length** | Whole hours from 1 to 24 (`--for`). The default is `1h`. |
-| **Parallel tasks** | How many tasks run at once. Blank uses the default of 5. |
+| **Parallel tasks** | The maximum number of tasks at once. Blank uses the drain job's default (5 in the shipped job); the forecast may admit fewer. |
 | **Mark shipped tasks done** | Off (default) leaves shipped tasks in `review`. On moves every task the window ships to `done` (`--complete`). |
 | **Approve qualifying proposals** | Off (default) leaves `proposed` tasks for you. On (`--approve-proposed`) lets each pass approve proposed tasks that have context files and an assessed complexity, or the `no-diff-expected` tag, and a clean task-pilot verification. Tasks tagged `no-drain` or `no-auto-approve` are skipped. |
 | **Auto-fix PR blockers** | Off by default. On (`--auto-fix`) repairs failed required checks and merge conflicts on the window's own pull requests. It does not merge or approve anything. |
