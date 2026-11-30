@@ -179,6 +179,9 @@ when the remote reports it; `--no-probe` uses the stored snapshot.
   have `reachable: null`; the local row stays `reachable: true`. A host that answers with
   another identity is reachable and carries `host_identity_mismatch` as its error.
   `error.message` does not repeat `error.code`.
+- The local row's `workspaces` is this machine's workspace catalog. A catalog file that does
+  not exist lists none; one that cannot be read or is malformed also lists none but carries
+  `workspace_catalog_unreadable` as its error, so no consumer reads the empty list as an absence.
 - With or without a probe, an active acknowledgement appears as `offline` in JSON
   and as acknowledged offline with its reason in the table. A probe that confirms
   the registered identity adds a responded indication. An unreachable probe on a

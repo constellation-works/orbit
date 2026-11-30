@@ -17,8 +17,8 @@ use orbit_types::workspace::WorkspaceCheckoutRole;
 
 use super::dependent::host_dependents;
 use super::{
-    HostDetail, HostList, HostRow, HostWorkspace, Ports, in_parallel, local_binary_version,
-    local_protocol_fingerprint,
+    HostDetail, HostList, HostProbeError, HostRow, HostWorkspace, Ports, in_parallel,
+    local_binary_version, local_protocol_fingerprint,
 };
 
 // One slot bounds retention even when callers inspect many roots. Only the
@@ -31,7 +31,7 @@ struct LocalWorkspaceProjection {
     path: PathBuf,
     content: String,
     context: WorkspaceRegistryMachineContext,
-    workspaces: Vec<HostWorkspace>,
+    workspaces: Result<Vec<HostWorkspace>, HostProbeError>,
 }
 
 /// `orbit host list`.
@@ -139,6 +139,10 @@ pub fn entry_row(target: &HostEntry) -> HostRow {
 }
 
 fn local_row(global_root: &Path, identity: &MachineIdentity) -> HostRow {
+    let (workspaces, error) = match local_workspaces(global_root) {
+        Ok(workspaces) => (workspaces, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
     HostRow {
         name: identity.name.clone(),
         machine_id: identity.id.clone(),
@@ -148,17 +152,20 @@ fn local_row(global_root: &Path, identity: &MachineIdentity) -> HostRow {
         legacy: false,
         reachable: Some(true),
         offline: None,
-        error: None,
+        error,
         binary_version: Some(local_binary_version().to_string()),
         protocol_fingerprint: Some(local_protocol_fingerprint().to_string()),
         host_os: orbit_types::task::HostOs::current().map(|os| os.as_str().to_string()),
         skew: false,
         skew_fields: Vec::new(),
-        workspaces: local_workspaces(global_root),
+        workspaces,
     }
 }
 
-fn local_workspaces(global_root: &Path) -> Vec<HostWorkspace> {
+/// This machine's checkouts, or why its catalog could not be read. A catalog
+/// file that does not exist is a readable, empty one; any other failure is not
+/// an absence, so callers never see an empty list in its place.
+fn local_workspaces(global_root: &Path) -> Result<Vec<HostWorkspace>, HostProbeError> {
     // Serialize sampling and publication too: an older reader must not publish
     // its projection over a newer one and force another parse of that generation.
     let mut cached = LOCAL_WORKSPACE_PROJECTION
@@ -166,22 +173,32 @@ fn local_workspaces(global_root: &Path) -> Vec<HostWorkspace> {
         .unwrap_or_else(PoisonError::into_inner);
     let Ok(global_root) = global_root.canonicalize() else {
         *cached = None;
-        return Vec::new();
+        return Err(catalog_unreadable("the Orbit root cannot be resolved"));
     };
     let path = registry_path_for(&global_root);
     // The loader's path check rejects registry symlinks and inaccessible roots.
     // Never let a cached value bypass that refusal or an unreadable/missing file.
     if registry_file_fingerprint(&path).is_none() {
         *cached = None;
-        return Vec::new();
+        return match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            _ => Err(catalog_unreadable("the registry file is not accessible")),
+        };
     }
-    let Ok(content) = std::fs::read_to_string(&path) else {
-        *cached = None;
-        return Vec::new();
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) => {
+            *cached = None;
+            return if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(Vec::new())
+            } else {
+                Err(catalog_unreadable("the registry file cannot be read"))
+            };
+        }
     };
     let Ok(identity) = inspect_machine_identity(&global_root) else {
         *cached = None;
-        return Vec::new();
+        return Err(catalog_unreadable("this machine's identity cannot be read"));
     };
     let context = WorkspaceRegistryMachineContext::from(&identity);
     if let Some(projection) = cached.as_ref()
@@ -195,9 +212,9 @@ fn local_workspaces(global_root: &Path) -> Vec<HostWorkspace> {
     let _parse = tracing::debug_span!(target: "orbit.hosts.workspace_projection", "workspace_registry_parse").entered();
     let workspaces = parse_workspace_registry(&content, &context)
         .map(|(registry, _)| project_local_workspaces(&registry))
-        .unwrap_or_default();
-    // Malformed documents still produce the established empty workspace list;
-    // their exact bytes/context are safe to memoize and repairs differ in key.
+        .map_err(|_| catalog_unreadable("the registry file is malformed"));
+    // A malformed document's failure is memoized with its exact bytes/context,
+    // so repairs differ in key and are re-read.
     *cached = Some(LocalWorkspaceProjection {
         path,
         content,
@@ -205,6 +222,13 @@ fn local_workspaces(global_root: &Path) -> Vec<HostWorkspace> {
         workspaces: workspaces.clone(),
     });
     workspaces
+}
+
+fn catalog_unreadable(reason: &str) -> HostProbeError {
+    HostProbeError {
+        code: "workspace_catalog_unreadable".to_string(),
+        message: format!("This host's workspace list could not be read: {reason}."),
+    }
 }
 
 fn project_local_workspaces(
