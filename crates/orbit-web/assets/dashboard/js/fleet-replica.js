@@ -259,6 +259,12 @@ const WRITE_LABELS = {
   gitignore: 'one .orbit/ line in .gitignore, a tracked file',
 };
 
+/// Whether a registration for this cell was submitted: in flight or finished.
+export function registrationSubmitted(machineId, workspaceId) {
+  const phase = registrations.get(`${machineId}\u0000${workspaceId}`)?.phase;
+  return phase === 'registering' || phase === 'done';
+}
+
 export function registerForm(target, owner, source, workspaceId, register, activate = false) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle' };

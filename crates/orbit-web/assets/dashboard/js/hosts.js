@@ -2,7 +2,7 @@
 import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, setRegisteredHosts, requestJson, requestPanel } from './common.js';
 import { readHealth, settledReading } from './fleet-health.js';
 import { fleetButton, fleetFacts, fleetHosts, fleetLiveDrains, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
-import { fleetWorkspaces, hostAvailability, resetMembershipView, workspacesBadge } from './fleet-membership.js';
+import { closeMembershipDrawer, fleetWorkspaces, hostAvailability, resetMembershipView, workspacesBadge } from './fleet-membership.js';
 import { recordRoutedHref } from './router.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,17 +27,22 @@ let dialog = null;
 let noticeTimer = null;
 
 /// The router's view of the tab: a known name selects it, anything else keeps
-/// the current one. Returns the selected tab.
+/// the current one. Returns the selected tab. Leaving Workspaces (browser Back
+/// or Forward) closes its drawer, which would otherwise stay modal over the new
+/// tab; focus then moves to that tab's button.
 export function setFleetTab(name) {
   if (FLEET_TABS.includes(name) && name !== fleetTab) {
+    const closed = closeMembershipDrawer();
     fleetTab = name;
     render();
+    if (closed) $(`fleet-tab-${name}`)?.focus();
   }
   return fleetTab;
 }
 
 function selectTab(name) {
   if (name === fleetTab) return;
+  closeMembershipDrawer();
   fleetTab = name;
   const hash = `#fleet/${name}`;
   if (window.location.hash !== hash) {
@@ -297,6 +302,8 @@ function tabStrip(hosts) {
       ...label,
       count ? el("span", { class: `badge mono fleet-tab-count${count.tone ? "" : " plain"}`, "data-tone": count.tone || null }, [count.text, count.long ? el("span", { class: "fleet-tab-long", text: count.long }) : null]) : null,
     ]);
+    // A refresh rebuilds the strip; the key lets focus find its tab again.
+    button.dataset.key = `tab:${key}`;
     button.addEventListener("click", () => selectTab(key));
     button.addEventListener("keydown", event => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
