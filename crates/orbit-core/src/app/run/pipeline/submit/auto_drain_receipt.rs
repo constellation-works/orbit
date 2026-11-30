@@ -250,6 +250,7 @@ pub fn auto_drain_submission_receipt(
             auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
                 .captured_auto_concurrency(&invoke.run_id)?;
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
             completion = recorded_auto_drain_completion(&run);
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }

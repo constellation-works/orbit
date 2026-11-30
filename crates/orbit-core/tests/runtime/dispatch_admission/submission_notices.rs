@@ -3,12 +3,16 @@
 //! `submission_notices` and `DrainAdmissionsStopResult::to_json`.
 
 use chrono::Utc;
-use orbit_core::app::run::{SubmissionKind, SubmissionNotices};
+use orbit_core::app::run::{
+    AutoDrainRequest, AutoDrainSubmissionProfile, Command, SubmissionKind, SubmissionNotices,
+};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::HostEnvironment;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::{PressureProbe, Seed, as_operator, running_run, seed};
@@ -224,10 +228,129 @@ fn an_mcp_stop_returns_the_shared_projection() {
     );
 }
 
+fn local_drain_start(
+    runtime: &OrbitRuntime,
+    slots: u32,
+    profile: AutoDrainSubmissionProfile,
+) -> Value {
+    match profile {
+        AutoDrainSubmissionProfile::Tool => {
+            let workspace = runtime.workspace_id().unwrap();
+            orbit_core::test_support::EngineHost::new(runtime)
+                .run_tool_with_context(
+                    "orbit.workflow.auto",
+                    json!({
+                        "workspace": workspace,
+                        "action": "start",
+                        "for_seconds": 60,
+                        "concurrency": slots,
+                    }),
+                    orbit_tools::ToolContext {
+                        session_context: orbit_types::tool::ToolSessionContext {
+                            transport: Some(orbit_types::tool::McpTransport::Local),
+                            origin_session_id: Some("pilot-note-fixture".into()),
+                            effective_capabilities: std::collections::BTreeSet::from([
+                                orbit_types::tool::McpCapability::Operator,
+                            ]),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .expect("start Tool-profile drain")
+        }
+        AutoDrainSubmissionProfile::Cli => {
+            let core = orbit_core::composition::core_for_command(runtime.clone());
+            orbit_core::app::run::exec(
+                &core,
+                Command::auto(
+                    AutoDrainRequest {
+                        for_seconds: Some(60),
+                        max_active_leaf_runs: Some(slots),
+                        actor: Some("fixture"),
+                        trigger: orbit_types::workflow::JobRunTrigger::cli(),
+                        ..Default::default()
+                    },
+                    profile,
+                ),
+            )
+            .expect("start CLI-profile drain")
+            .value
+            .to_json()
+        }
+        AutoDrainSubmissionProfile::Http => {
+            let core = orbit_core::composition::core_for_service(runtime.clone());
+            orbit_core::app::run::exec(
+                &core,
+                Command::dashboard_auto(AutoDrainRequest {
+                    for_seconds: Some(60),
+                    max_active_leaf_runs: Some(slots),
+                    actor: Some("fixture"),
+                    trigger: orbit_types::workflow::JobRunTrigger::dashboard(),
+                    ..Default::default()
+                }),
+            )
+            .expect("start HTTP-profile drain")
+            .value
+            .to_json()
+        }
+    }
+}
+
+/// Local drain receipts use their recorded slot count for the task-pilot-off note.
+fn drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note() {
+    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+
+    for profile in [
+        AutoDrainSubmissionProfile::Cli,
+        AutoDrainSubmissionProfile::Tool,
+        AutoDrainSubmissionProfile::Http,
+    ] {
+        for (slots, expected_note) in [(1, false), (3, true)] {
+            let (_root, runtime, repo) = super::runtime();
+            let jobs = _root.path().join("home/.orbit/resources/jobs");
+            orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+            orbit_common::fs::io::atomic_write_text(
+                &jobs.join("workspace_auto_pipeline.yaml"),
+                include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+            )
+            .unwrap();
+            let started = local_drain_start(&runtime, slots, profile);
+            let notes = started["note"].as_str().unwrap_or_default();
+            let has_pilot_note = notes
+                .lines()
+                .any(|note| note.starts_with("Task pilot is off:"));
+            assert_eq!(
+                has_pilot_note, expected_note,
+                "{profile:?} start with {slots} slots: {started:#}"
+            );
+
+            let run_id = started["run_id"].as_str().expect("started run id");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let worker = orbit_core::test_support::pipeline_workers_spawned(&repo)
+                    .into_iter()
+                    .find_map(|(run, pid)| (run == run_id).then_some(pid));
+                if worker.is_some_and(|pid| {
+                    orbit_core::test_support::pipeline_worker_observer_completed(&repo, run_id, pid)
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "substitute worker for {run_id} did not finish"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     each_submission_kind_carries_its_notices_scenarios,
     each_submission_kind_carries_its_notices,
     a_validation_environment_warning_reaches_every_kind,
-    an_mcp_stop_returns_the_shared_projection
+    an_mcp_stop_returns_the_shared_projection,
+    drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note
 );
