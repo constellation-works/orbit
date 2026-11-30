@@ -104,7 +104,14 @@ impl TaskCommitBoundary {
                 status,
                 reason,
                 expected_phase,
-            } => self.decide_recover(auth, *status, reason, *expected_phase, decision),
+                observed_updated_at,
+            } => self.decide_recover(
+                auth,
+                *status,
+                reason,
+                (*expected_phase, observed_updated_at.as_deref()),
+                decision,
+            ),
             ClaimMutation::AttachLandingRetry {
                 handoff_id,
                 request_key,
@@ -360,7 +367,7 @@ impl TaskCommitBoundary {
         auth: &ClaimInvocation,
         status: TaskStatus,
         reason: &str,
-        expected_phase: ExecutionClaimPhase,
+        (expected_phase, observed_updated_at): (ExecutionClaimPhase, Option<&str>),
         decision: &mut ClaimDecision,
     ) -> Result<(), OrbitError> {
         let ClaimDecision {
@@ -382,6 +389,12 @@ impl TaskCommitBoundary {
         // arm, while a fresh request against a claim that has
         // moved on is refused.
         if claim.phase != expected_phase {
+            return Err(stale_claim());
+        }
+        // A caller that judged the claim abandoned from a snapshot pins that
+        // snapshot: any event recorded since (a worker update leaves the
+        // phase running) is evidence of life the snapshot never saw.
+        if observed_updated_at.is_some_and(|observed| observed != state.updated_at) {
             return Err(stale_claim());
         }
         if state.unresolved_merge_intent.is_some() {

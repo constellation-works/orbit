@@ -258,10 +258,12 @@ pub(super) fn dispatch(
                 |run_id| runtime.stores().jobs().get_job_run(run_id),
             )?;
             let liveness = review::abandoned_claim_evidence(&claim, host, chrono::Utc::now())?;
+            // The liveness verdict holds for this snapshot only: the store
+            // refuses the recovery if the claim recorded an event since.
             let mut response = review::recover_claim_as_operator(
                 runtime,
                 &claim_id,
-                &expected_phase,
+                review::ObservedClaim::inspected(&expected_phase, &claim),
                 status,
                 &actor,
                 &format!("resident {key}: {}", reason.trim()),

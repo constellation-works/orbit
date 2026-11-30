@@ -432,6 +432,15 @@ pub enum ClaimMutation {
         /// mismatched reuse. The transactional application enforces it as
         /// a precondition of a fresh recovery.
         expected_phase: ExecutionClaimPhase,
+        /// The claim's `updated_at` the caller inspected before deciding the
+        /// claim abandoned. A fresh recovery is refused as stale when the
+        /// claim recorded any event since, so evidence of life that lands
+        /// between the inspection and this transaction keeps the claim, even
+        /// when its phase is unchanged. It is a precondition like the phase
+        /// but never part of the receipt identity: an identical request
+        /// replays its recorded recovery after the claim has since moved.
+        #[serde(skip)]
+        observed_updated_at: Option<String>,
     },
     /// Durable guard for the later external merge consumer. Only operators can record
     /// or reconcile intent; revocation cannot race past an unresolved intent.
