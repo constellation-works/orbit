@@ -48,10 +48,10 @@ the only field is `context_files`.
 - Filing-time selector checks screen the registered checkout first, then a
   recognized caller worktree when needed; the caller worktree can supply an
   anchor not yet present in the registered checkout. If local checks leave an
-  anchor missing, or the registered checkout's wrong-kind result remains, the
-  fetched `origin/<base>` tree is checked as a fallback and resolves it only
-  when it contains the expected file or directory kind. A wrong-kind result in
-  the caller worktree is rejected before that fallback. This check reads the
+  anchor missing or wrong-kind, the fetched `origin/<base>` tree is checked as
+  a fallback and resolves it when it contains the expected file or directory
+  kind. Thus a wrong-kind result from either local checkout can resolve from
+  the fetched tree; invalid selectors are rejected. This check reads the
   fetched ref's existing objects only; it never fetches, checks out or moves
   either checkout.
 
