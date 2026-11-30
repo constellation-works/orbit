@@ -657,6 +657,8 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-pr-state-workflows.py"
   run_guard "$repo_root/scripts/check-orphan-modules.sh"
   run_guard "$repo_root/scripts/check-workflow-action-pins.sh"
+  # Walks every first-parent revision, so it is among the longest members.
+  run_guard "$repo_root/scripts/update-auto-task-body-history.py" --check
   # Its inventory check always runs; its fixture self-test (the non-static
   # --check) only when self-test inputs changed.
   if [[ "$separate_qa" == false ]]; then

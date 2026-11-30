@@ -174,11 +174,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", action="store_true",
-        help="verify superseded bodies and source fixtures without writing (requires full history)",
+        help="verify superseded bodies and source fixtures without writing (uses saved fixtures for missing history)",
     )
     args = parser.parse_args()
-    if args.check and git("rev-parse", "--is-shallow-repository").strip() != "false":
-        parser.exit(1, "body history check requires full Git history; fetch with --unshallow\n")
     history = json.loads(OUTPUT.read_text()) if OUTPUT.exists() else {}
     sources = json.loads(SOURCES.read_text()) if SOURCES.exists() else {}
     substituted = json.loads(SUBSTITUTED.read_text()) if SUBSTITUTED.exists() else {}
@@ -251,9 +249,10 @@ def main():
                 None,
             ) or record(raw, revision)
             # A current body needs no entry until superseded. Compare with the
-            # candidate checkout, so an uncommitted successor still requires
-            # the last landed body. Retain any current entry already recorded.
-            if (args.check and current is not None and same_body(current, candidate)
+            # candidate checkout in both modes, so an uncommitted successor
+            # still requires the last landed body. Retain any current entry
+            # already recorded.
+            if (current is not None and same_body(current, candidate)
                     and not any(same_body(old, candidate) for old in history.get(name, []))):
                 continue
             if not any(same_body(old, candidate) for old in records):

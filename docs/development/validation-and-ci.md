@@ -65,7 +65,11 @@ asks for it. Keep the brief's evidence artifacts and execution summary.
   It includes unit-test admissions, QA surface inventory, public artifact IDs,
   test shell waits, test child runners, dependency direction, orphan modules,
   vendored standards integrity (`docs/standards/check.sh`), doc links and
-  indexes, and the skill mirror check. The QA inventory uses `--check --static`
+  indexes, the skill mirror check, and the body-history check
+  (`python3 scripts/update-auto-task-body-history.py --check`). It validates
+  saved source fixtures for revisions missing from shallow Git history and
+  recomputes the revisions available locally.
+  The QA inventory uses `--check --static`
   to omit its fixture self-tests and explicitly request offline metadata. Cargo
   is used
   only for metadata, with `CARGO_NET_OFFLINE=true`; no compilation, formatting,

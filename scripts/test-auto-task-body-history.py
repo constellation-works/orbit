@@ -112,6 +112,12 @@ template:
         self.sources.write_text(json.dumps(sources, indent=2, sort_keys=True) + "\n")
         self.run_generator("--check", code=1)
 
+    def test_write_mode_does_not_record_current_body(self):
+        self.run_generator()
+
+        self.assertEqual(json.loads(self.history.read_text())["example"], [])
+        self.assertEqual(json.loads(self.sources.read_text())["example"], {})
+
     def test_known_side_branch_body_is_not_retained_as_shipped(self):
         # A draft committed only on a side branch (e.g. pre-squash) is a
         # known commit, but it never landed on the first-parent history.
@@ -220,9 +226,15 @@ template:
         self.git("merge", "--squash", "draft")
         self.git("commit", "-qm", "Land successor")
         self.run_generator()
+        landed = self.git("rev-parse", "HEAD").strip()
+        self.assertNotIn(landed, [entry["revision"] for entry in
+                                  json.loads(self.history.read_text())["example"]])
+        self.asset.write_text(self.asset.read_text().replace("Successor body", "Latest body"))
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede landed successor")
+        self.run_generator()
         history = json.loads(self.history.read_text())
         sources = json.loads(self.sources.read_text())
-        landed = self.git("rev-parse", "HEAD").strip()
         for entry in history["example"]:
             if entry["revision"] == landed:
                 entry["revision"] = draft
@@ -248,6 +260,9 @@ template:
                 self.assertIn("deadbeef", str(caught.exception))
 
     def test_corrupt_source_fixture_fails_without_writing(self):
+        self.successor()
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede current body")
         self.run_generator()
         sources = json.loads(self.sources.read_text())
         sources["example"][self.original] += "# Not the shipped source\n"
@@ -364,7 +379,7 @@ template:
         self.assertNotIn(revision, sources)
         self.assertIn(self.original, sources)
 
-    def test_shallow_check_refuses_incomplete_history_but_generation_retains_fixtures(self):
+    def test_shallow_check_uses_saved_fixtures_and_generation_retains_them(self):
         self.run_generator()
         self.successor()
         self.git("add", ".")
@@ -377,10 +392,16 @@ template:
             ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
             check=True, capture_output=True, timeout=30,
         )
-        self.assertIn("full Git history", self.run_generator("--check", root=clone, code=1).stderr)
+        self.run_generator("--check", root=clone)
         before = (clone / SOURCES).read_bytes()
+        history_path = clone / ASSETS / "body-history.json"
+        history = json.loads(history_path.read_text())
+        history["example"][0]["digest"] = "0" * 64
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        self.assertIn("stale", self.run_generator("--check", root=clone, code=1).stderr)
         self.run_generator(root=clone)
         self.assertEqual((clone / SOURCES).read_bytes(), before)
+        self.run_generator("--check", root=clone)
 
 
 if __name__ == "__main__":
