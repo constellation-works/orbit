@@ -626,7 +626,11 @@ select the target host’s **Not here** or **Suggested** cell to open its drawer
 when exactly one owner reports its base branch and ship mode and the row has no
 ownership conflict. Resolve the owner claim if the drawer says **Conflict**. If
 it says **Owner details unavailable**, make sure exactly one owner reports its
-base branch and ship mode, then reopen the cell. When available, the drawer’s
+base branch and ship mode, then reopen the cell. That form is the
+pre-submission state. Reopening the same still-unreported cell after submitting
+shows the in-flight or completed receipt under **Register here** without a new
+registration command: the receipt is retained even when the row is now
+conflicting or owner details are unavailable. When available, the drawer’s
 form sends `POST /api/workspaces` to that host through the host forward (dry run
 first), and can add the host entry for the owner when given its SSH target.
 Route and refusals:

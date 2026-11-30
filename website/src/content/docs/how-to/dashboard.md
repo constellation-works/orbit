@@ -1055,7 +1055,11 @@ ship mode and the row has no ownership conflict. A **Not here** cell alone
 does not guarantee that either is available. If the drawer says
 **Conflict**, resolve the owner claim first. If it says **Owner details
 unavailable**, make sure exactly one owner reports its base branch and ship
-mode, then reopen the cell.
+mode, then reopen the cell. That command-plus-form pair is the pre-submission
+state. Reopening the same still-unreported cell after submitting shows the
+in-flight or completed receipt under **Register here** without the terminal
+command and without a new registration: the receipt is retained even when the
+row is now conflicting or owner details are unavailable.
 
 **Suggested registrations.** Fleet suggests registering a workspace on a host
 when the host is reachable, the workspace has exactly one owner, and either the
