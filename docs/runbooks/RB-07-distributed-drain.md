@@ -2661,8 +2661,8 @@ ship-sweep`, and `workflow.auto_ship` were removed. Owner-side dispatch is an
 `orbit run auto` drain or an explicit `orbit run ship`; follower dispatch is a
 pull drain. A workspace that still holds a `ship_sweep` routine loads it,
 reports it retired, and never fires it; `orbit workspace sync` retires the
-seeded copy. A config that still sets `workflow.auto_ship` loads with a
-deprecation warning. Do not enable a dark routine to "turn on" distributed
+seeded copy. A config that still sets `workflow.auto_ship` loads with the
+ordinary unknown-key warning. Do not enable a dark routine to "turn on" distributed
 drain.
 
 ```bash
