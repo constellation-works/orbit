@@ -282,7 +282,11 @@ other status sits under **force (off-table)**, except on a task assigned to a
 every other status directly, with no off-table group and no forced
 confirmation, and the server records the operator's move as a human-crew
 bypass. Moving to `blocked`, `archived`, or `rejected` still asks for
-confirmation first, on a human-crew task as on any other task. Picking an
+confirmation first, on a human-crew task as on any other task. When a
+non-terminal local run owns the task, the move is refused even on a human-crew
+task: the dashboard offers a force confirmation and retries with force only if
+accepted, and the forced retry records a normal `forced` event without the
+human-crew bypass note. Picking an
 off-table status on any other task asks for confirmation, then applies an
 operator override, as `orbit task update <id> --status <status> --force` does.
 A task that is already **done** or **archived** keeps the table and the
