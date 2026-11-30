@@ -97,7 +97,7 @@ log. Every tool takes the `workspace` selector described below.
 |---|---|---|
 | `orbit_experiment_pause` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
 | `orbit_experiment_resume` | `{"workspace":"<selector>","id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
-| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay from the abandoned experiment; other running experiments keep theirs. Runs and claims already admitted keep their captured treatment, except crew memory: it is delivered only while a running experiment has a memory arm, so abandoning the last such experiment stops memory on later owner and claimed dispatches. The captures stay stored. |
+| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay from the abandoned experiment; other running experiments keep theirs. Runs and claims already admitted keep their captured treatment, except crew memory: it is delivered only while a running experiment has a memory arm, so abandoning the last such experiment stops memory on later owner and claimed dispatches. Existing revisions and captures stay stored. |
 
 The other operator verbs use the same pattern (`orbit_experiment_create`,
 `_update`, `_clone`, `_start`, `_reweight`, `_assign`, `_conclude`) and the same
@@ -167,13 +167,15 @@ arm's instructions, skills, tools, crew and allowlisted config values. A
 memory overlay is `{"memory":{"roles":["implement"],"global":false}}`: `roles`
 lists `implement`, `review` or `recovery` (default `implement`); `global`
 (default false) adds the shared global space. Only one experiment per task may
-own memory. Memory has no switch or command of its own: it is stored and
-delivered only when a matching live memory overlay reaches dispatch and any
-running experiment in the workspace, shadow or live, has a memory arm. Pausing,
-concluding or abandoning the last such experiment stops later delivery without
-deleting captured blocks. In `shadow` the owner records the capture and delivers
-nothing; in `live` the assigned arm can deliver it when the workspace gate is
-on.
+own memory. Memory has no switch or command of its own. A running shadow or
+live experiment with a memory arm enables new note writes and captures for
+assigned tasks. Existing revisions and captured blocks remain stored when the
+last such experiment stops; with the gate off, no new notes or memory captures
+are produced and memory is omitted from dispatches. Delivery also requires a
+matching live memory overlay for the dispatch role and model; claimed dispatches
+send only the owner's captured block after owner confirmation. In `shadow` the
+owner records the capture but delivers nothing; in `live` the assigned arm can
+deliver it when the workspace, role and model gates pass.
 
 Verify with `orbit experiment list [--status <status>]`,
 `orbit experiment show <id-or-name>` (arms and event log) and
