@@ -156,12 +156,24 @@ object, removing a root type constraint, and inserting a provably disjoint
    and blocks merge commits, so squash or rebase the PR once they pass. Step 7
    tags the commit that lands.
 
-7. **Tag the release commit on `agent-main`.**
+7. **Tag the release commit on `agent-main`.** A squash or rebase merge writes a
+   new commit, so the PR head and your local `HEAD` are not the release. Read
+   the landed commit from GitHub
+   (`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`), put it in
+   `release`, and tag that SHA explicitly. The block stops before tagging or
+   pushing unless the fetched `origin/agent-main` contains it.
 
    ```bash
-   git tag -a vX.Y.Z -m "orbit vX.Y.Z"
+   git fetch origin &&
+   release=<merged-commit-sha> &&
+   git merge-base --is-ancestor "$release" origin/agent-main &&
+   git tag -a vX.Y.Z -m "orbit vX.Y.Z" "$release" &&
    git push origin vX.Y.Z
    ```
+
+   A failed `is-ancestor` means the SHA is not on `agent-main`, usually the PR
+   head instead of the landed commit. Fix `release`; a pushed wrong tag starts
+   the release workflow and needs a new patch release.
 
    The metadata step accepts only `vMAJOR.MINOR.PATCH`, optionally followed
    by a prerelease suffix such as `-rc.1`; it rejects other tags before
