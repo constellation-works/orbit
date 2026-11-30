@@ -8,7 +8,7 @@ Browser checks need Playwright and Chromium, plus Chromium's shared libraries an
 
 `.orbit/tmp/` is cleaned with the worktree, so screenshots kept only there are lost. A task whose diff changes something a user sees (the dashboard, the website, docs pages, a desktop app UI) attaches screenshots of each changed view as task artifacts, whether or not it is tagged `ui`:
 
-- every theme the view supports (the dashboard is dark-only; the website has light and dark), and a 375px phone width when the layout is responsive;
+- every theme the view supports, and a 375px phone width when the layout is responsive;
 - a before shot from the base revision when it is practical and it shows the change;
 - each attached with `orbit.task.artifact` action `put` from `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`) at a stable path such as `screenshots/<view>-<theme>-<width>.png`, and the paths listed in the execution summary;
 - each under the 1 MiB artifact limit (`MAX_TASK_ARTIFACT_CONTENT_BYTES`): prefer a viewport capture to a full-page one, or JPEG or WebP when a PNG is too large.

@@ -118,7 +118,7 @@
 .runs-filter-button:hover { color: var(--fg); }
 .runs-filter-button.active {
   color: var(--fg);
-  background: #1f1f26;
+  background: var(--bg-selected);
   font-weight: 600;
 }
 .runs-source-warning {
@@ -166,7 +166,7 @@
 }
 .runs-limit-note .runs-load-more:hover:not(:disabled) {
   border-color: var(--accent);
-  color: #fff;
+  color: var(--fg-strong);
   background: var(--accent-wash);
 }
 .runs-limit-note .runs-load-more:disabled {
@@ -242,10 +242,10 @@
 .runs-row .run-actions .run-cancel {
   border: 1px solid var(--border);
   background: var(--bg-elev);
-  color: #e7b8b1;
+  color: var(--danger-fg);
 }
 .runs-row .run-actions .run-cancel:hover:not(:disabled) {
-  border-color: #5a2a27;
+  border-color: var(--danger-line);
   background: var(--danger-wash);
   color: var(--danger-fg);
 }
@@ -298,8 +298,8 @@
     background:
       linear-gradient(to right, var(--bg-elev) 30%, transparent) left center / 28px 100% no-repeat local,
       linear-gradient(to left, var(--bg-elev) 30%, transparent) right center / 28px 100% no-repeat local,
-      radial-gradient(farthest-side at 0 50%, rgba(255, 255, 255, 0.16), transparent) left center / 12px 100% no-repeat scroll,
-      radial-gradient(farthest-side at 100% 50%, rgba(255, 255, 255, 0.16), transparent) right center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 0 50%, var(--scroll-glow), transparent) left center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--scroll-glow), transparent) right center / 12px 100% no-repeat scroll,
       var(--bg-elev);
   }
   .runs-row { min-width: 982px; }
@@ -332,8 +332,8 @@
     background:
       linear-gradient(to right, var(--bg-elev) 30%, transparent) left center / 28px 100% no-repeat local,
       linear-gradient(to left, var(--bg-elev) 30%, transparent) right center / 28px 100% no-repeat local,
-      radial-gradient(farthest-side at 0 50%, rgba(255, 255, 255, 0.16), transparent) left center / 12px 100% no-repeat scroll,
-      radial-gradient(farthest-side at 100% 50%, rgba(255, 255, 255, 0.16), transparent) right center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 0 50%, var(--scroll-glow), transparent) left center / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--scroll-glow), transparent) right center / 12px 100% no-repeat scroll,
       var(--bg-elev);
   }
   .runs-row.workspace-attributed { min-width: 1084px; }

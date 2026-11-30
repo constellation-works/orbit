@@ -31,6 +31,12 @@ The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach
 another machine, use `orbit web connect` or
 [Tailscale Serve](#open-it-over-tailscale-serve).
 
+## Change the theme
+
+Use the **Theme** picker in the dashboard header to choose **Dark**, **Light**,
+or **System**. The dashboard starts in Dark and remembers your choice in this
+browser. System follows your device's appearance setting as it changes.
+
 ## Open it over SSH
 
 ```bash

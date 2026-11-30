@@ -372,7 +372,11 @@ Each row's workspace badge (`.badge[data-ws-color]`) takes its workspace's colou
 
 The palette avoids colours that already carry meaning: the status, run-state and priority colours (green, yellow and amber, orange, red, cyan, purple and lavender), the blue `--accent` and the five agent hues. Its entries sit in the three OKLCH hue bands those leave free (lime 116–132°, teal 190°, orchid 330°), each at least 15° of hue and 0.09 OKLab distance from every one of those tokens, and vary lightness and chroma inside the bands rather than borrow a semantic hue. Each entry's text meets 4.5:1 against its own tint over the dashboard's row, selected-row, control and page surfaces. A new slot must keep both distances and the contrast.
 
-| Token | Colour | OKLCH (L C h) | Nearest semantic token (OKLab ΔE) |
+The slot assignment stays the same when the theme changes. The table lists
+the Dark values. The Light values in `css/base.css` keep the same hue families
+and darken the text for light surfaces.
+
+| Token | Dark colour | OKLCH (L C h) | Nearest semantic token (OKLab ΔE) |
 |---|---|---|---|
 | `--ws-1` | `#d3fb51` lime | 0.93 0.195 122 | `--status-done` 0.187 |
 | `--ws-2` | `#14ebe3` aqua | 0.85 0.145 190 | `--ag-codex` 0.093 |

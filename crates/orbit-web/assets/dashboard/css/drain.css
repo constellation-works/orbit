@@ -129,7 +129,7 @@
 .drain-capacity-bar.segmented { background: transparent; box-shadow: none; }
 .drain-capacity-seg { flex: 1 1 0; min-width: 2px; border-radius: var(--radius-2xs); background: var(--border-strong); box-shadow: inset 0 0 0 1px var(--fg-disabled); }
 .drain-capacity-seg.used { background: var(--state-running); box-shadow: none; }
-.drain-capacity-seg.over, .drain-capacity-over { background: repeating-linear-gradient(135deg, var(--status-proposed) 0 3px, #3a2a12 3px 6px); box-shadow: none; }
+.drain-capacity-seg.over, .drain-capacity-over { background: repeating-linear-gradient(135deg, var(--status-proposed) 0 3px, var(--warn-wash) 3px 6px); box-shadow: none; }
 .drain-capacity-used { background: var(--state-running); border-radius: var(--radius-xs); }
 .drain-capacity-over { border-radius: var(--radius-xs); }
 /* The message stays on one line beside the count. Its wording is short enough

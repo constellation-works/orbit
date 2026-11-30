@@ -1,14 +1,14 @@
 /* Orbit plugin-page kit stylesheet, bridge version 1 (plugin-pages design
    §3). The dashboard's colours, type scale, spacing and table styles, in
    the dark theme it draws by default and a light theme the kit script sets
-   from the dashboard's init message. Orbit writes it into the page; it is
+   from the dashboard's theme messages. Orbit writes it into the page; it is
    never served as a file, and a page's frame fetches no font, so text uses
    the system stack.
 
    This sheet lives outside assets/dashboard/ because it is not a dashboard
    stylesheet: the page's document cannot read base.css, so the kit carries
-   its own copy of the dashboard's token values. Keep the dark values equal
-   to base.css when those change. */
+   its own copy of the dashboard's token values. Keep both palettes aligned
+   with base.css. */
 :root {
   color-scheme: dark;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -57,21 +57,21 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #ffffff;
-  --bg-elev: #f6f7f9;
-  --bg-sunk: #eef0f3;
-  --border: #d5dae1;
-  --hair: #e4e7ec;
-  --fg: #14181d;
-  --fg-soft: #2e353e;
-  --fg-dim: #545d69;
-  --fg-mute: #6b7480;
-  --accent: #2f5fd0;
-  --accent-hover: #1f47a8;
-  --state-success: #1f8a52;
-  --state-running: #1a7fa6;
-  --state-pending: #a36a0b;
-  --state-failed: #c8382a;
+  --bg: #f5f6f8;
+  --bg-elev: #ffffff;
+  --bg-sunk: #eceff3;
+  --border: #ccd2db;
+  --hair: #e2e6ec;
+  --fg: #141820;
+  --fg-soft: #343b46;
+  --fg-dim: #485362;
+  --fg-mute: #565f6d;
+  --accent: #245ab7;
+  --accent-hover: #1e4c9e;
+  --state-success: #176b43;
+  --state-running: #006684;
+  --state-pending: #8a5400;
+  --state-failed: #b42318;
 }
 
 html, body {

@@ -199,7 +199,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.notice-post::backdrop { background: rgb(0 0 0 / 0.6); }
+.notice-post::backdrop { background: var(--scrim); }
 .notice-post h3 { margin: 0 0 var(--space-12); font-size: var(--text-lg); }
 .notice-post form { display: grid; gap: var(--space-6); min-width: 0; }
 .notice-post label, .notice-post legend, .notice-post summary { font-size: var(--text-sm); color: var(--fg-dim); }

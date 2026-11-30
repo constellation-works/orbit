@@ -152,7 +152,7 @@
   color: var(--fg-dim);
 }
 #scoreboard-window-selector .scoreboard-window-seg.on {
-  border-color: #343b46;
+  border-color: var(--border-strong);
   background: var(--bg-selected);
   color: var(--fg-strong);
 }

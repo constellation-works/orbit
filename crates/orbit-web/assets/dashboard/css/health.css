@@ -135,7 +135,7 @@ td .rel-rate { font-size: var(--text-sm); }
   width: 100%; min-height: 40px; padding: 0 var(--space-12); border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-elev); color: var(--fg); font: var(--text-md) var(--font-sans);
 }
-.incident-search:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px rgba(122, 167, 255, 0.2); }
+.incident-search:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 
 /* One grid for the axis header, every cause header and every row, so a bar
    and its labels line up. */
@@ -159,10 +159,10 @@ td .rel-rate { font-size: var(--text-sm); }
 .incident-row.child { padding-left: 40px; }
 .incident-cause-head { padding: var(--space-14) var(--space-14) var(--space-8); border-top: 1px solid var(--border); }
 .incident-code {
-  padding: var(--space-2) var(--space-6); border: 1px solid #262c35; border-radius: var(--radius-xs); background: #1a1f26;
+  padding: var(--space-2) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--bg-selected);
   color: var(--fg-soft); font: var(--text-sm) var(--font-mono); overflow-wrap: anywhere;
 }
-.incident-row[aria-pressed="true"] { background: rgba(122, 167, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(122, 167, 255, 0.55); }
+.incident-row[aria-pressed="true"] { background: var(--accent-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .incident-main { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
 .incident-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-8); min-width: 0; }
 .incident-headline {
@@ -174,15 +174,15 @@ td .rel-rate { font-size: var(--text-sm); }
 .incident-sub { color: var(--fg-mute); font: var(--text-sm)/1.4 var(--font-sans); overflow-wrap: anywhere; }
 .incident-track { position: relative; display: block; height: 20px; }
 .incident-track::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: var(--radius-2xs); background: #232931;
+  content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 2px; border-radius: var(--radius-2xs); background: var(--border-strong);
 }
 .incident-mark { position: absolute; top: 5px; height: 10px; min-width: 8px; border-radius: var(--radius-xs); }
 .incident-mark.live { background: var(--state-failed); }
-.incident-mark.quiet { background: #a9554c; }
+.incident-mark.quiet { background: color-mix(in srgb, var(--state-failed) 66%, var(--bg-elev)); }
 .incident-mark.dot { width: 10px; min-width: 10px; transform: translateX(-50%); }
 .incident-count { color: var(--fg-soft); font: var(--text-sm) var(--font-mono); text-align: right; white-space: nowrap; }
 .incident-last { color: var(--fg-dim); font: var(--text-sm) var(--font-sans); text-align: right; white-space: nowrap; }
-.incident-last.live { color: #ff9b8f; font-weight: 600; }
+.incident-last.live { color: var(--danger-fg); font-weight: 600; }
 .incident-empty {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-8);
   padding: var(--space-32) var(--space-16); border-top: 1px solid var(--hair); color: var(--fg-dim); text-align: center;
@@ -531,12 +531,12 @@ td .rel-rate { font-size: var(--text-sm); }
    bars, swatches and tooltips; `other` (xhard + unset) only ever stacks. */
 .metrics-body, .resources-body {
   --mx-all: var(--fg);
-  --mx-low: #5cc8f0;
-  --mx-medium: #f2b24c;
-  --mx-hard: #ff7a6b;
-  --mx-other: #3a414b;
-  --mx-xhard: #9085e9;
-  --mx-unset: #e7eaee;
+  --mx-low: var(--status-in-progress);
+  --mx-medium: var(--priority-medium);
+  --mx-hard: var(--status-blocked);
+  --mx-other: var(--chart-complexity-low);
+  --mx-xhard: var(--chart-violet);
+  --mx-unset: var(--fg);
 }
 .panel > .body.metrics-body,
 .panel > .body.resources-body {
@@ -552,30 +552,29 @@ td .rel-rate { font-size: var(--text-sm); }
 .mx-s-xhard { --mx-c: var(--mx-xhard); }
 .mx-s-unset { --mx-c: var(--mx-unset); }
 /* Defects: lineage (orange marks fixes that broke something) and origin
-   (seven finders in categorical order, the rest folded into Other). Both
-   palettes pass the dataviz validator on the dark card surface. */
-.mx-s-fix_for_fix { --mx-c: #d95926; }
-.mx-s-regression { --mx-c: #3987e5; }
-.mx-s-unattributed { --mx-c: #4a525d; }
-.mx-s-code-review { --mx-c: #3987e5; }
-.mx-s-full-code-review { --mx-c: #d95926; }
-.mx-s-delivery-code-review { --mx-c: #199e70; }
-.mx-s-qa-sweep { --mx-c: #c98500; }
-.mx-s-qa-full-sweep { --mx-c: #d55181; }
-.mx-s-security-review { --mx-c: #008300; }
-.mx-s-ci-failure-sweep { --mx-c: #9085e9; }
+   (seven finders in categorical order, the rest folded into Other). */
+.mx-s-fix_for_fix { --mx-c: var(--chart-orange); }
+.mx-s-regression { --mx-c: var(--chart-blue); }
+.mx-s-unattributed { --mx-c: var(--chart-neutral); }
+.mx-s-code-review { --mx-c: var(--chart-blue); }
+.mx-s-full-code-review { --mx-c: var(--chart-orange); }
+.mx-s-delivery-code-review { --mx-c: var(--chart-teal); }
+.mx-s-qa-sweep { --mx-c: var(--chart-amber); }
+.mx-s-qa-full-sweep { --mx-c: var(--chart-pink); }
+.mx-s-security-review { --mx-c: var(--chart-green); }
+.mx-s-ci-failure-sweep { --mx-c: var(--chart-violet); }
 /* Lines changed (ORB-18383): code blue and tests green, deletions dashed;
    crews take the origin palette in rank order, the rest folded into Other. */
-.mx-s-code_added, .mx-s-code_deleted { --mx-c: #3987e5; }
-.mx-s-tests_added, .mx-s-tests_deleted { --mx-c: #199e70; }
-.mx-s-c1 { --mx-c: #3987e5; }
-.mx-s-c2 { --mx-c: #d95926; }
-.mx-s-c3 { --mx-c: #199e70; }
-.mx-s-c4 { --mx-c: #c98500; }
-.mx-s-c5 { --mx-c: #d55181; }
-.mx-s-c6 { --mx-c: #008300; }
-.mx-s-c7 { --mx-c: #9085e9; }
-.mx-s-crew-other { --mx-c: #4a525d; }
+.mx-s-code_added, .mx-s-code_deleted { --mx-c: var(--chart-blue); }
+.mx-s-tests_added, .mx-s-tests_deleted { --mx-c: var(--chart-teal); }
+.mx-s-c1 { --mx-c: var(--chart-blue); }
+.mx-s-c2 { --mx-c: var(--chart-orange); }
+.mx-s-c3 { --mx-c: var(--chart-teal); }
+.mx-s-c4 { --mx-c: var(--chart-amber); }
+.mx-s-c5 { --mx-c: var(--chart-pink); }
+.mx-s-c6 { --mx-c: var(--chart-green); }
+.mx-s-c7 { --mx-c: var(--chart-violet); }
+.mx-s-crew-other { --mx-c: var(--chart-neutral); }
 .mx-muted { color: var(--fg-mute); }
 .mx-card { display: flex; flex-direction: column; gap: var(--space-12); }
 .mx-row { display: flex; flex-wrap: wrap; gap: var(--space-16); align-items: stretch; }
@@ -718,7 +717,7 @@ td .rel-rate { font-size: var(--text-sm); }
   position: absolute; top: 6px; z-index: 4; pointer-events: none;
   width: 244px; box-sizing: border-box; padding: var(--space-12);
   background: var(--bg-control); border: 1px solid var(--border-strong); border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   transform: translateX(14px);
   display: flex; flex-direction: column; gap: var(--space-6);
 }
@@ -826,9 +825,9 @@ td .rel-rate { font-size: var(--text-sm); }
    with one cursor and tooltip. Complexity series keep the Metrics colours;
    the rarer ones and a template's single series add their own. */
 .resources-body {
-  --mx-xhard: #9085e9;
-  --mx-unassessed: #63d297;
-  --mx-unset: #e7eaee;
+  --mx-xhard: var(--chart-violet);
+  --mx-unassessed: var(--state-success);
+  --mx-unset: var(--fg);
   --mx-template: var(--accent);
   --rp-gutter: 52px;
 }

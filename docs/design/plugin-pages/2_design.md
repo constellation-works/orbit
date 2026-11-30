@@ -194,6 +194,7 @@ page    →  dashboard   {v: 1, id, call: "mail_log", input: {limit: 50, with: "
 dashboard →  server    POST /api/plugins/<ns>/pages/<page>/call
 dashboard →  page      {v: 1, id, ok: true, output: …}   or   {v: 1, id, ok: false, error: {code, message}}
 dashboard →  page      {v: 1, init: {theme, host, workspace, operator, query}}
+dashboard →  page      {v: 1, theme}
 page    →  dashboard   {v: 1, query: "…"}
 page    →  dashboard   {v: 1, id, act: "request_settle", input: {request: 268}}
 ```
@@ -212,7 +213,8 @@ none of them runs anything.
   Output is capped as a panel's is.
 - **The dashboard tells the page where it is.** On load it sends the theme, the host, the
   workspace and whether the session is an operator's. A workspace or host change reloads the
-  frame.
+  frame. When the active theme changes, the dashboard sends the new theme to the open frame.
+  The kit applies it immediately and updates the theme returned by `orbit.context()`.
 - **A view can be linked.** The page may ask the dashboard to set a query string on its hash
   (`#plugins/<ns>/<page>?…`) and receives it on load, since a sandboxed page has no storage of
   its own.

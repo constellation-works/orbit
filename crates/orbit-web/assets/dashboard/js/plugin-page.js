@@ -123,6 +123,11 @@ export function initPluginPage({ onRefresh = () => {}, onQueryReplaced: onQuery 
   bridgeWired = true;
   window.addEventListener("message", handleBridgeMessage);
   window.addEventListener("securitypolicyviolation", handleFramePolicyViolation);
+  document.addEventListener("orbit:theme-change", () => {
+    if (activeFrameMeta?.loaded && activeFrame?.isConnected) {
+      activeFrame.contentWindow?.postMessage({ v: BRIDGE_VERSION, theme: currentTheme() }, "*");
+    }
+  });
 }
 
 /// The active or remembered plugin page `{ namespace, page, query }`, or null.

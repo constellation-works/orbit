@@ -269,7 +269,17 @@ export async function createUiContext(options) {
 async function openTarget(ctx, browser, target, baseUrl, placeholders) {
   ctx.blocked = [];
   ctx.currentRule = "";
-  const context = await browser.newContext(browserContextOptions(target));
+  const options = browserContextOptions(target);
+  if (target.app === "dashboard") {
+    options.storageState = {
+      cookies: [],
+      origins: [{
+        origin: new URL(baseUrl).origin,
+        localStorage: [{ name: "orbit.dashboard.theme", value: target.theme }],
+      }],
+    };
+  }
+  const context = await browser.newContext(options);
   const page = await context.newPage();
   const diagnostics = {
     consoleErrors: [],
