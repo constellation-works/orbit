@@ -73,10 +73,10 @@ directory name:
 orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
 ```
 
-From the dashboard, Observe › Fleet's membership table registers the same
-replica without a terminal on that host: a `not registered` cell opens a form
-that checks the checkout path, shows what will be written, registers on
-confirmation and then shows the readiness report. It needs the operator
+From the dashboard, open **Observe › Fleet › Workspaces** and select the
+workspace’s **Not here** or **Suggested** cell for the target host. Its drawer
+offers a form that checks the checkout path, shows what will be written,
+registers on confirmation and then shows the readiness report. It needs the operator
 session (`orbit web serve --operator`), an existing checkout whose `origin`
 matches the owner's remote, and, to add the host entry for the owner, that
 host's SSH target for it.
@@ -84,9 +84,9 @@ host's SSH target for it.
 Registration does not start work. After it completes, use **Start pulling
 (1h)** below the readiness report to explicitly start a one-hour pull on the
 replica, unless that report is refused with a typed code (see below). For an
-existing replica, expand its **replica** cell in the same
-table; its readiness report has the same button. On a row with an ownership
-conflict, expanding the replica cell still shows its readiness report, but Fleet
+existing replica, select its **replica** cell in the same
+view; its drawer’s readiness report has the same button. On a row with an ownership
+conflict, opening the replica drawer still shows its readiness report, but Fleet
 withholds the pull command and **Start pulling (1h)** until you resolve the owner
 claim.
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
@@ -96,8 +96,9 @@ that failed or timed out. On a Conflict row, an uncoded error appears with the
 owner-claim note above, and Fleet offers neither pull control. When the target
 refuses the workspace with a typed code (`not_replica_checkout`,
 `unknown_workspace` or `workspace_unavailable`, such as a checkout that was
-removed or went inactive since the table loaded), Fleet shows only the refusal
-reason and withholds both controls. A target on an older build answers an
+removed or went inactive since the table loaded), Fleet shows the refusal
+reason and withholds both controls; a Conflict drawer also retains the
+owner-claim note. A target on an older build answers an
 unknown workspace with its message but no code. On a non-conflicting row, Fleet
 cannot tell that refusal from a failed read, so it keeps the pull command and
 **Start pulling (1h)** until that target is updated.
