@@ -19,8 +19,8 @@ let selectedHost = null;
 export const FLEET_TABS = ["hosts", "workspaces", "drains", "remote-access"];
 const TAB_LABELS = { hosts: "Hosts", workspaces: "Workspaces", drains: "Drains", "remote-access": "Remote access" };
 let fleetTab = "workspaces";
-/// Below this content width the membership grid gives way to its list and
-/// the tab strip drops neutral counts.
+/// Below this content width the membership grid gives way to its list. The
+/// tab strip does not use it: `fitTabs` shortens it only where it overflows.
 const NARROW_WIDTH = 640;
 let narrow = false;
 let dialog = null;
@@ -63,6 +63,7 @@ export function initFleetView(context) {
     new ResizeObserver(() => {
       const next = body.clientWidth > 0 && body.clientWidth < NARROW_WIDTH;
       if (next !== narrow && lastPayload && !editing) render();
+      else fitTabs(body.querySelector(".fleet-tabs"));
     }).observe(body);
   }
   // Expire a displayed sample even while the next network read is pending.
@@ -221,6 +222,7 @@ function render() {
   const scroll = grid && { left: grid.scrollLeft, top: grid.scrollTop };
   renderControls(lastPayload);
   body.replaceChildren(...view(lastPayload));
+  fitTabs(body.querySelector(".fleet-tabs"));
   const nextGrid = body.querySelector('.fleet-grid-wrap');
   if (scroll && nextGrid) {
     nextGrid.scrollLeft = scroll.left;
@@ -300,10 +302,12 @@ function tabStrip(hosts) {
     const count = counts[key];
     const selected = key === fleetTab;
     const label = key === "remote-access" ? [el("span", { text: "Remote" }), el("span", { class: "fleet-tab-long", text: " access" })] : [TAB_LABELS[key]];
+    // The full name, count included, whatever the strip shows at this width.
+    const fullName = count ? `${TAB_LABELS[key]} ${count.text}${count.long || ""}` : TAB_LABELS[key];
     const button = el("button", {
       type: "button", role: "tab", id: `fleet-tab-${key}`, class: `subtab${selected ? " active" : ""}`,
       "aria-selected": String(selected), "aria-controls": "fleet-panel", tabindex: selected ? "0" : "-1",
-      "aria-label": count ? null : TAB_LABELS[key],
+      "aria-label": fullName,
       "aria-description": count?.description || null,
     }, [
       ...label,
@@ -311,6 +315,7 @@ function tabStrip(hosts) {
     ]);
     // A refresh rebuilds the strip; the key lets focus find its tab again.
     button.dataset.key = `tab:${key}`;
+    button.dataset.fullName = fullName;
     button.addEventListener("click", () => selectTab(key));
     button.addEventListener("keydown", event => {
       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
@@ -321,6 +326,25 @@ function tabStrip(hosts) {
     strip.append(button);
   }
   return strip;
+}
+
+// Shorten the strip only as far as its own content needs: full labels and
+// counts while they fit, then the long suffixes off, then plain counts off too.
+// A shortened tab keeps its full name as its accessible name and its tooltip.
+function fitTabs(strip) {
+  if (!strip || !strip.clientWidth) return;
+  const overflows = () => strip.scrollWidth > strip.clientWidth;
+  let fit = "full";
+  for (const next of ["short", "min"]) {
+    strip.dataset.fit = fit;
+    if (!overflows()) break;
+    fit = next;
+  }
+  strip.dataset.fit = fit;
+  for (const tab of strip.querySelectorAll(".subtab")) {
+    if (fit === "full") tab.removeAttribute("title");
+    else tab.title = tab.dataset.fullName || "";
+  }
 }
 
 function tabContent(payload, hosts) {
