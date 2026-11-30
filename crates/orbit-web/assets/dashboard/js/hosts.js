@@ -218,14 +218,18 @@ async function loadRemoteAccess() {
 function remember(rows) {
   for (const row of rows) {
     if (row.local || row.reachable == null) continue;
-    live.set(row.machine_id, { ssh: row.ssh, fields: Object.fromEntries(LIVE_FIELDS.map((field) => [field, row[field]])) });
+    live.set(row.machine_id, { ssh: row.ssh, offline: !!row.offline, fields: Object.fromEntries(LIVE_FIELDS.map((field) => [field, row[field]])) });
   }
 }
 
 function withLiveFields(row) {
   if (row.local) return row;
   const seen = live.get(row.machine_id);
-  const fields = row.reachable == null && seen?.ssh === row.ssh ? seen.fields : {};
+  // A reading taken while the host was marked offline is no answer once the
+  // mark clears: reusing it would pass a cached report for an unmarked probe
+  // that never succeeded.
+  const usable = seen?.ssh === row.ssh && (!seen.offline || !!row.offline);
+  const fields = row.reachable == null && usable ? seen.fields : {};
   return {
     ...row, ...fields,
     task_prefix: row.task_prefix ?? fields.task_prefix,
