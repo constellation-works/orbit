@@ -291,13 +291,15 @@ function retireRegistration(key) {
 /// A registration is first observed as a replica, and only a later absence
 /// retires it, so a target that has yet to report its registration (delayed
 /// reporting, a conflict, a repeated Not here) keeps its receipt. A finished
-/// registration retires at once. One still reading readiness has no receipt to
-/// drop yet, so it is marked lost and retires when the receipt settles, without
-/// another probe; a later replica report clears the mark. Retiring withdraws
-/// the old readiness and Start.
+/// registration retires at once. While readiness is being read after the
+/// registration write succeeds, an absence is marked lost and retires when the
+/// receipt settles, without another probe; a later replica report clears the
+/// mark. Probes before that write settles belong to the earlier checkout and
+/// are ignored. Retiring withdraws the old readiness and Start.
 export function reconcileRegistrations(seen) {
   for (const [key, state] of registrations) {
     if (state.phase !== 'registering' && state.phase !== 'done') continue;
+    if (state.phase === 'registering' && !state.writeComplete) continue;
     const answer = seen(state.machineId, state.workspaceId);
     if (answer === 'replica') Object.assign(state, { observed: true, lost: false });
     else if (answer === 'absent' && state.observed) {
@@ -349,11 +351,14 @@ export function registerForm(target, owner, source, workspaceId, register, activ
   const confirm = () => {
     // The receipt renders from what was submitted, whatever the row says later.
     state.sent = { owner, source };
-    Object.assign(state, { observed: false, lost: false });
+    Object.assign(state, { writeComplete: false, observed: false, lost: false });
     run('registering', submit);
   };
   const submit = async () => {
     const done = await request(false);
+    // A successful write starts a new observation window. Probes from while
+    // the target was validating and preparing this checkout cannot retire it.
+    Object.assign(state, { writeComplete: true, observed: false, lost: false });
     let report = null;
     let reportError = null;
     let reportCode = null;
