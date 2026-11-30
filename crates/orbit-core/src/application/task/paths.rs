@@ -10,6 +10,7 @@ use orbit_types::task::{
 use orbit_types::workspace::WorkspacePaths;
 use std::path::{Path, PathBuf};
 
+use super::base_revision::{TreeEntryKind, tree_entry_kind_at};
 use crate::OrbitRuntime;
 use crate::paths::find_linked_worktree_root;
 
@@ -278,6 +279,7 @@ impl OrbitRuntime {
         Ok(ContextSelectorRoots {
             workspace: canonical_repo_root,
             caller_worktree,
+            base_commit: self.fetched_base_commit(),
         })
     }
 }
@@ -290,6 +292,20 @@ struct ContextSelectorRoots {
     /// that directory exists there. A managed job run executes in such a
     /// worktree, so a file it just created exists only here until the work merges.
     caller_worktree: Option<PathBuf>,
+    /// The commit `origin/<base>` last fetched to: the tree a new run starts
+    /// from. The owner checkout may lag it, so it answers before a selector is
+    /// reported missing. `None` when the tracking ref does not exist.
+    base_commit: Option<String>,
+}
+
+impl ContextSelectorRoots {
+    /// What the fetched base tip holds at `canonical`'s anchor, read from the
+    /// object store without touching any checkout.
+    fn base_entry_kind(&self, canonical: &str) -> Option<TreeEntryKind> {
+        let revision = self.base_commit.as_deref()?;
+        let anchor = anchor_path(canonical).ok()?;
+        tree_entry_kind_at(&self.workspace, revision, &anchor)
+    }
 }
 
 /// Why an operator-supplied selector was refused.
@@ -399,6 +415,7 @@ fn missing_file_has_parent(selector: &str, roots: &ContextSelectorRoots) -> bool
     std::iter::once(roots.workspace.as_path())
         .chain(roots.caller_worktree.as_deref())
         .any(|root| root.join(parent).is_dir())
+        || roots.base_entry_kind(&format!("dir:{}", parent.display())) == Some(TreeEntryKind::Dir)
 }
 
 /// Check one operator-supplied selector against the checkouts this call may
@@ -411,7 +428,9 @@ fn missing_file_has_parent(selector: &str, roots: &ContextSelectorRoots) -> bool
 /// and declaring it must not require turning the guard off for the whole call.
 /// A worktree that finds the anchor with the wrong kind outranks a registered
 /// checkout that merely lacks it, so the relaxation cannot wave through a
-/// selector the caller's own checkout contradicts.
+/// selector the caller's own checkout contradicts. The fetched base tip answers
+/// last: the owner checkout may lag `origin/<base>`, so a path that exists
+/// there is not dead.
 fn ensure_selector_resolves(
     entry: &str,
     roots: &ContextSelectorRoots,
@@ -427,7 +446,7 @@ fn ensure_selector_resolves(
         return Err(SelectorRejection::Invalid(unsupported_selector_kind(entry)));
     }
 
-    match resolve_selector_in(entry, trimmed, &roots.workspace) {
+    let checkouts = match resolve_selector_in(entry, trimmed, &roots.workspace) {
         Ok(()) => Ok(()),
         Err(registered_failure) => match roots.caller_worktree.as_deref() {
             Some(worktree) => {
@@ -440,6 +459,21 @@ fn ensure_selector_resolves(
             }
             None => Err(registered_failure),
         },
+    };
+    match checkouts {
+        Err(SelectorRejection::Missing { canonical, error }) => {
+            let expected = if canonical.starts_with("dir:") {
+                TreeEntryKind::Dir
+            } else {
+                TreeEntryKind::File
+            };
+            if roots.base_entry_kind(&canonical) == Some(expected) {
+                Ok(())
+            } else {
+                Err(SelectorRejection::Missing { canonical, error })
+            }
+        }
+        other => other,
     }
 }
 

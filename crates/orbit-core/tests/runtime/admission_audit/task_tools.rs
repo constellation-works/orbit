@@ -763,6 +763,110 @@ fn missing_file_context_records_creation_intent() {
     add("file:absent/new.rs", true).expect("explicit override still accepts missing parents");
 }
 
+// The owner checkout lags `origin/<base>`: filing-time selector checks read
+// the fetched base tip first, the working tree remains the fallback for files
+// not pushed yet, and no check fetches or moves the checkout.
+fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
+    use crate::admission_audit::tool_support::run_tool_as_operator;
+    let (_root, runtime, repo_root) = test_runtime();
+    let repo = git2::Repository::init(&repo_root).expect("init repo");
+    let signature = git2::Signature::now("Orbit Test", "orbit@example.com").expect("signature");
+    let commit = |files: &[&str], update_ref: &str, parents: &[&git2::Commit<'_>]| {
+        let mut index = repo.index().expect("index");
+        for file in files {
+            index.add_path(std::path::Path::new(file)).expect("stage");
+        }
+        let tree = repo
+            .find_tree(index.write_tree().expect("write tree"))
+            .expect("tree");
+        let message = "fixture";
+        repo.commit(
+            Some(update_ref),
+            &signature,
+            &signature,
+            message,
+            &tree,
+            parents,
+        )
+        .expect("commit")
+    };
+    let write = |path: &str| {
+        let full = repo_root.join(path);
+        std::fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
+        std::fs::write(full, b"// fixture\n").expect("write");
+    };
+    write("src/main.rs");
+    let old = commit(&["src/main.rs"], "refs/heads/main", &[]);
+    repo.set_head("refs/heads/main").expect("head");
+    let old_commit = repo.find_commit(old).expect("old commit");
+    write("crates/new/lib.rs");
+    let base = commit(
+        &["src/main.rs", "crates/new/lib.rs"],
+        "refs/remotes/origin/main",
+        &[&old_commit],
+    );
+    std::fs::remove_dir_all(repo_root.join("crates")).expect("rewind the checkout");
+    write("src/unpushed.rs");
+
+    let file = |selector: &str, allow: bool| {
+        run_tool_as_operator(
+            &runtime,
+            "orbit.task.add",
+            json!({
+                "title": "Base selector", "description": "Edit a file",
+                "complexity": "low", "context_files": [selector],
+                "workspace": repo_root.to_string_lossy(), "allow_missing_context": allow
+            }),
+        )
+    };
+    for selector in [
+        "file:crates/new/lib.rs",
+        "dir:crates/new",
+        "file:src/unpushed.rs",
+    ] {
+        let task = file(selector, false).unwrap_or_else(|e| panic!("`{selector}`: {e}"));
+        assert_eq!(task["context_files"], json!([selector]));
+        let id = task["id"].as_str().expect("task id");
+        let history = runtime.get_task_history(id).expect("history");
+        assert!(
+            history
+                .iter()
+                .all(|h| h.event != "context_creation_authorized"),
+            "an existing target must not mint a creation grant: {selector}"
+        );
+    }
+    let task = file("file:src/main.rs", false).expect("add");
+    run_tool_as_operator(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": task["id"], "context_files": ["dir:crates/new"]}),
+    )
+    .expect("update accepts a base-only dir");
+
+    for selector in ["file:crates/old/gone.rs", "dir:crates/old"] {
+        let error = file(selector, false)
+            .expect_err("missing everywhere")
+            .to_string();
+        assert!(
+            error.contains("does not resolve to an existing in-workspace target")
+                && error.contains("allow_missing_context"),
+            "{error}"
+        );
+    }
+    let error = file("dir:crates/new/lib.rs", false)
+        .expect_err("wrong kind")
+        .to_string();
+    assert!(error.contains("does not resolve"), "{error}");
+
+    assert_eq!(repo.head().expect("head").target(), Some(old));
+    assert_eq!(
+        repo.refname_to_id("refs/remotes/origin/main").expect("ref"),
+        base
+    );
+    assert!(!repo_root.join("crates").exists());
+    assert!(!repo_root.join(".git/FETCH_HEAD").exists());
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution_scenarios,
@@ -770,5 +874,6 @@ crate::scenario_table!(
     artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error,
     delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run,
     moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns,
-    missing_file_context_records_creation_intent
+    missing_file_context_records_creation_intent,
+    selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags
 );

@@ -13,6 +13,13 @@ use std::path::Path;
 use super::TaskJobPort;
 use crate::OrbitRuntime;
 
+/// The kind of a regular entry in a commit's tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeEntryKind {
+    File,
+    Dir,
+}
+
 impl OrbitRuntime {
     /// The commit the run's worktree was cut from, as its `worktree` step
     /// recorded it. A run with no recorded state falls back to this checkout's
@@ -45,6 +52,21 @@ impl OrbitRuntime {
         }
     }
 
+    /// The commit the workspace's base branch points at in the remote-tracking
+    /// ref `refs/remotes/origin/<base>` as last fetched, with no fallback to the
+    /// local branch or `HEAD`. This is the commit a `base_sync: local` run
+    /// starts from, so it is the tree filing-time selector checks read. Reads
+    /// the repository only: it never fetches or moves the checkout.
+    pub(crate) fn fetched_base_commit(&self) -> Option<String> {
+        let branch = self.workspace_base_branch();
+        let branch = branch.strip_prefix("origin/").unwrap_or(branch);
+        commit_at(
+            &self.paths().repo_root,
+            &format!("refs/remotes/origin/{branch}"),
+        )
+        .ok()
+    }
+
     /// The workspace's current base revision: its base branch as last
     /// fetched from `origin`, else the local branch, else this checkout's
     /// `HEAD`. Precedent auto-answer reads at this integration revision.
@@ -71,6 +93,28 @@ pub(crate) fn commit_at(root: &Path, revision: &str) -> Result<String, String> {
                 error.message()
             )
         })
+}
+
+/// What `path` is in the tree of commit `revision`: [`TreeEntryKind::File`]
+/// for a regular blob, [`TreeEntryKind::Dir`] for a tree, `None` for a missing
+/// path or any other entry (symlink, submodule), so such an entry never
+/// satisfies a selector.
+pub(crate) fn tree_entry_kind_at(
+    root: &Path,
+    revision: &str,
+    path: &Path,
+) -> Option<TreeEntryKind> {
+    let repo = git2::Repository::open(root).ok()?;
+    let tree = repo
+        .revparse_single(revision)
+        .and_then(|object| object.peel_to_tree())
+        .ok()?;
+    let entry = tree.get_path(path).ok()?;
+    match (entry.kind()?, entry.filemode()) {
+        (git2::ObjectType::Tree, _) => Some(TreeEntryKind::Dir),
+        (git2::ObjectType::Blob, 0o100644 | 0o100755) => Some(TreeEntryKind::File),
+        _ => None,
+    }
 }
 
 /// The sorted repository-relative paths of the files directly under `dir`
