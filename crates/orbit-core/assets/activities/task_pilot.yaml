@@ -944,7 +944,13 @@ spec:
       implementer records the browser steps and attaches screenshots. Keep a
       holding warning when a criterion explicitly requires a person to judge
       visual quality or approve the UI by eye; the browser-kit route does not
-      satisfy that human judgment.
+      satisfy that human judgment. A criterion requiring manual QA with a
+      second registered host, a remote host selected in the picker, or a real
+      accepted Fleet pull is not feasible in the single-host lane. Return a
+      holding `utility_warnings` finding naming the criterion and suggest a
+      criterion requiring harness evidence instead. Single-host manual QA
+      remains feasible. Do not hold a criterion that uses a harness or mock
+      instead of requiring the real multi-host interaction.
     - **Evidence reachability.** An implementing agent leaf runs on one host
       with only its granted authority. When a criterion requires owner-only or
       operator-only evidence the leaf cannot produce on its own host through

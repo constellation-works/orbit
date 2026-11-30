@@ -349,6 +349,49 @@ fn manual_dashboard_qa_is_feasible_but_human_visual_judgment_still_holds() {
     assert_eq!(decision["classification"], "warnings", "{decision}");
 }
 
+/// A multi-host manual criterion holds even when the pilot omitted a warning.
+fn multi_host_manual_qa_holds_and_single_host_remains_feasible() {
+    for criterion in [
+        "Manual QA with a screenshot confirms Start works with another host selected.",
+        "Manual dashboard QA confirms a real accepted Fleet pull.",
+        "Manual dashboard QA with a second registered host confirms routing.",
+    ] {
+        let workspace = Workspace::new();
+        install_real_implement_activity(&workspace);
+        let task = ui_task(
+            &workspace,
+            vec![
+                "First criterion".into(),
+                "Second criterion".into(),
+                criterion.into(),
+            ],
+        );
+        let (audit, decision) = apply(&workspace, &task, &[]);
+        let warnings = strings(&audit["assessment"]["utility_warnings"]);
+        assert!(
+            warnings
+                .iter()
+                .any(|warning| warning.contains("Criterion 3")
+                    && warning.contains("harness evidence")),
+            "{audit}"
+        );
+        assert_eq!(decision["decision"], "withhold", "{decision}");
+        assert_eq!(decision["classification"], "warnings", "{decision}");
+    }
+    let workspace = Workspace::new();
+    install_real_implement_activity(&workspace);
+    let task = ui_task(
+        &workspace,
+        vec!["Perform manual dashboard QA on this host and attach a screenshot.".into()],
+    );
+    let (audit, decision) = apply(&workspace, &task, &[]);
+    assert!(
+        strings(&audit["assessment"]["utility_warnings"]).is_empty(),
+        "{audit}"
+    );
+    assert_ne!(decision["classification"], "warnings", "{decision}");
+}
+
 /// A criterion that describes the corrected behaviour or documentation of
 /// a registered tool — the ORB-23555 and ORB-23556 shapes — names that tool
 /// as the change's subject, not as a call the implementer must make. It
@@ -514,6 +557,7 @@ crate::scenario_table!(
     screenshot_attachment_is_feasible_and_an_ungranted_tool_still_warns,
     a_capture_or_render_gap_stays_and_holds_approval_while_an_allowlist_claim_does_not,
     manual_dashboard_qa_is_feasible_but_human_visual_judgment_still_holds,
+    multi_host_manual_qa_holds_and_single_host_remains_feasible,
     a_tool_described_as_the_change_subject_produces_no_allowlist_finding_or_hold,
     a_passive_invocation_request_still_warns_for_an_ungranted_tool,
     github_subject_or_credential_free_criteria_produce_no_credential_warning_or_hold,

@@ -1,7 +1,7 @@
 //! Task-pilot handling for manual UI QA feasibility.
 
 use orbit_types::task::Task;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Drop browser-tool availability warnings for manual UI QA on a UI task.
 ///
@@ -24,7 +24,74 @@ pub(super) fn drop_false_manual_ui_qa_warnings(assessment: &mut Value, task: &Ta
     });
 }
 
+/// Hold explicit manual QA that needs another host or a real Fleet pull.
+/// The pilot prompt handles less literal formulations; this catches common
+/// wording even when the agent omitted the finding.
+pub(super) fn attach_multi_host_qa_warnings(assessment: &mut Value, task: &Task) {
+    let Some(warnings) = assessment
+        .get_mut("utility_warnings")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for (index, criterion) in task.acceptance_criteria.iter().enumerate() {
+        let text = criterion.to_ascii_lowercase();
+        let manual =
+            text.contains("manual") && (text.contains("qa") || text.contains("quality assurance"));
+        let another_host = [
+            "another host",
+            "second host",
+            "second registered host",
+            "remote host",
+            "non-serving host",
+            "two hosts",
+            "two-host",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase));
+        let accepted_pull = text.contains("fleet pull") && text.contains("accepted");
+        let simulated = [
+            "mock host",
+            "mocked host",
+            "simulated host",
+            "fake host",
+            "mock fleet pull",
+            "mocked fleet pull",
+            "simulated fleet pull",
+            "fake fleet pull",
+        ]
+        .iter()
+        .any(|phrase| text.contains(phrase));
+        if manual && !simulated && (another_host || accepted_pull) {
+            warnings.push(json!({
+                "text": format!(concat!(
+                    "Criterion {} requires manual QA with another host or an accepted Fleet pull, ",
+                    "which a single-host implementation lane cannot supply. ",
+                    "Replace it with a criterion requiring harness evidence."
+                ), index + 1),
+                "holds_promotion": true,
+            }));
+        }
+    }
+}
+
 fn false_manual_ui_qa_tool_warning(text: &str, task: &Task) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if [
+        "another host",
+        "second host",
+        "second registered host",
+        "remote host",
+        "non-serving host",
+        "two-host",
+        "two hosts",
+        "fleet pull",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+    {
+        return false;
+    }
     if !claims_missing_browser_tool(text) {
         return false;
     }
