@@ -121,7 +121,7 @@ pub(crate) fn ingest_checkpoint_costs(
 
 /// Repair projection after a checkpoint append whose post-commit ingestion
 /// was interrupted. Safe to call repeatedly, including on a duplicate write.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn reconcile_evolution_checkpoint(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
     ingest_checkpoint_costs(rt, &task::get_task_comments(rt, task_id)?)
 }

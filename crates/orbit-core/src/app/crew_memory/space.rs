@@ -52,7 +52,7 @@ fn operator_memory_key(rt: &OrbitRuntime, raw: &str) -> Result<MemoryKey, OrbitE
     Ok(key)
 }
 
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub(super) fn operator_memory_writer(rt: &OrbitRuntime) -> MemoryWriter {
     let label = rt.actor_label().trim();
     MemoryWriter::Operator {
@@ -161,6 +161,7 @@ pub(super) fn write_crew_memory_revision(
     }
     write.files.sort_by(|a, b| a.path.cmp(&b.path));
     let (run_id, crew) = match writer {
+        #[cfg(feature = "test-support")]
         MemoryWriter::Operator { .. } => (None, None),
         MemoryWriter::Run { run_id, crew, .. } => (Some(run_id.clone()), Some(crew.clone())),
     };
@@ -292,7 +293,7 @@ pub(super) fn crew_memory_space_rows(rt: &OrbitRuntime) -> Result<Vec<Value>, Or
 /// Replace a space's files with a new revision, as the operator. No
 /// operator surface calls it while crew memory is dormant; it is the
 /// write an experiment variant's surface would reach.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn crew_memory_write(
     rt: &OrbitRuntime,
     key: &str,

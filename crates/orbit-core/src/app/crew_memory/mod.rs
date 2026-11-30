@@ -84,7 +84,7 @@ pub struct MemoryWrite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MemoryWriter {
     /// An operator. May cite no evidence.
-    #[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+    #[cfg(feature = "test-support")]
     Operator { actor: String },
     /// A dreaming task's run (slice M3): it must cite evidence from its
     /// evidence pack, and it writes only its task's `crew_memory_key`.
@@ -99,6 +99,7 @@ impl MemoryWriter {
     /// `operator` or `run`, as stored.
     pub(crate) fn kind(&self) -> &'static str {
         match self {
+            #[cfg(feature = "test-support")]
             Self::Operator { .. } => "operator",
             Self::Run { .. } => "run",
         }
@@ -107,7 +108,9 @@ impl MemoryWriter {
     /// The label stored as the revision's and event's actor.
     pub(crate) fn actor(&self) -> &str {
         match self {
-            Self::Operator { actor } | Self::Run { actor, .. } => actor,
+            #[cfg(feature = "test-support")]
+            Self::Operator { actor } => actor,
+            Self::Run { actor, .. } => actor,
         }
     }
 }
