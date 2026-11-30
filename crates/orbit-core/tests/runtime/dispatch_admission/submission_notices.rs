@@ -13,7 +13,6 @@ use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::{PressureProbe, Seed, as_operator, running_run, seed};
@@ -298,53 +297,72 @@ fn local_drain_start(
     }
 }
 
+/// One local drain start under an owned substitute worker. The guard settles
+/// the launched worker and its startup observer before the fixture workspace
+/// goes, on a passing run, a failed receipt assertion or a start that errors
+/// after launch; when settling fails it keeps the workspace. `started`
+/// receives the workspace root and run ID as soon as the start returns.
+fn check_drain_receipt_pilot_note(
+    profile: AutoDrainSubmissionProfile,
+    slots: u32,
+    expected_note: bool,
+    started: &mut Option<(std::path::PathBuf, String)>,
+) {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    orbit_common::fs::io::atomic_write_text(
+        &jobs.join("workspace_auto_pipeline.yaml"),
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let receipt = local_drain_start(&runtime, slots, profile);
+    let run_id = receipt["run_id"].as_str().expect("started run id");
+    *started = Some((root.path().to_path_buf(), run_id.to_string()));
+    let notes = receipt["note"].as_str().unwrap_or_default();
+    let has_pilot_note = notes
+        .lines()
+        .any(|note| note.starts_with("Task pilot is off:"));
+    assert_eq!(
+        has_pilot_note, expected_note,
+        "{profile:?} start with {slots} slots: {receipt:#}"
+    );
+    owned.release_and_wait(&[run_id.to_string()]);
+}
+
 /// Local drain receipts use their recorded slot count for the task-pilot-off note.
 fn drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-
     for profile in [
         AutoDrainSubmissionProfile::Cli,
         AutoDrainSubmissionProfile::Tool,
         AutoDrainSubmissionProfile::Http,
     ] {
         for (slots, expected_note) in [(1, false), (3, true)] {
-            let (_root, runtime, repo) = super::runtime();
-            let jobs = _root.path().join("home/.orbit/resources/jobs");
-            orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
-            orbit_common::fs::io::atomic_write_text(
-                &jobs.join("workspace_auto_pipeline.yaml"),
-                include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
-            )
-            .unwrap();
-            let started = local_drain_start(&runtime, slots, profile);
-            let notes = started["note"].as_str().unwrap_or_default();
-            let has_pilot_note = notes
-                .lines()
-                .any(|note| note.starts_with("Task pilot is off:"));
-            assert_eq!(
-                has_pilot_note, expected_note,
-                "{profile:?} start with {slots} slots: {started:#}"
-            );
-
-            let run_id = started["run_id"].as_str().expect("started run id");
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                let worker = orbit_core::test_support::pipeline_workers_spawned(&repo)
-                    .into_iter()
-                    .find_map(|(run, pid)| (run == run_id).then_some(pid));
-                if worker.is_some_and(|pid| {
-                    orbit_core::test_support::pipeline_worker_observer_completed(&repo, run_id, pid)
-                }) {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "substitute worker for {run_id} did not finish"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            check_drain_receipt_pilot_note(profile, slots, expected_note, &mut None);
         }
     }
+}
+
+/// A receipt assertion that fails after the launch unwinds through the guard,
+/// which settles the worker and observer, so the fixture workspace is gone
+/// afterwards rather than kept for a worker still using it.
+fn a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes() {
+    let mut started = None;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // One slot carries no pilot note, so expecting one fails the receipt.
+        check_drain_receipt_pilot_note(AutoDrainSubmissionProfile::Tool, 1, true, &mut started);
+    }));
+    assert!(unwound.is_err(), "the wrong pilot-note expectation fails");
+    let (root, run_id) = started.expect("the drain started before the assertion failed");
+    assert!(
+        !root.exists(),
+        "a settled worker releases the workspace of {run_id}"
+    );
 }
 
 /// Admit a local drain with `slots` (explicit `Some` or implicit `None`) on a
@@ -555,6 +573,7 @@ crate::scenario_table!(
     a_validation_environment_warning_reaches_every_kind,
     an_mcp_stop_returns_the_shared_projection,
     drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note,
+    a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes,
     tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission,
     tool_receipt_reports_notice_only_limit_failure_and_still_succeeds,
     omitted_override_inherits_catalog_ceiling_for_tool_pilot_note
