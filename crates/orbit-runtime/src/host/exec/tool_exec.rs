@@ -119,7 +119,13 @@ impl RuntimeKernel {
             .iter()
             .filter(|floor| floor.applies(name, input))
         {
-            self.authorize_tool_operation(
+            let authorize = if floor.handler_records {
+                Self::refuse_tool_operation
+            } else {
+                Self::authorize_tool_operation
+            };
+            authorize(
+                self,
                 floor.operation,
                 &tool_context.session_context,
                 capability_enforcement,

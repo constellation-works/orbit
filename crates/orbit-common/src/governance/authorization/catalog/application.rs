@@ -156,6 +156,7 @@ pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[InputOperationFloor] = &[
     ),
     InputOperationFloor {
         remedy: Some(TASK_REPILOT_REMEDY),
+        handler_records: true,
         ..floor(
             "orbit.task.update",
             "repilot",
@@ -198,6 +199,10 @@ pub struct InputOperationFloor {
     pub trigger: InputFloorTrigger,
     /// Sentence appended to a capability denial of this floor.
     pub remedy: Option<&'static str>,
+    /// The handler this input reaches records its own decision on
+    /// `operation`, so the chokepoint refuses without recording a success and
+    /// the audit trail counts the authorization once.
+    pub handler_records: bool,
 }
 
 impl InputOperationFloor {
@@ -248,6 +253,7 @@ const fn floor(
         operation,
         trigger,
         remedy: None,
+        handler_records: false,
     }
 }
 

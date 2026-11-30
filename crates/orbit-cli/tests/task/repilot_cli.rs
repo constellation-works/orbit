@@ -2,6 +2,29 @@
 
 use crate::isolated_cli_fixture::Fixture;
 
+/// Successful `orbit.task.repilot` authorization rows recorded so far.
+fn repilot_decisions(fixture: &Fixture) -> usize {
+    let audit = fixture.json(&[
+        "audit",
+        "list",
+        "--kind",
+        "operation",
+        "--limit",
+        "1000",
+        "--json",
+    ]);
+    audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["command"] == "authorization"
+                && row["target_id"] == "orbit.task.repilot"
+                && row["status"] == "success"
+        })
+        .count()
+}
+
 #[test]
 fn repilot_and_update_flag_submit_once_and_refuse_pending_duplicates() {
     if crate::workflow_gate::wait_if_requested() {
@@ -45,6 +68,7 @@ fn repilot_and_update_flag_submit_once_and_refuse_pending_duplicates() {
         } else {
             vec!["task", "repilot", id, "--json"]
         };
+        let decisions_before = repilot_decisions(&fixture);
         let submitted = fixture
             .command(&args)
             .env("ORBIT_OPERATOR", "1")
@@ -62,6 +86,10 @@ fn repilot_and_update_flag_submit_once_and_refuse_pending_duplicates() {
             assert!(submitted.get("queue_position").is_some(), "{submitted}");
         }
         gate.wait_ready();
+        if update {
+            // The operator override is one decision, so one successful row.
+            assert_eq!(repilot_decisions(&fixture) - decisions_before, 1);
+        }
         let duplicate = fixture
             .command(&args)
             .env("ORBIT_OPERATOR", "1")
