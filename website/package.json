@@ -14,8 +14,7 @@
     "check": "ASTRO_TELEMETRY_DISABLED=1 astro check",
     "validate:security-txt": "node ./scripts/validate-security-txt.mjs",
     "test:security-txt": "node ./scripts/test-security-txt.mjs",
-    "test:dashboard-capture": "node ./scripts/test-dashboard-capture.mjs",
-    "test:dashboard-fleet-capture": "node ./scripts/test-dashboard-fleet-capture.mjs"
+    "test:dashboard-capture": "node ./scripts/test-dashboard-capture.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-satteri": "0.3.4",
