@@ -179,4 +179,17 @@ fn task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected()
             "a task-pilot mention without a refusal code stays unexpected: {prose}"
         );
     }
+
+    // A failure that merely quotes a refusal code, such as a plugin relaying
+    // its backend's retry context, is not a refusal.
+    for quoted in [
+        "execution failed: plugin tool 'pilot.refresh' exited with 1: retry after task_pilot_already_running: refresh worker failed",
+        "plugin tool 'pilot.refresh' exited with 1: task_pilot_human_crew: refresh worker failed",
+    ] {
+        assert_eq!(
+            classify_failure("pilot.refresh", AuditEventStatus::Failure, Some(quoted)),
+            FailureClass::Unexpected,
+            "a quoted refusal code inside another failure stays unexpected: {quoted}"
+        );
+    }
 }

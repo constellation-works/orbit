@@ -203,3 +203,54 @@ fn incident_list_bounds_repeated_evidence_and_keeps_exact_raw_drilldown() {
         },
     );
 }
+
+#[test]
+fn plugin_failure_quoting_a_pilot_refusal_code_stays_unexpected() {
+    isolated(
+        "incident_lists::plugin_failure_quoting_a_pilot_refusal_code_stays_unexpected",
+        || {
+            let fixture = Fixture::new();
+            for (run, tool, message) in [
+                (
+                    "quoted",
+                    "pilot.refresh",
+                    "execution failed: plugin tool 'pilot.refresh' exited with 1: retry after task_pilot_already_running: refresh worker failed",
+                ),
+                (
+                    "refusal",
+                    "orbit.task.repilot",
+                    "task_pilot_already_running: task ORB-1 is already held by a pilot run",
+                ),
+            ] {
+                let mut event = audit::row(run, Some(tool), AuditEventStatus::Failure);
+                event.job_run_id = Some(run.into());
+                event.error_message = Some(message.into());
+                orbit_core::app::audit::record_audit_event(&fixture.runtime, &event).unwrap();
+            }
+            let server = fixture.server(false);
+            let payload =
+                json_ok(server.get("/api/audit/incidents?since=24h&workspace=ws_http_fixture"));
+            let class_of = |run: &str| {
+                payload["incidents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|incident| incident["run_ids"] == json!([run]))
+                    .unwrap()["class"]
+                    .clone()
+            };
+            assert_eq!(class_of("quoted"), "unexpected");
+            assert_eq!(class_of("refusal"), "expected");
+            let summary =
+                json_ok(server.get("/api/audit/summary?since=24h&workspace=ws_http_fixture"));
+            assert_eq!(summary["failed_events_by_class"]["unexpected"], 1);
+            assert_eq!(summary["failed_events_by_class"]["expected"], 1);
+            let rows = summary["tool_call_failures_by_tool"].as_array().unwrap();
+            let unexpected_of = |tool: &str| {
+                rows.iter().find(|item| item["tool"] == tool).unwrap()["unexpected"].clone()
+            };
+            assert_eq!(unexpected_of("pilot.refresh"), 1);
+            assert_eq!(unexpected_of("orbit.task.repilot"), 0);
+        },
+    );
+}
