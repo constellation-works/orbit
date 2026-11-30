@@ -574,8 +574,10 @@ function cellDrawer(model, ctx, row, host) {
   }
   // An unregistered host: the command and the register form, unless a
   // conflict or missing owner details withhold both.
+  // The retained form reports the submission's own progress and outcome. The
+  // opening mode is only a prior roster observation, not its current status.
+  if (sent) return { title, tag: null, sections: [drawerSection('Register here', registerForm(host, sent.owner, sent.source, row.id, ctx.register, drawer.fresh, row.conflict || !row.owner || !row.source))] };
   const tag = pill(mode === 'suggest' ? 'suggested' : 'not registered', mode === 'suggest' ? 'accent' : null);
-  if (sent) return { title, tag, sections: [drawerSection('Register here', registerForm(host, sent.owner, sent.source, row.id, ctx.register, drawer.fresh, row.conflict || !row.owner || !row.source))] };
   if (row.conflict) return { title, tag, sections: [drawerSection('Conflict', el('p', { text: `${ownerNames ? `${ownerNames} claim to own ${row.name}` : `A replica of ${row.name} names an owner that does not report it`}. Resolve the owner claim before registering another host.` }))] };
   if (!row.registrable) return { title, tag, sections: [drawerSection('Not registered', el('p', { text: 'Owner details unavailable.' }))] };
   const command = registerCommand(row);
@@ -584,7 +586,7 @@ function cellDrawer(model, ctx, row, host) {
     title, tag,
     sections: [
       drawerSection('Register from a terminal', [el('p', { text: `Run in the ${row.name} checkout on ${host.name}:` }), el('pre', { class: 'fleet-code', text: command })], [copy]),
-      drawerSection('Register here', registerForm(host, row.owner, row.source, row.id, ctx.register, drawer.fresh)),
+      drawerSection('Register here', registerForm(host, row.owner, row.source, row.id, ctx.register, drawer.fresh, false, phase => { tag.style.display = phase === 'registering' || phase === 'done' ? 'none' : ''; })),
     ],
   };
 }
