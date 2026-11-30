@@ -457,6 +457,33 @@ exec {shlex.quote(sys.executable)} "$@"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True)
 
+    def test_release_runbook_change_runs_release_fixture_in_hosted_and_local_routes(self):
+        """RB-15 is an input to the release fixture in both changed-input routes."""
+        self.prepare_ci()
+        runbook = self.root / "docs/runbooks/RB-15-release.md"
+        runbook.parent.mkdir(parents=True)
+        runbook.write_text("release runbook fixture input\n")
+        self.init_ci_git()
+
+        # Compare only the runbook edit; the fixture's committed crates-only
+        # candidate is the selected delivery base for both invocations.
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        runbook.write_text("updated release runbook fixture input\n")
+
+        for mode, overrides in (("--guards-core", {"CI_SELF_TESTS": "changed"}),
+                                ("--fast", {})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode,
+                                        env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                release_fixture = self.guard_calls / "test-release-promotion.py"
+                self.assertTrue(release_fixture.exists(),
+                                f"{mode} did not invoke the selected release fixture")
+                self.assertEqual(release_fixture.read_text(), "\n")
+                self.assertEqual((self.guard_counts / "test-release-promotion.py.count")
+                                 .read_text().splitlines(), ["call"])
+                self.assert_self_tests(True, mode=mode)
+
     def test_fast_deleted_and_renamed_inputs_run_self_tests(self):
         self.prepare_ci()
         self.init_ci_git()

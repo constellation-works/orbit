@@ -12,6 +12,7 @@
 #             docs/design/auto-tasks/1_overview.md and the configuration
 #             reference page, so those prefixes are not a docs-only run.
 #             scripts/test-* self-tests execute or digest RELEASING.md,
+#             docs/runbooks/RB-15-release.md,
 #             npm/README.md and docs/agents/records/qa/path-leases-listener-sudo.md, and
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
 #             AGENTS.md and CLAUDE.md (the vendored-standards guard); none of
