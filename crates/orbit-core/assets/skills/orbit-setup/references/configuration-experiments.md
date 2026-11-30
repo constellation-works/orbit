@@ -61,22 +61,74 @@ the experiment's ID or name):
 
 ### Operator MCP lifecycle tools
 
+The default operator profile does not advertise the `experiments` toolset.
+Enable it on the operator's own server entry with `--operator` (the operator
+capability) and `--toolset`:
+
+```json
+{
+  "mcpServers": {
+    "orbit": {
+      "command": "orbit",
+      "args": ["mcp", "serve", "--operator", "--toolset", "experiments"]
+    }
+  }
+}
+```
+
+For a federated server, use `["mcp", "serve", "--mode", "federated",
+"--operator", "--toolset", "experiments"]`. Do not add `--operator` to a server
+an agent launches. `--toolset` replaces `machine.mcp.toolsets` for that server,
+so list every opt-in toolset it needs. Restart the MCP connection after editing
+the entry: an open session keeps its starting toolset.
+
+MCP clients list each tool under its advertised name: the canonical
+`orbit.experiment.<verb>` with dots replaced by underscores, so
+`orbit.experiment.pause` is `orbit_experiment_pause`. Use the advertised names
+below. `orbit_experiment_delete` is not advertised; use
+`orbit experiment delete` on the CLI.
+
 These mutation tools require operator capability; agent sessions are refused.
 Pass a JSON object as the tool input. `id` accepts the experiment ID or name
-shown by `orbit.experiment.list`; each supplied reason is recorded in the event
-log.
+shown by `orbit_experiment_list`; each supplied reason is recorded in the event
+log. Every tool takes the `workspace` selector described below.
 
 | Tool | Input | Effect |
 |---|---|---|
-| `orbit.experiment.pause` | `{"id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
-| `orbit.experiment.resume` | `{"id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
-| `orbit.experiment.abandon` | `{"id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay; runs and claims already admitted keep their captured treatment. |
+| `orbit_experiment_pause` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
+| `orbit_experiment_resume` | `{"workspace":"<selector>","id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
+| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay; runs and claims already admitted keep their captured treatment. |
 
-Inspect the state and ordered event log with
-`orbit.experiment.show` and input `{"id":"<ID-or-name>"}`. Inspect arm
-outcomes, intervals, differences and verdict with `orbit.experiment.readout`
-and the same `id` input; optional `metric` narrows the report while the
-verdict still uses the primary metric and guardrails.
+The other operator verbs use the same pattern (`orbit_experiment_create`,
+`_update`, `_clone`, `_start`, `_reweight`, `_assign`, `_conclude`) and the same
+`workspace` rule; their other inputs follow each tool's `tools/list` schema.
+
+Inspect the state and ordered event log with `orbit_experiment_show` and input
+`{"workspace":"<selector>","id":"<ID-or-name>"}`. Inspect arm outcomes,
+intervals, differences and verdict with `orbit_experiment_readout` and the same
+input; optional `metric` narrows the report while the verdict still uses the
+primary metric and guardrails. List experiments with `orbit_experiment_list`
+and `{"workspace":"<selector>"}`; optional `status` is one of `draft`,
+`running`, `paused`, `concluded` or `abandoned`.
+
+**Workspace.** Every MCP experiment tool is workspace-scoped. Whether
+`workspace` may be omitted depends on the session's binding:
+
+- **Bound:** the server was started with `--workspace <selector>`. `orbit mcp
+  init` writes that argument into the entry it generates for a workspace. Omit
+  `workspace` and the call uses the bound workspace; a `workspace` given on the
+  call overrides the binding.
+- **Unbound:** the entry above has no `--workspace`. Pass `workspace` on every
+  call, including `list`, `show` and `readout`. An experiment `id` does not
+  select a workspace, because experiment IDs are workspace-local.
+  - **Local:** call `orbit_workspace_list` with `{}`; it is always advertised.
+    Pass the workspace's logical `id` (`ws_…`) as `workspace`. A direct server
+    also resolves a registered name or checkout path, but the ID avoids
+    ambiguity.
+  - **Federated:** the session is always unbound. Call `orbit_workspace_list`
+    and copy that workspace's `selector` exactly; it is host-qualified, as
+    `hm_…/ws_…`. A bare name, a bare `ws_*` ID or a local path is refused as
+    `unknown_selector`.
 
 Arm assignments and exclusions are sticky and enrollment stays historical.
 Concluded and abandoned experiments apply no treatment to a fresh admission.
