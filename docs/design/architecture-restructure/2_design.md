@@ -329,7 +329,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 
 **Status.** The operator approved this on 2026-11-30 [ORB-31016]. None of it is built. It extends the declared order above; it replaces none of it.
 
-**Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside the chain, so nothing says which apps stand alone and which rely on others, and nothing stops two of them from naming each other. Measured at `2c351f203d`, in production code only:
+**Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside that complete shared order, so it does not say how every pair relates. Some relationships already have targeted direction checks: `scripts/check-dependency-direction.sh` rejects `app::auto_task → app::routine` and `app::resident → app::routine`; resident must use its `ResidentRoutineStatusPort`. Those specific prohibitions apply now, but they do not establish a complete shared order for all the other apps. Measured at `2c351f203d`, in production code only:
 
 | Measure | Count |
 |---|---|
@@ -357,7 +357,7 @@ The cycle has three causes, read from the places that close it:
 | Core app | `task < run < automation < review`, the chain the others are built on | leaf apps, and core apps before it |
 | Composing app | Every other app. They are ordered among themselves | leaf and core apps, and composing apps before it |
 
-- **One rule.** An app names only apps below it in the declared order. `app/port.rs` stays the one file that names both sides of a port. A `pub use` counts as naming.
+- **Target rule.** Once the wrong-direction count reaches zero, an app names only apps below it in the declared order. `app/port.rs` stays the one file that names both sides of a port. A `pub use` counts as naming.
 - **Units keep their places.** The subsystem units stay where the existing chain puts them, and the same list holds apps and units. The tiers name the apps in it.
 - **A tier is a fact the gate checks, not a folder.** The folders stay flat under `app/`. A surface names `orbit_core::app::<subject>`, so a tier in the path would turn every tier change into a change in `orbit-cli` and `orbit-web`.
 - **Where a reader sees it.** `docs/architecture/orbit-core.md` gets one table of the apps in order, with each app's tier and the apps it names, as `ARCHITECTURE.md` has for crates. Each app's `mod.rs` carries the same line in its module documentation, for example `//! Tier: composing. Names: task, run, notice, evolution.` A new edge changes the table and that line in the same change (STD-02 §R6).
@@ -379,9 +379,8 @@ Against that order, 20 pairs at 60 places point the wrong way. The largest are `
 
 **The gate.**
 
-- `check-dependency-direction.sh` reads the declared table and fails on an import the table does not list, on a listed name that is not lower in the order, and on a leaf app or frame module that names an app.
-- `check-architecture-map.py` fails when the table and an app's `mod.rs` line differ.
-- The wrong edges cannot be refused while they exist. Until then the architecture ratchet (§10) holds a new count, the places where an app or a frame module names something above it. The count may fall and may not rise. The rule becomes a plain refusal when it reaches zero.
+- During rollout, `check-dependency-direction.sh` requires each production app-to-app reference to appear in the source app's declared names, while `check-architecture-map.py` keeps the table and each app's tier-and-names `mod.rs` line in sync. A listed higher-app edge remains allowed during rollout; existing targeted prohibitions still apply.
+- The architecture ratchet (§10) counts places where an app or a frame module names something above it, including a leaf app naming any app. That count may fall and may not rise from its baseline. When it reaches zero, the target rule becomes a hard refusal of every wrong-direction edge.
 
 **Limits.**
 
