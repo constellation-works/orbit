@@ -2,7 +2,7 @@
 title: Architecture Restructure — Design
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-27
+updated_date: 2026-11-30
 last_validated: 2026-11-27
 status: Accepted
 feature: architecture-restructure
@@ -325,6 +325,71 @@ Where today's 32 modules go. This mapping is by module name; the task that does 
 
 The number of ports is not reduced by this design. §12 says why that matters.
 
+### App tiers
+
+**Status.** The operator approved this on 2026-11-30 [ORB-31016]. None of it is built. It extends the declared order above; it replaces none of it.
+
+**Today.** The order above covers four apps (`task < run < automation < review`). The other 24 are outside the chain, so nothing says which apps stand alone and which rely on others, and nothing stops two of them from naming each other. Measured at `2c351f203d`, in production code only:
+
+| Measure | Count |
+|---|---|
+| Apps | 28, beside five shared modules (`exec`, `invocation`, `port`, `tool_call`, `tool_fields`) |
+| Pairs where one app names another | 91, at 523 places |
+| Apps that name no other app | 4: `remote_command`, `skill`, `tool`, `update` |
+| Apps that no other app names | 7: `attention`, `config`, `friction`, `lease`, `remote_command`, `tool`, `update` |
+| Apps in one import cycle | 20 |
+| Shared modules that name an app | 2: `exec` and `invocation` both call `audit::record_audit_event` |
+
+`task` here is the subject in both of its folders, `app/task` and `application/task`. An app that looks standalone may not be: `config` builds its view from `review::review_switches_view` and `auto_task::auto_task_listing`.
+
+The cycle has three causes, read from the places that close it:
+
+- **A core app's command files compose what sits above it.** `app/run/dashboard.rs` names `audit`, `codebase`, `experiment`, `plugin` and `search`. `app/run/drain.rs` names `unit::distributed`. `app/task/operation.rs` sends task verbs to `run` and `review`, and `app/task/projection.rs` adds `agent` and `codebase` data to a task row. The folder holds both the machinery that higher units call and the commands that call those units.
+- **Two apps share an item and name each other.** `notice` reads the resident mandate and `resident` posts notices. `crew_memory` and `experiment` do the same.
+- **The frame names an app.** The chokepoint writes its rows through the `audit` app, and `audit` names `run`.
+
+**Proposed.**
+
+| Tier | What it is | May name |
+|---|---|---|
+| Frame | `exec`, `invocation`, `tool_call`, `tool_fields`: what every app runs against (STD-02 §R43). Not apps | no app |
+| Leaf app | An app that stands alone | no app |
+| Core app | `task < run < automation < review`, the chain the others are built on | leaf apps, and core apps before it |
+| Composing app | Every other app. They are ordered among themselves | leaf and core apps, and composing apps before it |
+
+- **One rule.** An app names only apps below it in the declared order. `app/port.rs` stays the one file that names both sides of a port. A `pub use` counts as naming.
+- **Units keep their places.** The subsystem units stay where the existing chain puts them, and the same list holds apps and units. The tiers name the apps in it.
+- **A tier is a fact the gate checks, not a folder.** The folders stay flat under `app/`. A surface names `orbit_core::app::<subject>`, so a tier in the path would turn every tier change into a change in `orbit-cli` and `orbit-web`.
+- **Where a reader sees it.** `docs/architecture/orbit-core.md` gets one table of the apps in order, with each app's tier and the apps it names, as `ARCHITECTURE.md` has for crates. Each app's `mod.rs` carries the same line in its module documentation, for example `//! Tier: composing. Names: task, run, notice, evolution.` A new edge changes the table and that line in the same change (STD-02 §R6).
+- **Removing a wrong edge**, in order of preference:
+  1. *Move the code.* A read that joins several subjects goes to the composing app that owns that view. An item two apps share goes to the lower of them, or below both (STD-02 §R39).
+  2. *Pass the value in.* The higher caller reads it and hands it to the lower flow as an argument.
+  3. *A port the lower app owns*, as above. Last, because each port adds to the count §12 calls a symptom.
+- **The frame names no app.** The audit row writer moves into the frame. The `audit` app keeps its reads.
+
+**The starting order.** A search for the order with the fewest wrong edges, keeping the chain, gave the list below. It was not made by reading each app, so the task that removes an edge may move an app, in the same change as the table.
+
+| Tier | Apps, lowest first |
+|---|---|
+| Leaf | `remote_command`, `skill`, `tool`, `update` |
+| Core | `task`, `run`, `automation`, `review` |
+| Composing | `notice`, `evolution`, `codebase`, `resident`, `gc`, `agent`, `search`, `friction`, `crew_memory`, `experiment`, `plugin`, `auto_task`, `config`, `lease`, `routine`, `attention`, `doctor`, `host`, `workspace`, `audit` |
+
+Against that order, 20 pairs at 60 places point the wrong way. The largest are `task → run` (20 places), `task → review` (6), `notice → resident` (4) and `crew_memory → experiment` (4). The search is a heuristic, so 20 is an upper bound on the fewest possible. Seven more pairs, at 31 places, have a core app naming a unit that the existing chain puts above it, which the direction script does not refuse today: `run → unit::distributed` (16), `run → unit::workspace_auto` (9), `run → unit::pull_drain` (2), and one place each for `run → unit::backlog_forecast`, `task → unit::backlog_forecast`, `task → unit::landing` and `review → unit::landing`.
+
+**The gate.**
+
+- `check-dependency-direction.sh` reads the declared table and fails on an import the table does not list, on a listed name that is not lower in the order, and on a leaf app or frame module that names an app.
+- `check-architecture-map.py` fails when the table and an app's `mod.rs` line differ.
+- The wrong edges cannot be refused while they exist. Until then the architecture ratchet (§10) holds a new count, the places where an app or a frame module names something above it. The count may fall and may not rise. The rule becomes a plain refusal when it reaches zero.
+
+**Limits.**
+
+- **The order is over whole app folders.** A core app's command files that compose higher apps and units count as wrong edges, and each needs one of the three removals. Splitting a core app into a machinery unit and an entry app would remove them at once. It was not chosen, for the reasons in the [decisions](4_decisions.md#apps-sit-in-three-tiers-above-a-frame).
+- **A port lowers the count without untangling anything.** The task that removes an edge says which of the three ways it used.
+- **The counts are from one scan, not from the gate.** It used the ratchet's masking of comments, literals and test code, and read `crate::app::<name>` paths, grouped imports and `super::` chains that reach `app`. It does not follow a glob import or a name re-exported through a third module, so it undercounts there. The gate's own count replaces these figures when it lands.
+- **Test code is not covered**, as with the existing path checks.
+
 ## 6. Host traits
 
 **At design time.** Three lower crates called up into `orbit-core` through a trait each owned: `orbit-engine`'s `RuntimeHost` (153 required methods, declared by macros in five files: lifecycle 30, review 32, environment 45, dispatch 19, recovery 27), `orbit-tools`' `OrbitToolHost` (7 methods) and `orbit-runtime`'s `ApplicationPort` (§4). `OrbitRuntime` was the sole production implementation. Engine entry points took `&dyn RuntimeHost` (42 sites) and inner helpers a generic `H: RuntimeHost` (388 sites). Tests used a duplicate trait with a default for every method (81 implementors).
@@ -418,6 +483,7 @@ Each rule gets the strongest mechanism available (STD-02 §R6).
 | A surface cannot name the runtime, the store or the engine | `orbit-core` exports `app`, `Core`, `Error` only; surfaces have no edge to the lower crates | crate edge and visibility |
 | An app exposes `Command`, `Outcome`, `Error`, `exec`; its flows are private | private child modules; the map script checks each `app/<subject>/` has the four | visibility and `check-architecture-map.py` |
 | Apps and subsystem units follow one declared order | import rule per unit | `check-dependency-direction.sh` |
+| An app names only apps below it, and a leaf app and the frame name none (§5, not built) | the declared app table, and each app's tier line | `check-dependency-direction.sh` and `check-architecture-map.py`; a ratchet count until it is zero |
 | Every operation is authorized and audited once | `app/exec/` is the only caller of the authorization and audit functions | visibility |
 | A write happens in one transaction | the writer connection is private to the driver; writing methods take `&Tx` | visibility |
 | Only stores that own a database use SQLite | `rusqlite` in four manifests | crate edge |
@@ -495,6 +561,7 @@ Follow-ups filed while building: [ORB-28488] restored the writer-lock ratchet af
 ## Task References
 
 - [ORB-28318] — carried this proposal to Daniel's approval.
+- [ORB-31016] — designed the app tiers in §5.
 - [ORB-28362] — added the ratchet check and its baseline; the first of the filed tasks (`orbit task list --tag architecture-restructure`).
 - [ORB-28364] — wrote the app and unit table.
 - [ORB-28365] — added the one environment capture in `main`.

@@ -2,7 +2,7 @@
 title: Architecture Restructure — Decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-29
+updated_date: 2026-11-30
 last_validated: 2026-11-27
 status: Accepted
 feature: architecture-restructure
@@ -30,6 +30,7 @@ Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go
 - **[Ratchets first, and the surface boundary before the inside of core](#ratchets-first-and-the-surface-boundary-before-the-inside-of-core)** — Accepted.
 - **[A worker's routed tool calls get their own path in `Run`](#a-workers-routed-tool-calls-get-their-own-path-in-run)** — Accepted.
 - **[Composition routes the workspace before it opens](#composition-routes-the-workspace-before-it-opens)** — Accepted.
+- **[Apps sit in three tiers above a frame](#apps-sit-in-three-tiers-above-a-frame)** — Accepted.
 
 ## Surfaces hold an opaque `Core` and call one `exec`
 
@@ -371,6 +372,31 @@ The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invo
 - The MCP server and host routing read the binding through the same composition type, so the read has one home outside the runtime.
 - The read still calls the runtime's forwarder; it leaves when `orbit-core` closes its exports [ORB-28417].
 
+## Apps sit in three tiers above a frame
+
+**Recorded:** 2026-11-30 · [ORB-31016] · approved by the operator on 2026-11-30; not built
+**Code anchors:** `crates/orbit-core/src/app/`, `scripts/check-dependency-direction.sh`, `scripts/check-architecture-ratchet.py`
+
+### Context
+
+The operator asked how to tell an app that stands alone from one that relies on other apps. The declared order covers four apps of 28. Of the rest, four name no other app and 20 sit in one import cycle ([2_design.md §5](2_design.md#app-tiers), measured at `2c351f203d`).
+
+### Decision
+
+Three tiers of apps above a frame that names none: leaf apps, the core chain and composing apps, in one declared order. An app names only apps below it. The tier and the names are declared in one table and on one line of each app's `mod.rs`, both checked against the imports. A ratchet count holds the wrong edges until there are none. The alternatives:
+
+- **Two kinds, pure and dependent.** It is what was asked for. Only four apps are pure today, so it puts 24 in one group and says nothing about the cycle among them.
+- **One order and no tiers.** §5 already asks for it and the gate needs nothing more. A list of 28 does not show a reader which apps stand alone.
+- **A folder per tier** (`app/leaf/`, `app/core/`). The tier shows in every path. Surfaces name those paths, so moving an app between tiers would change `orbit-cli` and `orbit-web`.
+- **Split each core app into a machinery unit and an entry app.** It removes the largest cause of the cycle at once: units would name no app, and every app would sit above every unit. It divides one subject across two units, against STD-02 §R47, and it reverses the move of `job` into `app::run` [ORB-28440].
+
+### Consequences
+
+- A reader sees at the app, and in one table, what the app relies on.
+- Cost: a new edge between apps changes the table and a `mod.rs` line as well as the code.
+- Cost: about 60 places name an app above them and about 31 name a unit above them. Each is a move, an argument or a port, and the work is one task per pair.
+- The split of a core app stays open. If the count stops falling because command files of `run` and `task` keep needing what sits above them, that is the evidence for it.
+
 ## Shared source-style checker gates new findings
 
 **Recorded:** 2026-11-26 · [ORB-28985]
@@ -515,6 +541,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 ## Task References
 
 - [ORB-28318] — carried the proposal to Daniel's approval.
+- [ORB-31016] — designed the app tiers and carried them to the operator's approval.
 - [ORB-27886] — recorded the STD-02 deviations this restructure answers.
 - [ORB-28969] — adopted the STD-12 declaration and literal order gate with a shrinking root baseline.
 - [ORB-29039] — added the written module-order guard and review rules for remaining lint gaps.
