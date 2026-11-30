@@ -59,8 +59,27 @@ the experiment's ID or name):
 | `orbit experiment abandon [OPTIONS] --reason <REASON> <ID>` | End without recording a conclusion. | `orbit experiment show <ID>` |
 | `orbit experiment delete [OPTIONS] --reason <REASON> <ID>` | Remove a finished experiment that never applied a treatment. | `orbit experiment list` (confirm it is absent) |
 
-Arm assignments and exclusions are sticky and enrollment stays historical, but
-concluded and abandoned experiments apply no treatment to a fresh admission.
+### Operator MCP lifecycle tools
+
+These mutation tools require operator capability; agent sessions are refused.
+Pass a JSON object as the tool input. `id` accepts the experiment ID or name
+shown by `orbit.experiment.list`; each supplied reason is recorded in the event
+log.
+
+| Tool | Input | Effect |
+|---|---|---|
+| `orbit.experiment.pause` | `{"id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
+| `orbit.experiment.resume` | `{"id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
+| `orbit.experiment.abandon` | `{"id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay; runs and claims already admitted keep their captured treatment. |
+
+Inspect the state and ordered event log with
+`orbit.experiment.show` and input `{"id":"<ID-or-name>"}`. Inspect arm
+outcomes, intervals, differences and verdict with `orbit.experiment.readout`
+and the same `id` input; optional `metric` narrows the report while the
+verdict still uses the primary metric and guardrails.
+
+Arm assignments and exclusions are sticky and enrollment stays historical.
+Concluded and abandoned experiments apply no treatment to a fresh admission.
 Owner runs and claim receipts keep their frozen treatment on resume. For a
 fresh crew admission, an explicit run choice or a later audited task pin wins;
 a force supersedes an older task pin (and wins an exact timestamp tie). A crew
