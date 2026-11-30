@@ -1385,6 +1385,8 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         "agent's blocker",
         "orbit task artifact put",
         "orbit task requeue",
+        "add -A -- <paths>",
+        "--discard-candidate",
     ] {
         assert!(message.contains(expected), "{expected} missing: {message}");
     }

@@ -524,11 +524,13 @@ fn agent_blocker_resume_refusal(
     Ok(Some(format!(
         "job run '{}' is held by an agent's blocker (kind {kind}), which resume does not \
              continue. Its candidate is uncommitted {location}{branch}{head}, and no later run reuses \
-             it. To keep it: leave that worktree in place, save its changes with `git -C {path} add -A \
-             && git -C {path} diff --cached --binary HEAD > <your checkout>/{patch}`, attach the patch \
+             it. To keep it: leave that worktree in place, inspect its changes and stage only the \
+             intended paths with `git -C {path} add -A -- <paths>`, then save them with \
+             `git -C {path} diff --cached --binary HEAD > <your checkout>/{patch}`, attach the patch \
              with `orbit task artifact put {task} {patch}` and name it in a task comment, then return \
-             the task to backlog with `orbit task requeue {task} --reason '<why it can continue>'` once \
-             the run has stopped (requeue is refused while it runs); the next run starts fresh.",
+             the task to backlog with `orbit task requeue {task} --discard-candidate --reason '<why it \
+             can continue>'` once the run has stopped (requeue is refused while it runs, and a plain \
+             requeue refuses while the recorded worktree stays dirty); the next run starts fresh.",
         source.run_id
     )))
 }
