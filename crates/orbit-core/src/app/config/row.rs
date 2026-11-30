@@ -10,6 +10,7 @@ use orbit_config::{
 };
 use serde_json::{Map, Value as JsonValue, json};
 
+use crate::app::task;
 use crate::runtime::OrbitRuntime;
 
 use super::path::path_cell;
@@ -460,7 +461,7 @@ fn build_base_row(
 /// [ORB-14698] `limit` is the crew's tightest live usage window from the
 /// host's provider-limit view, `null` when no reading covers it.
 pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue]) -> Vec<JsonValue> {
-    let limits = runtime.provider_limits_view(chrono::Utc::now());
+    let limits = task::provider_limits_view(runtime, chrono::Utc::now());
     let mut references: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for entry in values {
         if CREW_REFERENCE_KEYS.contains(&entry.key.as_str()) {

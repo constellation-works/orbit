@@ -26,6 +26,7 @@
 //! rejected review never pushed, the failure hook carries the reviewer-fixed
 //! tip to the durable ref, and the next claim on another host resumes it.
 
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -463,10 +464,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     let follower = host_checkout(&pair, &pair);
     let (_, leaf, head, carry) = committed_then_stopped(&pair, &follower, &base, true);
     assert_eq!(carry["carry"], "durable", "{carry}");
-    pair.wire
-        .owner
-        .requeue_blocked_task(&task, "keep claim A", false)
-        .unwrap();
+    task::requeue_blocked_task(&pair.wire.owner, &task, "keep claim A", false).unwrap();
 
     // B stamps its owner-local binding, then stops before candidate_resume.
     let (local, _) = owner_local_setup(&pair, &task);
@@ -483,11 +481,13 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    let report = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "local attempt stopped without a candidate", false)
-        .unwrap();
+    let report = task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "local attempt stopped without a candidate",
+        false,
+    )
+    .unwrap();
 
     // C actually starts fresh; its source must agree with the public report.
     let (setup, resumed) = owner_local_run(&pair, &task);
@@ -527,10 +527,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    pair.wire
-        .owner
-        .requeue_blocked_task(&task, "use the claim route", false)
-        .unwrap();
+    task::requeue_blocked_task(&pair.wire.owner, &task, "use the claim route", false).unwrap();
     let drain = pair.run_drain();
     let next = pair.running_leaf(&drain, 1);
     let offered = claim_candidate(&pair, &next).expect("claim admission retains A");
@@ -973,11 +970,13 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
         recorded.contains(&head) && recorded.contains(&branch) && recorded.contains("#41"),
         "the record names the commit, its branch and pull request: {recorded}"
     );
-    let requeued = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the reviewed candidate", false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "keep the reviewed candidate",
+        false,
+    )
+    .expect("the owner requeues the blocked task");
     let resumes = &requeued["resumes"];
     assert_eq!(resumes["source"], "claim", "{requeued:#}");
     assert_eq!(resumes["head_sha"], head.as_str(), "{requeued:#}");

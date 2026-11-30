@@ -13,6 +13,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{FindingDisposition, REVIEW_REPORT_ARTIFACT, ReviewReport};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Words the offer uses when answering the option discards the candidate.
 const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
@@ -41,7 +42,8 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
             else {
                 continue;
             };
-            if rt.rewrite_strands_candidate_with(
+            if task::rewrite_strands_candidate_with(
+                rt,
                 task,
                 Some(history),
                 rewrite.description.as_deref(),
@@ -109,8 +111,8 @@ fn accept_findings_resumable_with(
     manifest: Option<&[ArtifactManifestFileV2]>,
     observational: bool,
 ) -> Result<bool, OrbitError> {
-    if rt.unsettled_run_with(task, observational)?.is_some()
-        || !rt.preserved_candidate_bound_with(task, Some(history), observational)?
+    if task::unsettled_run_with(rt, task, observational)?.is_some()
+        || !task::preserved_candidate_bound_with(rt, task, Some(history), observational)?
     {
         return Ok(false);
     }
@@ -119,7 +121,7 @@ fn accept_findings_resumable_with(
     {
         return Ok(false);
     }
-    match rt.authenticate_published_backlog_return_with(task, Some(history), observational) {
+    match task::authenticate_published_backlog_return_with(rt, task, Some(history), observational) {
         Ok(_) => Ok(true),
         Err(OrbitError::InvalidInput(_)) => Ok(false),
         Err(error) => Err(error),

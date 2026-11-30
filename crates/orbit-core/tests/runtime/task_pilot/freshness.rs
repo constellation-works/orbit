@@ -658,7 +658,7 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
 
 #[cfg(unix)]
 fn decision_rewrite_repilots_before_dispatch() {
-    use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+    use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
     use orbit_types::task::DecisionRequestState;
 
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
@@ -675,39 +675,39 @@ fn decision_rewrite_repilots_before_dispatch() {
     )
     .unwrap();
     let running = runtime.get_task(&task.id).unwrap();
-    let observed = runtime.final_recovery_revision(&running).unwrap();
+    let observed = task::final_recovery_revision(runtime, &running).unwrap();
     let criteria = ["Verify the retry also covers the failure path."];
-    runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: task.id.clone(),
-                run_id: "jrun-decision-rewrite".into(),
-                observed,
-                repo_root: workspace.repo.clone(),
-                base_ref: "main".into(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "decide",
-                "summary": "Choose which requirements the next attempt should cover.",
-                "options": [
-                    {
-                        "summary": "Cover the failure path",
-                        "consequence": "The next attempt verifies failure handling.",
-                        "rewrite": {"acceptance_criteria": criteria},
-                        "action": {"kind": "requeue"}
-                    },
-                    {
-                        "summary": "Retire the task",
-                        "consequence": "There is no next attempt.",
-                        "action": {"kind": "archive"}
-                    }
-                ],
-                "recommended": 1
-            })),
-        )
-        .unwrap();
+    task::apply_final_recovery(
+        runtime,
+        &FinalRecoveryRequest {
+            task_id: task.id.clone(),
+            run_id: "jrun-decision-rewrite".into(),
+            observed,
+            repo_root: workspace.repo.clone(),
+            base_ref: "main".into(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "decide",
+            "summary": "Choose which requirements the next attempt should cover.",
+            "options": [
+                {
+                    "summary": "Cover the failure path",
+                    "consequence": "The next attempt verifies failure handling.",
+                    "rewrite": {"acceptance_criteria": criteria},
+                    "action": {"kind": "requeue"}
+                },
+                {
+                    "summary": "Retire the task",
+                    "consequence": "There is no next attempt.",
+                    "action": {"kind": "archive"}
+                }
+            ],
+            "recommended": 1
+        })),
+    )
+    .unwrap();
     let blocked = runtime.get_task(&task.id).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked);
     let request = task::list_decision_requests(runtime, None, Some(&task.id), false)
@@ -827,13 +827,13 @@ fn a_never_piloted_task_is_automatically_admitted_once() {
 #[cfg(unix)]
 fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exec sleep 30"]);
-    use orbit_core::application::task::{PilotWarningDecision, PilotWarningTriageRequest};
+    use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
     use orbit_types::task::DecisionRequestState;
     let workspace = Workspace::new();
     workspace.install_pilot_job();
     let task = workspace.task("held warning stays quiet");
     apply_explicit_pilot_assessment(&workspace, &task, true);
-    workspace.runtime.record_pilot_warning_triage(&PilotWarningTriageRequest {
+    task::record_pilot_warning_triage(&workspace.runtime, &PilotWarningTriageRequest {
         task_id: task.id.clone(), requested_by: "codex".into(),
         decision: PilotWarningDecision::Propose {
             summary: "Choose whether to reassess the warning.".into(),
@@ -926,7 +926,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
 
 #[cfg(unix)]
 fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
-    use orbit_core::application::task::{PilotWarningDecision, PilotWarningTriageRequest};
+    use orbit_core::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
     use orbit_types::task::DecisionRequestState;
 
     let workspace = Workspace::new();
@@ -969,9 +969,9 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
         )
         .unwrap();
 
-    let triage = workspace
-        .runtime
-        .record_pilot_warning_triage(&PilotWarningTriageRequest {
+    let triage = task::record_pilot_warning_triage(
+        &workspace.runtime,
+        &PilotWarningTriageRequest {
             task_id: task.id.clone(),
             requested_by: "codex".into(),
             decision: PilotWarningDecision::Propose {
@@ -991,8 +991,9 @@ fn held_warning_triage_does_not_raise_approval_alongside_plugin_decision() {
                 .unwrap(),
                 recommended: 1,
             },
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(triage["outcome"], "decision_pending", "{triage}");
     assert!(
         triage["comment"]

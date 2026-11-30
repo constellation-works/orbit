@@ -15,7 +15,7 @@ use serde_json::json;
 use super::super::Host;
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::escalation_triage_steps::{PilotWarningCandidacy, triaged_at};
+use crate::app::task::{PilotWarningCandidacy, triaged_at};
 use crate::unit::crew_pool;
 
 impl MemberHost for Host<'_> {
@@ -346,10 +346,12 @@ impl Host<'_> {
     /// Whether `task` is still an escalation triage member, with the
     /// fingerprint it would carry: the held assessment's receipt.
     pub(super) fn escalation_of(&self, task: &Task) -> Result<Escalation, OrbitError> {
-        Ok(match self.runtime.pilot_warning_candidacy_of(task)? {
-            PilotWarningCandidacy::Qualifies(held) => Escalation::Qualifies(held.operation_id),
-            other => Escalation::Gone(format!("pilot_warning_{}", other.as_str())),
-        })
+        Ok(
+            match task::pilot_warning_candidacy_of(self.runtime, task)? {
+                PilotWarningCandidacy::Qualifies(held) => Escalation::Qualifies(held.operation_id),
+                other => Escalation::Gone(format!("pilot_warning_{}", other.as_str())),
+            },
+        )
     }
 
     /// When the triager's marker for the member `fingerprint` was recorded.

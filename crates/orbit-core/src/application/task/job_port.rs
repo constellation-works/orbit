@@ -34,8 +34,7 @@ use crate::application::contracts::{
 };
 
 /// The crew pools an admitting pipeline captured, as task code names them.
-pub(in crate::application::task) type CrewPools =
-    <crate::app::port::TaskJob<'static> as TaskJobPort>::CrewPools;
+pub(crate) type CrewPools = <crate::app::port::TaskJob<'static> as TaskJobPort>::CrewPools;
 
 /// What a task's newest delivery run says about merging its pull request.
 pub(crate) enum DeliveryCompletion {

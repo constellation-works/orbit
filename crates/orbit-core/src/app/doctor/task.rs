@@ -1,4 +1,5 @@
-use crate::application::task::EpisodeDisposition;
+use crate::app::task;
+use crate::app::task::EpisodeDisposition;
 
 use super::*;
 
@@ -220,10 +221,10 @@ pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> Worksp
 /// blocked tasks it escalated to a human, and which it has yet to look at.
 pub(super) fn doctor_check_blocked_task_recovery(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
     const NAME: &str = "blocked-task-recovery";
-    if let Some(reason) = runtime.blocked_task_recovery_disabled_reason() {
+    if let Some(reason) = task::blocked_task_recovery_disabled_reason(runtime) {
         return check(NAME, WorkspaceDoctorStatus::Skipped, reason);
     }
-    let views = match runtime.blocked_recovery_view(chrono::Utc::now()) {
+    let views = match task::blocked_recovery_view(runtime, chrono::Utc::now()) {
         Ok(views) => views,
         Err(error) => {
             return check(

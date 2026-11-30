@@ -10,6 +10,7 @@ use super::source_checks::{
 };
 use super::{PRESERVED, PreservedPublication, PublishedResume};
 use crate::app::run::resume::source_repair::*;
+use crate::app::task;
 use crate::application::contracts::OwnerSourceIdentityRefusal;
 
 /// The preserved publication `run` adopted, when `run` is a resumed
@@ -221,8 +222,8 @@ pub(crate) fn published_resume(
         || entries.iter().any(|e| {
             e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= source.created_at
         })
-        || rt.recorded_final_recovery(&task.id, source_id)?
-            != Some(crate::application::task::FinalRecoveryOutcome::Requeued)
+        || task::recorded_final_recovery(rt, &task.id, source_id)?
+            != Some(crate::app::task::FinalRecoveryOutcome::Requeued)
     {
         return Ok(None);
     }

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::codebase::TaskRiskinessModel;
+use crate::app::task;
 use crate::application::task::{
     DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskUpdateParams,
     TaskWriteResponsePolicy, TaskWriteScreen, screened_task_write_response_json,
@@ -131,9 +132,9 @@ fn apply(
             discard_candidate,
             actor,
         } => if discard_candidate {
-            runtime.discard_task_candidate_as(&id, &reason, actor)
+            task::discard_task_candidate_as(runtime, &id, &reason, actor)
         } else {
-            runtime.requeue_blocked_task_as(&id, &reason, false, Some(actor))
+            task::requeue_blocked_task_as(runtime, &id, &reason, false, Some(actor))
         }
         .map(|answer| outcome(Outcome::Answer(answer))),
         DashboardAction::AnswerDecision {

@@ -11,7 +11,8 @@ use serde_json::json;
 
 use super::held_ready::{DependencyReadiness, ready_since};
 use super::{AttentionCandidates, AttentionSourceContext, Subject, item};
-use crate::application::task::provider_limit::ProviderLimitWait;
+use crate::app::task;
+use crate::app::task::ProviderLimitWait;
 
 const KIND: AttentionKind = AttentionKind::ProviderLimitWait;
 
@@ -53,7 +54,7 @@ pub(super) fn read_provider_limit_waits(
     if candidates.is_empty() {
         return;
     }
-    let waits = match runtime.provider_limit_waits(now) {
+    let waits = match task::provider_limit_waits(runtime, now) {
         Ok(waits) => waits,
         Err(error) => {
             degrade(error.to_string());

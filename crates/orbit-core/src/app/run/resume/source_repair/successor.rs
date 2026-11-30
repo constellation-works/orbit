@@ -3,7 +3,9 @@
 use orbit_types::workflow::SourceRepairSuccessor;
 
 use super::*;
-use crate::application::task::{FinalRecoveryOutcome, RetainedCandidate};
+use crate::app::task;
+use crate::app::task::FinalRecoveryOutcome;
+use crate::application::task::RetainedCandidate;
 
 /// The newest runs carrying the task read to find every binding between the
 /// source and the current one. A source older than this window is refused.
@@ -26,7 +28,7 @@ pub(super) fn repairable_published_source(
             )
                 || (source.state == JobRunState::Failed
                     && matches!(
-                        rt.recorded_final_recovery(task, &source.run_id)?,
+                        task::recorded_final_recovery(rt, task, &source.run_id)?,
                         Some(
                             FinalRecoveryOutcome::Requeued | FinalRecoveryOutcome::Escalated { .. }
                         )
@@ -158,7 +160,7 @@ pub(super) fn observe_successor_member(
     // A failed run's outcome is settled only by its final recovery.
     if failed
         && !matches!(
-            rt.recorded_final_recovery(&task.id, id)?,
+            task::recorded_final_recovery(rt, &task.id, id)?,
             Some(FinalRecoveryOutcome::Requeued | FinalRecoveryOutcome::Escalated { .. })
         )
     {

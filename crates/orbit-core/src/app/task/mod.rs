@@ -23,17 +23,22 @@
 
 mod audit;
 
+mod blocked_recovery;
 mod decision;
 mod decision_channel;
 mod decision_dispatch;
+mod escalation_triage_step;
+mod final_recovery;
 mod lifecycle;
 mod listing;
 mod operation;
 pub(crate) mod pilot;
 
 mod projection;
+mod provider_limit;
 mod publication;
 mod read;
+mod requeue;
 mod show;
 mod surface;
 mod web;
@@ -67,6 +72,22 @@ use crate::application::task::{ScreenedTaskWrite, TaskPage, TaskRow};
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
+pub(crate) use blocked_recovery::steps::{
+    apply as apply_blocked_recovery_step, prepare as prepare_blocked_recovery_step,
+};
+pub(crate) use blocked_recovery::{
+    BACKSTOP_DECISIONS, BACKSTOP_LANE_CONTRACT, BLOCKED_TASK_TRIAGED_EVENT,
+    BlockedRecoveryPreparation, LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome,
+    LegacyBlockedTriageRecord, TriageCandidacy, TriageTarget, block_json,
+    blocked_task_recovery_disabled_reason, blocked_triage_view, create_recovery_checkout,
+    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, recovery_checkout_path,
+    remove_recovery_checkout, run_blocked_task_recovery_tick, triage_candidacy,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use blocked_recovery::{
+    BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
+    blocked_next_step, blocked_recovery_view,
+};
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
@@ -95,14 +116,55 @@ pub(crate) use decision_channel::{
     register_decision_channel_with_dkim_requirement, revoke_decision_channel,
     rotate_decision_channel_key, submit_decision_via_channel,
 };
+pub(crate) use escalation_triage_step::prepare as prepare_escalation_triage_step;
+pub(crate) use escalation_triage_step::{
+    PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, TriageInspectionProof,
+    check_triage_inspection_proof, observe_pilot_warning_candidacy, pilot_warning_candidacy,
+    pilot_warning_candidacy_of, triaged_at,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use escalation_triage_step::{
+    PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
+    record_pilot_warning_triage,
+};
+pub(crate) use final_recovery::{
+    FINAL_RECOVERY_COMPLETED_EVENT, FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
+    apply_classified_final_recovery, recorded_final_recovery, recorded_final_recovery_with,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use final_recovery::{
+    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
+    apply_final_recovery, final_recovery_revision,
+};
 pub use projection::stamp_human_crew;
+pub use provider_limit::{CrewUsagePressure, ProviderLimitReading, ProviderUsageStatus};
+pub(crate) use provider_limit::{
+    ProviderLimit, ProviderLimitWait, ProviderLimitWaits, UsagePressure, UsagePressureRead,
+    admissible_claimed_leaf_crew_candidates, admissible_crew_candidates, explicit_task_crew,
+    provider_limit_deferral, provider_limit_gate, provider_limit_reassignment_overridden,
+    provider_limit_waits, usage_pressure_read,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use provider_limit::{provider_limits_view, short_time};
+pub(crate) use requeue::{
+    CandidateRequeue, authenticate_published_backlog_return,
+    authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
+    is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
+    rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
+    unsettled_run, unsettled_run_with, write_candidate_requeue,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use requeue::{
+    discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
+    task_has_discardable_candidate,
+};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    CrewUsagePressure, ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
+    ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
     LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
-    ProviderLimitReading, ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter,
-    TaskListQuery, TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority,
-    TaskUpdateParams, TransientInfraBlockedTask, artifact_put_result,
+    TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery, TaskListResultPolicy,
+    TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams, TransientInfraBlockedTask,
+    artifact_put_result,
 };
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
@@ -114,6 +176,12 @@ pub use crate::application::task_bundle::publication::{
 };
 pub use crate::unit::backlog_forecast::BacklogForecastHistory;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use blocked_recovery::{
+    BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
+    RecheckKind, blocked_next_step, blocked_recovery_view, recheck_blocked_tasks,
+};
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
 #[cfg(feature = "test-support")]
@@ -145,6 +213,27 @@ pub use decision_channel::{
     register_decision_channel_with_dkim_requirement, revoke_decision_channel,
     rotate_decision_channel_key, submit_decision_via_channel,
     submit_decision_via_channel_with_resolver,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use escalation_triage_step::{
+    PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
+    record_pilot_warning_triage,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use final_recovery::{
+    FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryOutcome,
+    FinalRecoveryRequest, FinalRecoveryRequeueBound, apply_final_recovery, final_recovery_revision,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use provider_limit::{provider_limits_view, short_time};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use requeue::{
+    discard_task_candidate_as, requeue_blocked_task, requeue_blocked_task_as,
+    task_has_discardable_candidate,
 };
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]

@@ -51,9 +51,10 @@ use orbit_types::workflow::{
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
-use super::requeue::CandidateRequeue;
 use super::transitions::INFRA_BLOCK_CLEARED_EVENT;
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::CandidateRequeue;
 use crate::application::task::{TaskJobPort, TaskRecords};
 
 /// Transient authentication errors one block may take before it waits for an
@@ -143,13 +144,11 @@ impl OrbitRuntime {
         {
             return Ok(None);
         }
-        let held = match self.unsettled_run(&task)? {
+        let held = match task::unsettled_run(self, &task)? {
             Some(reason) => Some(reason),
             None => self.block_hold(&task, entry.at, &history[index + 1..])?,
         };
-        let pull_request = self
-            .handoff_receipt(&task)?
-            .map(|receipt| receipt.pull_request);
+        let pull_request = task::handoff_receipt(self, &task)?.map(|receipt| receipt.pull_request);
         let requeues = history
             .iter()
             .filter(|e| e.event == TRANSIENT_INFRA_REQUEUED_EVENT && e.by == SYSTEM_ACTOR_LABEL)
@@ -303,7 +302,7 @@ impl OrbitRuntime {
                     return Ok(None);
                 }
             },
-            None if self.run_published_through_pipeline(&task)? => {
+            None if task::run_published_through_pipeline(self, &task)? => {
                 self.refuse_transient_infra_requeue(
                     scanned,
                     "the run published through its own pipeline steps with no failure-handoff \
@@ -346,7 +345,8 @@ impl OrbitRuntime {
                 let note = serde_json::to_string(&note).map_err(|error| {
                     OrbitError::Execution(format!("encode infra requeue: {error}"))
                 })?;
-                self.write_candidate_requeue(
+                task::write_candidate_requeue(
+                    self,
                     &task,
                     CandidateRequeue {
                         actor: SYSTEM_ACTOR_LABEL.to_string(),

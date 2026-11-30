@@ -3,7 +3,8 @@
 use chrono::Utc;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -193,23 +194,28 @@ impl Delivery {
     }
 
     fn block(&self, run: &str) {
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: self.task.clone(),
-                    run_id: run.into(),
-                    observed: self
-                        .runtime
-                        .final_recovery_revision(&self.runtime.get_task(&self.task).unwrap())
-                        .unwrap(),
-                    repo_root: self.cli.repo.clone(),
-                    base_ref: "agent-main".into(),
-                    completion: FinalRecoveryCompletion::Done,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({"decision":"escalate", "diagnosis":"Completion cannot proceed yet.", "human_action":"Resume after checks pass."})),
-            )
-            .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: self.task.clone(),
+                run_id: run.into(),
+                observed: task::final_recovery_revision(
+                    &self.runtime,
+                    &self.runtime.get_task(&self.task).unwrap(),
+                )
+                .unwrap(),
+                repo_root: self.cli.repo.clone(),
+                base_ref: "agent-main".into(),
+                completion: FinalRecoveryCompletion::Done,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "escalate",
+                "diagnosis": "Completion cannot proceed yet.",
+                "human_action": "Resume after checks pass.",
+            })),
+        )
+        .unwrap();
         assert_eq!(self.status(), TaskStatus::Blocked);
     }
 

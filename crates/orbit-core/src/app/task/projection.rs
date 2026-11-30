@@ -360,7 +360,7 @@ pub(super) fn task_detail_json(
             object.insert("recorded_crews".to_string(), Value::Object(recorded_crews));
         }
         if include_candidate {
-            match runtime.task_has_discardable_candidate(&row.task) {
+            match super::task_has_discardable_candidate(runtime, &row.task) {
                 Ok(published) => {
                     object.insert("published_candidate".to_string(), Value::Bool(published));
                 }

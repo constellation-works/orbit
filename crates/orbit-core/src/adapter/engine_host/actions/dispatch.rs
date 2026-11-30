@@ -10,8 +10,8 @@ use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::resident;
 use crate::app::run::attach_script_files;
+use crate::app::task;
 use crate::app::task::pilot as task_pilot;
-use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
@@ -261,7 +261,7 @@ pub(crate) fn run_deterministic(
         // Select the held pilot assessments an escalation triage run reads
         // and draw each one's hard-tier triager; the triager records its own
         // decision through `orbit.task.block_triage`.
-        CoreDeterministicAction::PrepareEscalationTriage => escalation_triage_steps::prepare(
+        CoreDeterministicAction::PrepareEscalationTriage => task::prepare_escalation_triage_step(
             runtime,
             action,
             input,
@@ -287,12 +287,18 @@ pub(crate) fn run_deterministic(
         // Re-check one blocked task's episode and open a detached base
         // checkout for final recovery, then apply its decision through the
         // shared final-recovery applier and remove that checkout.
-        CoreDeterministicAction::PrepareBlockedTaskRecovery => {
-            blocked_recovery::steps::prepare(runtime, action, input, recovery_run_id(&tool_context))
-        }
-        CoreDeterministicAction::ApplyBlockedTaskRecovery => {
-            blocked_recovery::steps::apply(runtime, action, input, recovery_run_id(&tool_context))
-        }
+        CoreDeterministicAction::PrepareBlockedTaskRecovery => task::prepare_blocked_recovery_step(
+            runtime,
+            action,
+            input,
+            recovery_run_id(&tool_context),
+        ),
+        CoreDeterministicAction::ApplyBlockedTaskRecovery => task::apply_blocked_recovery_step(
+            runtime,
+            action,
+            input,
+            recovery_run_id(&tool_context),
+        ),
         // Run a held candidate's named Linux CodeQL check at the held commit
         // and attach its log, plus the result when it passed; receipt queues
         // a fresh review.

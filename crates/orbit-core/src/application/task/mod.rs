@@ -10,7 +10,6 @@ mod baseline_hold;
 mod baseline_repair;
 pub(crate) mod batch_prepare;
 mod block_cause;
-pub(crate) mod blocked_recovery;
 pub(crate) mod candidate_checkpoint;
 mod ci_sweep_filing;
 pub(crate) mod contention;
@@ -19,12 +18,10 @@ mod context_widening;
 pub(crate) mod corpus_path;
 mod desktop;
 mod distributed_port;
-pub(crate) mod escalation_triage_steps;
 mod evolution_port;
 mod executor_host_os;
 mod experiment_port;
 mod external_merge;
-mod final_recovery;
 mod finding_verification;
 mod grants;
 mod handoff_claim;
@@ -49,13 +46,11 @@ mod post_deploy;
 mod pr_closure;
 mod proposed;
 mod provider_hold;
-pub(crate) mod provider_limit;
 mod pull_request_links;
 mod query;
 mod readiness_waiver;
 mod record_json;
 mod records;
-mod requeue;
 mod resident_port;
 mod resolves;
 mod retained_candidate;
@@ -73,8 +68,6 @@ pub(crate) mod validation_tools;
 mod workspace_auto_port;
 mod write_response;
 
-use job_port::CrewPools;
-
 /// The shared non-pruning footprint calculation. Task reads, projections,
 /// reservations, status-derived locks, and the admission work that freezes a
 /// claim's footprint all resolve declarations through it.
@@ -90,23 +83,10 @@ pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
 pub(crate) use block_cause::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
-pub(crate) use blocked_recovery::{
-    BACKSTOP_DECISIONS, BACKSTOP_LANE_CONTRACT, BlockedRecoveryPreparation, recovery_checkout_path,
-};
-pub use blocked_recovery::{
-    BLOCKED_TASK_RECOVERY_JOB, BlockEpisode, BlockedRecoveryInput, EpisodeDisposition,
-    FinalRecoveryRecord, RecheckKind,
-};
-pub(crate) use blocked_recovery::{
-    BLOCKED_TASK_TRIAGED_EVENT, TriageCandidacy, TriageTarget, triage_candidacy,
-};
 pub use contention::LockContentionReport;
 pub(crate) use desktop::HandoffPullRequest;
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
-pub(crate) use escalation_triage_steps::PILOT_WARNING_TRIAGED_EVENT;
-pub(crate) use escalation_triage_steps::{PilotWarningCandidacy, pilot_warning_candidacy};
-pub use escalation_triage_steps::{PilotWarningDecision, PilotWarningTriageRequest};
 pub(crate) use evolution_port::TaskEvolutionPort;
 pub(crate) use experiment_port::TaskExperimentPort;
 pub use external_merge::{
@@ -117,11 +97,6 @@ pub(crate) use external_merge::{
     PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
     settled_merge_commit,
 };
-pub(crate) use final_recovery::TERMINAL_REFUSAL_MARK;
-pub use final_recovery::{
-    FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryOutcome,
-    FinalRecoveryRequest, FinalRecoveryRequeueBound, FinalRecoveryTaskRevision,
-};
 pub(crate) use finding_verification::{
     AnalyzedFinding, InvalidFinding, VerdictWrite, crew_named_by, finding_fingerprint,
     latest_verification,
@@ -130,10 +105,14 @@ pub(crate) use finding_verification::{
     FindingEvidence, REVIEW_FINDING_TAGS, VerdictConfidence, is_review_finding,
 };
 pub use finding_verification::{FindingVerdict, VerdictSource};
-pub(crate) use helpers::{SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution};
-pub(crate) use job_port::{DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
+pub(crate) use helpers::{
+    SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
+    authoritative_recovery_outcome,
+};
+pub(crate) use job_port::{CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
 pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
 pub(crate) use lifecycle::is_application_consent_actor;
+pub(crate) use lifecycle::live_local_run_owning;
 pub(crate) use lifecycle::{
     claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
     ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_task_has_execution_plan,
@@ -165,16 +144,14 @@ pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 pub use proposed::ProposedTaskInput;
 pub(crate) use provider_hold::AdmissionProviderPass;
-pub use provider_limit::{
-    CrewUsagePressure, ProviderLimitReading, ProviderLimitThreshold, ProviderUsageStatus,
-    UsagePressure, short_time,
-};
 pub use pull_request_links::PullRequestLinks;
 pub(crate) use record_json::task_listing_field_json;
 pub(crate) use record_json::task_record_json;
 pub use record_json::task_show_json;
 pub(crate) use records::TaskRecords;
 pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
+#[cfg(test)]
+pub(crate) use resolves::FAIL_HISTORY_READ;
 pub(crate) use resolves::pull_request_delivery;
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
@@ -223,4 +200,4 @@ pub(crate) trait TaskCodebasePort {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

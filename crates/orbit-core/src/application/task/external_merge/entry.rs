@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 use super::model::{BacklogDelivery, ExternalMergeSettlement, SETTLEABLE_STATUSES};
 use super::{candidate, refusal};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskWorkspaceAutoPort;
 use crate::application::task::{TaskJobPort, TaskListFilter};
 
@@ -120,11 +121,8 @@ impl OrbitRuntime {
         {
             return Ok(BacklogDelivery::OwnerPublication(number));
         }
-        if let Some(receipt) = self.handoff_receipt(task)?
-            && super::super::requeue::current_run_requeue_stands(
-                task,
-                &self.get_task_history(&task.id)?,
-            )
+        if let Some(receipt) = task::handoff_receipt(self, task)?
+            && task::current_run_requeue_stands(task, &self.get_task_history(&task.id)?)
             && self
                 .get_task(&task.id)?
                 .spec_digest_matches(&receipt.task_spec_digest)

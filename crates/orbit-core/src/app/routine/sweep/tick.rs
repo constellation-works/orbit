@@ -1,4 +1,5 @@
 use crate::app::resident;
+use crate::app::task;
 use crate::unit::landing;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -716,7 +717,7 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match runtime.run_blocked_task_recovery_tick(now_utc) {
+        match task::run_blocked_task_recovery_tick(runtime, now_utc) {
             Ok(tick) => {
                 if !tick.dispatched.is_empty()
                     || !tick.settled.is_empty()

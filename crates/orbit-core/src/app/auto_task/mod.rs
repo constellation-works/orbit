@@ -34,7 +34,7 @@
 //! - `scheduler` — the evaluator called by the host tick.
 //! - `change_probe` — the `skip_if_unchanged` precondition's evidence. The
 //!   `skip_unless_blocked_candidates` precondition reads the blocked-task
-//!   triage's candidate rule (`application::task::triage_candidacy`).
+//!   triage's candidate rule (`app::task::triage_candidacy`).
 //! - `retired` — shipped defaults a routine replaced, kept as provenance so
 //!   `orbit workspace sync` retires their seeded copies.
 //! - `demoted` — shipped defaults dropped for unproven yield, whose existing

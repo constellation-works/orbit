@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::item;
 use crate::{
     OrbitRuntime,
+    app::task::TriageCandidacy,
     app::task::pilot::{self, PilotAdmissionHold},
-    application::task::TriageCandidacy,
 };
 
 pub(in super::super) struct Subject<'a> {
@@ -288,7 +288,7 @@ pub(super) fn derive_subject_kind(
                 return Ok(None);
             }
             let artifacts = runtime.get_task_artifact_manifest(&task.id)?;
-            let TriageCandidacy::Qualifies(episode) = crate::application::task::triage_candidacy(
+            let TriageCandidacy::Qualifies(episode) = crate::app::task::triage_candidacy(
                 task,
                 history,
                 comments,

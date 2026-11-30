@@ -52,10 +52,9 @@ use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, LandingObservationStatus};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::application::task::TaskUpdateParams;
-use crate::application::task::{
-    self, PILOT_WARNING_TRIAGED_EVENT, SourceGit, TaskAutomationPort, TaskJobPort,
-};
+use crate::application::task::{self, SourceGit, TaskAutomationPort, TaskJobPort};
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.

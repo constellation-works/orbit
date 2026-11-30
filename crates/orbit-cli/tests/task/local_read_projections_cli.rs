@@ -3,9 +3,8 @@
 
 use chrono::{DateTime, Utc};
 use isolated_cli_fixture::Fixture;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
@@ -570,25 +569,25 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
         )
         .unwrap();
     let task = runtime.get_task(id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
-    let outcome = runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: id.to_string(),
-                run_id: run_id.to_string(),
-                observed,
-                repo_root: repo.to_path_buf(),
-                base_ref: "main".into(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "escalate",
-                "diagnosis": "the failure needs an operator",
-                "human_action": "move the task back to backlog after fixing the cause",
-            })),
-        )
-        .unwrap();
+    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let outcome = task::apply_final_recovery(
+        runtime,
+        &FinalRecoveryRequest {
+            task_id: id.to_string(),
+            run_id: run_id.to_string(),
+            observed,
+            repo_root: repo.to_path_buf(),
+            base_ref: "main".into(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": "the failure needs an operator",
+            "human_action": "move the task back to backlog after fixing the cause",
+        })),
+    )
+    .unwrap();
     assert_eq!(outcome, FinalRecoveryOutcome::Escalated { reason: None });
 }
 

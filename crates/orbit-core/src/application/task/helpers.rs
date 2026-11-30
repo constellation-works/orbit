@@ -33,7 +33,7 @@ pub(crate) struct TaskAttribution {
 }
 
 /// Latest typed final-recovery outcome in vector order recorded by Orbit for `run_id`.
-pub(super) fn authoritative_recovery_outcome<'a>(
+pub(crate) fn authoritative_recovery_outcome<'a>(
     history: &'a [TaskHistoryEntry],
     run_id: &str,
 ) -> Option<&'a RecordedFinalRecovery> {

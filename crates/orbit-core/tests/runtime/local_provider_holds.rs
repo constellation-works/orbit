@@ -7,6 +7,7 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::app::run::{JobRunListParams, job_run_to_json};
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -201,8 +202,7 @@ model = "muse-spark-1.3"
         .unwrap();
     assert!(message.contains(reason), "{message}");
     assert!(!message.contains("muse login"), "{message}");
-    fx.runtime
-        .requeue_blocked_task_as(&task.id, "retry", false, Some("human:test"))
+    task::requeue_blocked_task_as(&fx.runtime, &task.id, "retry", false, Some("human:test"))
         .unwrap();
 
     let hold = fx.exclusion(&task.id, &[]);
@@ -1433,10 +1433,12 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
             "human:test".into(),
         )
         .unwrap();
-    let Err(error) =
-        fx.runtime
-            .requeue_blocked_task(&task, "blocker cleared; candidate saved", false)
-    else {
+    let Err(error) = task::requeue_blocked_task(
+        &fx.runtime,
+        &task,
+        "blocker cleared; candidate saved",
+        false,
+    ) else {
         panic!("requeue must wait while the held run's owner is still running");
     };
     let refusal = error.to_string();

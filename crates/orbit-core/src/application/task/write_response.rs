@@ -566,7 +566,7 @@ pub fn active_task_triage_map(
             // Pending runs can be visible before their worker creates
             // pipeline state. Only explicit submitted bindings count.
             if let Some(input) = run.input.as_ref() {
-                if run.job_id == super::BLOCKED_TASK_RECOVERY_JOB {
+                if run.job_id == crate::app::task::BLOCKED_TASK_RECOVERY_JOB {
                     if let Some(id) = input.get("task_id").and_then(Value::as_str) {
                         bind(id, None);
                     }
@@ -591,7 +591,7 @@ pub fn active_task_triage_map(
         {
             bind(&recovery.task_id, recovery_crew);
         }
-        if run.job_id == super::BLOCKED_TASK_RECOVERY_JOB {
+        if run.job_id == crate::app::task::BLOCKED_TASK_RECOVERY_JOB {
             // The run is bound on submission, including while prepare is
             // pending. Its output names the same task after preparation.
             let prepared = state.step_outputs.iter().find_map(|(index, output)| {

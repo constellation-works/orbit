@@ -43,8 +43,8 @@ use std::collections::BTreeSet;
 
 use super::SYSTEM_ACTOR_LABEL;
 use super::helpers::is_automation_actor;
-use super::requeue::is_requeue_record;
 use crate::OrbitRuntime;
+use crate::app::task::is_requeue_record;
 use crate::runtime::run::transport::ClaimOwner;
 use crate::runtime::run_input::carried_task_ids;
 

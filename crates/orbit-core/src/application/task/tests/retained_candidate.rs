@@ -160,18 +160,17 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         )
         .expect("block");
         if clean {
-            let result = runtime
-                .requeue_blocked_task(&task.id, "clean checkout", false)
+            let result = task::requeue_blocked_task(&runtime, &task.id, "clean checkout", false)
                 .expect("clean requeue");
             assert!(result["resumes"].is_null(), "{result}");
             continue;
         }
         std::fs::write(path.join("candidate"), "work").expect("candidate");
         if !blocked_by_agent {
-            use crate::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
-            let observed = runtime
-                .final_recovery_revision(&runtime.get_task(&task.id).expect("task"))
-                .expect("revision");
+            use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+            let observed =
+                task::final_recovery_revision(&runtime, &runtime.get_task(&task.id).expect("task"))
+                    .expect("revision");
             let decision = json!({
                 "decision": "decide",
                 "summary": "Validation needs a decision",
@@ -184,20 +183,20 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
                 ],
                 "recommended": 1
             });
-            runtime
-                .apply_final_recovery(
-                    &FinalRecoveryRequest {
-                        task_id: task.id.clone(),
-                        run_id: run.run_id.clone(),
-                        observed,
-                        repo_root: path.clone(),
-                        base_ref: "main".into(),
-                        completion: FinalRecoveryCompletion::Review,
-                        requeue_bound: Default::default(),
-                    },
-                    Some(&decision),
-                )
-                .expect("decision");
+            task::apply_final_recovery(
+                &runtime,
+                &FinalRecoveryRequest {
+                    task_id: task.id.clone(),
+                    run_id: run.run_id.clone(),
+                    observed,
+                    repo_root: path.clone(),
+                    base_ref: "main".into(),
+                    completion: FinalRecoveryCompletion::Review,
+                    requeue_bound: Default::default(),
+                },
+                Some(&decision),
+            )
+            .expect("decision");
             let requests = task::list_decision_requests(&runtime, None, Some(&task.id), false)
                 .expect("requests");
             let request = requests.last().expect("decision request");
@@ -214,8 +213,7 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
             );
         }
         let before = runtime.get_task(&task.id).expect("task");
-        let error = runtime
-            .requeue_blocked_task(&task.id, "continue", false)
+        let error = task::requeue_blocked_task(&runtime, &task.id, "continue", false)
             .expect_err("dirty work must be protected")
             .to_string();
         for expected in [
@@ -229,15 +227,13 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
         assert_eq!(runtime.get_task(&task.id).expect("task"), before);
         let moved = path.with_extension("unavailable");
         std::fs::rename(&path, &moved).expect("hide checkout");
-        let unavailable = runtime
-            .requeue_blocked_task(&task.id, "continue", false)
+        let unavailable = task::requeue_blocked_task(&runtime, &task.id, "continue", false)
             .expect_err("missing checkout must be protected")
             .to_string();
         assert!(unavailable.contains("no longer exists"), "{unavailable}");
         assert_eq!(runtime.get_task(&task.id).expect("task"), before);
         std::fs::rename(&moved, &path).expect("restore checkout");
-        runtime
-            .requeue_blocked_task(&task.id, "explicitly start fresh", true)
+        task::requeue_blocked_task(&runtime, &task.id, "explicitly start fresh", true)
             .expect("discard");
         assert_eq!(
             runtime.get_task(&task.id).expect("task").status,

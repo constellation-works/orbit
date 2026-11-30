@@ -7,6 +7,7 @@
 //! foreign owner, a changed specification and a terminal task stay refused
 //! with nothing written. A plain resume whose worktree is gone is refused
 //! before the task moves.
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
 };
@@ -516,10 +517,7 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     );
     let task = f.runtime.get_task(&f.task).unwrap();
     let history = f.runtime.get_task_history(&f.task).unwrap();
-    let next = f
-        .runtime
-        .blocked_next_step(&task, &history)
-        .expect("blocked next step");
+    let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
     assert_eq!(
         next.requeue_command,
         format!(
@@ -541,10 +539,7 @@ fn live_run_refusal_and_next_step_name_cancel() {
     assert!(!error.is_empty());
     let task = f.runtime.get_task(&f.task).unwrap();
     let history = f.runtime.get_task_history(&f.task).unwrap();
-    let next = f
-        .runtime
-        .blocked_next_step(&task, &history)
-        .expect("blocked next step");
+    let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
     assert_eq!(next.resume_command, None);
     assert_eq!(
         next.requeue_command,

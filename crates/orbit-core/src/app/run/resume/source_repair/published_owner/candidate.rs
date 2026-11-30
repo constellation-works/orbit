@@ -11,6 +11,7 @@ use super::{
 };
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
 use crate::app::run::resume::source_repair::*;
+use crate::app::task;
 
 pub(crate) fn owner_published_candidate(
     rt: &OrbitRuntime,
@@ -300,8 +301,8 @@ fn resolve_owner_published_candidate(
     let source = source.ok_or_else(|| refuse("published source missing"))?;
     owner_source_identity(rt, &source, &task)?;
     if !adoptable_published_source(&source)
-        || rt.recorded_final_recovery(task_id, source_id)?
-            != Some(crate::application::task::FinalRecoveryOutcome::Requeued)
+        || task::recorded_final_recovery(rt, task_id, source_id)?
+            != Some(crate::app::task::FinalRecoveryOutcome::Requeued)
         || matching[0].1.schema_version != 1
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
             &task,

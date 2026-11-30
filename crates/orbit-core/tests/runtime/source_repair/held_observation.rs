@@ -163,7 +163,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     );
     let task = f.runtime.get_task(&f.task).unwrap();
     let history = f.runtime.get_task_history(&f.task).unwrap();
-    let next = f.runtime.blocked_next_step(&task, &history).unwrap();
+    let next = task::blocked_next_step(&f.runtime, &task, &history).unwrap();
     assert_eq!(
         next.resume_command.as_deref(),
         Some(format!("orbit job resume {run}").as_str())
@@ -269,9 +269,7 @@ fn the_held_resume_is_not_offered_without_its_prerequisites() {
     let next_resume = |f: &Fixture| {
         let task = f.runtime.get_task(&f.task).unwrap();
         let history = f.runtime.get_task_history(&f.task).unwrap();
-        f.runtime
-            .blocked_next_step(&task, &history)
-            .and_then(|next| next.resume_command)
+        task::blocked_next_step(&f.runtime, &task, &history).and_then(|next| next.resume_command)
     };
     let request = raise_block_triage(&f);
 

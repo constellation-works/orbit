@@ -316,7 +316,7 @@ per request:
   when the candidate cannot be resumed.
 - **Block triage `report` / final-recovery escalation:** answers are `done` (the
   `human_action:` the readout carries,
-  `crates/orbit-core/src/application/task/blocked_recovery/readout.rs`, has been
+  `crates/orbit-core/src/app/task/blocked_recovery/readout.rs`, has been
   performed; requeue through the normal final-recovery path) and `dismiss`.
 - **Pilot admission:** the `PilotAdmissionVerdict` spellings
   (`approve_anyway`, `clear`, `evaluated`; `rescope` is excluded — it edits
@@ -1287,7 +1287,7 @@ answer to the retired request, including an issued mail token, is refused as
 not undone; recheck the task status and binding under the lock and refuse the raise if
 the task is no longer eligible. While any task-form plugin request remains open, no path
 raises that generic approval on the task: the digest skips it, and pilot-warning triage
-(`crates/orbit-core/src/application/task/escalation_triage_steps/recording.rs`), which
+(`crates/orbit-core/src/app/task/escalation_triage_step/recording.rs`), which
 raises a `proposed_approval` under the same lock, records its disposition comment and
 raises no approval. An `--approve-proposed` drain holds the task as `decision_pending`.
 Once none remains open, a subsequent digest may raise a fresh generic approval if the

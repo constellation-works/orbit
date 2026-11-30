@@ -5,6 +5,7 @@ use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
 
 use super::proof::PublicationReads;
 use super::*;
+use crate::app::task;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
 
@@ -255,8 +256,8 @@ fn observe_publication_checkpoints_with(
         && !inline
         && source.state == JobRunState::Failed
         && matches!(
-            rt.recorded_final_recovery_with(task_id, source_id, history)?,
-            Some(crate::application::task::FinalRecoveryOutcome::Escalated { .. })
+            task::recorded_final_recovery_with(rt, task_id, source_id, history)?,
+            Some(crate::app::task::FinalRecoveryOutcome::Escalated { .. })
         )
         && source
             .input

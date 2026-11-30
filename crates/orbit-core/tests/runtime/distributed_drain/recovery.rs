@@ -1,5 +1,6 @@
 //! Final recovery of claimed leaves.
 
+use orbit_core::app::task;
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 
 use super::*;
@@ -12,7 +13,7 @@ use super::*;
 fn recovery_uses_machine_bound_run_evidence_and_its_own_crew_draw() {
     use std::os::unix::fs::PermissionsExt;
 
-    use orbit_core::application::task::{
+    use orbit_core::app::task::{
         BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     };
     use orbit_types::workflow::{ExecutorSandboxKind, FINAL_RECOVERY_CREWS_KEY};
@@ -170,7 +171,7 @@ model = "fixture-b"
     executor.sandbox = Some(ExecutorSandboxKind::Off);
     owner.upsert_executor_def(&executor).unwrap();
 
-    let views = owner.blocked_recovery_view(Utc::now()).unwrap();
+    let views = task::blocked_recovery_view(&owner, Utc::now()).unwrap();
     assert_eq!(views.len(), 1);
     let view = &views[0];
     assert_eq!(view.disposition, EpisodeDisposition::Eligible);
@@ -180,8 +181,7 @@ model = "fixture-b"
         episode_key: view.episode.key(),
         block_source: view.episode.source.as_str().to_string(),
         failed_run_id: view.episode.failed_run_id.clone(),
-        observed: owner
-            .final_recovery_revision(&owner.get_task(&task_id).unwrap())
+        observed: task::final_recovery_revision(&owner, &owner.get_task(&task_id).unwrap())
             .unwrap(),
     };
     let job =
@@ -351,8 +351,7 @@ model = "fixture-b"
                 .unwrap(),
             (Some("codex".into()), Some("codex".into()))
         );
-        let view = owner
-            .blocked_recovery_view(Utc::now())
+        let view = task::blocked_recovery_view(&owner, Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task.id)
@@ -362,7 +361,7 @@ model = "fixture-b"
             episode_key: view.episode.key(),
             block_source: view.episode.source.as_str().into(),
             failed_run_id: view.episode.failed_run_id,
-            observed: owner.final_recovery_revision(&task).unwrap(),
+            observed: task::final_recovery_revision(&owner, &task).unwrap(),
         };
         let recovery =
             orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
@@ -595,7 +594,7 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
 /// carried by the failure settlement, still returns the task to the backlog.
 #[test]
 fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
-    use orbit_core::application::task::FINAL_RECOVERY_REQUEUED_EVENT;
+    use orbit_core::app::task::FINAL_RECOVERY_REQUEUED_EVENT;
     use orbit_types::task::TaskStatus;
     use orbit_types::tool::WorkerInvocation;
 
@@ -631,9 +630,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
             Arc::new(ToOwner(owner.clone())),
         )
         .unwrap();
-    let observed = owner
-        .final_recovery_revision(&owner.get_task(&task).unwrap())
-        .unwrap();
+    let observed = task::final_recovery_revision(owner, &owner.get_task(&task).unwrap()).unwrap();
 
     bound
         .run_tool(
@@ -647,9 +644,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
         Some("claim_friction"),
         "{history:#?}"
     );
-    let current = owner
-        .final_recovery_revision(&owner.get_task(&task).unwrap())
-        .unwrap();
+    let current = task::final_recovery_revision(owner, &owner.get_task(&task).unwrap()).unwrap();
     assert!(
         current.updated_at > observed.updated_at,
         "the friction must advance the owner's update time"
@@ -834,14 +829,13 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
     );
 
     // The operator runs the requeue the action names.
-    pair.wire
-        .owner
-        .requeue_blocked_task(
-            &task,
-            "requeue after the claimed leaf exhausted its review budget",
-            false,
-        )
-        .expect("the owner requeues the blocked task");
+    task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "requeue after the claimed leaf exhausted its review budget",
+        false,
+    )
+    .expect("the owner requeues the blocked task");
     assert_eq!(pair.owner_status(&task), "backlog");
 
     let drain = pair.run_drain();
@@ -912,10 +906,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
     assert_eq!(kept_records(&task), 0, "no candidate, no record");
-    let requeued = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "nothing to keep", false)
+    let requeued = task::requeue_blocked_task(&pair.wire.owner, &task, "nothing to keep", false)
         .expect("the owner requeues the blocked task");
     assert!(requeued["resumes"].is_null(), "{requeued:#}");
     assert!(
@@ -973,10 +964,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
             "human:fixture".into(),
         )
         .expect("the operator edits the task");
-    let refused = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the candidate", false)
+    let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
         .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
@@ -1000,17 +988,17 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         Some(orbit_store::contract::CandidateFreshReason::SpecChanged)
     );
     assert!(
-        owner
-            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
-            .unwrap(),
+        task::task_has_discardable_candidate(owner, &owner.get_task(&task).unwrap()).unwrap(),
         "a spec-changed candidate is discardable"
     );
 
-    let discarded = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "start over on the rewritten task", true)
-        .expect("the owner discards the candidate");
+    let discarded = task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "start over on the rewritten task",
+        true,
+    )
+    .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
     assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
     // The discard outranks the spec change, so nothing is left to discard.
@@ -1019,13 +1007,10 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         Some(orbit_store::contract::CandidateFreshReason::Discarded)
     );
     assert!(
-        !owner
-            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
-            .unwrap(),
+        !task::task_has_discardable_candidate(owner, &owner.get_task(&task).unwrap()).unwrap(),
         "a discarded candidate is no longer discardable"
     );
-    let repeated = owner
-        .discard_task_candidate_as(&task, "again", "dashboard")
+    let repeated = task::discard_task_candidate_as(owner, &task, "again", "dashboard")
         .expect_err("a repeated discard has nothing to discard");
     assert!(
         repeated.to_string().contains("no candidate to discard"),
@@ -1099,11 +1084,9 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let kept = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the pushed candidate", false)
-        .expect("the owner requeues onto the candidate claim A kept");
+    let kept =
+        task::requeue_blocked_task(&pair.wire.owner, &task, "keep the pushed candidate", false)
+            .expect("the owner requeues onto the candidate claim A kept");
     assert_eq!(kept["resumes"]["source"], "claim", "{kept:#}");
     assert_eq!(kept["resumes"]["head_sha"], head.as_str(), "{kept:#}");
     assert_eq!(kept["resumes"]["branch"], branch.as_str(), "{kept:#}");
@@ -1128,11 +1111,13 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let again = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "the later claim kept nothing", false)
-        .expect("requeue still names the candidate the next claim resumes");
+    let again = task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "the later claim kept nothing",
+        false,
+    )
+    .expect("requeue still names the candidate the next claim resumes");
     assert_eq!(again["resumes"]["source"], "claim", "{again:#}");
     assert_eq!(again["resumes"]["head_sha"], head.as_str(), "{again:#}");
     assert_eq!(again["resumes"]["branch"], branch.as_str(), "{again:#}");
@@ -1178,10 +1163,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
             "human:fixture".into(),
         )
         .expect("the operator edits the task");
-    let refused = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the candidate", false)
+    let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
         .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
@@ -1192,11 +1174,13 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     );
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
 
-    let discarded = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "start over on the rewritten task", true)
-        .expect("the owner discards the candidate");
+    let discarded = task::requeue_blocked_task(
+        &pair.wire.owner,
+        &task,
+        "start over on the rewritten task",
+        true,
+    )
+    .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
     assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
     let drain = pair.run_drain();

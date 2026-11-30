@@ -19,8 +19,9 @@ use crate::OrbitRuntime;
 use crate::app::review::evidence::{
     canonical_requirements, evidence_artifact_path, route_evidence_findings,
 };
+use crate::app::task::recovery_checkout_path;
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams, recovery_checkout_path};
+use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
 
 use super::tick::{free_mib, fulfilable_hold, hold_key, min_free_mib_of};
 use super::{

@@ -1,5 +1,6 @@
 //! Advisory findings must survive admission without becoming warning holds.
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 
 use super::*;
@@ -405,7 +406,7 @@ fn dependency_warnings_agree_across_promotion_projection_and_triage() {
                     usize::from(holds),
                     "{field} {case}: {shown}"
                 );
-                let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+                let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
                 assert_eq!(
                     triage["qualifying"]
                         .as_array()
@@ -563,7 +564,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
             1,
             "{shown}"
         );
-        let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+        let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
         assert!(
             triage["qualifying"]
                 .as_array()
@@ -617,7 +618,7 @@ fn foreign_prerequisite_warning_hold_releases_after_completion() {
         .run_tool("orbit.task.show", json!({"id": task.id}))
         .unwrap();
     assert_eq!(shown["pilot_warnings"], json!([]), "{shown}");
-    let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+    let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
     assert!(
         !triage["qualifying"]
             .as_array()
@@ -858,7 +859,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
                     usize::from(holds),
                     "{field} {case}: {shown}"
                 );
-                let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+                let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
                 assert_eq!(
                     triage["qualifying"]
                         .as_array()
@@ -987,7 +988,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
             1,
             "{shown}"
         );
-        let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+        let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
         assert!(
             triage["qualifying"]
                 .as_array()
@@ -1012,7 +1013,7 @@ fn transitive_dependency_warnings_agree_and_release_warning_holds() {
         .run_tool("orbit.task.show", json!({"id": task.id}))
         .unwrap();
     assert_eq!(shown["pilot_warnings"], json!([]), "{shown}");
-    let triage = workspace.runtime.pilot_warning_candidates_json().unwrap();
+    let triage = task::pilot_warning_candidates_json(&workspace.runtime).unwrap();
     assert!(
         !triage["qualifying"]
             .as_array()

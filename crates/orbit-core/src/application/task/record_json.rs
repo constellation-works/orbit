@@ -38,16 +38,16 @@ impl OrbitRuntime {
             )
             .map_err(serialize_error("experiments"))?,
         );
-        if let Some(block) = super::blocked_recovery::block_json(row) {
+        if let Some(block) = task::block_json(row) {
             object.insert("block".to_string(), block);
         }
-        if let Some(next) = self.blocked_next_step(&row.task, &row.history) {
+        if let Some(next) = task::blocked_next_step(self, &row.task, &row.history) {
             object.insert(
                 "next_step".to_string(),
                 serde_json::to_value(next).map_err(serialize_error("next_step"))?,
             );
         }
-        if let Some(record) = super::FinalRecoveryRecord::last(&row.history) {
+        if let Some(record) = task::FinalRecoveryRecord::last(&row.history) {
             object.insert("final_recovery".to_string(), final_recovery_json(&record));
         }
         if let Some(hold) =
@@ -265,7 +265,7 @@ pub fn task_show_json(
 /// The last final-recovery decision as `task show` and the `final_recovery`
 /// projection serve it. It names no crew or model, so a fault audit can read
 /// it blind to the implementer's model.
-fn final_recovery_json(record: &super::FinalRecoveryRecord) -> Value {
+fn final_recovery_json(record: &task::FinalRecoveryRecord) -> Value {
     serde_json::json!({
         "run_id": record.run_id,
         "decision": record.decision,
@@ -385,7 +385,7 @@ pub(crate) fn task_show_field_json_with_row(
                     &history_owned
                 }
             };
-            Ok(super::FinalRecoveryRecord::last(history)
+            Ok(task::FinalRecoveryRecord::last(history)
                 .map_or(Value::Null, |record| final_recovery_json(&record)))
         }
         "completion_hold" => {

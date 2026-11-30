@@ -28,6 +28,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::CrewCandidate;
 use crate::application::task::{CrewPools, TaskJobPort};
 use crate::runtime::run::task_coupling::provider_hold::{
@@ -191,7 +192,7 @@ impl OrbitRuntime {
         }
         if hold.class == ProviderFailureClass::Limit
             && self.provider_limit_policy().explicit_crews == ProviderLimitExplicitCrews::Wait
-            && self.explicit_task_crew(task)?
+            && task::explicit_task_crew(self, task)?
         {
             return Ok(None);
         }
@@ -274,7 +275,7 @@ impl OrbitRuntime {
     /// The crews `task` is drawn from before this host's provider limits:
     /// its unheld draw, narrowed by a standing provider hold when the hold
     /// leaves any crew, and that hold.
-    pub(in crate::application) fn held_crew_candidates(
+    pub(crate) fn held_crew_candidates(
         &self,
         task: &Task,
         pools: &CrewPools,
@@ -285,7 +286,7 @@ impl OrbitRuntime {
     /// Candidate routing for an owner-issued claimed leaf. Its snapshot is
     /// authoritative for assignment provenance, while follower-local holds
     /// still narrow the normal current pool.
-    pub(in crate::application) fn held_claimed_leaf_crew_candidates(
+    pub(crate) fn held_claimed_leaf_crew_candidates(
         &self,
         task: &Task,
         pools: &CrewPools,

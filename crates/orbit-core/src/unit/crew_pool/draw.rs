@@ -10,9 +10,10 @@ use std::collections::BTreeMap;
 
 use super::pool::{COMPLEXITIES, CapturedCrewPools, POOLS_KEY};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::UsagePressure;
+use crate::app::task::UsagePressureRead;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
-use crate::application::task::UsagePressure;
-use crate::application::task::provider_limit::UsagePressureRead;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -74,7 +75,7 @@ pub(crate) fn draw_crew_pool(
         &mut candidates,
         None,
         &rt.provider_limit_policy().usage_pressure,
-        || rt.usage_pressure_read(chrono::Utc::now()),
+        || task::usage_pressure_read(rt, chrono::Utc::now()),
     );
     let selected = weighted_draw(&candidates, source, random)?;
     let crew = selected.crew.clone();

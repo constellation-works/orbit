@@ -10,6 +10,7 @@ use crate::adapter::tool_host::input::parse_task_status;
 use crate::adapter::tool_host::json::serialize_error;
 use crate::app::review;
 use crate::app::run::DeliveryRecoveryAuthority;
+use crate::app::task;
 use crate::unit::landing;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
@@ -165,9 +166,9 @@ pub(super) fn dispatch(
                         "a resident requeue needs the cycle run's agent identity".into(),
                     )
                 })?;
-                runtime.requeue_blocked_task_as_resident(&id, &reason, discard, &family)?
+                task::requeue_blocked_task_as_resident(runtime, &id, &reason, discard, &family)?
             } else {
-                runtime.requeue_blocked_task(&id, &reason, discard)?
+                task::requeue_blocked_task(runtime, &id, &reason, discard)?
             };
             Ok((response, Some(id)))
         }

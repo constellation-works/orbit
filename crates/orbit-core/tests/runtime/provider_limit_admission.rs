@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use orbit_core::app::run::ShipMode;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -950,7 +951,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
     );
     let entry = fx.readiness(&task);
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
-    let view = fx.runtime().provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
     let muse = view
         .providers
         .iter()
@@ -978,7 +979,7 @@ fn muse_windows_gate_admission_and_remain_visible_with_gating_off() {
         assert_eq!(reading["gated"], false);
         assert_eq!(reading["source"], "event");
     }
-    let view = fx.runtime().provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime(), Utc::now());
     assert!(!view.crew("wonder").unwrap().gated);
     assert!(
         view.providers

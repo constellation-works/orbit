@@ -24,10 +24,10 @@ use std::fmt;
 
 use crate::OrbitRuntime;
 use crate::app::run::PipelineInvokeResult;
+use crate::app::task;
+use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
-use crate::application::task::{
-    PilotWarningCandidacy, TaskAutomationPort, TaskRow, pilot_warning_candidacy,
-};
+use crate::application::task::{TaskAutomationPort, TaskRow};
 
 /// Bound on the live triage runs scanned for one task; non-terminal runs are
 /// always among the newest rows.
@@ -300,7 +300,7 @@ fn base_eligibility(
     match task.status {
         TaskStatus::Proposed => {
             let candidacy = if observational {
-                rt.observe_pilot_warning_candidacy(row)?
+                task::observe_pilot_warning_candidacy(rt, row)?
             } else {
                 let comments = crate::app::task::pilot::resolve_task_pilot_comments(
                     rt,
