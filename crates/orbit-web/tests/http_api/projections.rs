@@ -1605,7 +1605,7 @@ projections_test!(
         let params = TaskAddParams {
             title: "Pilot warning fixture".into(),
             complexity: TaskComplexity::Low,
-            tags: vec!["no-diff-expected".into()],
+            context_files: vec!["file:projections.rs".into()],
             description: "Durable findings".into(),
             acceptance_criteria: vec!["Expose full findings".into()],
             ..Default::default()
