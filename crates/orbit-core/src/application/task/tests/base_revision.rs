@@ -1,9 +1,8 @@
 //! An unreadable run record must not be reported as this checkout's HEAD.
 
-use std::process::Command;
-
 use chrono::Utc;
 use orbit_types::workflow::PipelineState;
+use std::process::Command;
 
 use super::task::{enter_isolated_child, test_runtime};
 

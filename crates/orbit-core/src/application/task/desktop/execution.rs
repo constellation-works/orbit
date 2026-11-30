@@ -16,10 +16,9 @@ use orbit_types::{
     workflow::handoff::{AcceptedHandoff, HandoffDelivery},
 };
 
+use super::validation::invalid;
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;
-
-use super::validation::invalid;
 
 /// A linked run another machine executed, with the owner's evidence for it.
 pub(crate) struct ForeignExecution {

@@ -2,14 +2,13 @@
 //! one's crew (from the pilot-warning purpose pool, else the hard tier) and
 //! partition them by crew.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{CrewSource, Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::automation::members::StateTriggerKind;
 use orbit_types::workflow::{ActivityCrewPoolMember, CrewPurpose};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::{HeldPilotWarnings, PilotWarningCandidacy};
 use crate::OrbitRuntime;

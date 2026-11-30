@@ -7,17 +7,15 @@
 //! already merged settles without another request, so a retry after a lost reply
 //! never merges twice.
 
-use std::time::{Duration, Instant};
-
 use orbit_common::{Env, OrbitError};
 use orbit_types::task::{Task, TaskStatus};
 use serde::Serialize;
+use std::time::{Duration, Instant};
 
+use super::candidate::Candidate;
 use crate::OrbitRuntime;
 use crate::application::task::{TaskReviewPort, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
-
-use super::candidate::Candidate;
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
 ///

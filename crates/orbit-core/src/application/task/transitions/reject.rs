@@ -1,6 +1,7 @@
+use orbit_types::task::TaskHistoryEntry;
+
 use super::*;
 use crate::application::task::TaskNoticePort;
-use orbit_types::task::TaskHistoryEntry;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
 /// comment, the acting identity, whether a `blocked` task may be rejected, and

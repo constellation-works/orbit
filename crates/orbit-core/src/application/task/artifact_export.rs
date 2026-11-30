@@ -4,13 +4,11 @@
 //! holds the task, so the local and the routed renderers read it through
 //! [`TaskArtifactRead`] and keep only their own wording.
 
-use std::path::Path;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use serde_json::{Value, json};
-
 use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::path::Path;
 
 /// One artifact read as `orbit.task.artifact.get` answered it.
 #[derive(Debug, Clone)]

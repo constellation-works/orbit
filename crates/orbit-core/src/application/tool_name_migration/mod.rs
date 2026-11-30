@@ -38,9 +38,8 @@ pub(crate) mod plugin_manifest_publish_hook;
 mod plugin_recovery;
 mod task_tools;
 
-use std::path::PathBuf;
-
 use serde::Serialize;
+use std::path::PathBuf;
 
 pub(crate) use auto_task_catalog::heal_workspace_sync_auto_task_catalog;
 

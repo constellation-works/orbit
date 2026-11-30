@@ -1,6 +1,5 @@
 use std::path::Path;
 use std::process::Command;
-
 use tempfile::TempDir;
 
 use crate::app::run::configure_pipeline_worker_stdio;

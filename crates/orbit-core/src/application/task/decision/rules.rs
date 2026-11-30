@@ -1,10 +1,9 @@
 //! Parse curated corpus decision rules and match operator-approved precedent.
 
 use chrono::NaiveDate;
+use orbit_types::identity::lower_hex;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-
-use orbit_types::identity::lower_hex;
 
 use crate::application::task::corpus_path;
 

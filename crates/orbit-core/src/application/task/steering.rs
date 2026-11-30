@@ -27,8 +27,6 @@
 //! log. Only its steering rounds, the run's own budget, stay in the leaf's
 //! run state.
 
-use std::collections::BTreeSet;
-
 use chrono::SecondsFormat;
 use orbit_common::OrbitError;
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
@@ -41,6 +39,7 @@ use orbit_types::workflow::{
     CommentLogMark, PipelineState, STEERING_DELIVERED_EVENT, SteeringRound, SteeringWatermark,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::SYSTEM_ACTOR_LABEL;
 use super::helpers::is_automation_actor;

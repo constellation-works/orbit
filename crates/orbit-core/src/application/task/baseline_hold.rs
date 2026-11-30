@@ -31,8 +31,6 @@
 //! ([`super::baseline_repair`]), and the
 //! readiness detail and each verdict name the failures the hold recorded.
 
-use std::time::Instant;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::{
@@ -45,6 +43,7 @@ use orbit_types::workflow::{
     JobRunTrigger,
 };
 use serde_json::{Value, json};
+use std::time::Instant;
 
 use super::baseline_repair::{RepairIndex, RepairLink};
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};

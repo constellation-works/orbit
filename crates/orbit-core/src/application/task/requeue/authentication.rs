@@ -1,6 +1,7 @@
 //! Authenticating a published backlog return and an operator requeue's history.
 
 use orbit_common::OrbitError;
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, RecordedFinalRecovery, Task, TaskHistoryEntry};
 use orbit_types::workflow::SourceRepairBinding;
 
@@ -9,7 +10,6 @@ use crate::OrbitRuntime;
 use crate::application::contracts::ConflictSourceRepairRoute;
 use crate::application::task::TaskJobPort;
 use crate::application::task::helpers;
-use orbit_types::task::TaskStatus;
 
 impl OrbitRuntime {
     /// Authenticate a plain blocked/review-to-backlog status update without a

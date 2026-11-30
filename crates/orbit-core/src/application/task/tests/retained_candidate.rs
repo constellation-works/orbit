@@ -1,10 +1,9 @@
 //! A status listing cut by the capture limit must not report an exact omitted count.
 
-use std::process::Command;
-
 use chrono::Utc;
 use orbit_engine::run_worktree_paths;
 use orbit_types::task::TaskStatus;
+use std::process::Command;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::application::task::TaskAddParams;

@@ -6,8 +6,6 @@
 //! claim settlements the classifier is given (from `distributed`) and keeps
 //! the persisted representation of [`BlockCause`].
 
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
 use orbit_store::contract::{ClaimFailedNote, ClaimSettlementEvidence};
@@ -18,6 +16,7 @@ use orbit_types::workflow::{
     FailureHandoffHistoryNote, FailureHandoffStep, ProviderFailureClass,
 };
 use serde::{Deserialize, Serialize};
+use std::str::FromStr;
 
 /// Status events that put a task in `blocked` because a run judged the work:
 /// the failure is attributed to the task's footprint unless its text names an

@@ -7,9 +7,8 @@
 //! module; the run record comes through [`TaskJobPort::stored_run_state`].
 //! `tag_instructions` re-exports the free functions for its older importers.
 
-use std::path::Path;
-
 use serde_json::Value;
+use std::path::Path;
 
 use super::TaskJobPort;
 use crate::OrbitRuntime;

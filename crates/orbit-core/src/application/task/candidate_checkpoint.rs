@@ -3,9 +3,8 @@
 //! installs one to hold selections open, proving that per-workspace scans
 //! overlap; production never installs one, so the checkpoint is a no-op.
 
-use std::sync::{Arc, Mutex, PoisonError};
-
 use orbit_common::OrbitError;
+use std::sync::{Arc, Mutex, PoisonError};
 
 static CHECKPOINT: Mutex<Option<Checkpoint>> = Mutex::new(None);
 

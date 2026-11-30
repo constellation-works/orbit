@@ -1,13 +1,12 @@
 //! One unreadable task history must not abort the baseline-hold tick.
 
-use std::time::{Duration, Instant};
-
 use orbit_engine::RunLifecycle;
 use orbit_engine::baseline_red_hold_update;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_VERDICT_EVENT, BaselineRedFailures, BaselineRedHold,
 };
+use std::time::{Duration, Instant};
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::application::contracts::EngineHostPort;

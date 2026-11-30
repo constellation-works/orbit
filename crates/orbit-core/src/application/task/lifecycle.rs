@@ -15,12 +15,11 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
+use super::params::TaskUpdateParams;
 use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
-
-use super::params::TaskUpdateParams;
 
 /// Status event recorded when Orbit settles a task to `done` from its delivery
 /// pull request merged outside Orbit (`external_merge`). Like the delivery

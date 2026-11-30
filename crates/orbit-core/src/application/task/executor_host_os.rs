@@ -5,12 +5,11 @@
 //! draw's crew candidates is computed in `unit::crew_pool`,
 //! which task code reads through `TaskJobPort::host_os_wait_for_task`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_config::executor_host_os;
 use orbit_types::identity::Crew;
 use orbit_types::task::{HostOs, Task, TaskOsRequirement};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 

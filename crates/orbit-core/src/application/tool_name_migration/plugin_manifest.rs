@@ -1,21 +1,19 @@
 //! Rewriting pre-family tool names in plugin manifests, once per root, with
 //! a digest record and rollback.
 
-use std::fs;
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_types::tool::family_action_tool_names;
-
-use crate::OrbitRuntime;
+use std::fs;
+use std::path::Path;
 
 use super::auto_task_catalog::{record_tool_name_rewrites, rewrite_yaml_list_tool_names};
 #[cfg(any(test, feature = "test-support"))]
 use super::plugin_manifest_publish_hook;
 use super::plugin_recovery;
 use super::{PLUGIN_TOOL_NAME_MIGRATION_MARKER, TOOL_NAME_MIGRATION_MARKER, ToolNameRewrite};
+use crate::OrbitRuntime;
 
 impl OrbitRuntime {
     /// Rewrite `permissions.orbit_tools` in each installed plugin manifest

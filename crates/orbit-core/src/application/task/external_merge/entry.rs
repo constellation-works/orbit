@@ -1,14 +1,12 @@
-use std::cell::OnceCell;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
-
-use crate::OrbitRuntime;
-use crate::application::task::TaskWorkspaceAutoPort;
-use crate::application::task::{TaskJobPort, TaskListFilter};
+use std::cell::OnceCell;
 
 use super::model::{BacklogDelivery, ExternalMergeSettlement, SETTLEABLE_STATUSES};
 use super::{candidate, refusal};
+use crate::OrbitRuntime;
+use crate::application::task::TaskWorkspaceAutoPort;
+use crate::application::task::{TaskJobPort, TaskListFilter};
 
 impl OrbitRuntime {
     /// Settle every task whose delivery PR is among the forge's most recently

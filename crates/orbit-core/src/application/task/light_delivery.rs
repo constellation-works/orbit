@@ -7,8 +7,6 @@
 //! list), with the same diff the engine's validation steps use, so every
 //! layer reaches the same decision for one candidate.
 
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::RunLifecycle;
@@ -18,6 +16,7 @@ use orbit_types::task::{
     RecordedLightDeliveryDecision, Task, TaskHistoryEntry,
 };
 use orbit_types::workflow::handoff::HandoffCandidate;
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;

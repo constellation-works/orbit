@@ -12,14 +12,13 @@ use orbit_types::{
     tool::ToolSessionContext,
 };
 
+use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
+use crate::application::task::TaskRecords;
 use crate::application::task::{
     SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams,
     helpers::effective_actor_label, resolves::pending_resolves_history,
 };
-
-use super::validation::{bounded_text, criteria, invalid};
-use crate::application::task::TaskRecords;
 
 /// Task history event recording that the PR closure of a desktop request's
 /// terminal transition ran. Its note is `desktop_request=<id>`.

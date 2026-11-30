@@ -6,11 +6,10 @@ use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskS
 use serde_json::Value;
 
 use super::super::helpers::{SYSTEM_ACTOR_LABEL, is_automation_actor};
+use super::PILOT_WARNING_TRIAGED_EVENT;
 use crate::OrbitRuntime;
 use crate::app::task::pilot::{HeldPilotWarnings, held_pilot_warnings};
 use crate::application::task::TaskRow;
-
-use super::PILOT_WARNING_TRIAGED_EVENT;
 
 /// Whether a task's pilot warning hold awaits triage, and why not.
 #[derive(Debug, Clone, PartialEq, Eq)]

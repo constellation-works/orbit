@@ -10,8 +10,6 @@
 //! applies again, a changed proposal is a new key needing a new review, and a
 //! failure stops delivery with the receipt and a task comment naming it.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{self, GrantedToolEffect, ToolGrantability};
@@ -25,6 +23,7 @@ use orbit_types::task::{
 use orbit_types::tool::{McpCapability, ToolSessionContext, tool_call_name};
 use orbit_types::workflow::tool_allowed;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::TaskUpdateParams;
 use crate::OrbitRuntime;

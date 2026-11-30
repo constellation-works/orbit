@@ -1,8 +1,6 @@
 //! Plugin decision request shapes, bounds and the pure helpers their raises
 //! and withdrawals use. The operations themselves are in `raise.rs`.
 
-use std::collections::BTreeSet;
-
 use orbit_common::{DecisionRefusalCode as Refusal, OrbitError};
 use orbit_types::task::{
     AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS, DecisionAnswer, DecisionBinding,
@@ -10,6 +8,7 @@ use orbit_types::task::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::listing::decision_request_json;
 

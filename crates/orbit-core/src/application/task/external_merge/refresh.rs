@@ -6,8 +6,6 @@
 //! lands nothing. Any conflict is refused with the conflicting paths and
 //! changes nothing; a head that already contains the base tip is a no-op.
 
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::TaskStatus;
@@ -17,6 +15,7 @@ use orbit_types::workflow::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
 use crate::OrbitRuntime;

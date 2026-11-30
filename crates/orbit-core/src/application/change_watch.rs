@@ -4,16 +4,15 @@
 //! repairs or audits, so a watcher's poll never queues behind a drain's
 //! commits; each answer can be stale as soon as it returns.
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState};
-
-pub use orbit_store::contract::TaskChangeStamp;
+use std::sync::Arc;
 
 use crate::OrbitRuntime;
+
+pub use orbit_store::contract::TaskChangeStamp;
 
 /// The run input keys that name its task.
 const RUN_TASK_KEYS: &[&str] = &["task_id", "task_ids"];

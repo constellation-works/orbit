@@ -75,17 +75,8 @@ pub(crate) mod validation_tools;
 mod workspace_auto_port;
 mod write_response;
 
-pub(crate) use baseline_hold::standing_baseline_hold_from_history;
-pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
 use decision::raise as decision_raise;
-pub(crate) use decision::rules as decision_rules;
-pub(crate) use desktop::HandoffPullRequest;
-pub use proposed::ProposedTaskInput;
-pub(crate) use provider_hold::AdmissionProviderPass;
-pub(crate) use retained_candidate::RetainedCandidate;
-pub(crate) use schedule::schedule_hold_in;
-pub use terminal_dates::TerminalTaskDates;
-pub(crate) use terminal_dates::latest_status_entry_at;
+use job_port::CrewPools;
 
 /// The shared non-pruning footprint calculation. Task reads, projections,
 /// reservations, status-derived locks, and the admission work that freezes a
@@ -96,7 +87,9 @@ pub use crate::runtime::base::path::declared_context::{
 pub use artifact_export::TaskArtifactRead;
 pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use baseline_hold::refresh_baseline_holds_step;
+pub(crate) use baseline_hold::standing_baseline_hold_from_history;
 pub use baseline_hold::{BASELINE_HOLD_REFRESH_JOB, BaselineHoldRefresh};
+pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
 pub(crate) use block_cause::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
@@ -112,27 +105,23 @@ pub(crate) use blocked_recovery::{
 };
 pub use contention::LockContentionReport;
 pub(crate) use decision::DecisionHistoryMatches;
-#[cfg(feature = "test-support")]
-pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+pub(crate) use decision::rules as decision_rules;
 pub use decision::{DecisionListProfile, DecisionListQuery};
 pub(crate) use decision::{
     decision_request_json, is_plugin_decision_holder, resident_triage_refusal,
 };
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::dkim::DkimTxtResolver;
-#[cfg(feature = "test-support")]
-pub use decision_channel::dkim::test_support::with_decision_dkim_resolver;
 pub use decision_channel::{
     DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo, DecisionDigest,
     DecisionSubmitCaller, DecisionSubmitParams,
 };
 pub use decision_raise::AgentDecisionRaise;
-#[cfg(feature = "test-support")]
-pub use decision_raise::raise_checkpoint::with_decision_raise_checkpoint;
 pub use decision_rules::{
     CorpusDecisionDocument, CorpusDecisionRule, CorpusDigest, CorpusRuleStatus,
     citable_decision_rules, corpus_content_digest, parse_decision_rules,
 };
+pub(crate) use desktop::HandoffPullRequest;
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
 pub(crate) use escalation_triage_steps::PILOT_WARNING_TRIAGED_EVENT;
@@ -140,6 +129,14 @@ pub(crate) use escalation_triage_steps::{PilotWarningCandidacy, pilot_warning_ca
 pub use escalation_triage_steps::{PilotWarningDecision, PilotWarningTriageRequest};
 pub(crate) use evolution_port::TaskEvolutionPort;
 pub(crate) use experiment_port::TaskExperimentPort;
+pub use external_merge::{
+    AutoLanding, ExternalMergeSettlement, ExternalMergeSettlementProfile, FOLLOW_UP_OWNER_OPERATOR,
+    LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
+};
+pub(crate) use external_merge::{
+    PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
+    settled_merge_commit,
+};
 pub(crate) use final_recovery::TERMINAL_REFUSAL_MARK;
 pub use final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryOutcome,
@@ -153,8 +150,15 @@ pub(crate) use finding_verification::{
     FindingEvidence, REVIEW_FINDING_TAGS, VerdictConfidence, is_review_finding,
 };
 pub use finding_verification::{FindingVerdict, VerdictSource};
-use job_port::CrewPools;
+pub(crate) use helpers::{SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution};
 pub(crate) use job_port::{DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
+pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
+pub(crate) use lifecycle::{
+    claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
+    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_task_has_execution_plan,
+    in_progress_transition_requires_plan, is_operator_rescue_close,
+};
+pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
 pub(crate) use lint::TaskLintReport;
 pub use lint::{TaskLintFinding, TaskLintSeverity};
 pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
@@ -173,9 +177,12 @@ pub use os_readout::TaskOsReadout;
 pub(crate) use params::TaskRecordUpdateParams;
 pub use params::{TaskAddParams, TaskUpdateParams};
 pub(crate) use paths::ContextCreationAuthorization;
+pub(crate) use paths::context_workspace_root;
 pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
+pub use proposed::ProposedTaskInput;
+pub(crate) use provider_hold::AdmissionProviderPass;
 pub use provider_limit::{
     CrewUsagePressure, ProviderLimitReading, ProviderLimitThreshold, ProviderUsageStatus,
     UsagePressure, short_time,
@@ -186,7 +193,10 @@ pub(crate) use record_json::task_record_json;
 pub use record_json::task_show_json;
 pub(crate) use records::TaskRecords;
 pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
+pub(crate) use resolves::pull_request_delivery;
+pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use schedule::schedule_hold_in;
 pub use screened::{ScreenedTaskWrite, TaskUpdateAuthority, TaskUpdateIdentity, TaskWriteScreen};
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use sweep_filing_port::TaskSweepFilingPort;
@@ -194,8 +204,11 @@ pub(crate) use sweep_filing_port::{
     AdmissionClosure, CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest,
     CiSweepFilingEvidence, CiSweepFilingSource, PromotionDecision,
 };
+pub use terminal_dates::TerminalTaskDates;
+pub(crate) use terminal_dates::latest_status_entry_at;
 pub use transient_infra::TransientInfraBlockedTask;
 pub use transitions::{InfraBlockedTask, TaskStartRequest};
+pub(crate) use update::{TaskFieldWriter, admit_agent_artifact};
 pub(crate) use validation_tools::positive_validation_tools;
 pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
 pub use write_response::{
@@ -210,25 +223,12 @@ pub(crate) use write_response::{
     task_fields_response_json_projected_hydrated, task_reference_status_index,
 };
 
-pub use external_merge::{
-    AutoLanding, ExternalMergeSettlement, ExternalMergeSettlementProfile, FOLLOW_UP_OWNER_OPERATOR,
-    LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
-};
-pub(crate) use external_merge::{
-    PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
-    settled_merge_commit,
-};
-pub(crate) use helpers::{SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution};
-pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
-pub(crate) use lifecycle::{
-    claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
-    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_task_has_execution_plan,
-    in_progress_transition_requires_plan, is_operator_rescue_close,
-};
-pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
-pub(crate) use paths::context_workspace_root;
-pub(crate) use resolves::pull_request_delivery;
-pub(crate) use update::{TaskFieldWriter, admit_agent_artifact};
+#[cfg(feature = "test-support")]
+pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+#[cfg(feature = "test-support")]
+pub use decision_channel::dkim::test_support::with_decision_dkim_resolver;
+#[cfg(feature = "test-support")]
+pub use decision_raise::raise_checkpoint::with_decision_raise_checkpoint;
 
 /// What a task write needs from `codebase` [ORB-22625]: the transition into
 /// done records the landed delivery's diff stats. `codebase` owns the landed

@@ -2,8 +2,6 @@
 //! must land exactly between a committed transition into done and its
 //! post-commit effects, which no public boundary can time deterministically.
 
-use crate::application::contracts::EngineHostPort;
-use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use chrono::Utc;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -13,8 +11,10 @@ use orbit_types::task::{TaskRelation, TaskRelationType, TaskStatus};
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::resolves::FAIL_HISTORY_READ;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 /// The repaired read failure: a description-only, a criterion-only and a
 /// relation target stay owed through one failed read, then resolve once with

@@ -8,11 +8,10 @@ mod record;
 
 mod resident;
 
-use crate::application::task::TriageTarget;
-
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
+use crate::application::task::TriageTarget;
 use crate::application::task::transitions::DeferredApprovalEffects;
 
 pub(in crate::application::task) use admission::{decision_comment, ensure_request_answerable};

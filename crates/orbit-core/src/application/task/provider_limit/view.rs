@@ -17,17 +17,15 @@
 //! row. [`ProviderLimitsView::bar_pressures`] is the list the bar reads;
 //! readiness and doctor keep [`ProviderLimitsView::providers`].
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
+use orbit_config::ProviderLimitThreshold;
 use orbit_types::identity::Crew;
 use orbit_types::telemetry::{
     ProviderLimitObservation, ProviderLimitSource, USAGE_REPORTING_PROVIDERS,
 };
 use orbit_types::workflow::{Provider, provider_account_label};
 use serde::{Deserialize, Serialize};
-
-use orbit_config::ProviderLimitThreshold;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::gate::{reading_at_limit, reading_covers, reading_lifetime};
 use super::ledger::PARTIAL_NOTE;

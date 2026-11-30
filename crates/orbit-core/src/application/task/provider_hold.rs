@@ -19,14 +19,13 @@
 //! reads the hold as the executor's machine sees it and leaves the owner's
 //! outages out: they are not the executor's.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::task::{CrewSource, RedrawReason, Task, TaskHistoryEntry};
 use orbit_types::workflow::{ProviderCrewOutage, ProviderFailureClass, ProviderFailureHold};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::application::contracts::CrewCandidate;

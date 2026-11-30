@@ -2,10 +2,9 @@
 //! was not handed: the host store without a workspace runtime, or a fresh
 //! handle a long-lived cache reopens when the file is replaced.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
+use std::path::Path;
 
 type OpenFn = fn(&Path) -> Result<Store, OrbitError>;
 

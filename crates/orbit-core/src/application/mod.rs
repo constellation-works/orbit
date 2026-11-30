@@ -38,7 +38,6 @@ pub(crate) mod workflow;
 // its re-export carries the same target gate.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use tests::application::run_isolated_test_with_env;
-
 // Mutable adapter fixtures share the application fixtures' isolation launcher.
 #[cfg(test)]
 pub(crate) use tests::application::run_isolated_test;

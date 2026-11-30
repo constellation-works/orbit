@@ -15,8 +15,6 @@
 //! port is implemented by the run app and bound in `app::port`. The values both sides name live in
 //! [`contracts`](crate::application::contracts).
 
-use std::collections::{BTreeMap, HashMap};
-
 use orbit_common::OrbitError;
 use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::{
@@ -27,6 +25,7 @@ use orbit_types::workflow::{
     ShipMode, SourceRepairBinding,
 };
 use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 
 use super::TaskRow;
 use crate::application::contracts::{

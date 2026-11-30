@@ -2,7 +2,6 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use super::model::DkimTxtResolver;
-
 #[cfg(feature = "test-support")]
 use super::test_support;
 

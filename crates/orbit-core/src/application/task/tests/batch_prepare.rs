@@ -1,11 +1,11 @@
 //! Automatic batch preparation hydrates tasks only until its cap is filled.
 
-use std::collections::BTreeSet;
-use std::time::Duration;
-
+use orbit_store::contract::TaskListFilter;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{TASK_DESCRIPTION_FILE_NAME, Task, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 use super::task::{enter_isolated_child, test_runtime};
 use crate::OrbitRuntime;
@@ -13,7 +13,6 @@ use crate::application::task::TaskAddParams;
 use crate::application::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, prepare_batch,
 };
-use orbit_store::contract::TaskListFilter;
 
 #[test]
 fn automatic_batch_stops_hydrating_once_max_tasks_are_selected() {

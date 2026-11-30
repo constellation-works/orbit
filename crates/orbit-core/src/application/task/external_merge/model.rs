@@ -1,7 +1,8 @@
-use crate::application::task::NativePublicationIdentity;
-use crate::runtime::task_pr_forge::MergedPullRequest;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
+
+use crate::application::task::NativePublicationIdentity;
+use crate::runtime::task_pr_forge::MergedPullRequest;
 
 /// The statuses a task settles from.
 pub(super) const SETTLEABLE_STATUSES: [TaskStatus; 4] = [

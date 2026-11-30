@@ -1,7 +1,5 @@
 //! The full task record JSON every read surface serves.
 
-use std::collections::BTreeMap;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
     Task, TaskComment, TaskStatus, serialize_task_artifacts, task_artifact_manifest_json,
@@ -9,6 +7,7 @@ use orbit_types::task::{
     unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use super::{TaskOsReadout, TaskRow};
 use crate::OrbitRuntime;
