@@ -6,9 +6,10 @@
 //! when an executor holds its crew back for a live limit and no live
 //! executor would take it: none can run its crew, and none can run a member
 //! of its pool when its crew was drawn from one (the redraw a pull claim
-//! makes). With no census row of its own, the owner's own readings count as
-//! one more executor. Only the census rows declared within the liveness
-//! window count. This is an observation, never admission authority.
+//! makes). With no live census row of its own, the owner's own readings
+//! count as one more executor. Follower rows count within the liveness
+//! window; the owner's row also requires its declaring drain to still be
+//! running. This is an observation, never admission authority.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
