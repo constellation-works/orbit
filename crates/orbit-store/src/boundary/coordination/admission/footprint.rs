@@ -1,7 +1,7 @@
 //! Footprint guards: the claim overlap checks that ordinary writes and admission both apply.
 
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
 use super::super::TaskCommitBoundary;
 use super::canonical_footprint;
@@ -28,8 +28,23 @@ impl TaskCommitBoundary {
             return Ok(());
         } // legacy no-context chore semantics
         let canonical = canonical_footprint(files, &checkout.repo_root)?;
+        let mut protecting = Vec::new();
+        for claim in &claims {
+            let holder = if validate_orb_task_id(&claim.task_id).is_ok() {
+                match self.bundle_store.read_envelope_if_settled(&claim.task_id) {
+                    Ok(holder) => holder,
+                    Err(OrbitError::NotFound { .. }) => None,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                None
+            };
+            if !holder.is_some_and(|task| is_no_diff_expected(&task.tags)) {
+                protecting.push(claim);
+            }
+        }
         if let Some(conflicting_claim) =
-            claim_refusing_work_start(&claims, &canonical, self.store.footprint_lock_modes())
+            claim_refusing_work_start(protecting, &canonical, self.store.footprint_lock_modes())
         {
             return Err(OrbitError::InvalidInput(format!(
                 "task footprint overlaps an execution claim (task {}, run {})",

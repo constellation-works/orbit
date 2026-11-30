@@ -291,6 +291,62 @@ fn assert_no_diff_follower_claim_allows_admission(queued_tags: &[&str]) {
     );
 }
 
+/// Admission and the transition used by worktree setup must agree on the
+/// same frozen claim for both kinds of holder.
+#[test]
+fn admission_and_worktree_start_agree_on_claim_holder_tags() {
+    if !isolated(
+        "dispatch_admission::follower_claims::admission_and_worktree_start_agree_on_claim_holder_tags",
+    ) {
+        return;
+    }
+    for no_diff in [false, true] {
+        let (_root, runtime, repo) = runtime();
+        write_files(&repo, &["shared.rs", "other.rs"]);
+        let tags = if no_diff {
+            &["no-diff-expected"][..]
+        } else {
+            &[]
+        };
+        let holder = seed(
+            &runtime,
+            Seed::named("holder").tags(tags).files(&["other.rs"]),
+        );
+        let queued = seed(&runtime, Seed::named("queued").files(&["shared.rs"]));
+        let claim = seed_follower_claim(&runtime, &holder.id);
+        let listing = list_backlog_tasks(&runtime, json!({"task_ids": [queued.id]}));
+        let admitted_by_drain = admitted(&listing).contains(&queued.id);
+        if !no_diff {
+            let excluded = excluded_entry(&listing, &queued.id);
+            assert_eq!(excluded["reason"], "context_lock_conflict");
+            assert_eq!(excluded["conflicts"][0]["locking_task_id"], holder.id);
+            assert!(
+                excluded["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&claim.run_context.run_id)
+            );
+        }
+        let start = RunLifecycle::admit_task_for_workflow(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &queued.id,
+            "worktree_setup",
+        );
+        assert_eq!(
+            admitted_by_drain,
+            start.is_ok(),
+            "listing: {listing:#}, start: {start:?}"
+        );
+        assert_eq!(admitted_by_drain, no_diff);
+        if let Err(error) = start {
+            assert!(
+                error.to_string().contains("overlaps an execution claim"),
+                "{error}"
+            );
+        }
+    }
+}
+
 /// A running follower claim with an expired reservation and a frozen surface
 /// independent of its task's current declaration.
 fn seed_follower_claim(runtime: &OrbitRuntime, task_id: &str) -> ExecutionClaim {
