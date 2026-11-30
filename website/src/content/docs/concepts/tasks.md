@@ -66,7 +66,9 @@ A task minted by an [auto-task](/concepts/scheduling/#auto-task) enters
 ### Transition rules
 
 `orbit task update`, the dashboard and the `orbit.task.update` tool all check
-a status change against one table:
+a status change against one table. The one exception is an operator's move of
+a [human-crew](/reference/config/#human-crews) task, covered under
+[Human-crew tasks](#human-crew-tasks) below:
 
 | From | Allowed targets |
 |---|---|
@@ -100,6 +102,19 @@ the missing precondition. As a human you can override the table with
 **force (off-table)** group in the dashboard's status menu. Both record a
 `forced` event in the task's history. The `orbit.task.update` tool refuses
 `force`, so agents stay on the table.
+
+### Human-crew tasks
+
+A task assigned to a [human crew](/reference/config/#human-crews) is work an
+operator does outside the pipeline. An operator's move to any status skips the
+table and its plan, review, evidence and verdict gates, so `--status done` from
+`proposed` works without `--force`. The dashboard's status control offers every
+status directly, with no off-table group and no confirmation. Orbit records the
+move as a `forced` history event whose note names the human-crew bypass.
+
+Two limits stay in force. Leaving `done` or `archived` still needs `--force`,
+and agents and MCP callers keep the transition rules on these tasks. Only an
+operator can set `done` on one.
 
 ## Dependencies and relations
 
