@@ -381,7 +381,11 @@ export function registerForm(target, owner, source, workspaceId, register, activ
       nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
       // The target's typed refusal of the workspace would refuse its start the
       // same way, so the command and Start are withheld, as in the replica cell.
+      // A conflicting row still needs its recovery note beside the refusal:
+      // pullStart's conflict note only renders on the kept path, so a withheld
+      // conflict would otherwise show no reason to resolve the owner claim.
       if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register, conflict));
+      else if (conflict) nodes.push(el('p', { class: 'muted', text: 'Conflict: resolve the owner claim before starting a pull.' }));
     }
     if (state.root !== null && state.phase !== 'done') {
       const reviewed = state.phase === 'review' && state.plan;
