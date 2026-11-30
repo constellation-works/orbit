@@ -313,6 +313,11 @@ if [[ "$run_self_tests" == true || "$run_dashboard_fixture" == true || "$static"
   "$repo_root/scripts/require-python.sh" --yaml
 fi
 
+if [[ "$static" == true ]]; then
+  run_phase bundled-auto-task-body-history \
+    python3 "$repo_root/scripts/update-auto-task-body-history.py" --check
+fi
+
 # The same input selection governs both hosted jobs. The QA fixture gets its
 # own runner instead of competing with the dependency-direction suite and the
 # repository scans. Inventory validation always runs, including on crate-only

@@ -653,11 +653,15 @@ since a literal placeholder can also be part of an intact source. It also
 regenerates the CLI history source fixtures and substitution metadata; commit
 all generated files together. Run
 `python3 scripts/update-auto-task-body-history.py --check` to verify the history
-and fixtures without changing them. This check requires full Git history and
-rejects shallow checkouts. The separate CI guardrails job checks out full
-history (`fetch-depth: 0`) and runs it alongside the test build. The required
-Check / Clippy / Test job waits for guardrails, so a failure still fails that
-required check. Every superseded first-parent body must be recorded, including
+and fixtures without changing them. Revisions absent from a shallow checkout
+are verified from their saved source fixtures; available revisions are still
+recomputed from Git history. `make ci-guards` runs this check through
+`scripts/ci-guardrails.sh --static`, including in CI, so it catches stale
+history before publication. The CI guardrails checkout also fetches full
+history (`fetch-depth: 0`), which lets the check recompute all available
+first-parent revisions. The required Check / Clippy / Test job waits for
+guardrails, so a failure still fails that required check. Every superseded
+first-parent body must be recorded, including
 the last landed body when the checkout contains an uncommitted successor.
 Current bodies are compared directly and need no history entry until they
 become historical. The CLI regression exercises representative shipped bodies
