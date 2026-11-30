@@ -1,7 +1,8 @@
 //! Landed creation work retains its grant and waits for operator reconciliation.
 
-use super::*;
 use orbit_types::task::TaskOrigin;
+
+use super::*;
 
 fn landed_creation_is_held_without_losing_authority_or_redispatching() {
     let workspace = Workspace::new();

@@ -5,13 +5,9 @@
 //! under the prior review while refusing any other commit after the reviewed
 //! head (ORB-26834).
 
-use orbit_core::app::resident;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::task_pr_forge::{
     BaseMergeInspection, ForgePullRequest, LeasePullRequest, MergedPullRequest,
@@ -30,6 +26,9 @@ use orbit_types::workflow::{
     ReviewerIdentity,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::*;
 

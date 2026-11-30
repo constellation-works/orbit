@@ -1,8 +1,6 @@
 //! Per-line metrics are a ratio of sums, with zero-line and unavailable
 //! rows counted apart, and a lines_changed breach withholds the winner.
 
-use std::path::Path;
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
@@ -16,6 +14,7 @@ use orbit_types::task::TaskHistoryEntry;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
+use std::path::Path;
 
 fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();

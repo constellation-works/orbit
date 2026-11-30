@@ -5,8 +5,6 @@
 //! the first poll, so nothing here sleeps or depends on load.
 #![cfg(unix)]
 
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
@@ -22,6 +20,7 @@ use orbit_types::workflow::{
     PR_CONFLICT_RECOVERY_ACTIVITY, PipelineState, STEP_FAILURE_RECOVERY_ACTIVITY,
 };
 use serde_json::json;
+use std::path::Path;
 
 use super::provider_failure_hold::{FakeCodex, fixture, implementation_job};
 

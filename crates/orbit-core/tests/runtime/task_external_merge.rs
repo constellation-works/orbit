@@ -21,6 +21,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 use crate::external_merge_fixture::*;
+
 pub(crate) use crate::external_merge_fixture::{Fixture, Handoff};
 
 crate::scenario_table!(

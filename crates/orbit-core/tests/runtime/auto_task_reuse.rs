@@ -4,9 +4,6 @@
 //! history mints, unreadable history holds, and a reused result is still
 //! revalidated before a later step mints.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use chrono::{Duration, Utc};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -15,6 +12,8 @@ use orbit_engine::Recovery;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::AutoTaskStepStatus;
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::shared_completion::{
     ContractFixture, TARGET, admit_run, complete_with_evidence, observe_step, reserve_step,

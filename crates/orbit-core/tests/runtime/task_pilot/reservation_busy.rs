@@ -1,13 +1,12 @@
 //! A shared boundary holder deterministically outlasts pilot admission.
 
+use orbit_common::fs::io::{FileLockOptions, with_shared_file_lock_options};
 use orbit_engine::Dispatch;
+use orbit_types::resource::ExecutorResource;
+use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 use std::time::Duration;
-
-use orbit_common::fs::io::{FileLockOptions, with_shared_file_lock_options};
-use orbit_types::resource::ExecutorResource;
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
 
 use super::*;
 

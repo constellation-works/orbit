@@ -3,10 +3,10 @@
 //! with the owed criterion listed. A handoff owing a criterion the pilot did
 //! not type is refused at acceptance.
 
-use super::*;
 use orbit_engine::{Dispatch, ReviewGate};
-
 use orbit_types::workflow::OwedCriterion;
+
+use super::*;
 
 const HOST: &str = "hm_owner";
 const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";

@@ -4,14 +4,13 @@
 //! controls and callers outside a live resident cycle keep the operator
 //! requirement (ORB-26832).
 
-use orbit_core::app::resident;
-use std::sync::{Arc, OnceLock};
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::task::TaskArtifact;
+use std::sync::{Arc, OnceLock};
 
 use super::*;
 

@@ -6,17 +6,17 @@
 //! `timeout` or `cancelled` blocks the task through the same event but keeps
 //! its own recovery, so settlement leaves its admitted attempt in place.
 
-use super::*;
-use orbit_engine::RunLifecycle;
-
 use orbit_automation::delivery::input_digest;
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, COVERAGE_ARTIFACT, CoverageBatch, Delivery, DeliveryVerdict,
     ExaminationCheck, SourceRevision, evidence_template,
 };
+
+use super::*;
 
 const NAME: &str = "frozen-review";
 

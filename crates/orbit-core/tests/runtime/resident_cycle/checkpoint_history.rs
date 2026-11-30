@@ -1,6 +1,7 @@
-use super::*;
 use orbit_core::app::resident;
 use orbit_types::workflow::{RESIDENT_CYCLE_CHANGED_EVENT, ResidentLiveCycle};
+
+use super::*;
 
 /// Seeds one cycle-change row at `at` with its note taken verbatim, as an
 /// earlier build or a damaged row wrote it.

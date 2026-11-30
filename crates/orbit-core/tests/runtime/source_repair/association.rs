@@ -1,6 +1,7 @@
 //! Task references corroborate the authenticated publication, independent of order.
-use super::*;
 use orbit_types::task::ExternalRef;
+
+use super::*;
 
 fn historical_refs_preserve_inspect_identity() {
     historical_refs_preserve_identity("inspect");

@@ -2,14 +2,12 @@
 //! defaults that survive operator edits, and skill-link reconciliation that
 //! reaps Orbit's own stale links without touching anyone else's.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::fs::io::create_dir_symlink;
 use orbit_config::ConfigSeed;
-use tempfile::tempdir_in;
-
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root, unlink_skills};
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::tempdir_in;
 
 #[cfg(unix)]
 #[test]

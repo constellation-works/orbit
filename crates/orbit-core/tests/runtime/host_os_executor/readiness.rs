@@ -1,6 +1,7 @@
 //! Owner readiness must distinguish its local OS refusal from a follower's lock wait.
-use super::*;
 use orbit_store::contract::{AdmissionCrewCapability, ExecutorCapability};
+
+use super::*;
 
 fn mixed_host_lock_readiness() {
     let (_root, owner) = runtime_on(HostOs::Linux, POOL);

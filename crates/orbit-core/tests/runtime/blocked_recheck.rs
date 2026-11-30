@@ -5,10 +5,6 @@
 //! required checks pass again requeues only when a base-red failure of the
 //! pull request's current head caused its current block.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use super::recovery_fixture::{Fixture, fixture};
 use orbit_common::OrbitError;
 use orbit_core::application::task::RecheckKind;
 use orbit_core::runtime::task_pr_forge::{
@@ -19,6 +15,10 @@ use orbit_engine::{TaskAutomationUpdate, blocked_workflow_failure_update};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
 use serde_json::json;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use super::recovery_fixture::{Fixture, fixture};
 
 /// A forge whose only pull request, #17, is merged (or not) as configured.
 struct MergeForge {

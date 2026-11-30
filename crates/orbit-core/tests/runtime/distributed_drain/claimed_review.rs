@@ -8,9 +8,7 @@
 //! that binding to the owner's task, and the owner judges the handoff's
 //! review evidence against its own copies.
 
-use super::*;
 use orbit_engine::Dispatch;
-
 use orbit_store::contract::{HandoffReviewObservation, ReviewInvocationRecord};
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::WorkerInvocation;
@@ -25,6 +23,8 @@ use orbit_types::workflow::{
 // Used only by the Linux-gated CodeQL hold test below.
 #[cfg(target_os = "linux")]
 use orbit_types::workflow::REVIEW_EVIDENCE_HOLD_ARTIFACT;
+
+use super::*;
 
 /// A crew every runtime's default registry resolves.
 pub(super) const REVIEW_CREW: &str = "sol";

@@ -1,7 +1,8 @@
 //! Fresh admission authority is separate from immutable enrollment.
-use super::*;
 use orbit_core::app::experiment;
 use orbit_types::workflow::JobRunState;
+
+use super::*;
 
 struct Fixture {
     _root: tempfile::TempDir,

@@ -1,7 +1,6 @@
 //! Exercise the shipped cycle step through template rendering and the real
 //! agent-launch integrity guard, with a local provider substitute.
 
-use super::*;
 use orbit_core::app::resident;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
 use orbit_engine::{
@@ -9,6 +8,8 @@ use orbit_engine::{
     resolve_job_catalog_refs_for_execution,
 };
 use orbit_types::workflow::PipelineState;
+
+use super::*;
 
 #[test]
 fn cycle_pipeline_launches_in_its_declared_checkout_or_the_primary_fallback() {

@@ -1,7 +1,3 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
 use chrono::DateTime;
 use orbit_common::OrbitError;
 use orbit_core::runtime::task_pr_forge::{
@@ -10,6 +6,9 @@ use orbit_core::runtime::task_pr_forge::{
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{ExternalRef, TaskHistoryEntry};
 use orbit_types::workflow::{CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use super::*;
 

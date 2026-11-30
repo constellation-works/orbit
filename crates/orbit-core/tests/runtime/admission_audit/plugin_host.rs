@@ -1,15 +1,13 @@
 //! Sibling tests for `host.rs`: one broken plugin must not take the
 //! runtime, the built-ins, or another plugin down with it (design §4.9).
 
-use std::path::Path;
-
-use orbit_store::Store;
-use orbit_tools::ToolRegistry;
-use orbit_types::plugin::{InstalledPlugin, PluginStatus};
-
 use orbit_core::runtime::plugin::grants::record_authorized_grants;
 use orbit_core::runtime::plugin::host::load_host_plugins;
 use orbit_core::runtime::plugin::paths::plugin_install_path;
+use orbit_store::Store;
+use orbit_tools::ToolRegistry;
+use orbit_types::plugin::{InstalledPlugin, PluginStatus};
+use std::path::Path;
 
 fn write_plugin(root: &Path, name: &str, requires: &str) {
     write_plugin_verb(root, name, "hello", requires);

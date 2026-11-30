@@ -4,9 +4,6 @@
 //! run-store copy, and only the newest certified attempt vouches for the step
 //! — across a leaf rewriting the run store, a restart, and a persist failure.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -14,6 +11,8 @@ use orbit_engine::RebaseRecoveryAttemptScope;
 use orbit_engine::Recovery;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const STEP: &str = "sync_base";

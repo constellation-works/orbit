@@ -1,7 +1,5 @@
 //! Gate decisions remain queryable without counting them as tool failures.
 
-use std::path::PathBuf;
-
 use chrono::Utc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -19,6 +17,7 @@ use orbit_types::workflow::{
     ReviewBudget, ReviewCertificate, ReviewCrewPoolMember, ReviewTiming, ReviewerInvocationEvent,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use tempfile::TempDir;
 
 /// A before-PR gated task over a one-commit candidate, shared with the

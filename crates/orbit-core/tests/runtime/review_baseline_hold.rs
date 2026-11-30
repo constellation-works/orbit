@@ -5,9 +5,6 @@
 //! tests the base fails too continues as known red instead, before the PR and
 //! before landing.
 
-use std::collections::HashMap;
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
@@ -22,6 +19,8 @@ use orbit_types::workflow::{
     ValidationOutcome, is_baseline_red_failure,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
 
 use super::review_before_landing::published;
 use super::review_gate_audit::Fixture;

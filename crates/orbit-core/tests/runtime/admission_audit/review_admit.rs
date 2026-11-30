@@ -1,8 +1,6 @@
 //! Admission budgets across resumes, fresh delivery runs and dead runs, and
 //! the re-review a completion rebase asks for.
 
-use std::fs;
-
 use chrono::{Duration, Utc};
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_engine::DispatchError;
@@ -14,9 +12,9 @@ use orbit_types::workflow::{
     ReviewerInvocationEvent,
 };
 use serde_json::json;
+use std::fs;
 
 use super::review_support::lineage_key;
-
 use super::review_support::{BEFORE_PR, gated_fixture, git};
 
 fn each_candidate_gets_one_review_while_a_fresh_delivery_run_starts_over() {

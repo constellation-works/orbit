@@ -1,11 +1,12 @@
 //! [ORB-24075] A final-recovery requeue applies the source identity the next
 //! run's candidate resume applies, so it never admits a successor that fails
 //! there, and every identity refusal names its predicate.
-use super::published_owner::{checkpoint, next, publication, requeue, save_run};
-use super::*;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
+
+use super::published_owner::{checkpoint, next, publication, requeue, save_run};
+use super::*;
 
 /// Make the published source fail exactly one identity predicate.
 fn break_identity(f: &mut Fixture, predicate: &str) {

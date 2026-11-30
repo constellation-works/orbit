@@ -1,6 +1,7 @@
 //! Config drift cannot turn a read-only forge outage into an operator repair.
-use super::*;
 use orbit_engine::ReviewGate;
+
+use super::*;
 
 fn reload(f: &mut Fixture) {
     f.runtime = orbit_core::runtime::OrbitRuntime::from_roots(

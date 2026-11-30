@@ -3,10 +3,11 @@
 //! before them, or another step's checkpoint at their old position, never
 //! stands in for apply output [ORB-15197].
 
+use orbit_engine::Dispatch;
+
 use super::races::apply_input;
 use super::source_moves::{apply_claim, claimed, prepare_claim};
 use super::*;
-use orbit_engine::Dispatch;
 
 /// Mark `attempt`'s run running, as its worker does before any step.
 fn start_run(workspace: &Workspace, attempt: &MemberAttempt) -> String {

@@ -6,12 +6,6 @@
 //! specification is refused with an explicit discard-and-rerun exit. Nothing
 //! is requeued while the run that published is still live, and a human's
 //! word on a transient block stands over the automatic requeue.
-use super::failed_publication::{
-    configure_before_pr_review, escalated_handoff_fixture, escalated_handoff_fixture_with,
-    failed_sync_handoff_fixture,
-};
-use super::published_owner::{checkpoint, next, save_run};
-use super::*;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::app::run::JobRunListParams;
@@ -27,6 +21,13 @@ use orbit_types::workflow::{
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+
+use super::failed_publication::{
+    configure_before_pr_review, escalated_handoff_fixture, escalated_handoff_fixture_with,
+    failed_sync_handoff_fixture,
+};
+use super::published_owner::{checkpoint, next, save_run};
+use super::*;
 
 /// One open delivery PR; records every close.
 #[derive(Clone)]

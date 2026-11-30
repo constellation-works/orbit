@@ -2,11 +2,9 @@
 //! host-sandbox requirements. The owner runs them while the decision is open,
 //! and the task returns to the backlog only after both have happened.
 
-use orbit_core::app::task;
-use std::os::unix::fs::PermissionsExt;
-
 use chrono::Utc;
 use orbit_core::app::review::REVIEW_EVIDENCE_FULFILMENT_JOB;
+use orbit_core::app::task;
 use orbit_core::test_support::EngineHost;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
@@ -18,13 +16,13 @@ use orbit_types::workflow::{
     ReviewEvidenceHold, ReviewEvidenceKind, ReviewVerdict,
 };
 use serde_json::json;
-
-use crate::review_gate_audit::Fixture;
+use std::os::unix::fs::PermissionsExt;
 
 use super::{
     HOST_EVIDENCE, HOST_TEST, LANE_DEFERRAL, PASSING_PROBE, artifact, configure_job, execute,
     fulfil_once, git, install_substitute_worker,
 };
+use crate::review_gate_audit::Fixture;
 
 const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict. \
     Owner decision: criterion 3 asks that git diff -M show the files as moves. \

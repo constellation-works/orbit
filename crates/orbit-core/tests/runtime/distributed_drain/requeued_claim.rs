@@ -15,8 +15,9 @@
 //! without a binding, or bound to the failed claim or to another run, are
 //! refused before any step runs.
 
-use super::*;
 use orbit_types::workflow::{ExecutorSandboxKind, ReviewBudget, ReviewLedger};
+
+use super::*;
 
 /// The owner's required check, which passes only on a checkout carrying the
 /// kept candidate. Its output names the line, so the log shows it ran there.

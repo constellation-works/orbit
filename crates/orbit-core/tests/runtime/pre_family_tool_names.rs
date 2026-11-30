@@ -2,8 +2,6 @@
 //! once on upgrade, and again wherever Orbit meets one (admission, auto-task
 //! mint), without turning a managed definition into a fork.
 
-use std::path::{Path, PathBuf};
-
 use orbit_core::app::auto_task::AutoTaskBody;
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
 use orbit_core::application::task::TaskAddParams;
@@ -11,6 +9,7 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Recovery;
 use orbit_types::plugin::InstalledPlugin;
 use orbit_types::task::TASK_ENVELOPE_FILE_NAME;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// Family actions and the operation names 0.46 stored for them.

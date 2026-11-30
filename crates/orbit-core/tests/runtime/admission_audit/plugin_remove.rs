@@ -1,13 +1,11 @@
 //! `orbit plugin remove --purge` stays inside the plugin's own state, and a
 //! failed delete of the install tree leaves the row for a retry.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
-
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginRemoveOptions, install_plugin, list_plugins, remove_plugin,
 };
+use std::path::Path;
 
 use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
 

@@ -9,10 +9,11 @@ pub(super) mod prerequisite;
 #[path = "completion/quota.rs"]
 pub(super) mod quota;
 
-use super::*;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{FinalRecoveryAdmissionRequest, V2AuditWriter, execute_job_with_resume};
 use orbit_engine::{Recovery, ReviewGate, RunLifecycle};
+
+use super::*;
 
 fn fixture() -> (Fixture, PathBuf) {
     fixture_with_auto_fix(true)

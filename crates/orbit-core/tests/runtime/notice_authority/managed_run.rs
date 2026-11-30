@@ -1,8 +1,5 @@
 //! Managed-run notice authority and fail-closed rejection scenarios.
 
-#[cfg(unix)]
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::Env;
 use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
@@ -15,6 +12,8 @@ use orbit_tools::{ActivityBinding, ToolContext};
 use orbit_types::task::{ExecutionLocation, TaskArtifact};
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext, WorkerInvocation};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::path::Path;
 
 #[cfg(unix)]
 use super::FIXTURE_CLAUDE_WORKER_TOKEN;

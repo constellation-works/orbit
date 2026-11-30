@@ -10,11 +10,10 @@
 //! control table below proves one fixture's writes reach neither another
 //! fixture nor a later row.
 
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const STORE: &str = "orbit.db";
 

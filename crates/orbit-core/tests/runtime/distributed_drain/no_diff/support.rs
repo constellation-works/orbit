@@ -3,11 +3,12 @@
 //! Extracted from `no_diff.rs` (ORB-17794) so the scenario file holds only
 //! scenarios; every helper here is shared by at least one scenario or by
 //! `task_artifacts`.
-use super::super::claimed_review::ToOwner;
-use super::super::*;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::already_landed_scope;
+
+use super::super::claimed_review::ToOwner;
+use super::super::*;
 
 pub(crate) const CHECK: &str = "git diff --exit-code";
 

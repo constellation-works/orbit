@@ -4,13 +4,12 @@
 //! and an ordinary agent session still get `capability` degraded entries, and
 //! the cycle's writes stay operator-only (ORB-25254).
 
-use orbit_core::app::resident;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
+use std::sync::Arc;
 
 use super::*;
 

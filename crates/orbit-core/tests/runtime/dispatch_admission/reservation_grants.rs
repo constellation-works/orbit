@@ -1,10 +1,11 @@
 //! A no-diff grant checks persistent holders while retaining no files.
 
-use super::*;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
+
+use super::*;
 
 fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
     let (_root, runtime, repo) = runtime();

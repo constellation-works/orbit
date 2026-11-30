@@ -4,14 +4,13 @@
 //! per head or run. A refused step records its refusal and escalates, so the
 //! human sees why the automatic step did not run.
 
-use std::process::Command;
-
 use chrono::Utc;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
+use std::process::Command;
 use tempfile::TempDir;
 
 use super::recovery_fixture::{RerunForge, fixture, fixture_with_forge};

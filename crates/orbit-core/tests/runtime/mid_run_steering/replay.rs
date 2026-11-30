@@ -3,9 +3,6 @@
 //! Provider work stays deterministic: the candidate records whether its prompt
 //! carried the correction. Dispatch is backdated seven minutes, with no sleep.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use chrono::{Duration, Utc};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
@@ -15,6 +12,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use super::gate::{Pipeline, admitted, pipeline_head, rounds};
 use super::{ENABLED, Fixture};

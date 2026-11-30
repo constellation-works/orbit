@@ -88,11 +88,6 @@ mod window_extension;
 mod worker_exit_settlement;
 mod worktree_gc;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
@@ -122,6 +117,10 @@ use orbit_types::workflow::{
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const OWNER: &str = "hm_owner";

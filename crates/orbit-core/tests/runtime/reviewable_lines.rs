@@ -1,8 +1,5 @@
 //! A multi-task direct landing records each task's own reviewable lines.
 
-use std::path::Path;
-use std::process::Output;
-
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -10,6 +7,8 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::ReviewableLines;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::automation::DirectLandingRequest;
+use std::path::Path;
+use std::process::Output;
 
 fn git(repo: &Path, args: &[&str]) -> Output {
     let output = super::git_test_support::command()

@@ -1,14 +1,15 @@
 //! A generic resume's final-recovery repair, refused at the commit boundary
 //! and then published by the failure hook, is recovered under its original
 //! checkpoint owner through the explicit operator path.
-use super::failed_publication::{provider_refusals, refused_without_writes};
-use super::*;
 use orbit_engine::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied,
 };
 use orbit_engine::{Recovery, RunLifecycle};
 use orbit_types::workflow::{FinalRecoveryDecision, FinalRecoveryRepairCommit, PipelineState};
+
+use super::failed_publication::{provider_refusals, refused_without_writes};
+use super::*;
 
 struct Resumed {
     f: Fixture,

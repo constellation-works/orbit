@@ -3,8 +3,6 @@
 //! whole. Its recorded bytes stay the same, and an output recorded before
 //! its later fields existed still settles.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -17,6 +15,7 @@ use orbit_types::workflow::{
     ReviewTiming,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::review_gate_audit::Fixture;
 

@@ -5,13 +5,12 @@
 //! operator decision or a newer assessment without it clears the wait. A
 //! `required_machine` finding holds every machine but the owner it names.
 
-use std::collections::BTreeSet;
-
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::HostOs;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ExecutorDef, ExecutorType};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::{Workspace, runtime_at};
 

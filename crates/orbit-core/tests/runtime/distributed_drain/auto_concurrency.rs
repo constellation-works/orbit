@@ -12,7 +12,6 @@
 //! the host. Another workspace's delivery, running past its profile with
 //! nothing measured, keeps the forecast from being idle without adding to it.
 
-use super::*;
 use chrono::{Duration as ChronoDuration, DurationRound};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
@@ -24,6 +23,8 @@ use orbit_store::contract::{
     AdmissionForecastRecord, AdmissionReservation, HostResourceMinute, RunResourceMinute,
 };
 use orbit_types::workflow::{DrainPassOutcome, JobRun, PullAdmissionFit};
+
+use super::*;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 

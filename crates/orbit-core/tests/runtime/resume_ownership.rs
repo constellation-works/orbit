@@ -5,9 +5,6 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::process::Command;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunCancelOutcome;
@@ -21,6 +18,8 @@ use orbit_types::task::ExecutionLocation;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::process::Command;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "resume_binding_fixture";

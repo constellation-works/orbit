@@ -1,5 +1,4 @@
 //! Real-Git host checkpoint fixture for the public source-repair scenarios.
-use crate::fixture_template::TreeTemplate;
 use chrono::Utc;
 use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
@@ -19,6 +18,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use tempfile::TempDir;
+
+use crate::fixture_template::TreeTemplate;
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::git_test_support::command()

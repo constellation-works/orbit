@@ -2,7 +2,6 @@
 //! show, list and check. Path leases are not configurable [ORB-22808], so each
 //! test installs the lease policy its workspace opens with.
 
-use super::tool_support::{create_context_task, invalid_input_message};
 use orbit_common::test_env::ScopedEnv;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::locks::lease::{self, LeasePolicy, install_test_lease_policy};
@@ -10,6 +9,8 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::tempdir_in;
+
+use super::tool_support::{create_context_task, invalid_input_message};
 
 /// The managed-run envelope plus every variable `agent_context_declared`
 /// reads.

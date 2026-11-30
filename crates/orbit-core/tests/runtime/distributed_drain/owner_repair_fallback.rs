@@ -8,8 +8,9 @@
 //! has passed starts a one-pass, repair-only pull against itself, whose real
 //! `pull_refill` pass takes the repair through the owner's admission.
 
-use super::*;
 use orbit_engine::{Dispatch, ReviewGate};
+
+use super::*;
 
 /// [ORB-17303] A follower's stopped landing whose executor never pulls again
 /// is not stranded: the owner's `orbit run auto` drain names that executor

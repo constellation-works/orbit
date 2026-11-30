@@ -7,8 +7,6 @@
 //! and records each overridden gate and lock holder in the task's history.
 //! The agent-facing tool does not override.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
@@ -21,6 +19,7 @@ use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const CONFIG: &str = "[crews.coders]\nmodel = \"code-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"coders\"\n";
 const FUTURE: &str = "2099-01-01T09:00:00Z";

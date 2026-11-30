@@ -4,14 +4,13 @@
 //! created or spawned with `script_root_unavailable`, naming the path. On
 //! macOS, `strict` worker containment refuses every script step.
 
-use std::path::PathBuf;
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::{ScriptGrantOptions, ScriptGrantState};
 use orbit_engine::Dispatch;
 use orbit_engine::{ScriptStepRequest, ScriptStepRun};
 use orbit_types::workflow::activity_job::script_refusal;
 use serde_json::json;
+use std::path::PathBuf;
 
 struct Fixture {
     _root: tempfile::TempDir,

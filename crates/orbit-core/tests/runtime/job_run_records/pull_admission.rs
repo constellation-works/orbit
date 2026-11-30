@@ -1,9 +1,5 @@
 //! Job-run ids and local pull occupancy, each fixture in an isolated child.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Barrier};
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::{process, test_env};
 use orbit_core::runtime::JobRuns;
@@ -12,6 +8,9 @@ use orbit_store::contract::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, PullDestination,
 };
 use orbit_types::workflow::{JobRunState, PipelineState};
+use std::collections::HashSet;
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// How long one isolated test may run before it is killed and fails.

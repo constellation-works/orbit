@@ -12,11 +12,6 @@
 mod deferred;
 mod sandbox;
 
-use std::os::unix::fs::PermissionsExt;
-
-use super::claimed_review::ReviewedLeaf;
-use super::*;
-
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
 use orbit_types::workflow::{
     EvidenceHostOs, HostEvidenceReason, REVIEW_CONTRACT_VERSION, REVIEW_EVIDENCE_HOLD_ARTIFACT,
@@ -24,6 +19,10 @@ use orbit_types::workflow::{
     ReviewExternalEvidence, ReviewReport, ReviewValidation, ReviewVerdict, ValidationOutcome,
     ValidationRole,
 };
+use std::os::unix::fs::PermissionsExt;
+
+use super::claimed_review::ReviewedLeaf;
+use super::*;
 
 const ARTIFACT: &str = "evidence/host-sandbox-probe.json";
 const LOG_ARTIFACT: &str = "evidence/host-sandbox-probe.log.json";

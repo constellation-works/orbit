@@ -4,16 +4,10 @@
 //! [ORB-15193]. A conflicting base change or a head pushed after the review
 //! stays an after-landing obligation.
 
-use super::before_pr::{ReviewedHandoff, revision};
-use super::*;
-use crate::admission_test_support::{
-    admission_request, admission_review_contract, admission_ship_contract,
-};
+use orbit_automation::review::REBASED_CLEAN_ASSURANCE;
 use orbit_core::unit::landing;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{ReviewGate, RunLifecycle};
-
-use orbit_automation::review::REBASED_CLEAN_ASSURANCE;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest,
     AdmissionReviewContract, AdmissionRunContext, AdmissionShipContract, ExecutionLocation,
@@ -25,6 +19,12 @@ use orbit_types::task::{
     TaskEnvelopeV2,
 };
 use orbit_types::workflow::automation::AutomationState;
+
+use super::before_pr::{ReviewedHandoff, revision};
+use super::*;
+use crate::admission_test_support::{
+    admission_request, admission_review_contract, admission_ship_contract,
+};
 
 /// Land an unrelated change on `main` as pull request #41 after the review
 /// settled, so the reviewed base is no longer the landing base.

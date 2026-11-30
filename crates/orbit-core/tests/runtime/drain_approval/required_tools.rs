@@ -2,8 +2,6 @@
 //! without granting tools its shipped policy disallows. The real pilot job and
 //! runtime run against a scripted provider in an isolated fixture [ORB-15207].
 
-use std::os::unix::fs::PermissionsExt;
-
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{
     V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -13,6 +11,7 @@ use orbit_types::workflow::activity_job::{ActivityV2Spec, V2AuditEventKind};
 use orbit_types::workflow::{
     ExecutorDef, ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list,
 };
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 

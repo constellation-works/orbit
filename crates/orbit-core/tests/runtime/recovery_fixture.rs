@@ -2,9 +2,6 @@
 //! tasks, a way to apply a final-recovery decision to a run of an in-progress
 //! task, and a human-acting runtime.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
@@ -16,6 +13,8 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::ExternalRef;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 pub(super) struct Fixture {

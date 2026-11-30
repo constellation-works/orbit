@@ -1,8 +1,6 @@
 //! Settling released attempts, drifted reports, bundle reports, and the
 //! three outcomes of a reviewer that fixes its own findings [ORB-13989].
 
-use std::fs;
-
 use chrono::{Duration, Utc};
 use orbit_engine::DispatchError;
 use orbit_types::workflow::{
@@ -10,6 +8,7 @@ use orbit_types::workflow::{
     ReviewGateRefusal, ReviewValidation, ReviewVerdict, ValidationOutcome, ValidationRole,
 };
 use serde_json::json;
+use std::fs;
 
 use super::review_support::{
     BEFORE_PR, counterfactual, gated_bundle_fixture, gated_fixture, git, report, write_report,

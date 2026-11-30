@@ -1,9 +1,10 @@
 //! Lost-reply reconciliation through the public operator request.
-use super::fixture::Fixture;
 use chrono::Utc;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
+
+use super::fixture::Fixture;
 
 pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries() {
     let f = Fixture::new();

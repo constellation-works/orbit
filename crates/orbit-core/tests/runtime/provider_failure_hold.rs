@@ -13,15 +13,6 @@
 //! Only the end-to-end refusal fixture requires a Unix shell; the hold and
 //! admission tests compile on every platform.
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::Arc;
-#[cfg(unix)]
-use std::sync::Mutex;
-
 use chrono::{Duration, Utc};
 #[cfg(unix)]
 use orbit_common::OrbitError;
@@ -54,6 +45,14 @@ use orbit_types::workflow::{
     ProviderFailureHold, provider_failure_text,
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use tempfile::TempDir;
 
 use super::dispatch_admission::isolated;

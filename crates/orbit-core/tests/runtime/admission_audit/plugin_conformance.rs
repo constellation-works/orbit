@@ -1,17 +1,16 @@
 //! `orbit plugin test <dir>` (§5): the goldens a plugin ships never reach
 //! the host secret store or an unconsented write root.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
-use orbit_types::plugin::PLUGIN_DIR_NAME;
-
-use super::plugin_fixture::PluginFixture;
-use crate::scenarios::Outcome;
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginTestOptions, PluginTestReport, install_plugin, test_plugin_dir,
 };
 use orbit_core::runtime::OrbitRuntime;
+use orbit_types::plugin::PLUGIN_DIR_NAME;
+use std::path::{Path, PathBuf};
+
+use super::plugin_fixture::PluginFixture;
+use crate::scenarios::Outcome;
 
 /// The libtest test these scenario rows run inside. A nested Seatbelt lane
 /// refuses the plugin backend's own sandbox, so both rows defer under this

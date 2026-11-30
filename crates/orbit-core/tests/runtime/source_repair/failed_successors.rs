@@ -4,11 +4,12 @@
 //! candidate adoption, each settled by final recovery, before an operator
 //! inspects explicit source repair. Every such binding is set aside only
 //! while it provably produced no source; any other newer run still refuses.
+use orbit_engine::RunLifecycle;
+use orbit_types::workflow::JobRun;
+
 use super::failed_publication::escalate;
 use super::published_owner::{next, publication, requeue, save_run};
 use super::*;
-use orbit_engine::RunLifecycle;
-use orbit_types::workflow::JobRun;
 
 /// The fixture job's `resume_candidate` (candidate adoption) step and the
 /// step after it.

@@ -1,9 +1,10 @@
 //! Waiting gates resume the same authorized landing without an operator.
 
-use super::*;
 use chrono::TimeDelta;
 use orbit_core::unit::landing;
 use orbit_types::workflow::handoff::LandingWaitGate;
+
+use super::*;
 
 struct WaitingOwner {
     owner: OwnerLocal,

@@ -2,17 +2,16 @@
 //! omits an ended mandate with its vetoes while keeping handed-off and active
 //! ones.
 
-use orbit_core::app::resident;
-use std::path::Path;
-
 use chrono::{Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::resident;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskEnvelopeV2, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";

@@ -6,8 +6,6 @@
 //! 0.5, each at 1 GiB a minute. A `hard` delivery running for two minutes
 //! puts its 6-core spike at +1m, where `medium` would put its own.
 
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -25,6 +23,7 @@ use orbit_types::workflow::{
     DrainAdmissionForecast, DrainPassCounters, DrainPassOutcome, JobRun, JobRunState,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{PressureProbe, isolated, running_run};

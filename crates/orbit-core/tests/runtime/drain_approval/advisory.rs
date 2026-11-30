@@ -1,7 +1,8 @@
 //! Advisory findings must survive admission without becoming warning holds.
 
-use super::*;
 use orbit_engine::Dispatch;
+
+use super::*;
 
 fn advisory_findings_are_approved_and_reach_the_worker() {
     let workspace = Workspace::new();

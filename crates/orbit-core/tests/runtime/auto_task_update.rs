@@ -1,9 +1,5 @@
 //! Template edits merge with the committed definition inside the cursor lock.
 
-use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_core::app::auto_task::AutoTaskAddParams;
@@ -14,6 +10,9 @@ use orbit_core::app::auto_task::{
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
+use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::time::Duration;
 
 #[test]
 fn waiting_template_edit_preserves_a_different_field_committed_under_the_lock() {

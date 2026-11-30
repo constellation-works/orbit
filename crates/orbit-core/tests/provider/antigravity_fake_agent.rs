@@ -6,9 +6,6 @@
 // Verified CLI contract: Antigravity CLI (agy) 1.1.27. These tests are
 // fixture-driven and are not an authenticated live `agy` run.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
@@ -16,6 +13,8 @@ use orbit_types::workflow::activity_job::{
     ActivityV2Spec, AgentLoopSpec, Provider, ResponseCorrectionPolicy,
 };
 use orbit_types::workflow::{ClaimFailureClass, ExecutorDef, is_provider_unavailable};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const PROMPT_SECRET: &str = "agy-tenant-42-authorization-bearer-zzz";
 const SUCCESS_ENVELOPE: &str =

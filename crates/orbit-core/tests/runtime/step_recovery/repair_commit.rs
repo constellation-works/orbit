@@ -6,7 +6,6 @@
 //! the index changes, and the step fails without its retry.
 
 use std::sync::{Arc, Mutex};
-
 use tracing_subscriber::prelude::*;
 
 use super::*;

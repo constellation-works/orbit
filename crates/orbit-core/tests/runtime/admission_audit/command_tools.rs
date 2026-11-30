@@ -1,17 +1,16 @@
 //! [ORB-10711, ADR-0351] Claim-gated remote command execution.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::tool_support::{
     invalid_input_message, managed_tool_env_guard, run_tool_as_operator, test_runtime,
     unmanaged_tool_env_guard,
 };
-use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 /// Acquire the workspace claim as `actor` and return its token.
 fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {

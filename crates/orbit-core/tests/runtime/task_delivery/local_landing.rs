@@ -2,14 +2,13 @@
 //! observation. A valid completion hold is deliberate no-landing evidence;
 //! malformed output stays unavailable; a real fast-forward is still a landing.
 
-use std::path::Path;
-
 use chrono::Duration;
 use orbit_types::workflow::{
     CommitObservationStatus, DeliveryEvidenceGap, JobRunState, LandingMethod,
     LandingObservationStatus, PipelineState, RunDeliveryStatus,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::Fixture;
 

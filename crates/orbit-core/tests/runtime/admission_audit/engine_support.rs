@@ -1,11 +1,9 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
-
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::timestamp::UtcTimestamp;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use tempfile::tempdir_in;
-
-use orbit_core::runtime::OrbitRuntime;
 
 pub(crate) fn seed_executor(
     runtime: &OrbitRuntime,

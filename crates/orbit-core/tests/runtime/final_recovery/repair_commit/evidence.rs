@@ -1,7 +1,8 @@
 //! Evidence fixtures exercise the public host handoff while task tools stay closed.
 
-use super::*;
 use orbit_engine::{HostEnvironment, Recovery};
+
+use super::*;
 
 pub(super) fn repair_evidence_output(fixture: &Fixture, step_id: &str) -> Value {
     let asset = load_activity_asset(

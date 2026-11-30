@@ -1,9 +1,6 @@
 //! Regression for the owner sign-off failure handoff that required requeue,
 //! a hand merge and a forced completion (the published handoff incident).
 
-use super::decision_answer::raise_block_triage;
-use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
-use super::*;
 use orbit_common::OrbitError;
 use orbit_core::app::task::{self, DecisionListProfile, DecisionListQuery};
 use orbit_core::runtime::context::ActorIdentity;
@@ -22,6 +19,10 @@ use orbit_types::workflow::{
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+
+use super::decision_answer::raise_block_triage;
+use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
+use super::*;
 
 const MERGE: &str = "1234567890123456789012345678901234567890";
 

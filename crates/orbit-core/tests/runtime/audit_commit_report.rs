@@ -10,12 +10,11 @@
 //! once. The busy result is told apart by its typed lock-busy class, not by
 //! SQLite's message text, so that case holds a real writer lock.
 
+use orbit_core::runtime::OrbitRuntime;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-
-use orbit_core::runtime::OrbitRuntime;
-use serde_json::{Value, json};
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;

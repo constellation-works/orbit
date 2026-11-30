@@ -1,15 +1,12 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-use tempfile::tempdir_in;
-
+use orbit_common::security::release::sha256_hex;
 use orbit_core::app::doctor::{
     ArtifactCondition, ArtifactHealth, ArtifactKind, inspect_definition_artifacts,
     remove_stale_definition_artifacts,
 };
 use orbit_core::runtime::OrbitRuntime;
-
-use orbit_common::security::release::sha256_hex;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use tempfile::tempdir_in;
 
 const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 

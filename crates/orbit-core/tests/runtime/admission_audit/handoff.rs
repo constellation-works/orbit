@@ -2,7 +2,6 @@
 //! code, decided from the error's variant rather than its wording.
 
 use orbit_common::{ClaimRefusalKind, OrbitError};
-
 use orbit_core::app::review::HandoffConsoleRefusal;
 
 /// Each refusal kind and the console code its operator response depends on.

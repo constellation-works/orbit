@@ -5,9 +5,6 @@
 //! edits never supply text; an oversized file is refused by name; and the run
 //! record lists what each dispatch received.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
@@ -20,6 +17,8 @@ use orbit_types::workflow::{
     V2AuditEnvelope, V2AuditEvent, V2AuditEventKind,
 };
 use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 use crate::git_test_support;

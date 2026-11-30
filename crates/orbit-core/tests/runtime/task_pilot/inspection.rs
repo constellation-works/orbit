@@ -1,13 +1,12 @@
 //! Status polling reads cached refs without fetching; the real clock sweep
 //! still refreshes them. Git's process trace records actual fetch children.
 
-use std::time::Instant;
-
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{
     RoutineMachineIdentity, SweepOptions, routine_statuses_with_providers,
 };
 use orbit_types::workspace::{Workspace as WorkspaceRecord, WorkspaceStatus};
+use std::time::Instant;
 
 use super::*;
 

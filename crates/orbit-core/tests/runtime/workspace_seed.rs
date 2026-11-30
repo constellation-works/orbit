@@ -3,12 +3,6 @@
 //! Workspace-local defaults: create-only seeding preserves existing definitions,
 //! and reconciliation serializes migrations and manifests with runtime edits.
 
-use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc::{RecvTimeoutError, sync_channel};
-use std::time::Duration;
-
 use orbit_automation::auto_tasks::settings::load_settings_table;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
@@ -27,6 +21,11 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_auto_task_manifest_read_hook;
 use orbit_store::compose::auto_task::cursor_state_path;
 use orbit_types::workflow::AutoTaskSchedule;
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+use std::time::Duration;
 
 const MANIFEST: &str = ".orbit-managed-assets.json";
 

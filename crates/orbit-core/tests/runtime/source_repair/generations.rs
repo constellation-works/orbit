@@ -1,8 +1,9 @@
 //! A fully published repair becomes the next cancelled recovery source.
-use super::*;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::JobTargetType;
+
+use super::*;
 
 // The fixture's compact definition keeps its original publication indices.
 fn checkpoint(f: &Fixture, id: &str, step: &str, output: Value) {
