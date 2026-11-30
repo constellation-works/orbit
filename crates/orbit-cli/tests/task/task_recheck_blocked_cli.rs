@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use isolated_cli_fixture::Fixture;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -118,7 +119,7 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
         "missing launcher block is untouched"
     );
     assert_eq!(read(&ids[2]), before[2], "task failure is untouched");
-    let history = runtime.get_task_history(&ids[0]).unwrap();
+    let history = task::get_task_history(&runtime, &ids[0]).unwrap();
     let note = history.last().unwrap();
     assert_eq!(note.event, "infra_block_cleared");
     assert!(
@@ -140,7 +141,7 @@ fn recheck_blocked_cli_previews_and_requeues_only_cleared_launchers_without_exec
     );
     assert_eq!(read(&ids[0]), after);
     assert_eq!(
-        runtime.get_task_history(&ids[0]).unwrap().len(),
+        task::get_task_history(&runtime, &ids[0]).unwrap().len(),
         history.len()
     );
     assert!(

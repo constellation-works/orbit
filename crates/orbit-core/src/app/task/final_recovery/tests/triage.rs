@@ -5,12 +5,12 @@ use serde_json::json;
 
 use crate::app::task;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
+use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{
     FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryRequest,
     FinalRecoveryRequeueBound,
 };
-use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Fault injection is necessary: no public input makes the shared requeue
 /// count unreadable while the rest of the task stays readable.
@@ -52,7 +52,9 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: FinalRecoveryRequeueBound::default(),
     };
-    let comments_before = runtime.get_task_comments(&task.id).expect("comments").len();
+    let comments_before = task::get_task_comments(&runtime, &task.id)
+        .expect("comments")
+        .len();
 
     crate::app::task::final_recovery::apply::FAIL_REQUEUE_COUNT_READ.with(|fail| fail.set(true));
     let error = apply_final_recovery(
@@ -66,16 +68,17 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
         error.contains("injected requeue count read failure"),
         "{error}"
     );
-    let after = runtime.get_task(&task.id).expect("read task");
+    let after = task::get_task(&runtime, &task.id).expect("read task");
     assert_eq!(after.status, TaskStatus::InProgress, "nothing was requeued");
     assert_eq!(
-        runtime.get_task_comments(&task.id).expect("comments").len(),
+        task::get_task_comments(&runtime, &task.id)
+            .expect("comments")
+            .len(),
         comments_before,
         "nothing was recorded"
     );
     assert!(
-        !runtime
-            .get_task_history(&task.id)
+        !task::get_task_history(&runtime, &task.id)
             .expect("history")
             .iter()
             .any(|entry| entry.event == FINAL_RECOVERY_REQUEUED_EVENT),

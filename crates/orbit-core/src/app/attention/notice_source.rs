@@ -1,6 +1,7 @@
 //! Task-level adapters over the existing authoritative predicates.
 use crate::OrbitRuntime;
 use crate::app::resident;
+use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
@@ -238,8 +239,8 @@ pub(super) fn resident_stalled_items(
         {
             continue;
         }
-        let task = runtime.get_task(&metadata.id)?;
-        let history = runtime.get_task_history(&task.id)?;
+        let task = task::get_task(runtime, &metadata.id)?;
+        let history = task::get_task_history(runtime, &task.id)?;
         let view = resident::resident_view(runtime, task.clone(), &history)?;
         let Some(stall) =
             resident::resident_stall_of(runtime, &view, now, cycle_routine_disabled.as_deref())?

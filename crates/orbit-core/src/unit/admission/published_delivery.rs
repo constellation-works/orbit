@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 
 use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
+use crate::app::task;
 use crate::application::contracts::PublishedDelivery;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, parse_task_ids,
@@ -97,7 +98,7 @@ pub(crate) fn deferred_footprint_reservation(
     let [task_id] = task_ids.as_slice() else {
         return Ok(None);
     };
-    let Some(resume) = crate::app::run::published_resume(rt, &rt.get_task(task_id)?)? else {
+    let Some(resume) = crate::app::run::published_resume(rt, &task::get_task(rt, task_id)?)? else {
         return Ok(None);
     };
     let output = reserve_deferred_footprint(rt, input, agent, model, owner, conflicts.clone())?;

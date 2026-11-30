@@ -33,11 +33,9 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::legacy_decision;
 use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
-use crate::application::task::legacy_decisions;
-use crate::application::task::{
-    AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskJobPort,
-};
+use crate::app::task::{AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskJobPort};
 
 use super::apply::admission::{AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask};
 use super::persist::{assessed_material_drift, with_task_locks};
@@ -262,7 +260,7 @@ pub(crate) fn approved_by_drain(entry: &TaskHistoryEntry, run_id: &str) -> bool 
     match &entry.decision {
         Some(TaskDecision::DrainApproved { drain_run_id, .. }) => drain_run_id == run_id,
         Some(_) => false,
-        None => legacy_decisions::drain_approval_note_names(entry, run_id),
+        None => legacy_decision::drain_approval_note_names(entry, run_id),
     }
 }
 
@@ -459,8 +457,7 @@ fn dependency_is_done(runtime: &OrbitRuntime, target: &Task) -> bool {
         return true;
     }
     target.status == TaskStatus::Archived
-        && runtime
-            .get_dependency_history(&target.id)
+        && task::get_dependency_history(runtime, &target.id)
             .ok()
             .flatten()
             .is_some_and(|history| {
@@ -486,7 +483,7 @@ pub(super) fn approve(
 ) -> Result<Approval, OrbitError> {
     let task_id = validated.task_id.as_str();
     for attempt in 0..4 {
-        let discovered = runtime.get_task(task_id)?;
+        let discovered = task::get_task(runtime, task_id)?;
         let named = promotion_task_ids(&validated.assessment);
         let graph =
             crate::app::task::pilot::discover_pilot_dependency_graph(runtime, &discovered, &named)?;
@@ -498,10 +495,10 @@ pub(super) fn approve(
         // dependency no registered workspace holds is the only `task not
         // found` [ORB-21172].
         let mut external_done = BTreeSet::new();
-        for id in runtime.get_task(task_id)?.dependencies() {
+        for id in task::get_task(runtime, task_id)?.dependencies() {
             if runtime.stores().tasks().get_task(&id)?.is_some() {
                 lock_ids.push(id);
-            } else if let Some(target) = runtime.get_dependency_task(&id)? {
+            } else if let Some(target) = task::get_dependency_task(runtime, &id)? {
                 if dependency_is_done(runtime, &target) {
                     external_done.insert(id);
                 }
@@ -514,7 +511,7 @@ pub(super) fn approve(
         for id in &named {
             if runtime.stores().tasks().get_task(id)?.is_some() {
                 lock_ids.push(id.clone());
-            } else if let Ok(Some(target)) = runtime.get_dependency_task(id)
+            } else if let Ok(Some(target)) = task::get_dependency_task(runtime, id)
                 && dependency_is_done(runtime, &target)
             {
                 external_done.insert(id.clone());
@@ -529,7 +526,7 @@ pub(super) fn approve(
         let mut graph_changed = false;
         let result = with_task_locks(runtime, task_id, &lock_ids, 0, &mut || {
             entered = true;
-            let task = runtime.get_task(task_id)?;
+            let task = task::get_task(runtime, task_id)?;
             let Some(locked_graph) = crate::app::task::pilot::reread_pilot_dependency_graph(
                 runtime, &task, &named, &graph,
             )?
@@ -636,8 +633,7 @@ pub(crate) fn dispatched_child_pilot(
 pub(crate) fn live_execution_claim_tasks(
     runtime: &OrbitRuntime,
 ) -> Result<std::collections::BTreeSet<String>, OrbitError> {
-    Ok(runtime
-        .inspect_live_execution_claims()?
+    Ok(task::inspect_live_execution_claims(runtime)?
         .into_iter()
         .map(|inspection| inspection.claim.task_id)
         .collect())
@@ -702,7 +698,7 @@ pub(crate) fn promote_reusable_assessment(
         {
             return Ok(());
         }
-        let task = runtime.get_task(task_id)?;
+        let task = task::get_task(runtime, task_id)?;
         if task.status != TaskStatus::Proposed {
             return Ok(());
         }
@@ -752,7 +748,7 @@ pub(super) fn classify_reuse(
         PromotionPolicy::Drain => {
             crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?
         }
-        PromotionPolicy::ResidentHeld => runtime.get_task_comments(&task.id)?,
+        PromotionPolicy::ResidentHeld => task::get_task_comments(runtime, &task.id)?,
     };
     let Some((_, receipt)) = super::pilot_receipts(&comments).next() else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
@@ -821,10 +817,10 @@ pub(super) fn classify_reuse(
     // Selection lists envelopes. Those omit description, acceptance criteria
     // and plan, so a freshness or fingerprint check against the envelope is a
     // false edit. The receipt seals the stored body.
-    let task = runtime.get_task(&task.id)?;
+    let task = task::get_task(runtime, &task.id)?;
     let task = &task;
     let operation_id = receipt.operation_id;
-    let history = || runtime.get_task_history(&task.id);
+    let history = || task::get_task_history(runtime, &task.id);
     if super::reuse::pilot_requirements_stale(task, &audit, operation_id, &history)? {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "changed_since_pilot",
@@ -978,7 +974,7 @@ fn promotable_reuse(
         &task.id,
         assessment,
         &dependencies,
-        &|id| runtime.warning_prerequisite_is_done(id),
+        &|id| task::warning_prerequisite_is_done(runtime, id),
     ) {
         Ok(findings) => findings,
         Err(error) => {

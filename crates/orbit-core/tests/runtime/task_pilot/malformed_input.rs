@@ -4,7 +4,7 @@
 //! isolated children.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
@@ -274,9 +274,7 @@ fn malformed_apply_input_is_refused_before_any_task_is_written() {
             "{label}: expected `{expected}` in `{refused}`"
         );
         assert!(
-            workspace
-                .runtime
-                .get_task(id)
+            task::get_task(&workspace.runtime, id)
                 .unwrap()
                 .context_files
                 .is_empty(),
@@ -364,7 +362,7 @@ fn malformed_partition_result_fails_only_its_partition() {
 // than rejected at apply, while eligible siblings still traverse the pilot.
 #[cfg(unix)]
 fn non_assessable_explicit_status_is_skipped_before_assessment() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     use orbit_types::resource::ExecutorResource;
     use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
     use std::os::unix::fs::PermissionsExt;
@@ -421,8 +419,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     let target_before = json!({
-        "task": workspace.runtime.get_task(&target.id).unwrap(),
-        "history": workspace.runtime.get_task_history(&target.id).unwrap(),
+        "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
+        "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
     });
     let reservation_before = std::fs::read(&reservations).ok();
     let all_skipped = orbit_core::app::run::run_job_v2_from_yaml(
@@ -453,8 +451,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     assert_eq!(std::fs::read(&reservations).ok(), reservation_before);
     assert_eq!(
         json!({
-            "task": workspace.runtime.get_task(&target.id).unwrap(),
-            "history": workspace.runtime.get_task_history(&target.id).unwrap(),
+            "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
+            "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
         }),
         target_before
     );
@@ -485,8 +483,8 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     )
     .unwrap();
     let target_before = json!({
-        "task": workspace.runtime.get_task(&target.id).unwrap(),
-        "history": workspace.runtime.get_task_history(&target.id).unwrap(),
+        "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
+        "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
     });
     let revision = workspace.git(&["rev-parse", "HEAD"]).trim().to_string();
     let tree = workspace
@@ -530,17 +528,15 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
     assert_eq!(mixed.pipeline["apply"]["applied_count"], 1);
     assert_eq!(mixed.pipeline["apply"]["superseded_count"], 1);
     assert_eq!(
-        workspace
-            .runtime
-            .get_task(&allowed.id)
+        task::get_task(&workspace.runtime, &allowed.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
     );
     assert_eq!(
         json!({
-            "task": workspace.runtime.get_task(&target.id).unwrap(),
-            "history": workspace.runtime.get_task_history(&target.id).unwrap(),
+            "task": task::get_task(&workspace.runtime, &target.id).unwrap(),
+            "history": task::get_task_history(&workspace.runtime, &target.id).unwrap(),
         }),
         target_before
     );
@@ -581,7 +577,7 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         .unwrap();
         assert!(outcome.success, "{status}: {outcome:?}");
         assert_eq!(outcome.pipeline["apply"]["applied_count"], 1);
-        let after = workspace.runtime.get_task(&task.id).unwrap();
+        let after = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }

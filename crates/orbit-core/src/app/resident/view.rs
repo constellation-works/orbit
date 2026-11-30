@@ -13,6 +13,7 @@ use super::{
     resident_mandate_ended,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// One mandate as the reads assemble it.
 pub(crate) struct ResidentView {
@@ -94,7 +95,8 @@ pub(crate) fn resident_mandate_from_artifact(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Result<ResidentMandate, String>, OrbitError> {
-    let Some(artifact) = runtime.get_task_artifact(task_id, RESIDENT_MANDATE_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime, task_id, RESIDENT_MANDATE_ARTIFACT)?
+    else {
         return Ok(Err(format!(
             "the task has no {RESIDENT_MANDATE_ARTIFACT} artifact"
         )));

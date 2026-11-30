@@ -32,6 +32,7 @@ use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use crate::OrbitRuntime;
 use crate::app::crew_memory::memory_key;
 use crate::app::run::granted_tool_refusal;
+use crate::app::task;
 use crate::application::tag_instructions::{LazyRevision, TagInstructionFailure, read_blob_at};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -98,7 +99,7 @@ pub(crate) fn experiment_overlays_for_activity(
         .unwrap_or_else(|| super::capture::existing_task_experiment_capture(rt, task_id))
         .map_err(TagInstructionFailure::Store)?;
     validate_experiment_capture(Some(&capture), task_id).map_err(TagInstructionFailure::Store)?;
-    let mut revision = LazyRevision::new(|| rt.run_base_revision(run_id));
+    let mut revision = LazyRevision::new(|| task::run_base_revision(rt, run_id));
     let mut overlays = Vec::new();
     for assignment in capture.assignments.into_iter().filter(|entry| entry.live) {
         let arm = assignment.arm.clone();
@@ -497,7 +498,7 @@ fn experiment_instruction(
 /// The workspace's current base: its base branch as last fetched from
 /// `origin`, else the local branch, else this checkout's `HEAD`.
 fn current_base_revision(rt: &OrbitRuntime) -> Result<String, String> {
-    rt.workspace_base_revision()
+    task::workspace_base_revision(rt)
 }
 
 /// What `overlay` gives a dispatch in `role`, or `None` when it changes

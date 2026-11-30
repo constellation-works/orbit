@@ -24,6 +24,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 use super::context::GateContext;
 use super::judgement::Judgement;
@@ -135,7 +136,7 @@ fn judge_open_attempt(
     let Some(manifest) = context
         .task_ids
         .first()
-        .map(|task_id| runtime.get_task_artifact(task_id, REVIEW_MANIFEST_ARTIFACT))
+        .map(|task_id| task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT))
         .transpose()?
         .flatten()
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())

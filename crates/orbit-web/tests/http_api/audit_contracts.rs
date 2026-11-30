@@ -1,7 +1,7 @@
 use axum::http::{StatusCode, header};
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskType};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy, JobRunState};
@@ -342,7 +342,8 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                 assert_eq!(response.status(), StatusCode::OK);
                 let response = response.json::<Value>().unwrap();
                 assert_eq!(response["outcome"], "cancelled");
-                let task_after_cancel = runtime.get_task(&task.id).expect("task after cancel");
+                let task_after_cancel =
+                    task::get_task(&runtime, &task.id).expect("task after cancel");
                 assert_eq!(task_after_cancel.status, expected_status);
                 assert_eq!(
                     task_after_cancel.plan,
@@ -357,7 +358,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                     .and_then(|state| state.task_cancellation_policy)
                     .expect("durable cancellation policy");
                 assert_eq!(policy.block, block);
-                let history = runtime.get_task_history(&task.id).expect("task history");
+                let history = task::get_task_history(&runtime, &task.id).expect("task history");
                 let entry = history.last().expect("cancellation history");
                 assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
                 assert_eq!(entry.to_status, Some(expected_status));

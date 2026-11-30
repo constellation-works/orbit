@@ -22,10 +22,10 @@ use super::rules::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskRecords;
-use crate::application::task::TaskUpdateParams;
-use crate::application::task::base_revision::{list_blob_paths_at, read_blob_at};
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskRecords;
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::base_revision::{list_blob_paths_at, read_blob_at};
 
 const CORPUS_REL: &str = "docs/agents/corpus";
 
@@ -54,7 +54,7 @@ pub(crate) fn auto_answer_from_precedent(
     {
         return Ok(request.clone());
     }
-    let Ok(revision) = rt.workspace_base_revision() else {
+    let Ok(revision) = task::workspace_base_revision(rt) else {
         return Ok(request.clone());
     };
     let documents = read_corpus_decision_documents_at(rt, &revision);
@@ -241,7 +241,7 @@ pub(super) fn reopen_automation_answer(
     let Some(previous) = previous else {
         return Err(refuse("does not record the status to restore"));
     };
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status != previous {
         let comment =
             format!("{kind} reversed by {actor_label}: request {request_id} is open again.");

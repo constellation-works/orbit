@@ -12,8 +12,7 @@ const INDEPENDENT: &str = "error: independent landing regression";
 const REPAIRED_DETAIL: &str = "error: repair-covered regression at this checkout";
 
 fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
-    runtime
-        .get_task_artifacts(owner)
+    task::get_task_artifacts(runtime, owner)
         .unwrap()
         .into_iter()
         .map(|artifact| artifact.path)
@@ -22,8 +21,7 @@ fn receipts(runtime: &OrbitRuntime, owner: &str, prefix: &str) -> Vec<String> {
 }
 
 fn observation_comments(runtime: &OrbitRuntime, owner: &str) -> Vec<String> {
-    runtime
-        .get_task_comments(owner)
+    task::get_task_comments(runtime, owner)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -122,7 +120,7 @@ fn compiler_observation_on_a_claimed_owner_waits_for_settlement() {
     assert_eq!(settled.len(), comments_before.len() + 2, "{settled:?}");
     assert!(settled.iter().any(|comment| comment.contains("run `11`")));
     assert!(settled.iter().any(|comment| comment.contains("run `12`")));
-    let authors = runtime.get_task_comments(&owner).unwrap();
+    let authors = task::get_task_comments(&runtime, &owner).unwrap();
     assert!(
         authors
             .iter()

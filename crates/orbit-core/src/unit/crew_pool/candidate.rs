@@ -372,7 +372,7 @@ fn auto_task_crew_candidates_unresolved(
     };
     let mut candidates =
         reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
-    let hold = rt.admission_provider_hold(task);
+    let hold = task::admission_provider_hold(rt, task);
     let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     candidates.retain(|candidate| {
         hold.as_ref()
@@ -583,7 +583,7 @@ fn claimed_leaf_redraw(
     };
     let mut crews = reresolve_auto_candidates(rt, crews, &task_auto_effort_subject(&view))?;
     if type_source {
-        let hold = rt.admission_provider_hold(&view);
+        let hold = task::admission_provider_hold(rt, &view);
         let gate = task::provider_limit_gate(rt, now);
         crews.retain(|candidate| {
             hold.as_ref().is_none_or(|hold| {
@@ -901,11 +901,9 @@ pub(super) fn pool_member_candidates(
             PoolHost::Executing | PoolHost::Executor(_) => true,
         })
         .filter(|candidate| match (&serving, host) {
-            (Some(oses), _) => rt.crew_runs_on_hosts(&candidate.crew, &declared, oses),
-            (None, PoolHost::Executor(os)) => {
-                OrbitRuntime::crew_runs_on_os(&candidate.crew, &declared, os)
-            }
-            (None, _) => rt.crew_runs_on_host(&candidate.crew, &declared),
+            (Some(oses), _) => task::crew_runs_on_hosts(rt, &candidate.crew, &declared, oses),
+            (None, PoolHost::Executor(os)) => task::crew_runs_on_os(&candidate.crew, &declared, os),
+            (None, _) => task::crew_runs_on_host(rt, &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if crews.is_empty() {

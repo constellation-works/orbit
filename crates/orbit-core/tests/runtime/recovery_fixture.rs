@@ -111,9 +111,11 @@ impl Fixture {
 
     /// Final recovery's `decision` on run `run_id` of the in-progress `task`.
     pub(super) fn final_recovery_of(&self, task: &str, run_id: &str, decision: Value) {
-        let observed =
-            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(task).unwrap())
-                .unwrap();
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, task).unwrap(),
+        )
+        .unwrap();
         task::apply_final_recovery(
             &self.runtime,
             &FinalRecoveryRequest {

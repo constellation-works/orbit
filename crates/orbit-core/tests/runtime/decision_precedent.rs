@@ -3,10 +3,10 @@
 mod numbered_document;
 
 use orbit_common::OrbitError;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::{
     self, CorpusDigest, citable_decision_rules, corpus_content_digest, parse_decision_rules,
 };
-use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{DecisionRequestState, TaskRelation, TaskRelationType};
@@ -314,10 +314,10 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     );
     let request_id = raised["id"].as_str().unwrap();
     assert_eq!(
-        fx.runtime.get_task(&decision).unwrap().status,
+        task::get_task(&fx.runtime, &decision).unwrap().status,
         TaskStatus::Done
     );
-    let comments = fx.runtime.get_task_comments(&decision).unwrap();
+    let comments = task::get_task_comments(&fx.runtime, &decision).unwrap();
     let notice = comments
         .iter()
         .find(|comment| comment.by == "precedent")
@@ -332,10 +332,9 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         notice.message
     );
     assert!(notice.message.contains("T-1"), "{}", notice.message);
-    let blocker = fx.runtime.get_task(&dependent).unwrap();
+    let blocker = task::get_task(&fx.runtime, &dependent).unwrap();
     assert_eq!(
-        fx.runtime
-            .dependency_status_index([&blocker])
+        task::dependency_status_index(&fx.runtime, [&blocker])
             .unwrap()
             .get(&decision)
             .copied(),
@@ -356,7 +355,7 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
         "reverse is refused to agents as an operator-only verb: {tool_reverse:?}"
     );
     assert_eq!(
-        fx.runtime.get_task(&decision).unwrap().status,
+        task::get_task(&fx.runtime, &decision).unwrap().status,
         TaskStatus::Done
     );
 
@@ -365,13 +364,12 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     assert_eq!(reopened.state, DecisionRequestState::Open);
     assert!(reopened.resolution.is_none());
     assert_eq!(
-        fx.runtime.get_task(&decision).unwrap().status,
+        task::get_task(&fx.runtime, &decision).unwrap().status,
         TaskStatus::Backlog
     );
-    let blocker = fx.runtime.get_task(&dependent).unwrap();
+    let blocker = task::get_task(&fx.runtime, &dependent).unwrap();
     assert_eq!(
-        fx.runtime
-            .dependency_status_index([&blocker])
+        task::dependency_status_index(&fx.runtime, [&blocker])
             .unwrap()
             .get(&decision)
             .copied(),
@@ -483,7 +481,7 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
         assert_eq!(raised["state"], "open", "{label}: {raised}");
         assert!(raised.get("resolution").is_none(), "{label}: {raised}");
         assert_eq!(
-            fx.runtime.get_task(&task).unwrap().status,
+            task::get_task(&fx.runtime, &task).unwrap().status,
             TaskStatus::Backlog
         );
     }
@@ -507,7 +505,7 @@ fn non_auto_stale_and_ambiguous_rules_do_not_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Backlog
     );
     let unique = fx.task("unique rule id");
@@ -535,7 +533,7 @@ fn uncommitted_auto_rule_and_dependency_do_not_answer() {
     assert_eq!(raised["state"], "open", "{raised}");
     assert!(raised.get("resolution").is_none(), "{raised}");
     assert_eq!(
-        fx.runtime.get_task(&uncommitted).unwrap().status,
+        task::get_task(&fx.runtime, &uncommitted).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -589,7 +587,7 @@ fn bare_file_stem_topic_does_not_auto_answer() {
     assert_eq!(raised["state"], "open", "{raised}");
     assert!(raised.get("resolution").is_none(), "{raised}");
     assert_eq!(
-        fx.runtime.get_task(&by_stem).unwrap().status,
+        task::get_task(&fx.runtime, &by_stem).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -634,7 +632,7 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        fx.runtime.get_task(&both_auto).unwrap().status,
+        task::get_task(&fx.runtime, &both_auto).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -652,7 +650,9 @@ fn bare_rule_id_in_two_files_does_not_auto_answer() {
         .unwrap();
     assert_eq!(raised["state"], "open", "{raised}");
     assert_eq!(
-        fx.runtime.get_task(&auto_and_manual).unwrap().status,
+        task::get_task(&fx.runtime, &auto_and_manual)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
 

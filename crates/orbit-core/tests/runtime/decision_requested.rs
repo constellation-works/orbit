@@ -121,9 +121,11 @@ impl Fixture {
     fn escalate(&self, task: &str) {
         self.update(json!({"id": task, "status": "in_progress"}));
         self.runs.set(self.runs.get() + 1);
-        let observed =
-            task::final_recovery_revision(&self.runtime, &self.runtime.get_task(task).unwrap())
-                .unwrap();
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, task).unwrap(),
+        )
+        .unwrap();
         task::apply_final_recovery(
             &self.runtime,
             &FinalRecoveryRequest {
@@ -155,7 +157,7 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(
-            self.runtime.get_task(task).unwrap().status,
+            task::get_task(&self.runtime, task).unwrap().status,
             TaskStatus::Blocked
         );
     }

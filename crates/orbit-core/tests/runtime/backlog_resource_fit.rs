@@ -6,7 +6,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::backlog_forecast;

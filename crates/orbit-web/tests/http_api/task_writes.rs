@@ -3,7 +3,7 @@
 //! record they name, never by their wording.
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
@@ -268,7 +268,7 @@ fn dashboard_status_change_on_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(body["run_state"], json!("pending"), "{body}");
             assert_eq!(
-                fixture.runtime.get_task(&id).expect("task").status,
+                task::get_task(&fixture.runtime, &id).expect("task").status,
                 TaskStatus::Proposed,
                 "a refused change writes nothing"
             );
@@ -315,7 +315,7 @@ fn dashboard_archive_of_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["guard"], json!("run_still_owns_task"), "{body}");
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(
-                fixture.runtime.get_task(&id).expect("task").status,
+                task::get_task(&fixture.runtime, &id).expect("task").status,
                 TaskStatus::Backlog,
                 "a refused archive writes nothing"
             );
@@ -383,9 +383,7 @@ fn dashboard_update_of_a_run_owned_task_keeps_the_strict_context_check() {
                 "{refused}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .get_task(&id)
+                task::get_task(&fixture.runtime, &id)
                     .expect("task")
                     .context_files
                     .is_empty()
@@ -435,12 +433,10 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
             let mut proposed_run = own_pending(&fixture, &proposed);
             let mut review_run = own_pending(&fixture, &review);
             for id in [&proposed, &review] {
-                let task = fixture.runtime.get_task(id).expect("task");
+                let task = task::get_task(&fixture.runtime, id).expect("task");
                 assert!(task.job_run_id.is_none(), "{id}");
                 assert!(
-                    fixture
-                        .runtime
-                        .inspect_execution_claims()
+                    task::inspect_execution_claims(&fixture.runtime)
                         .expect("claims")
                         .iter()
                         .all(|inspection| inspection.claim.task_id != *id),
@@ -500,7 +496,7 @@ fn dashboard_approval_preserves_open_revision_decisions() {
             }
             let server = fixture.server(true);
             for id in [&proposed, &review] {
-                let task = fixture.runtime.get_task(id).expect("task");
+                let task = task::get_task(&fixture.runtime, id).expect("task");
                 let request = DecisionRequest::new(
                     id.clone(),
                     DecisionGate::AgentRequest,
@@ -686,7 +682,7 @@ fn dashboard_answers_a_decision_request_as_human() {
 
             let fixture = Fixture::new();
             let id = seed(&fixture, "Blocked awaiting a decision", TaskStatus::Blocked);
-            let history = fixture.runtime.get_task_history(&id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
             let blocked_at = history
                 .iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -731,7 +727,7 @@ fn dashboard_answers_a_decision_request_as_human() {
             // target and replacement, which an answer applies.
             task::force_update_task_with_identity(&fixture.runtime,
                 &id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
                         "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
                             .to_string(),

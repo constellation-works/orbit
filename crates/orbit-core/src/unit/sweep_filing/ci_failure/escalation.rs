@@ -20,8 +20,8 @@ use super::filing::{
     CI_FAILURE_KEY_TAG_PREFIX, CI_FAILURE_SWEEP_TITLE_PREFIX, DESCRIPTION_LOG_BYTES,
     MAX_LISTED_RUNS,
 };
+use crate::app::task::TaskAddParams;
 use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{bounded_error, digest, is_open_ci_owner_status};
 

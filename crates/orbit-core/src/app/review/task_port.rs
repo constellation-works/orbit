@@ -12,8 +12,9 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 
 use super::{evidence, reconciliation, task_review_projection};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::HandoffPullRequest;
-use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
+use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 /// Review's implementation of the task-owned [`TaskReviewPort`], bound in
 /// `app::port`.
@@ -48,7 +49,8 @@ impl TaskReviewPort for TaskPort<'_> {
 
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
         use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
-        let Some(artifact) = self.0.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(None);
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
@@ -79,7 +81,7 @@ impl TaskReviewPort for TaskPort<'_> {
     }
 
     fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError> {
-        let task = self.0.get_task(task_id)?;
+        let task = task::get_task(self.0, task_id)?;
         let Some(hold) = evidence::evidence_hold(self.0, task_id)? else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
@@ -102,7 +104,8 @@ impl TaskReviewPort for TaskPort<'_> {
         {
             return Ok(OwnerQuestionEvidence::Absent);
         }
-        let Some(artifact) = self.0.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {

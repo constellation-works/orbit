@@ -3,7 +3,7 @@ mod failure_diagnostic;
 
 use chrono::{DateTime, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_types::task::is_valid_orb_task_id;

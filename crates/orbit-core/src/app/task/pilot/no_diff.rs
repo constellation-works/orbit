@@ -53,8 +53,8 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
-use crate::application::task::TaskUpdateParams;
-use crate::application::task::{self, SourceGit, TaskAutomationPort, TaskJobPort};
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::{self, SourceGit, TaskAutomationPort, TaskJobPort};
 
 /// The hold reason, and the admission classification, for a proposed task
 /// whose latest pilot assessment is `verified_no_diff`.
@@ -335,7 +335,7 @@ pub(crate) fn verified_no_diff(
     if status != TaskStatus::Proposed || tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG) {
         return Ok(None);
     }
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let Some(operation_id) = history
         .iter()
         .rev()
@@ -402,7 +402,7 @@ pub(crate) fn close_verified_no_diff(
     rt.stores()
         .tasks()
         .with_task_write_lock(task_id, &mut || {
-            let task = rt.get_task(task_id)?;
+            let task = task::get_task(rt, task_id)?;
             let Some((operation_id, finding)) =
                 verified_no_diff(rt, task_id, task.status, &task.tags)?
             else {
@@ -414,7 +414,7 @@ pub(crate) fn close_verified_no_diff(
             };
             closure = Some(if !auto_minted(&task.tags) {
                 held(finding, "not filed by Orbit automation; a person decides")
-            } else if !rt.context_creation_state(&task)?.selectors().is_empty() {
+            } else if !task::context_creation_state(rt, &task)?.selectors().is_empty() {
                 held(
                     finding,
                     "operator-authorized creation targets require operator reconciliation",

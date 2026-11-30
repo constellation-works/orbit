@@ -243,7 +243,7 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
     task::update_task_with_identity(
         &owner,
         &leaf.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             execution_summary: Some(
                 "Outcome: success\nResumed the held candidate after its evidence arrived.".into(),
             ),

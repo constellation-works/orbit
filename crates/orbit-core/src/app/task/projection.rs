@@ -1,6 +1,6 @@
 //! The dashboard's task rows and task detail. A detail builds on the show
 //! record every read surface shares
-//! ([`task_show_json`](crate::application::task::task_show_json)) and adds
+//! ([`task_show_json`](crate::app::task::task_show_json)) and adds
 //! only the dashboard's own extras, through the shared core enrichment. List
 //! rows and the detail both carry the same `riskiness` object, estimated
 //! from one [`TaskRiskinessModel`] the dashboard caches and lends each read.
@@ -14,12 +14,12 @@ use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
 use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
+use crate::app::task::TaskAutomationPort;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
 };
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::{PullRequestLinks, TaskOsReadout, TaskRow};
+use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 

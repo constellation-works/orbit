@@ -27,13 +27,13 @@ use serde::Serialize;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
+use crate::app::task::TaskRecords;
 use crate::app::task::final_recovery::mechanical_bound;
 use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
 };
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
-use crate::application::task::TaskRecords;
 
 /// History event a recheck settlement appends, naming its kind and why.
 pub const BLOCKED_TASK_RECHECKED_EVENT: &str = "blocked_task_rechecked";
@@ -80,7 +80,7 @@ pub fn recheck_blocked_tasks(
     rt.ensure_coordination_task_write_permitted()?;
     let mut settled = Vec::new();
     let blocked =
-        rt.list_tasks_filtered(Some(TaskStatus::Blocked), None, None, None, None, None)?;
+        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?;
     for task in blocked {
         match settle_external_merge_of(rt, &task.id) {
             Ok(Some(settlement)) => {
@@ -109,7 +109,7 @@ pub fn recheck_blocked_tasks(
         })),
         Err(error) => warn_left_blocked("*", "infrastructure", &error),
     }
-    match rt.requeue_cleared_transient_infra_blocks() {
+    match task::requeue_cleared_transient_infra_blocks(rt) {
         Ok(tasks) => cleared.extend(tasks.into_iter().map(|task| {
             let why = format!(
                 "transient infrastructure ({}) cleared: its probe passes",
@@ -155,7 +155,7 @@ fn settle_green_checks_of(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<BlockedRecheckSettlement>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let Some(number) = task
         .github_pr_number()
         .and_then(|number| number.parse::<u64>().ok())
@@ -164,7 +164,7 @@ fn settle_green_checks_of(
     };
     // Cheap gate before any forge read: a run failure that recorded a
     // base-red failure must have blocked this episode.
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let Some(episode) = base_red_block_episode(&history) else {
         return Ok(None);
     };
@@ -199,7 +199,7 @@ fn settle_green_checks_of(
     );
     let mut settled = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         if current.status != TaskStatus::Blocked || current.updated_at != task.updated_at {
             return Ok(());
         }

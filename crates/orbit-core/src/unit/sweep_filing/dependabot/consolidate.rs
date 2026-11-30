@@ -31,8 +31,8 @@ use super::code_groups::{
 use super::filing::{CODE_KEY_PREFIX, field};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::application::contracts::CODE_SCANNING_TAG;
-use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::bounded_u64;
 
 const DEFAULT_MAX_GROUPS: u64 = 10;
@@ -66,13 +66,13 @@ pub(crate) fn consolidate_code_scanning_tasks(
         .unwrap_or_default();
     let max_groups = bounded_u64(input, "max_groups", DEFAULT_MAX_GROUPS, MAX_GROUPS)? as usize;
 
-    let mut tasks = runtime.list_tasks_by_tags(&[CODE_SCANNING_TAG.to_string()])?;
+    let mut tasks = task::list_tasks_by_tags(runtime, &[CODE_SCANNING_TAG.to_string()])?;
     tasks.sort_by(|left, right| left.id.cmp(&right.id));
 
     let mut skipped = Vec::new();
     let mut sources = Vec::new();
     for task in &tasks {
-        let history = runtime.get_task_history(&task.id)?;
+        let history = task::get_task_history(runtime, &task.id)?;
         match classify(task, &history) {
             Ok(Some(source)) => sources.push(source),
             Ok(None) => {}
@@ -277,8 +277,8 @@ fn apply_one(
     entry: &mut Value,
 ) -> Result<(), OrbitError> {
     for source_id in &consolidation.source_ids {
-        let source = runtime.get_task(source_id)?;
-        let history = runtime.get_task_history(source_id)?;
+        let source = task::get_task(runtime, source_id)?;
+        let history = task::get_task_history(runtime, source_id)?;
         if !matches!(classify(&source, &history), Ok(Some(_))) {
             entry["applied"] = json!(false);
             entry["not_applied_reason"] = json!("source_task_started");

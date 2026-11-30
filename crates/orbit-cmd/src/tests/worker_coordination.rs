@@ -3,6 +3,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
@@ -418,8 +419,7 @@ fn seed_stopped_follower_repair_pending(
             },
         ),
     ] {
-        owner
-            .mutate_execution_claim(Some(&landing), id, &mutation)
+        task::mutate_execution_claim(owner, Some(&landing), id, &mutation)
             .expect("advance landing");
     }
     claim.claim_id
@@ -608,7 +608,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .to_string();
 
         // Single-current-claim: superseded follower claim is now revoked.
-        let claims = owner.inspect_execution_claims().unwrap();
+        let claims = task::inspect_execution_claims(&owner).unwrap();
         let superseded = claims
             .iter()
             .find(|state| state.claim.claim_id == follower_claim_id)
@@ -633,7 +633,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             "repair-only pull must not admit backlog work: {idle}"
         );
         assert_eq!(
-            owner.get_task(&backlog_task).unwrap().status,
+            task::get_task(&owner, &backlog_task).unwrap().status,
             TaskStatus::Backlog
         );
 
@@ -721,7 +721,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
             .expect("local owner settlement must succeed without SSH");
         assert_eq!(settled["phase"], "handed_off", "{settled}");
         assert_eq!(
-            owner.get_task(&repaired_task).unwrap().status,
+            task::get_task(&owner, &repaired_task).unwrap().status,
             TaskStatus::Review
         );
         assert!(

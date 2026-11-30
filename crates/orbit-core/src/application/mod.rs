@@ -27,7 +27,6 @@ pub mod seeding_policy;
 pub(crate) mod statistics;
 pub mod store_opener;
 pub(crate) mod tag_instructions;
-pub mod task;
 pub mod task_bundle;
 
 pub(crate) mod tool_name_migration;

@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::app::run::failure_root_line;
 use crate::app::run::run_display_steps;
 use crate::app::run::{LANDING_REVIEW_SETTLE_STEP, landing_review_gate_facts};
-use crate::application::task::TaskRow;
+use crate::app::task::TaskRow;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
 /// Attach `why_stuck` when this task is blocked or its latest delivery run is held.

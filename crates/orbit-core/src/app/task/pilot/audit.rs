@@ -10,6 +10,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Resolve an audit sealed by a pilot comment. Older receipts contain the
 /// audit itself; new ones bind an artifact's exact bytes, so replacing an
@@ -20,7 +21,7 @@ pub(crate) fn task_pilot_audit(
     receipt: CommentReceipt<'_>,
 ) -> Result<Value, OrbitError> {
     task_pilot_audit_with_reader(rt, task_id, receipt, &|path| {
-        rt.get_task_artifact(task_id, path)
+        task::get_task_artifact(rt, task_id, path)
     })
 }
 
@@ -112,7 +113,7 @@ pub(crate) fn get_task_pilot_comments(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Vec<TaskComment>, OrbitError> {
-    resolve_task_pilot_comments(rt, task_id, &rt.get_task_comments(task_id)?)
+    resolve_task_pilot_comments(rt, task_id, &task::get_task_comments(rt, task_id)?)
 }
 
 /// The notes of `task_id`'s current (latest applied) assessment, one
@@ -204,7 +205,7 @@ fn receipt_artifact(
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<TaskArtifact, OrbitError> {
     let Some(files) = manifest else {
-        return rt.get_task_artifact(task_id, path)?.ok_or_else(|| {
+        return task::get_task_artifact(rt, task_id, path)?.ok_or_else(|| {
             OrbitError::not_found(NotFoundKind::Artifact, format!("{task_id}/{path}"))
         });
     };

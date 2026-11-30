@@ -18,6 +18,7 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};
+use crate::app::task;
 use crate::app::task::HandoffPullRequest;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
@@ -77,7 +78,7 @@ pub(super) fn binds(
 /// Observe `task_id`'s merged foreign delivery, refusing with the next step
 /// whenever it is not one a reconciliation can bind.
 pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observation, OrbitError> {
-    let task = runtime.get_task(task_id)?;
+    let task = task::get_task(runtime, task_id)?;
     if task.status != TaskStatus::Review {
         return Err(refused(format!(
             "task {task_id} is {}; only a task in review can reconcile its merged delivery",
@@ -264,8 +265,7 @@ pub(super) fn contract(
             };
             let candidates = crate::app::review::crew::review_crew_candidates(runtime, members)
                 .map_err(unavailable)?;
-            let implementers = runtime
-                .get_task(&accepted.handoff.task_id)
+            let implementers = task::get_task(runtime, &accepted.handoff.task_id)
                 .ok()
                 .and_then(|task| task.crew)
                 .into_iter()

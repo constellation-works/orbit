@@ -11,7 +11,8 @@ use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_revie
 use super::{history, value};
 use crate::OrbitRuntime;
 use crate::app::run::{run_display_steps, run_error_step};
-use crate::application::task::TaskRow;
+use crate::app::task;
+use crate::app::task::TaskRow;
 use crate::runtime::run_input::carried_task_ids;
 use crate::runtime::task_pr_forge::ReviewDelivery;
 
@@ -190,7 +191,7 @@ pub(crate) fn stalled_review_deliveries<'a>(
 }
 
 fn active_review_deliveries(rt: &OrbitRuntime) -> Result<BTreeSet<String>, OrbitError> {
-    let claims = rt.inspect_live_execution_claims()?;
+    let claims = task::inspect_live_execution_claims(rt)?;
     let mut active = claims
         .into_iter()
         .filter(|record| {

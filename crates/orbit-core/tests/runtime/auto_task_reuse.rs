@@ -6,7 +6,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::AutoTaskAdmission;
 use orbit_engine::Recovery;
@@ -111,7 +111,11 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
         assert!(receipt.accepted);
         let result = receipt.result.as_ref().unwrap();
         assert_eq!(&result.revision, revision);
-        assert_eq!(runtime.list_tasks().unwrap().len(), 1, "reuse never mints");
+        assert_eq!(
+            task::list_tasks(runtime).unwrap().len(),
+            1,
+            "reuse never mints"
+        );
         record.task_id = Some(child.clone());
         record.receipt = Some(*receipt);
         record.status = AutoTaskStepStatus::Done;
@@ -131,13 +135,13 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
             panic!("a reused result the adapter no longer passes must hold the later step")
         };
         assert!(hold.contains("step `qa`"), "{hold}");
-        assert_eq!(runtime.list_tasks().unwrap().len(), 1);
+        assert_eq!(task::list_tasks(runtime).unwrap().len(), 1);
         blocked.set(false);
         assert!(matches!(
             admit(runtime, &reuse, "prep"),
             AutoTaskAdmission::Bound { minted: true, .. }
         ));
-        let tasks = runtime.list_tasks().unwrap().len();
+        let tasks = task::list_tasks(runtime).unwrap().len();
 
         // Unreadable history holds rather than minting.
         std::fs::write(history_path(runtime), "{not json").unwrap();
@@ -147,7 +151,7 @@ fn reuse_when_settles_on_a_revalidated_receipt_and_otherwise_mints_or_holds() {
             panic!("unreadable history must hold")
         };
         assert!(hold.contains("unreadable"), "{hold}");
-        assert_eq!(runtime.list_tasks().unwrap().len(), tasks);
+        assert_eq!(task::list_tasks(runtime).unwrap().len(), tasks);
 
         // Another revision's result, or one past the contract's age, does
         // not match even though the predicate does: the step mints fresh.

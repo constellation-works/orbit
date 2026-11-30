@@ -32,7 +32,7 @@ pub(crate) fn task_crew_source(
     let Some(crew) = task.crew.as_deref() else {
         return Ok(None);
     };
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let Some(assignment) = history
         .iter()
         .rev()
@@ -252,7 +252,7 @@ pub(crate) fn creation_crew_assignment(
     // draw, and waits for that follower. An explicit crew is returned
     // above and is never replaced.
     let declared = rt.declared_executor_host_os()?;
-    if !rt.crew_runs_on_serving_host(&default, &declared) {
+    if !task::crew_runs_on_serving_host(rt, &default, &declared) {
         return Ok(None);
     }
     Ok(Some(CreationCrewAssignment {

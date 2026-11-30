@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::ci_failure::admission;
 use crate::OrbitRuntime;
-use crate::application::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
+use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
 
 /// Adapter binding [`TaskSweepFilingPort`] to CI-sweep admission.
 #[expect(dead_code, reason = "admission decides from its request alone")]

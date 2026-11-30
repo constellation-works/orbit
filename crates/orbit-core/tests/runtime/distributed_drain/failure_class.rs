@@ -2140,7 +2140,7 @@ fn a_discarded_candidate_is_not_resumed() {
     task::update_task_with_identity(
         &pair.wire.owner,
         &task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             discard_candidate: true,
             ..Default::default()
         },
@@ -2352,7 +2352,7 @@ fn an_owner_lock_timeout_is_retried_and_never_settles_as_a_base_conflict() {
     let retried_read = || {
         orbit_core::test_support::with_owner_read_retry_wait(
             |_| std::thread::sleep(Duration::from_millis(1)),
-            || bound.get_task(&task),
+            || task::get_task(&bound, &task),
         )
     };
 
@@ -2512,7 +2512,7 @@ model = \"gpt-luna\"
             "the provider works here, so the window keeps the crew"
         );
 
-        let history = pair.wire.owner.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");

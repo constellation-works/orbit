@@ -2092,7 +2092,7 @@ Admitted unit tests:
   observation there would require populating mutable workspace state and
   scanning it, rather than exercising the scorecard boundary directly.
 
-- `orbit-core`'s `application/task/tests/add.rs` cases
+- `orbit-core`'s `app/task/tests/add.rs` cases
   `filing_refuses_an_unliftable_disallowed_required_tool`,
   `filing_accepts_an_allowed_required_tool` and
   `filing_accepts_a_disallowed_read_only_tool_a_grant_can_lift`, and
@@ -2263,7 +2263,7 @@ Admitted unit tests:
   activation refusal observed on 2026-10-13 and exercise the activation entry
   points, including success reports and execution errors, without timing loops.
 
-- `crates/orbit-core/src/application/task/tests/transitions/reject.rs::delete_rechecks_a_status_changed_after_its_guard_and_preserves_force` (criterion 2, deterministic interleaving). The existing transition-read seam commits an in-progress status after deletion's initial proposed/rejected check, before the task write lock. The isolated fixture asserts refusal leaves the task present, with forced deletion and unchanged eligible statuses as controls. Crate-root integration tests cannot reach the `cfg(test)` seam to choose this ordering reliably.
+- `crates/orbit-core/src/app/task/tests/transitions/reject.rs::delete_rechecks_a_status_changed_after_its_guard_and_preserves_force` (criterion 2, deterministic interleaving). The existing transition-read seam commits an in-progress status after deletion's initial proposed/rejected check, before the task write lock. The isolated fixture asserts refusal leaves the task present, with forced deletion and unchanged eligible statuses as controls. Crate-root integration tests cannot reach the `cfg(test)` seam to choose this ordering reliably.
 
 - `crates/orbit-common/src/process/tests/bounded.rs`: `argv_probe_recovers_when_a_live_child_outgrows_the_queried_buffer` (criteria 2 and 4, native fault injection). A pipe handshake grows a live macOS child's argv between the size query and read. The stale buffer yields an unreadable record, which must not prove exit or authorize cleanup; the probe grows its buffer and recovers the recorded identity. Darwin can return success with a truncated `KERN_PROCARGS2` record, so handling only `ENOMEM` is insufficient. The public bounded runner cannot force this observer interleaving.
 

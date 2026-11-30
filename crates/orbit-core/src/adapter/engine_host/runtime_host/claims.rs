@@ -19,7 +19,7 @@ pub(super) fn admit_task_for_workflow(
                  requested '{task_id}'"
             )));
         }
-        let task: Task = runtime.get_task(task_id)?;
+        let task: Task = task::get_task(runtime, task_id)?;
         if task.status != TaskStatus::InProgress {
             return Err(OrbitError::PolicyDenied(format!(
                 "claimed task '{task_id}' is '{}' on the owner; only an admitted \
@@ -39,7 +39,7 @@ pub(super) fn update_task_from_activity(
 ) -> Result<Task, OrbitError> {
     if let Some(owner) = runtime.run().claim_owner() {
         if update.status == TaskStatus::Done {
-            let task = runtime.get_task(task_id)?;
+            let task = task::get_task(runtime, task_id)?;
             crate::app::task::ensure_post_deploy_criteria_met(runtime, &task)?;
             crate::app::task::ensure_completion_run_stopped(
                 runtime,
@@ -57,7 +57,7 @@ pub(super) fn update_task_from_activity(
                 ..Default::default()
             }
         }))?;
-        return runtime.get_task(task_id);
+        return task::get_task(runtime, task_id);
     }
     task::update_task_from_activity(runtime, task_id, update)
 }
@@ -139,7 +139,7 @@ pub(super) fn widen_task_context_files(
     if runtime.stored().task().held_by_owner() {
         return Ok(Vec::new());
     }
-    runtime.widen_context_files_for_paths(task_id, run_id, step, activity, paths)
+    task::widen_context_files_for_paths(runtime, task_id, run_id, step, activity, paths)
 }
 
 pub(super) fn insert_job_run(

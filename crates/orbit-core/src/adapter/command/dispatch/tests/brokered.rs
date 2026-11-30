@@ -723,7 +723,7 @@ fn resident_cycle_run(
     runtime: &OrbitRuntime,
     rights: &[&str],
 ) -> PluginBrokerRun {
-    use crate::application::task::{TaskAddParams, TaskUpdateParams};
+    use crate::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_types::task::TaskArtifact;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
@@ -927,7 +927,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
     let merging_run = merging.job_run_id.clone().expect("cycle run");
     let delivered = task::add_task(
         &runtime,
-        crate::application::task::TaskAddParams {
+        crate::app::task::TaskAddParams {
             title: "Delivered".into(),
             status: Some(orbit_types::task::TaskStatus::Review),
             ..Default::default()
@@ -1016,7 +1016,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
-        runtime.get_task(&delivered).expect("task").status,
+        task::get_task(&runtime, &delivered).expect("task").status,
         orbit_types::task::TaskStatus::Done
     );
 }
@@ -1032,7 +1032,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     )) {
         return;
     }
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
     use orbit_types::task::DecisionGate;
     use orbit_types::workflow::ActivityToolDenyPolicy;
 
@@ -1178,7 +1178,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     )) {
         return;
     }
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
     use orbit_types::workflow::{ActivityToolDenyPolicy, RESIDENT_ACTION_EVENT, ResidentActionRow};
 
     const RAISE: &str = "orbit.decision.raise";
@@ -1233,9 +1233,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     let serving = serve(&fixture, cycle);
     let ledger_keys = |tool: &str| -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
-        for row in serving
-            .runtime
-            .get_task_history(&mandate)
+        for row in task::get_task_history(&serving.runtime, &mandate)
             .expect("history")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

@@ -24,11 +24,10 @@ use crate::app::task;
 
 impl SharedOpenTasks {
     pub(in super::super) fn get(&self, runtime: &OrbitRuntime) -> Result<&[Task], OrbitError> {
-        match self.cell.get_or_init(|| {
-            runtime
-                .observe_open_task_metadata()
-                .map_err(|e| e.to_string())
-        }) {
+        match self
+            .cell
+            .get_or_init(|| task::observe_open_task_metadata(runtime).map_err(|e| e.to_string()))
+        {
             Ok(tasks) => Ok(tasks),
             Err(message) => Err(OrbitError::Store(message.clone())),
         }
@@ -44,7 +43,7 @@ pub(in super::super) fn pending_commit_message(runtime: &OrbitRuntime) -> Option
     if !runtime.stored().task().reads_visible() {
         return None;
     }
-    match runtime.inspect_live_execution_claims() {
+    match task::inspect_live_execution_claims(runtime) {
         Err(error) if error.to_string().contains("pending commit") => Some(error.to_string()),
         _ => None,
     }
@@ -302,10 +301,7 @@ pub(in super::super) fn read_attention_sources(
     let wants_decisions = filter.selected(K::DecisionOpen);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {
-        match runtime
-            .observe_dependency_status_index(tasks)
-            .map(DependencyReadiness::new)
-        {
+        match task::observe_dependency_status_index(runtime, tasks).map(DependencyReadiness::new) {
             Ok(dependencies) => Some(dependencies),
             Err(error) => {
                 result.degraded.push(item::workspace_degraded(
@@ -356,10 +352,9 @@ pub(in super::super) fn read_attention_sources(
             // replacing the former canonical `get_task` + pilot-comments +
             // history reads. A missing settled row degrades exactly as the
             // former `get_task` not-found did.
-            let row = runtime
-                .observe_listed_task_row(&metadata.id)?
+            let row = task::observe_listed_task_row(runtime, &metadata.id)?
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, metadata.id.clone()))?;
-            let crate::application::task::TaskRow {
+            let crate::app::task::TaskRow {
                 task,
                 comments: raw_comments,
                 history: row_history,

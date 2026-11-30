@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::ResidentMandateState;
 use super::due::checkpoints;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Assemble resident state, escalations, vetoable decisions, window costs,
 /// proposed evolution tasks and the metrics headline in this workspace.
@@ -39,9 +40,9 @@ pub fn resident_digest(
             continue;
         };
         let mut resident = super::read::show_resident_mandate(rt, id)?;
-        let comments = rt.get_task_comments(id)?;
-        let history = rt.get_task_history(id)?;
-        let task = rt.get_task(id)?;
+        let comments = task::get_task_comments(rt, id)?;
+        let history = task::get_task_history(rt, id)?;
+        let task = task::get_task(rt, id)?;
         let view = super::read::resident_view(rt, task, &history)?;
         let checkpoints = checkpoints(id, &comments);
         let reversed: BTreeSet<String> = comments
@@ -183,8 +184,7 @@ pub fn resident_digest(
         .filter(|record| record["state"] == "proposed")
         .filter_map(|record| record["proposal_task"].as_str())
         .collect();
-    let proposals: Vec<Value> = rt
-        .list_task_metadata()?
+    let proposals: Vec<Value> = task::list_task_metadata(rt)?
         .into_iter()
         .filter(|task| {
             task.status == TaskStatus::Proposed

@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 
 use super::exclusions::clears_complexity_gate;
 use crate::OrbitRuntime;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
 /// The history event recording which readiness gates and lock conflicts an

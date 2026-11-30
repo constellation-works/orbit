@@ -15,6 +15,7 @@ use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::{JobRun, PipelineState};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// A run read from this host's store under `workspace_id`, with its
 /// pipeline state, exactly as stored (no reconciliation).
@@ -73,7 +74,7 @@ pub fn recorded_job_run(
 /// host's store does not hold. A task bound with a recorded machine wins
 /// over one without; `None` when no task names the run.
 pub fn job_run_holder(rt: &OrbitRuntime, run_id: &str) -> Result<Option<JobRunHolder>, OrbitError> {
-    let mut tasks = rt.list_tasks_filtered(None, None, None, Some(run_id), None, None)?;
+    let mut tasks = task::list_tasks_filtered(rt, None, None, None, Some(run_id), None, None)?;
     tasks.sort_by_key(|task| task.job_run_machine.is_none());
     let local_machine = rt.automation_machine_identity();
     Ok(tasks.into_iter().next().map(|task| {

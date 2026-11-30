@@ -10,13 +10,13 @@ use orbit_types::task::{
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
 use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::{OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort};
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task::{OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort};
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Apply a one-click option as the human: its rewrite, then its action,
 /// then the move out of `blocked` (or the approval or re-pilot of a held
@@ -37,7 +37,7 @@ pub(super) fn apply_option_answer(
     resolution_history: Vec<TaskHistoryEntry>,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
     let task_id = request.task_id.as_str();
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let refuse = |reason: &str| {
         OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
@@ -330,7 +330,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
     actor_label: &str,
 ) {
     let request_pilot = || -> Result<(), OrbitError> {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         if pilot_assessable_status(task.status)
             && !rt.is_human_crew(task.crew.as_deref())
             && matches!(
@@ -388,7 +388,7 @@ pub(super) fn ensure_proposal_admissible(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status != TaskStatus::Proposed {
         // The approval path itself reports the wrong status.
         return Ok(());
@@ -459,7 +459,7 @@ pub(super) fn triage_option_edit(
         .ok()
         .filter(|option| *option > 0)
         .ok_or_else(|| refuse("it is not an option number"))?;
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let proposal = comments
         .iter()
         .rev()
@@ -500,7 +500,7 @@ pub(super) fn triage_option_edit(
     if replacement.contains("[REDACTED") {
         return Err(refuse("its replacement text was redacted"));
     }
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let criteria: Vec<String> = replacement
         .lines()
         .map(|line| {

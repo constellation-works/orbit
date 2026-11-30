@@ -10,7 +10,7 @@ use orbit_config::PilotNoteSettings;
 use orbit_types::workflow::PilotNoteInstruction;
 use std::path::Path;
 
-use crate::application::task::base_revision::{commit_at, read_blob_at};
+use crate::app::task::{commit_at, read_blob_at};
 
 /// Read and admit one mapped pilot-note instruction file from commit `revision`.
 pub(crate) fn resolve_pilot_note_at(

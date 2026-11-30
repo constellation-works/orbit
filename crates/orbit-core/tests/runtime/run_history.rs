@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -282,7 +282,7 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         );
     }
     // Prove the query counter observes actual reads, rather than a disabled target.
-    runtime.get_task(&task_id).unwrap();
+    task::get_task(&runtime, &task_id).unwrap();
     assert!(
         !std::fs::read_to_string(&log).unwrap().is_empty(),
         "task-query tracing must be active"

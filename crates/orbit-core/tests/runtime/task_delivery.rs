@@ -9,7 +9,7 @@ mod source_repair;
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;

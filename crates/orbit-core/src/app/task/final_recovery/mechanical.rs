@@ -33,11 +33,12 @@ use super::{
     FINAL_RECOVERY_CI_RERUN_EVENT, FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskJobPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskJobPort;
 
 /// Events that may own an inherited failure within the current block episode.
 const BASE_RED_EVENTS: [&str; 2] = [PR_AUTO_FIX_BASE_RED_EVENT, CI_BASE_SUSPECT_EVENT];
@@ -90,7 +91,7 @@ pub(super) fn plan_resume_run(
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "resume_run";
-        let history = rt.get_task_history(&task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
         let blocking = blocking_run_of(task, &history);
         if blocking.as_deref() != Some(run_id) && request.run_id != run_id {
             return Err(format!(
@@ -176,7 +177,7 @@ pub(super) fn plan_rerun_ci(
         {
             return Ok(plan);
         }
-        let history = rt.get_task_history(&task.id).map_err(|e| e.to_string())?;
+        let history = task::get_task_history(rt, &task.id).map_err(|e| e.to_string())?;
         let marker = format!("head={head_sha}");
         if history.iter().any(|entry| {
             entry.event == FINAL_RECOVERY_CI_RERUN_EVENT

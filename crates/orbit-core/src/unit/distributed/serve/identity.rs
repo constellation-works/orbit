@@ -6,6 +6,7 @@ use orbit_types::tool::ToolSessionContext;
 
 use super::refusal;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::distributed::contract::{session_machine_id, trusted_identity};
 
 /// The receipt this owner recorded when it admitted `claim_id`'s claim.
@@ -78,7 +79,7 @@ pub(super) fn current_claim(
     if claim_id.is_empty() {
         return Err(OrbitError::InvalidInput("`claim_id` is required".into()));
     }
-    rt.inspect_execution_claims()?
+    task::inspect_execution_claims(rt)?
         .into_iter()
         .map(|inspection| inspection.claim)
         .find(|claim| claim.claim_id == claim_id)

@@ -164,9 +164,7 @@ fn a_held_incomplete_review_requeue_resumes_the_attested_reviewer_head() {
     assert_ne!(f.head, published);
     // A repeated requeue starts nothing and writes no second binding.
     assert!(requeue(&f, false).is_err());
-    let preserved = f
-        .runtime
-        .get_task_history(&f.task)
+    let preserved = task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "published_owner_requeued")
@@ -231,7 +229,7 @@ fn a_changed_specification_refuses_the_reviewer_head() {
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             acceptance_criteria: Some(vec!["A different guarantee".into()]),
             ..Default::default()
         },

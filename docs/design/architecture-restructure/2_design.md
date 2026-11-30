@@ -340,7 +340,7 @@ The number of ports is not reduced by this design. §12 says why that matters.
 | Apps in one import cycle | 20 |
 | Shared modules that name an app | 2: `exec` and `invocation` both call `audit::record_audit_event` |
 
-`task` here is the subject in both of its folders, `app/task` and `application/task`. An app that looks standalone may not be: `config` builds its view from `review::review_switches_view` and `auto_task::auto_task_listing`.
+`task` here is the subject in `app/task`, where all of it now lives. An app that looks standalone may not be: `config` builds its view from `review::review_switches_view` and `auto_task::auto_task_listing`.
 
 The cycle has three causes, read from the places that close it:
 

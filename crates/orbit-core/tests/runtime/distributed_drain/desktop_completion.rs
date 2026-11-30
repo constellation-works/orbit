@@ -111,33 +111,35 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     retain_legacy_missing_pr_ref(owner, task);
-    let claims = owner.inspect_execution_claims().unwrap();
+    let claims = task::inspect_execution_claims(owner).unwrap();
     let requests = orbit_core::app::review::landing_start_requests(owner).unwrap();
     assert_eq!(
         orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
         vec![task.clone()]
     );
     assert_eq!(
-        owner.get_task(task).unwrap().external_refs,
+        task::get_task(owner, task).unwrap().external_refs,
         vec![
             unrelated,
             orbit_types::task::ExternalRef::github_pr_with_url("42", Some(PR_URL)).unwrap()
         ]
     );
-    assert_eq!(owner.get_task(task).unwrap().status, TaskStatus::Review);
+    assert_eq!(
+        task::get_task(owner, task).unwrap().status,
+        TaskStatus::Review
+    );
     assert!(
         orbit_core::app::review::repair_missing_handoff_pr_refs(owner)
             .unwrap()
             .is_empty()
     );
-    assert_eq!(owner.inspect_execution_claims().unwrap(), claims);
+    assert_eq!(task::inspect_execution_claims(owner).unwrap(), claims);
     assert_eq!(
         orbit_core::app::review::landing_start_requests(owner).unwrap(),
         requests
     );
     assert_eq!(
-        owner
-            .get_task_history(task)
+        task::get_task_history(owner, task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "pull_request_ref_repaired")
@@ -2365,7 +2367,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     .unwrap()
     .task
     .document;
-    let original = owner.get_task(&task).unwrap();
+    let original = task::get_task(owner, &task).unwrap();
     let bind = |run, location| {
         // A location is immutable while its run remains linked. Each hostile
         // fixture binding is established anew, rather than rewriting one.

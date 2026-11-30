@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::{
@@ -355,7 +355,7 @@ fn forecast_riskiness_preserves_observation_timestamps() {
     );
     // The task API reads the same estimator shape: identical fields and a
     // window from the same scan, within clock skew between the two scans.
-    let task = runtime.get_task(&pending_id).unwrap();
+    let task = task::get_task(&runtime, &pending_id).unwrap();
     let estimated = orbit_core::app::codebase::task_riskiness_model(&runtime)
         .unwrap()
         .estimate(&task);

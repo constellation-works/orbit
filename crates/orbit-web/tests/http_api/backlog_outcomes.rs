@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::StoredBacklogForecast;
 use orbit_core::test_support::fixture_store::contract::{

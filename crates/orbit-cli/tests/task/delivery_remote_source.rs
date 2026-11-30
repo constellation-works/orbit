@@ -12,6 +12,7 @@ mod tick;
 
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_core::app::task;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::workflow::automation::{
@@ -759,8 +760,7 @@ fn put_coverage(
         .assert()
         .success();
     assert!(
-        runtime
-            .get_task_artifact(action_id, EVIDENCE_AUTHORITY_ARTIFACT)
+        task::get_task_artifact(runtime, action_id, EVIDENCE_AUTHORITY_ARTIFACT)
             .expect("read authority")
             .is_some(),
         "coverage put did not record the executor run"

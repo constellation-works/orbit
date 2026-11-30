@@ -14,12 +14,12 @@ use crate::app::run::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
     JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
-use crate::application::tag_instructions::TagInstructionExperimentPort;
-use crate::application::task::{
+use crate::app::task::{
     TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
     TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
     TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
+use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
@@ -72,7 +72,7 @@ const _: () = {
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
-    const fn binds_task_job<T: crate::application::task::TaskJobPort>() {}
+    const fn binds_task_job<T: crate::app::task::TaskJobPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
     const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}

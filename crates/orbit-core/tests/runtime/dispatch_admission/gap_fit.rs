@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;

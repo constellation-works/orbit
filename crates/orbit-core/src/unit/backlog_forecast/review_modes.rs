@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task::{TaskJobPort, TaskReviewPort};
 use crate::runtime::run::cost::InvocationSpend;
 
 /// Coverage key for a historical checkpoint the strict decoder refused.

@@ -10,6 +10,7 @@ use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
 use orbit_types::task::TaskStatus;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 use super::{
     LinkedDone, NoticeHistoryEntry, NoticeListFilter, NoticeListing, NoticeView, linked_done_at,
@@ -78,7 +79,7 @@ fn linked_done_tasks_cached<'a>(
 /// open and reports the link's status as unknown.
 pub(crate) fn notice_linked_task(rt: &OrbitRuntime, id: &str) -> Option<orbit_types::task::Task> {
     use orbit_store::RegisteredTaskResolution;
-    match rt.resolve_dependency_task(id) {
+    match task::resolve_dependency_task(rt, id) {
         Ok(RegisteredTaskResolution::Resolved(task)) => Some(*task),
         Ok(_) => None,
         Err(error) => {

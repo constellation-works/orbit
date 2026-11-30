@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge,
 };
@@ -237,7 +237,7 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
         assert_eq!(gate(&fixture, &other_layer).unwrap()["applies"], false);
         assert_eq!(candidate_reviewed(&fixture).0.attempts.len(), 1);
         let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
-        let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+        let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
         assert!(host.security_state_review_ready(&task, &head).unwrap());
         let base = git(&fixture.repo, &["rev-parse", "main"]);
         assert!(!host.security_state_review_ready(&task, &base).unwrap());

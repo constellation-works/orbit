@@ -86,7 +86,7 @@ fn admit(
     let observed = if crate::app::run::claimed_leaf_admission(runtime, run_id)?.is_some() {
         None
     } else {
-        let task = runtime.get_task(&request.task_id)?;
+        let task = task::get_task(runtime, &request.task_id)?;
         let revision = task::final_recovery_revision(runtime, &task)?;
         Some(FinalRecoveryObservedTask {
             status: revision.status,

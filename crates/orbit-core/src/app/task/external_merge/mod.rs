@@ -5,7 +5,7 @@
 //! was (usually `blocked`). Walking it through the lifecycle by hand meant a
 //! `blocked → in-progress` write that the footprint guard on starting work
 //! refuses while another task's claim overlaps it, although nothing will
-//! start. This is the reverse of [`pr_closure`](crate::application::task::pr_closure): there a
+//! start. This is the reverse of [`pr_closure`](crate::app::task::pr_closure): there a
 //! terminal task closes its PRs, here a task follows its merged PR.
 //!
 //! A task settles when all of these hold:

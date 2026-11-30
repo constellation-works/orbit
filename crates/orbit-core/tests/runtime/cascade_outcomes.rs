@@ -14,7 +14,7 @@
 use chrono::Utc;
 use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -295,10 +295,10 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 
     assert_eq!(run.state, JobRunState::Held, "{:?}", run.steps);
     assert_eq!(
-        fixture.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fixture.runtime, &task).unwrap().status,
         TaskStatus::Backlog
     );
-    let history = fixture.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fixture.runtime, &task).unwrap();
     assert!(
         history
             .iter()
@@ -628,7 +628,7 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fixture.runtime, &task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -711,12 +711,10 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
     .unwrap();
 
     assert_eq!(
-        fixture.runtime.get_task(&held_task).unwrap().status,
+        task::get_task(&fixture.runtime, &held_task).unwrap().status,
         TaskStatus::Blocked
     );
-    let note = fixture
-        .runtime
-        .get_task_history(&held_task)
+    let note = task::get_task_history(&fixture.runtime, &held_task)
         .unwrap()
         .into_iter()
         .rev()

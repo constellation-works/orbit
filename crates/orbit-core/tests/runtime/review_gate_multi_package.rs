@@ -1,6 +1,7 @@
 //! Candidate-bound ownership for multi-package integration test deferrals.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
@@ -99,21 +100,21 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         result.contains("review_awaiting_evidence"),
         "{result}; certificate: {}",
         String::from_utf8_lossy(
-            &fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+            &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content
         )
     );
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     assert_eq!(hold.requirements.len(), 2);
@@ -134,14 +135,18 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
             result["candidate"]["tree"] = json!("0000000000000000000000000000000000000000");
             attach_as_operator(&fixture, &required.artifact, &result);
             assert_eq!(
-                fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                task::get_task(&fixture.runtime, &fixture.task_id)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
             result["candidate"] = json!(hold.candidate);
             result["outcome"] = json!("failed");
             attach_as_operator(&fixture, &required.artifact, &result);
             assert_eq!(
-                fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                task::get_task(&fixture.runtime, &fixture.task_id)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
             result["outcome"] = json!("passed");
@@ -149,13 +154,17 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         attach_as_operator(&fixture, &required.artifact, &result);
         if index == 0 {
             assert_eq!(
-                fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                task::get_task(&fixture.runtime, &fixture.task_id)
+                    .unwrap()
+                    .status,
                 TaskStatus::InProgress
             );
         }
     }
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
@@ -178,9 +187,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
     let settled = fixture.settle().expect("same tree owner evidence settles");
     assert_eq!(settled["gate"], "passed");
     let cert: ReviewCertificate = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -249,11 +256,13 @@ fn multi_package_unproven_or_incomplete_evidence_never_holds() {
             "{broad}: {refusal}"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none()
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none()
         );
     }
 }

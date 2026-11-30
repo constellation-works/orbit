@@ -80,6 +80,7 @@ use serde_json::Value;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
+use crate::app::task;
 pub use crate::application::operator_input::replay_key;
 
 pub(crate) use admission::{
@@ -477,7 +478,7 @@ pub(crate) fn reset_review(
     let id = required_string(input, &["id"], "id")?;
     let lineage = required_string(input, &["lineage_key"], "lineage_key")?;
     let reason = required_string(input, &["reason"], "reason")?;
-    runtime.get_task(&id)?;
+    task::get_task(runtime, &id)?;
     runtime.ensure_coordination_task_write_permitted()?;
     let actor = runtime.actor().resolve_write_label(None, None)?;
     let adopt = input

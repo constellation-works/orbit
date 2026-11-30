@@ -132,7 +132,7 @@ fn invalid_wait_deadline_does_not_submit_work() {
 
 #[cfg(unix)]
 fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
@@ -242,8 +242,8 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         std::iter::once(allowed.id.as_str())
             .chain(unsupported.iter().map(|(id, _)| id.as_str()))
             .map(|id| {
-                serde_json::json!({"task": runtime.get_task(id).unwrap(),
-                "history": runtime.get_task_history(id).unwrap()})
+                serde_json::json!({"task": task::get_task(&runtime, id).unwrap(),
+                "history": task::get_task_history(&runtime, id).unwrap()})
             })
             .collect::<Vec<_>>()
     };
@@ -362,7 +362,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             shown["pipeline_state"]["pipeline"]["apply"]["applied_count"], 1,
             "{shown}"
         );
-        let after = open().get_task(&task.id).unwrap();
+        let after = task::get_task(&open(), &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }
@@ -449,7 +449,7 @@ sys.stdout.write(json.dumps({
 
 #[cfg(unix)]
 fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
     use orbit_types::workflow::JobRunState;
@@ -560,7 +560,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
 /// before any run is submitted.
 #[cfg(unix)]
 fn explicit_task_pilot_honors_job_default_max_tasks() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 
     let fixture = Fixture::terminal();
@@ -683,7 +683,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
 /// `state=held` and the provider diagnostic in both text and JSON.
 #[cfg(unix)]
 fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;

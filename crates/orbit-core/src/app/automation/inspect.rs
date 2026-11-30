@@ -2,6 +2,7 @@
 
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
@@ -246,7 +247,7 @@ pub fn wedged_delivery_consumers(
             let Some(action_id) = crate::app::automation::task::action_id(runtime, &active)? else {
                 continue;
             };
-            let terminal_status = match runtime.get_task(&action_id) {
+            let terminal_status = match task::get_task(runtime, &action_id) {
                 Ok(task) => task.status.to_string(),
                 Err(OrbitError::NotFound {
                     kind: orbit_common::NotFoundKind::Task,

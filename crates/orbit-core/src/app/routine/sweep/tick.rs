@@ -789,7 +789,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.baseline_holds_failed"),
         |workspace, runtime| {
-            let refresh = runtime.run_baseline_hold_tick(deadline)?;
+            let refresh = task::run_baseline_hold_tick(runtime, deadline)?;
             if !refresh.lifted.is_empty()
                 || !refresh.held.is_empty()
                 || refresh.dispatched.is_some()

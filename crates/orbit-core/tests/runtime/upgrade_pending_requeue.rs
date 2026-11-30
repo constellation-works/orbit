@@ -3,6 +3,7 @@
 //! it, and admission takes it again, so its next run resumes the candidate the
 //! failure handoff held.
 
+use orbit_core::app::task;
 use orbit_types::task::TaskDecision;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{AgentBlocker, UPGRADE_PENDING_REQUEUED_EVENT};
@@ -36,7 +37,7 @@ fn an_upgrade_refused_run_returns_its_task_to_the_backlog() {
     fx.fail(&run, &blocker.step_failure_message());
 
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     let entry = history.last().expect("the requeue is recorded");
     assert_eq!(entry.event, UPGRADE_PENDING_REQUEUED_EVENT, "{entry:?}");
     assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");

@@ -19,7 +19,7 @@ use super::candidate::{
 use super::entry::settle_externally_merged_task_as;
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{TaskReviewPort, TaskWorkspaceAutoPort};
+use crate::app::task::{TaskReviewPort, TaskWorkspaceAutoPort};
 use crate::runtime::task_pr_forge::{PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge};
 
 /// How long a landing waits while GitHub reports mergeability `UNKNOWN`.
@@ -166,7 +166,7 @@ pub fn land_task_pull_request(
     actor: Option<&str>,
 ) -> Result<TaskPullRequestLanding, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if task.status != TaskStatus::Review {
         return Err(landing_refused(
             id,
@@ -379,7 +379,7 @@ pub(super) fn merge_delivery_pull_request(
     if blockers.conflicting {
         return Ok(DeliveryMergeOutcome::Conflicting);
     }
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if !crate::app::port::TaskReview(rt).handoff_landing_review_ready(
         &task,
         Some(&blockers.head_sha),
@@ -440,7 +440,7 @@ fn head_is_refreshed_past_reviewed_commit(
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
     use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
-    let Some(artifact) = rt.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)? else {
         return Ok(false);
     };
     let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {

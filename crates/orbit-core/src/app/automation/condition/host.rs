@@ -23,7 +23,7 @@ use super::facts::{self, FactInputs, natural_id_order};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::task;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.
 const PLACEHOLDER_LIMIT: usize = 200;
@@ -221,12 +221,15 @@ impl Host<'_> {
 
     /// Stamp the minted task with the fire that created it, once.
     fn stamp_origin(&self, task_id: &str, fire: &ConditionFire) -> Result<(), OrbitError> {
-        let history = self.runtime.get_task_history(task_id)?;
+        let history = task::get_task_history(self.runtime, task_id)?;
         if facts::origin_of(&history).is_some_and(|origin| origin.fire_id == fire.fire_id) {
             return Ok(());
         }
-        self.runtime
-            .append_system_history(task_id, vec![condition_entry(self.origin(fire).to_note())])
+        task::append_system_history(
+            self.runtime,
+            task_id,
+            vec![condition_entry(self.origin(fire).to_note())],
+        )
     }
 
     /// Note on a task subject that the fire acted on it, so its history says
@@ -242,9 +245,7 @@ impl Host<'_> {
             "revision": fire.revision,
         })
         .to_string();
-        let marked = self
-            .runtime
-            .get_task_history(&fire.subject)
+        let marked = task::get_task_history(self.runtime, &fire.subject)
             .map(|history| {
                 history.iter().any(|entry| {
                     entry.event == CONDITION_FIRED_EVENT
@@ -258,9 +259,8 @@ impl Host<'_> {
         if marked {
             return;
         }
-        if let Err(error) = self
-            .runtime
-            .append_system_history(&fire.subject, vec![condition_entry(note)])
+        if let Err(error) =
+            task::append_system_history(self.runtime, &fire.subject, vec![condition_entry(note)])
         {
             tracing::warn!(
                 subject = %fire.subject,

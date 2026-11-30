@@ -93,8 +93,7 @@ pub(crate) fn gate_admission_stop(
     // A live claim leaves its task `in-progress`, which workflow admission
     // still accepts, so status alone cannot stop a gate that was queued before
     // the claim landed.
-    let claimed: BTreeSet<String> = runtime
-        .inspect_live_execution_claims()
+    let claimed: BTreeSet<String> = task::inspect_live_execution_claims(runtime)
         .map_err(|err| {
             DispatchError::action_failed(action, format!("read execution claims: {err}"))
         })?
@@ -111,7 +110,7 @@ pub(crate) fn gate_admission_stop(
 
     for task_id in &task_ids {
         if claimed.contains(task_id) {
-            let task = runtime.get_task(task_id).map_err(|err| {
+            let task = task::get_task(runtime, task_id).map_err(|err| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {err}"))
             })?;
             task_statuses.push(serde_json::json!({
@@ -130,7 +129,7 @@ pub(crate) fn gate_admission_stop(
                     "admissible": true,
                 }));
             }
-            Err(error) => match runtime.get_task(task_id) {
+            Err(error) => match task::get_task(runtime, task_id) {
                 Ok(task) => {
                     let status = task.status;
                     task_statuses.push(serde_json::json!({

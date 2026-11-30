@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::StoredBacklogForecast;
 use orbit_core::test_support::fixture_store::contract::{
@@ -835,10 +835,7 @@ fn terminal_comments_preserve_completion_history_and_calibration() {
             for id in [&recent, &old] {
                 comment_on_task(&fixture, id);
                 // The old helper keeps its documented updated_at semantics.
-                let rows = fixture
-                    .runtime
-                    .task_terminal_transitions(Some(now))
-                    .unwrap();
+                let rows = task::task_terminal_transitions(&fixture.runtime, Some(now)).unwrap();
                 assert!(rows.iter().any(|row| row.task_id == *id && row.at >= now));
                 let after = json_ok(server.get(ENDPOINT));
                 assert_eq!(

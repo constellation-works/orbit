@@ -130,14 +130,10 @@ fn start_task_with_actor_label_override(
         )?,
     };
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
-    rt.with_task_write_locked(id, || {
-        let task = rt.get_task(id)?;
+    task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
         if actor_label_override.is_none() && task.status != TaskStatus::InProgress {
-            ensure_status_change_not_run_owned(
-                rt,
-                id,
-                RunOwnershipRecovery::WaitOrAskOperator,
-            )?;
+            ensure_status_change_not_run_owned(rt, id, RunOwnershipRecovery::WaitOrAskOperator)?;
         }
         #[cfg(test)]
         super::reject::apply_transition_read_hook(rt, id)?;
@@ -196,7 +192,7 @@ fn start_task_with_actor_label_override(
                 task.crew.as_deref(),
             )?;
         }
-        let dependency_status_index = rt.dependency_status_index([&task])?;
+        let dependency_status_index = task::dependency_status_index(rt, [&task])?;
         let unmet_dependencies = unmet_task_dependencies(&task, &dependency_status_index);
         let effective_plan = start_edits.plan.as_deref().unwrap_or(task.plan.as_str());
         if in_progress_transition_requires_plan(task.status) {
@@ -242,7 +238,7 @@ fn start_task_with_actor_label_override(
             if !approved_from_proposed {
                 return error;
             }
-            let state = match rt.get_task(id) {
+            let state = match task::get_task(rt, id) {
                 Ok(current) if current.status == TaskStatus::Proposed => return error,
                 Ok(current) => format!(
                     "approval was recorded; fresh task status is '{}'. A backlog task may be selected by a drain; if work must not start, promptly move it to blocked, then resolve the refusal before retrying",
@@ -264,54 +260,59 @@ fn start_task_with_actor_label_override(
         // The start write can still be refused after approval, for
         // example by a concurrent claim. Report that partial outcome.
         if approved_from_proposed {
-            rt.stores().task_records().update(
+            rt.stores()
+                .task_records()
+                .update(
+                    id,
+                    StoreTaskUpdateParams {
+                        actor: effective_label.clone(),
+                        status_event: Some("proposal_approved".to_string()),
+                        status_note: note.clone(),
+                        expected_status: Some(vec![TaskStatus::Proposed]),
+                        ..StoreTaskUpdateParams::from(TaskUpdateParams {
+                            status: Some(TaskStatus::Backlog),
+                            ..Default::default()
+                        })
+                    },
+                )
+                .map_err(start_error)?;
+        }
+        let task = rt
+            .stores()
+            .task_records()
+            .update(
                 id,
                 StoreTaskUpdateParams {
+                    artifact_owner_run_id: artifact_owner.clone(),
                     actor: effective_label.clone(),
-                    status_event: Some("proposal_approved".to_string()),
-                    status_note: note.clone(),
-                    expected_status: Some(vec![TaskStatus::Proposed]),
-                    ..StoreTaskUpdateParams::from(TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    })
+                    planned_by: attribution.planned_by.clone(),
+                    crew_source: crew_source.clone(),
+                    status_event: Some("started".to_string()),
+                    status_note: (!approved_from_proposed).then(|| note.clone()).flatten(),
+                    append_history: crew_assignment
+                        .as_ref()
+                        .map(|assignment| {
+                            crew_assigned_history(
+                                orbit_types::task::CrewAssignmentState::new(
+                                    task.crew.clone(),
+                                    task.crew_source.clone(),
+                                ),
+                                assignment,
+                            )
+                        })
+                        .into_iter()
+                        .chain(crew_redraw_history.clone())
+                        .collect(),
+                    append_comments: append_comments.clone(),
+                    expected_status: Some(vec![if approved_from_proposed {
+                        TaskStatus::Backlog
+                    } else {
+                        task.status
+                    }]),
+                    ..StoreTaskUpdateParams::from(start_edits.clone())
                 },
-            ).map_err(start_error)?;
-        }
-        let task = rt.stores().task_records().update(
-            id,
-            StoreTaskUpdateParams {
-                artifact_owner_run_id: artifact_owner.clone(),
-                actor: effective_label.clone(),
-                planned_by: attribution.planned_by.clone(),
-                crew_source: crew_source.clone(),
-                status_event: Some("started".to_string()),
-                status_note: (!approved_from_proposed)
-                    .then(|| note.clone())
-                    .flatten(),
-                append_history: crew_assignment
-                    .as_ref()
-                    .map(|assignment| {
-                        crew_assigned_history(
-                            orbit_types::task::CrewAssignmentState::new(
-                                task.crew.clone(),
-                                task.crew_source.clone(),
-                            ),
-                            assignment,
-                        )
-                    })
-                    .into_iter()
-                    .chain(crew_redraw_history.clone())
-                    .collect(),
-                append_comments: append_comments.clone(),
-                expected_status: Some(vec![if approved_from_proposed {
-                    TaskStatus::Backlog
-                } else {
-                    task.status
-                }]),
-                ..StoreTaskUpdateParams::from(start_edits.clone())
-            },
-        ).map_err(start_error)?;
+            )
+            .map_err(start_error)?;
         Ok(task)
     })
 }

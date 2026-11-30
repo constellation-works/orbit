@@ -14,7 +14,7 @@
 use chrono::Utc;
 use orbit_core::app::task;
 use orbit_core::app::task::AgentDecisionRaise;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -148,7 +148,7 @@ fn red_pr(runtime: &OrbitRuntime, proof: Proof) -> Task {
         )
         .unwrap();
     assert_eq!(added, vec!["file:Cargo.lock".to_string()]);
-    runtime.get_task(&pr.id).unwrap()
+    task::get_task(runtime, &pr.id).unwrap()
 }
 
 /// A runtime whose configuration names one human crew, `dk`.
@@ -195,8 +195,7 @@ fn append(
 
 /// The `shared_base_repair_wait` entries recorded on `task`.
 fn recorded_waits(runtime: &OrbitRuntime, task: &str) -> usize {
-    runtime
-        .get_task_history(task)
+    task::get_task_history(runtime, task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "shared_base_repair_wait")
@@ -293,7 +292,7 @@ fn a_red_pr_and_its_shared_base_repair_name_their_cycle_once() {
                 "the request names {needle}: {question}"
             );
         }
-        let holder = runtime.get_task(&request.task_id).unwrap();
+        let holder = task::get_task(&runtime, &request.task_id).unwrap();
         assert_eq!(
             holder.crew.as_deref(),
             Some("dk"),
@@ -308,7 +307,7 @@ fn a_red_pr_and_its_shared_base_repair_name_their_cycle_once() {
     assert_eq!(recorded_waits(&runtime, &ordinary.id), 0);
     assert_eq!(recorded_waits(&runtime, &pr.id), 0);
 
-    let after = runtime.get_task(&pr.id).unwrap();
+    let after = task::get_task(&runtime, &pr.id).unwrap();
     assert_eq!(
         after.status,
         TaskStatus::Review,
@@ -354,7 +353,7 @@ fn a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing() {
     write_files(&repo, &["Cargo.lock", "src/feature.rs"]);
     let pr = red_pr(&runtime, Proof::KnownRedBase);
     let repair = sweep_repair(&runtime, "shared repair", SIGNATURE);
-    let tasks_before = runtime.list_tasks().unwrap().len();
+    let tasks_before = task::list_tasks(&runtime).unwrap().len();
     for _ in 0..2 {
         let output = list_backlog_tasks(&runtime, json!({}));
         assert!(!admitted(&output).contains(&repair.id), "{output}");
@@ -372,7 +371,7 @@ fn a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing() {
     }
     assert_eq!(recorded_waits(&runtime, &repair.id), 0);
     assert!(open_requests(&runtime).is_empty());
-    assert_eq!(runtime.list_tasks().unwrap().len(), tasks_before);
+    assert_eq!(task::list_tasks(&runtime).unwrap().len(), tasks_before);
 }
 
 /// A later poll on the same head and base proves a second red check. The
@@ -505,7 +504,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         )
         .unwrap();
     }
-    let tasks_before = runtime.list_tasks().unwrap().len();
+    let tasks_before = task::list_tasks(&runtime).unwrap().len();
     for pass in 0..3 {
         let output = list_backlog_tasks(&runtime, json!({}));
         assert_eq!(
@@ -514,7 +513,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
             "pass {pass}: the capped filer raises nothing more"
         );
         assert_eq!(
-            runtime.list_tasks().unwrap().len(),
+            task::list_tasks(&runtime).unwrap().len(),
             tasks_before + 1,
             "pass {pass}: one decision task is filed, not one per pass"
         );
@@ -550,7 +549,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         "the freed slot holds the wait's request: {output}"
     );
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         tasks_before + 1,
         "the later pass reuses the filed task"
     );
@@ -572,7 +571,7 @@ fn a_refused_decision_raise_retries_the_one_filed_task() {
         "a replay raises nothing more"
     );
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         tasks_before + 1,
         "a replay files nothing more"
     );

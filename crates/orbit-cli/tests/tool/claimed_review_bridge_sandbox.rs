@@ -25,6 +25,7 @@
 mod cleanup;
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
@@ -1451,10 +1452,10 @@ fn sandbox_fixture() {
     let (owner_runtime, attached_over_mcp) = {
         let _gate = OwnerRuntimeLock::acquire(&base);
         let owner_runtime = owner.runtime();
-        let attached_over_mcp = owner_runtime
-            .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
-            .expect("owner artifact")
-            .map(|artifact| artifact.content);
+        let attached_over_mcp =
+            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+                .expect("owner artifact")
+                .map(|artifact| artifact.content);
         (owner_runtime, attached_over_mcp)
     };
     fs::write(&mcp_put_checked, "").expect("signal the checked MCP put");
@@ -1584,13 +1585,11 @@ fn sandbox_fixture() {
 
     // The owner holds the report's exact bytes once, and no certificate.
     let _gate = OwnerRuntimeLock::acquire(&base);
-    let attached = owner_runtime
-        .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
+    let attached = task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
         .expect("owner artifact")
         .expect("report attached");
     assert_eq!(attached.content, report, "the owner stores the exact bytes");
-    let paths = owner_runtime
-        .get_task_artifacts(&task)
+    let paths = task::get_task_artifacts(&owner_runtime, &task)
         .expect("owner artifacts")
         .into_iter()
         .map(|artifact| artifact.path)
@@ -1761,8 +1760,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         assert_eq!(
-            owner_runtime
-                .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .expect("report attached")
                 .content,
@@ -1841,8 +1839,7 @@ fn sandbox_fixture() {
     }
     let owner_evidence = || {
         let _gate = OwnerRuntimeLock::acquire(&base);
-        let artifacts = owner_runtime
-            .get_task_artifacts(&task)
+        let artifacts = task::get_task_artifacts(&owner_runtime, &task)
             .expect("owner artifacts")
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))

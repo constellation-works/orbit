@@ -17,7 +17,7 @@ use chrono::{Duration, Utc};
 #[cfg(unix)]
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::TaskAutomationUpdate;
@@ -269,13 +269,13 @@ impl Fixture {
     }
 
     pub(super) fn status(&self, task: &str) -> TaskStatus {
-        self.runtime.get_task(task).unwrap().status
+        task::get_task(&self.runtime, task).unwrap().status
     }
 
     /// The hold the task's last history entry records, with that entry's
     /// event and status.
     pub(super) fn last_hold(&self, task: &str) -> ProviderFailureHold {
-        let history = self.runtime.get_task_history(task).unwrap();
+        let history = task::get_task_history(&self.runtime, task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -362,8 +362,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
             "a not-before backoff: {hold:?}"
         );
         assert!(
-            fx.runtime
-                .get_task_history(&task)
+            task::get_task_history(&fx.runtime, &task)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != WORKFLOW_RUN_FAILED_EVENT),
@@ -412,7 +411,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
         "step `implement_one`: cli subprocess exited with code 1",
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert_eq!(history.last().unwrap().event, WORKFLOW_RUN_FAILED_EVENT);
     assert!(
         history

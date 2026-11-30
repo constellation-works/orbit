@@ -24,7 +24,7 @@ use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;
 use crate::app::task;
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 use crate::application::test_support::runtime_with_workspace_config;
 
 /// A finished four-pilot `ci_failure_sweep_pipeline` run in the encoding
@@ -452,10 +452,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     assert_eq!(checkpoint.output["pr_created"], false);
 
     // The task goes back to the backlog naming the timeout and the candidate.
-    let settled = runtime.get_task(&task).expect("task");
+    let settled = task::get_task(&runtime, &task).expect("task");
     assert_eq!(settled.status, TaskStatus::Backlog);
-    let note = runtime
-        .get_task_history(&task)
+    let note = task::get_task_history(&runtime, &task)
         .expect("history")
         .into_iter()
         .rev()

@@ -25,6 +25,7 @@ use super::{
     newest_own_delivery_leaf, plan_repair, repair_verdict, skip_detail_with_budget, start_repair,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Why one task's out-of-run auto-fix was refused, or is unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,7 +195,7 @@ fn task_pr_auto_fix(
         );
     }
     // An unknown task is a lookup error, not a refusal.
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let refuse_skip = |observation: &mut RepairObservation, reason, detail: String| {
         if observation.pr_number.is_none() {
             observation.pr_number = task.github_pr_number().map(str::to_string);

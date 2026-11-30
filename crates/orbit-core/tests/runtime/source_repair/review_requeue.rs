@@ -24,8 +24,9 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
     let forge = escalated_publication::green_forge(&mut f);
     forge.set(&f.head, &["Check"], &[], &["Test"]);
     put_in_review(&f);
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let source = serde_json::to_value(
         orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
     )
@@ -60,11 +61,11 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
     assert!(error.contains("required checks failed"), "{error}");
     assert!(error.contains("requeue again when they pass"), "{error}");
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history
     );
     assert_eq!(
@@ -81,8 +82,8 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
 /// Snapshot the public task, audit trail, immutable source and publication.
 fn review_publication_snapshot(f: &Fixture) -> Value {
     json!({
-        "task": f.runtime.get_task(&f.task).unwrap(),
-        "history": f.runtime.get_task_history(&f.task).unwrap(),
+        "task": task::get_task(&f.runtime, &f.task).unwrap(),
+        "history": task::get_task_history(&f.runtime, &f.task).unwrap(),
         "source": orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "run": orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
         "refs": git(&f.repo, &["ls-remote", "origin"]),
@@ -113,8 +114,7 @@ fn review_update_refused(f: &Fixture, edits: Value, case: &str) -> String {
 }
 
 fn preservation_records(f: &Fixture) -> Vec<TaskHistoryEntry> {
-    f.runtime
-        .get_task_history(&f.task)
+    task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|e| e.event == "published_owner_requeued")
@@ -151,7 +151,7 @@ fn review_returns_without_a_publication_remain_supported() {
     let f = Fixture::new();
     let task = task::add_task(
         &f.runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "An unpublished review".into(),
             status: Some(TaskStatus::Review),
             ..Default::default()
@@ -169,8 +169,7 @@ fn review_returns_without_a_publication_remain_supported() {
         .unwrap();
     assert_eq!(result["status"], "backlog");
     assert!(
-        !f.runtime
-            .get_task_history(&task.id)
+        !task::get_task_history(&f.runtime, &task.id)
             .unwrap()
             .iter()
             .any(|e| e.event == "published_owner_requeued")

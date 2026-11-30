@@ -266,7 +266,7 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
             task::update_task_as_human(
                 &pair.wire.owner,
                 &pair.tasks[0],
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
                     ..Default::default()
                 },
@@ -715,7 +715,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
         "owner_fulfilment_resumes_the_held_mac_candidate_without_rework",
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = owner.get_task_history(&leaf.task).unwrap();
+    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",
@@ -869,7 +869,7 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
     task::update_task_with_identity(
         owner,
         &leaf.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::InProgress),
             job_run_id: Some(Some(run.clone())),
             ..Default::default()
@@ -1007,7 +1007,7 @@ fn attach_passed_command(
                 "human:operator",
             )),
         &leaf.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![
                 attach(
                     log_artifact,
@@ -1085,8 +1085,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         "a mismatched command must not release the hold"
     );
     assert!(
-        owner
-            .get_task_history(&leaf.task)
+        task::get_task_history(&owner, &leaf.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_evidence_received"),
@@ -1099,7 +1098,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
     owner_checkout(&leaf, &origin);
     attach_result(&leaf, &owner, &hold);
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = owner.get_task_history(&leaf.task).unwrap();
+    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",

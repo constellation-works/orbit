@@ -99,7 +99,7 @@ fn attention(runtime: &OrbitRuntime, id: &str) -> Value {
 }
 
 fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
-    let row = runtime.observe_task_row(id).unwrap();
+    let row = task::observe_task_row(runtime, id).unwrap();
     let detail = orbit_core::app::run::delivery_attention(runtime, &row).unwrap();
     assert_eq!(
         orbit_core::app::run::delivery_attention_map(runtime, [&row])

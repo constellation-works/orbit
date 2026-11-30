@@ -4,9 +4,10 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
+use crate::app::task::{TaskAutomationPort, TaskJobPort};
 use crate::application::contracts::PilotTaskReservation;
-use crate::application::task::TaskListFilter;
-use crate::application::task::{TaskAutomationPort, TaskJobPort};
 
 use super::super::input::{bounded_usize, requested_workspace_root, string_array};
 use super::super::persist::source_superseded;
@@ -131,7 +132,7 @@ pub(crate) fn prepare(
         if orbit_types::task::validate_orb_task_id(task_id).is_err() {
             continue;
         }
-        match runtime.get_task_history(task_id) {
+        match task::get_task_history(runtime, task_id) {
             Ok(history) => {
                 explicit_history_lens.insert(task_id.clone(), history.len());
             }
@@ -150,11 +151,9 @@ pub(crate) fn prepare(
             .cloned()
             .collect::<BTreeSet<_>>();
         let task_metadata =
-            runtime
-                .list_task_metadata_for_ids(&requested_ids)
-                .map_err(|error| {
-                    DispatchError::action_failed(action, format!("list workspace tasks: {error}"))
-                })?;
+            task::list_task_metadata_for_ids(runtime, &requested_ids).map_err(|error| {
+                DispatchError::action_failed(action, format!("list workspace tasks: {error}"))
+            })?;
         let by_id = task_metadata
             .iter()
             .map(|task| (task.id.as_str(), task))
@@ -249,8 +248,7 @@ pub(crate) fn prepare(
         // Envelopes exclude terminal and already scoped work before any task
         // hydration. Remaining candidates may need their last applied pilot
         // marker checked against current material.
-        let candidates = runtime
-            .task_candidates(&TaskListFilter::default(), usize::MAX)
+        let candidates = task::task_candidates(runtime, &TaskListFilter::default(), usize::MAX)
             .map_err(|error| {
                 DispatchError::action_failed(
                     action,
@@ -395,13 +393,11 @@ pub(crate) fn prepare(
         let history_len = if explicit_mode {
             explicit_history_lens.get(&task_id).copied().unwrap_or(0)
         } else {
-            runtime
-                .get_task_history(&task_id)
+            task::get_task_history(runtime, &task_id)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?
                 .len()
         };
-        let task = runtime
-            .get_task(&task_id)
+        let task = task::get_task(runtime, &task_id)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
         if !explicit_mode {
             if let Some(outcome) = repilot::left_automatic_selection(
@@ -440,8 +436,7 @@ pub(crate) fn prepare(
             snapshot[AGENT_CORPUS_MAPPING] =
                 corpus_mapping::effective_mapping(runtime.legacy_pilot_corpus_mapping());
         }
-        let creation = runtime
-            .context_creation_state(&task)
+        let creation = task::context_creation_state(runtime, &task)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
         snapshot[CONTEXT_CREATION_SELECTORS] = json!(creation.selectors());
         snapshot[CONTEXT_CREATION_IDENTITY] = json!(creation.identity());

@@ -5,7 +5,7 @@ use orbit_common::Env;
 use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::HostEnvironment as _;
 use orbit_engine::RunLifecycle as _;

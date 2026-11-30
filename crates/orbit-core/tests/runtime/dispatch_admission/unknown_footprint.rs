@@ -7,7 +7,7 @@
 //! single-slot drain and an explicitly selected ship keep admitting it.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -411,8 +411,7 @@ fn set_tags(runtime: &OrbitRuntime, task: &str, tags: &[&str]) {
 
 /// The newest history entry `event` recorded on `task`, with its note.
 fn last_event(runtime: &OrbitRuntime, task: &str, event: &str) -> (String, Value) {
-    let entry = runtime
-        .get_task_history(task)
+    let entry = task::get_task_history(runtime, task)
         .unwrap()
         .into_iter()
         .rev()
@@ -434,7 +433,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     let editing = seed(&runtime, Seed::default()).id;
     let unassessed = task::add_task(
         &runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "unsized".into(),
             description: "Fixture task: unsized".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
@@ -493,10 +492,15 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         matches!(refused, orbit_common::OrbitError::CapabilityDenied(_)),
         "{refused}"
     );
-    assert!(runtime.get_task(&empty_task).unwrap().tags.is_empty());
+    assert!(
+        task::get_task(&runtime, &empty_task)
+            .unwrap()
+            .tags
+            .is_empty()
+    );
     let filed = task::add_task(
         &runtime,
-        orbit_core::application::task::TaskAddParams {
+        orbit_core::app::task::TaskAddParams {
             title: "filed waived".into(),
             tags: vec!["readiness-waived".into()],
             ..Default::default()
@@ -601,7 +605,7 @@ backend = "cli"
     let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {
         task::add_task(
             &runtime,
-            orbit_core::application::task::TaskAddParams {
+            orbit_core::app::task::TaskAddParams {
                 title: title.into(),
                 description: "Fixture delivery.".into(),
                 acceptance_criteria: vec!["Fixture is observable.".into()],
@@ -703,7 +707,7 @@ backend = "cli"
         [bare.clone(), editing.clone()],
         "{discovery:#}"
     );
-    let history = runtime.get_task_history(&bare).unwrap();
+    let history = task::get_task_history(&runtime, &bare).unwrap();
     assert_eq!(
         history
             .iter()
@@ -721,7 +725,7 @@ backend = "cli"
     );
     let (_, note) = last_event(&runtime, &editing, "admitted_unprepared");
     assert_eq!(note["waived"], json!(["unassessed_complexity"]));
-    assert!(runtime.get_task(&bare).unwrap().tags.is_empty());
+    assert!(task::get_task(&runtime, &bare).unwrap().tags.is_empty());
     assert_eq!(reserve_locks(&runtime, &bare)["reserved_files"], json!([]));
 
     running_run(&runtime, "task_auto_pipeline", json!({"task_ids": [bare]}));

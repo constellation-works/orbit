@@ -1,4 +1,5 @@
 //! Task references corroborate the authenticated publication, independent of order.
+use orbit_core::app::task;
 use orbit_types::task::ExternalRef;
 
 use super::*;
@@ -13,7 +14,7 @@ fn historical_refs_preserve_submit_identity() {
 
 fn historical_refs_preserve_identity(action: &str) {
     let f = Fixture::with_historical_pr();
-    let refs = f.runtime.get_task(&f.task).unwrap().external_refs;
+    let refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
     assert_eq!(
         refs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
         ["4805", "4817"]
@@ -54,14 +55,20 @@ fn historical_refs_preserve_identity(action: &str) {
     );
     assert_eq!(binding["head_sha"], f.head);
     assert_eq!(binding["base_sha"], f.base);
-    assert_eq!(f.runtime.get_task(&f.task).unwrap().external_refs, refs);
+    assert_eq!(
+        task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+        refs
+    );
     f.assert_original();
     if action == "inspect" {
         let mut key_only = refs;
         key_only[1].url = None;
         f.replace_refs(key_only.clone());
         assert_eq!(f.inspect(), binding);
-        assert_eq!(f.runtime.get_task(&f.task).unwrap().external_refs, key_only);
+        assert_eq!(
+            task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+            key_only
+        );
     }
 }
 
@@ -76,7 +83,7 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
     ] {
         let f = Fixture::with_historical_pr();
         let binding = f.inspect();
-        let mut refs = f.runtime.get_task(&f.task).unwrap().external_refs;
+        let mut refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
         match case {
             "missing" => {
                 refs.pop();
@@ -110,18 +117,20 @@ fn missing_or_conflicting_associations_refuse_before_reservation() {
             );
         }
         assert!(
-            !f.runtime
-                .get_task_history(&f.task)
+            !task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
             "{case}"
         );
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Review
         );
-        assert_eq!(f.runtime.get_task(&f.task).unwrap().external_refs, refs);
+        assert_eq!(
+            task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+            refs
+        );
         assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);
         assert_eq!(
             git(

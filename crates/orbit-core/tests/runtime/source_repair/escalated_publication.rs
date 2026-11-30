@@ -145,7 +145,7 @@ fn set_origin(f: &Fixture, origin: &orbit_types::task::ExecutionLocation) {
 fn an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request() {
     let (mut f, _, _) = escalated_completion_fixture();
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Blocked
     );
     let repair = f
@@ -162,7 +162,7 @@ fn an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request(
     assert_eq!(answer["resumes"]["pull_request"], "17");
     assert_eq!(answer["resumes"]["branch"], f.branch);
     assert_eq!(answer["resumes"]["head_sha"], f.head);
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     let preserved = history
         .iter()
         .filter(|entry| entry.event == "published_owner_requeued")
@@ -338,7 +338,7 @@ fn escalated_publication_requeue_keeps_its_neighbouring_refusals() {
     assert!(error.contains("owner-local"), "foreign owner: {error}");
     set_origin(&f, &local);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Blocked
     );
     let answer = requeue(&f, false).unwrap();
@@ -353,7 +353,7 @@ fn escalated_publication_requeue_refuses_a_changed_specification_and_terminal_ta
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("A different mandate than the one published".into()),
             ..Default::default()
         },
@@ -396,8 +396,9 @@ fn a_resume_whose_worktree_is_gone_is_refused_before_the_task_moves() {
         &f.repo,
         &["worktree", "remove", "--force", checkout.to_str().unwrap()],
     );
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let error = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", json!({"id": f.source.run_id}))
@@ -406,12 +407,12 @@ fn a_resume_whose_worktree_is_gone_is_refused_before_the_task_moves() {
     assert!(error.contains("no longer exists"), "{error}");
     assert!(error.contains("orbit task requeue"), "{error}");
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task,
         "the task did not move"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history,
         "nothing was recorded"
     );
@@ -480,7 +481,7 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     assert_eq!(answer["status"], "backlog", "{answer}");
     assert_eq!(answer["resumes"]["source"], "pipeline", "{answer}");
     assert_eq!(answer["resumes"]["pull_request"], "17", "{answer}");
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert_eq!(
         orbit_types::workflow::pr_auto_fix_attempts(&history, "17").len(),
         1,
@@ -501,7 +502,7 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     task::update_task_as_human(
         &f.runtime,
         &f.task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("A new specification after cancellation".into()),
             ..Default::default()
         },
@@ -515,8 +516,8 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
         !error.contains("requeue again when they pass"),
         "spec change cannot pass by waiting for checks: {error}"
     );
-    let task = f.runtime.get_task(&f.task).unwrap();
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
     assert_eq!(
         next.requeue_command,
@@ -537,8 +538,8 @@ fn live_run_refusal_and_next_step_name_cancel() {
 
     let error = refused(&f, false, "live run");
     assert!(!error.is_empty());
-    let task = f.runtime.get_task(&f.task).unwrap();
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     let next = task::blocked_next_step(&f.runtime, &task, &history).expect("blocked next step");
     assert_eq!(next.resume_command, None);
     assert_eq!(
@@ -591,7 +592,7 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
 
     forge.set(&f.head, &[], &[], &["Check", "Test"]);
     super::handoff_requeue::plain_backlog(&f, false).unwrap();
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert_eq!(
         orbit_types::workflow::pr_auto_fix_attempts(&history, "17").len(),
         1,
@@ -643,8 +644,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         f
     };
     let preserved = |f: &Fixture| {
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "published_owner_requeued")
@@ -656,8 +656,9 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         json!({"acceptance_criteria": ["A different criterion"]}),
     ] {
         let f = succeeded_review();
-        let before = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-        let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+        let before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+        let history =
+            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
         let mut input = json!({
             "id": f.task, "workspace": f.repo, "status": "backlog", "model": "claude"
         });
@@ -673,18 +674,18 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         assert!(error.contains("specification changed"), "{edit}: {error}");
         assert!(error.contains("--discard-candidate"), "{edit}: {error}");
         assert_eq!(
-            serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
             before,
             "{edit}: the refused update changed the task"
         );
         assert_eq!(
-            serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
             history,
             "{edit}: the refused update wrote history"
         );
         assert_eq!(preserved(&f), 0, "{edit}: preservation record written");
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Review
         );
 
@@ -692,7 +693,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         task::update_task_as_human(
             &f.runtime,
             &f.task,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 status: Some(TaskStatus::Backlog),
                 discard_candidate: true,
                 description: Some("A different specification".into()),
@@ -702,7 +703,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         )
         .unwrap();
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Backlog
         );
         assert_eq!(preserved(&f), 0, "{edit}: a discard preserves nothing");
@@ -711,7 +712,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
     // An unchanged specification still resumes the green publication, also
     // when the update restates the stored text.
     let f = succeeded_review();
-    let stored = f.runtime.get_task(&f.task).unwrap();
+    let stored = task::get_task(&f.runtime, &f.task).unwrap();
     f.runtime
         .run_tool(
             "orbit.task.update",
@@ -865,8 +866,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     assert!(error.contains("have not reported"), "{error}");
     assert!(error.contains("Test"), "{error}");
     assert!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "published_owner_requeued"),
@@ -978,12 +978,11 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
     let error = refused(&f, false, "layered partial");
     assert!(error.contains("Test"), "{error}");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Blocked
     );
     assert!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "published_owner_requeued"),
@@ -1001,8 +1000,7 @@ fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() 
     assert_eq!(answer["status"], "backlog", "{answer}");
     assert_eq!(answer["resumes"]["pull_request"], "17", "{answer}");
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "published_owner_requeued")
@@ -1105,7 +1103,9 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task)
+                .unwrap()
+                .status,
             TaskStatus::InProgress
         );
     }
@@ -1190,7 +1190,9 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task)
+                .unwrap()
+                .status,
             TaskStatus::InProgress
         );
     }
@@ -1257,7 +1259,9 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             .unwrap();
         assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task)
+                .unwrap()
+                .status,
             TaskStatus::InProgress
         );
     }

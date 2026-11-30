@@ -24,7 +24,8 @@ use super::MAX_EPISODE_AGE_HOURS;
 use super::episode::{FinalRecoveryRecord, LaterTouch, later_touch};
 use super::readout::{blocking_run_id, current_block, is_escalation};
 use crate::OrbitRuntime;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 
 /// History event the retired blocked-task triage appended to mark an episode
 /// triaged. Nothing writes it any more; old markers still count.
@@ -196,9 +197,9 @@ pub fn block_triage_candidacy_of(
     task: &Task,
     now: DateTime<Utc>,
 ) -> Result<TriageCandidacy, OrbitError> {
-    let history = rt.get_task_history(&task.id)?;
-    let comments = rt.get_task_comments(&task.id)?;
-    let artifacts = rt.get_task_artifact_manifest(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
+    let artifacts = task::get_task_artifact_manifest(rt, &task.id)?;
     Ok(triage_candidacy(task, &history, &comments, &artifacts, now))
 }
 
@@ -209,7 +210,9 @@ pub fn blocked_triage_view(
     now: DateTime<Utc>,
 ) -> Result<Vec<BlockedTriageView>, OrbitError> {
     let mut views = Vec::new();
-    for task in rt.list_tasks_filtered(Some(TaskStatus::Blocked), None, None, None, None, None)? {
+    for task in
+        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?
+    {
         let candidacy = block_triage_candidacy_of(rt, &task, now)?;
         views.push(BlockedTriageView { task, candidacy });
     }

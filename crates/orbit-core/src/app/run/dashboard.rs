@@ -33,9 +33,9 @@ use crate::app::experiment::{
 use crate::app::run::ScriptGrantOverview;
 use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::search::GlobalSearchResponse;
+use crate::app::task::TerminalTaskDates;
 use crate::app::task::{self, DecisionListProfile, DecisionListQuery};
 use crate::application::change_watch::RunStateStamp;
-use crate::application::task::TerminalTaskDates;
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
@@ -212,23 +212,23 @@ dashboard_reads! {
         };
     /// When each terminal task reached its terminal status.
     task_terminal_dates(since: Option<DateTime<Utc>>) -> TerminalTaskDates = "task-terminal-dates",
-        |rt| rt.task_terminal_dates(since);
+        |rt| task::task_terminal_dates(rt, since);
     /// Defect task filings since `since`.
     task_defect_filings(since: Option<DateTime<Utc>>) -> Vec<TaskDefectFiling>
         = "task-defect-filings",
-        |rt| rt.task_defect_filings(since);
+        |rt| task::task_defect_filings(rt, since);
     /// Every task's metadata.
     task_metadata() -> Vec<Task> = "task-metadata",
-        |rt| rt.list_task_metadata();
+        |rt| task::list_task_metadata(rt);
     /// The metadata of the tasks in `ids`, from the settled snapshot.
     task_metadata_for_ids(ids: &'a BTreeSet<String>) -> Vec<Task> = "task-metadata-for-ids",
-        |rt| rt.observe_task_metadata_for_ids(ids);
+        |rt| task::observe_task_metadata_for_ids(rt, ids);
     /// One task's history.
     task_history(id: &'a str) -> Vec<TaskHistoryEntry> = "task-history",
-        |rt| rt.get_task_history(id);
+        |rt| task::get_task_history(rt, id);
     /// Each task's complexity.
     task_complexity_by_id() -> BTreeMap<String, String> = "task-complexity",
-        |rt| rt.task_complexity_by_id();
+        |rt| task::task_complexity_by_id(rt);
     /// The stored record of one of this workspace's runs.
     stored_run(run_id: &'a str) -> Option<JobRun> = "stored-run",
         |rt| {
@@ -239,11 +239,11 @@ dashboard_reads! {
         };
     /// One task artifact.
     task_artifact(id: &'a str, path: &'a str) -> Option<TaskArtifact> = "task-artifact",
-        |rt| rt.get_task_artifact(id, path);
+        |rt| task::get_task_artifact(rt, id, path);
     /// The task candidates a filter observes.
     task_candidates(filter: &'a TaskListFilter, limit: usize) -> TaskCandidates
         = "task-candidates",
-        |rt| rt.observe_task_candidates(filter, limit);
+        |rt| task::observe_task_candidates(rt, filter, limit);
     /// A global search in one request profile.
     search(profile: SearchRequestProfile, request: SearchRequest) -> GlobalSearchResponse
         = "search",

@@ -8,7 +8,7 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskActivityUpdate;
@@ -152,7 +152,7 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
     let task = backlog_task(&workspace);
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["post_deploy"]["requirements"],
@@ -235,7 +235,7 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["post_deploy"]["requirements"],
@@ -299,7 +299,7 @@ fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     let warnings = audit["assessment"]["utility_warnings"].to_string();
     assert!(
@@ -378,7 +378,7 @@ fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delive
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     let warnings = audit["assessment"]["utility_warnings"].to_string();
     assert!(
@@ -435,7 +435,7 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
             .is_empty()
     );
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Review
     );
 
@@ -587,7 +587,7 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
         );
     }
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -804,7 +804,7 @@ fn attempt_completion(
         )
         .map(|_| ()),
         CompletionBoundary::FinalRecovery => {
-            let current = runtime.get_task(&task.id)?;
+            let current = task::get_task(runtime, &task.id)?;
             let request = FinalRecoveryRequest {
                 task_id: task.id.clone(),
                 run_id: task.job_run_id.clone().unwrap(),
@@ -842,8 +842,8 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
         if state == "failed" {
             record(&workspace, &task, "post-deploy: failed 2\np95 was 180 ms.").unwrap();
         }
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         let error = attempt_completion(&workspace, &task, boundary)
             .expect_err("completion must preserve owed or failed criteria");
         assert!(
@@ -854,11 +854,11 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
         assert_eq!(shown["status"], "review", "{boundary:?}");
         assert_eq!(shown["owed_criteria"][0]["state"], state);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
         assert_eq!(
-            workspace.runtime.get_task_comments(&task.id).unwrap(),
+            task::get_task_comments(&workspace.runtime, &task.id).unwrap(),
             comments
         );
     }
@@ -934,14 +934,14 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     .unwrap();
     assert_eq!(show(&workspace, &task)["status"], "done");
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "owed");
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(history.iter().any(|entry| entry.event == "forced"
         && entry.from_status == Some(TaskStatus::Review)
         && entry.to_status == Some(TaskStatus::Done)));
 
     // Recovery must record the terminal refusal even though the forced task
     // still owes the measurement. It must not attempt completion again.
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     let request = FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: "jrun-terminal-owed-recovery".into(),
@@ -964,7 +964,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
     );
     assert_eq!(show(&workspace, &task)["status"], "done");
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "owed");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     assert!(
         comments
             .iter()
@@ -972,7 +972,7 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
                 && comment.message.contains("outcome=refused")
                 && comment.message.contains("already done"))
     );
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(history.iter().any(|entry| matches!(&entry.decision,
         Some(orbit_types::task::TaskDecision::FinalRecovery { run_id, .. }) if run_id == &request.run_id)));
     assert_eq!(

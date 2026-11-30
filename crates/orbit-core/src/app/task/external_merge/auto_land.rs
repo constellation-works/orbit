@@ -61,7 +61,7 @@ use super::land::{DeliveryMergeOutcome, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{
+use crate::app::task::{
     DeliveryCompletion, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
     TaskWorkspaceAutoPort,
 };
@@ -154,7 +154,7 @@ fn auto_land_one(
     carried: &std::collections::BTreeSet<String>,
 ) -> Result<Option<AutoLanding>, OrbitError> {
     let id = task.id.clone();
-    let history = rt.get_task_history(&id)?;
+    let history = task::get_task_history(rt, &id)?;
     if decision_requests_from_history(&task, &history, None, chrono::Utc::now())
         .iter()
         .any(|request| request.state == DecisionRequestState::Open)

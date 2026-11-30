@@ -142,7 +142,10 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
                 Some("fixture"),
             )
             .unwrap();
-            assert_eq!(owner.get_task(task).unwrap().crew.as_deref(), Some("luna"));
+            assert_eq!(
+                task::get_task(owner, task).unwrap().crew.as_deref(),
+                Some("luna")
+            );
         }
         let drain = pair.run_drain();
         let first = pair.running_leaf(&drain, 1);
@@ -235,7 +238,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         let pin = task::update_task_as_human(
             owner,
             &claim.task_id,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 crew: Some(Some("sol".into())),
                 ..Default::default()
             },
@@ -264,14 +267,14 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         task::update_task_as_human(
             owner,
             &claim.task_id,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 crew: Some(Some("sol".into())),
                 ..Default::default()
             },
             "fixture operator".into(),
         )
         .unwrap();
-        let pinned = owner.get_task(&claim.task_id).unwrap();
+        let pinned = task::get_task(owner, &claim.task_id).unwrap();
         assert_eq!(pinned.crew.as_deref(), Some("sol"));
         assert_eq!(
             pinned

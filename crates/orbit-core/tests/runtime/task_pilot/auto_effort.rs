@@ -209,7 +209,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
             pipeline["apply_repairs"]["tasks"][0]["pilot_crew"], "fixture@high",
             "the applied assessment records the effort it ran at: {pipeline}"
         );
-        let assessed = workspace.runtime.get_task(&task.id).unwrap();
+        let assessed = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(assessed.complexity, Some(TaskComplexity::Hard));
         assert_eq!(assessed.context_files, ["file:README.md"]);
     });

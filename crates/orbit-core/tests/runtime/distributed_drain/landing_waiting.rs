@@ -1,6 +1,7 @@
 //! Waiting gates resume the same authorized landing without an operator.
 
 use chrono::TimeDelta;
+use orbit_core::app::task;
 use orbit_core::unit::landing;
 use orbit_types::workflow::handoff::LandingWaitGate;
 
@@ -96,16 +97,16 @@ impl WaitingOwner {
                 known_red: vec![],
                 light_delivery: vec![],
             });
-            runtime
-                .mutate_execution_claim(
-                    Some(&context),
-                    "approve-waiting-fixture",
-                    &ClaimMutation::ApproveHandoff {
-                        handoff_id: accepted.handoff_id.clone(),
-                        candidate: delivered.candidate.clone(),
-                    },
-                )
-                .unwrap();
+            task::mutate_execution_claim(
+                runtime,
+                Some(&context),
+                "approve-waiting-fixture",
+                &ClaimMutation::ApproveHandoff {
+                    handoff_id: accepted.handoff_id.clone(),
+                    candidate: delivered.candidate.clone(),
+                },
+            )
+            .unwrap();
             landing::dispatch_landing_requests(runtime).unwrap();
         }
         pair.follower_jobs = orbit_core::runtime::JobRuns::shared(
@@ -286,13 +287,8 @@ fn waiting_gates_resume_and_land_the_same_handoff() {
                 .unwrap(),
             Some(stopped)
         );
-        let history = fixture
-            .owner
-            .pair
-            .wire
-            .owner
-            .get_task_history(&fixture.task)
-            .unwrap();
+        let history =
+            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
         let note = history
             .iter()
             .find(|entry| entry.event == "landing_retry_reserved")
@@ -339,13 +335,8 @@ fn waiting_retries_are_bounded_and_candidate_stops_stay_parked() {
                 assert_eq!(retried.len(), 1);
             }
         }
-        let history = fixture
-            .owner
-            .pair
-            .wire
-            .owner
-            .get_task_history(&fixture.task)
-            .unwrap();
+        let history =
+            task::get_task_history(&fixture.owner.pair.wire.owner, &fixture.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -528,16 +519,16 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
             known_red: vec![],
             light_delivery: vec![],
         });
-        runtime
-            .mutate_execution_claim(
-                Some(&context),
-                "approve-waiting-fixture",
-                &ClaimMutation::ApproveHandoff {
-                    handoff_id: accepted.handoff_id.clone(),
-                    candidate: delivered.candidate.clone(),
-                },
-            )
-            .unwrap();
+        task::mutate_execution_claim(
+            runtime,
+            Some(&context),
+            "approve-waiting-fixture",
+            &ClaimMutation::ApproveHandoff {
+                handoff_id: accepted.handoff_id.clone(),
+                candidate: delivered.candidate.clone(),
+            },
+        )
+        .unwrap();
         approved.push((delivered.claim_id.clone(), accepted.handoff_id.clone()));
     }
     // Dispatch as the authorized-handoff path does, opening each landing job.

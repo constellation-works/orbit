@@ -264,7 +264,8 @@ fn review_attempt_runs(rt: &OrbitRuntime, row: &TaskRow) -> HashMap<String, Stri
         return HashMap::new();
     }
     let read = || -> Result<HashMap<String, String>, OrbitError> {
-        let Some(artifact) = rt.get_task_artifact(&row.task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(rt, &row.task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(HashMap::new());
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {

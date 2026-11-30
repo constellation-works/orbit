@@ -8,7 +8,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::app::run::{JobRunListParams, job_run_to_json};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -833,12 +833,12 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .map(|incident| incident.class)
         .collect::<Vec<_>>();
         assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
-        let replay_count = fx.runtime.get_task_history(&task).unwrap().len();
+        let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
         orbit_core::test_support::EngineHost::new(&fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(
-            fx.runtime.get_task_history(&task).unwrap().len(),
+            task::get_task_history(&fx.runtime, &task).unwrap().len(),
             replay_count,
             "held cleanup is idempotent"
         );
@@ -1032,7 +1032,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert!(
         history
             .last()
@@ -1294,7 +1294,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         Some("task_blocked_by_agent")
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert!(
         history.iter().any(|entry| matches!(
             &entry.decision,
@@ -1341,9 +1341,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
             "{expected} missing: {recovery}"
         );
     }
-    let comment = fx
-        .runtime
-        .get_task_comments(&task)
+    let comment = task::get_task_comments(&fx.runtime, &task)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)

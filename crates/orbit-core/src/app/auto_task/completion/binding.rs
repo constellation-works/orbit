@@ -14,6 +14,7 @@ use orbit_types::workflow::{
 use super::super::step_observation::StepContext;
 use super::{adapter, contract, trust};
 use crate::OrbitRuntime;
+use crate::app::task;
 
 enum BoundCompletion {
     /// Neither the step nor the definition declares a contract.
@@ -78,7 +79,7 @@ fn bound_completion_outcome(
         Ok(None) => return BoundCompletion::Ordinary,
         Err(hold) => return BoundCompletion::Held(hold),
     };
-    let task = match runtime.get_task(task_id) {
+    let task = match task::get_task(runtime, task_id) {
         Ok(task) => task,
         Err(error) => {
             return BoundCompletion::Held(format!("task {task_id} is unreadable: {error}"));

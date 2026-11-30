@@ -42,7 +42,7 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     write("");
     let task = task::add_task(
         &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
-        crate::application::task::TaskAddParams {
+        crate::app::task::TaskAddParams {
             title: "Provider limit draw fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
@@ -304,7 +304,7 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     write("");
     let task = task::add_task(
         &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
-        crate::application::task::TaskAddParams {
+        crate::app::task::TaskAddParams {
             title: "Running drain pool fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),

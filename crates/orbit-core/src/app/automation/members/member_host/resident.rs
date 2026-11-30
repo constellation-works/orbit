@@ -15,6 +15,7 @@ use serde_json::json;
 
 use super::super::Host;
 use crate::app::resident::{self, ResidentDue, ResidentMandateState};
+use crate::app::task;
 
 /// Why a mandate is not a member now, or its due state.
 enum MandateDue {
@@ -24,7 +25,7 @@ enum MandateDue {
 
 impl Host<'_> {
     fn mandate_due(&self, task: Task, now: DateTime<Utc>) -> Result<MandateDue, OrbitError> {
-        let history = self.runtime.get_task_history(&task.id)?;
+        let history = task::get_task_history(self.runtime, &task.id)?;
         let view = resident::resident_view(self.runtime, task.clone(), &history)?;
         let (state, reason) = view.state();
         if state != ResidentMandateState::Active {
@@ -66,12 +67,12 @@ impl Host<'_> {
         let statuses = self.observed_statuses();
         let mut candidates = Vec::new();
         let mut withheld = BTreeMap::new();
-        for task in self.runtime.list_task_metadata()? {
+        for task in task::list_task_metadata(self.runtime)? {
             if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) || !statuses.contains(&task.status)
             {
                 continue;
             }
-            let task = self.runtime.get_task(&task.id)?;
+            let task = task::get_task(self.runtime, &task.id)?;
             let id = task.id.to_string();
             let due = match self.mandate_due(task, now)? {
                 MandateDue::NotMember(_) => continue,
@@ -110,7 +111,7 @@ impl Host<'_> {
         &self,
         member: &StateMember,
     ) -> Result<MemberAdmission, AutomationError> {
-        let task = match self.runtime.get_task(&member.key) {
+        let task = match task::get_task(self.runtime, &member.key) {
             Ok(task) => task,
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Task,
@@ -152,7 +153,7 @@ impl Host<'_> {
         let mut superseded = BTreeMap::new();
         let cycle = crate::app::resident::resident_cycle_id(action_id);
         for member in attempt.members() {
-            let history = match self.runtime.get_task_history(&member.key) {
+            let history = match task::get_task_history(self.runtime, &member.key) {
                 Ok(history) => history,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,

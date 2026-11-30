@@ -8,7 +8,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -274,7 +274,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
         "a topical tag ships as before"
     );
     assert_eq!(
-        linux.browser_kit_backlog_waits().unwrap(),
+        task::browser_kit_backlog_waits(&linux).unwrap(),
         vec![ui.id.clone()]
     );
 
@@ -323,7 +323,7 @@ fn a_host_without_a_verified_kit_withholds_ui_tasks_until_its_kit_is_verified() 
     }
     let next = backlog(&linux);
     assert_eq!(admitted(&next), vec![ui.id.clone(), topical.id], "{next}");
-    assert!(linux.browser_kit_backlog_waits().unwrap().is_empty());
+    assert!(task::browser_kit_backlog_waits(&linux).unwrap().is_empty());
     assert!(
         !matches!(ship(&linux, &ui.id), OrbitError::PolicyDenied(_)),
         "a verified kit lets the ui task ship"
@@ -373,7 +373,7 @@ fn ui_combines_with_os_tags_and_the_crew_os_requirement() {
         Some("browser_kit_missing")
     );
     assert_eq!(
-        linux.browser_kit_backlog_waits().unwrap(),
+        task::browser_kit_backlog_waits(&linux).unwrap(),
         vec![linux_ui.id.clone()]
     );
 

@@ -8,6 +8,7 @@ use super::options;
 use super::options::BacklogForecastHistory;
 use super::persistence::STORE_INTERVAL_MINUTES;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Forecast this workspace's backlog and score earlier stored forecasts.
 ///
@@ -71,7 +72,7 @@ pub(crate) fn record_scheduled_backlog_forecast(
     // The canonical store keeps every non-proposed forecast item, so the
     // scheduled admission must match that base cohort: proposed-only
     // work stores nothing and stays skipped here, as before.
-    if !rt.list_task_metadata()?.iter().any(|task| {
+    if !task::list_task_metadata(rt)?.iter().any(|task| {
         matches!(
             task.status,
             TaskStatus::Backlog | TaskStatus::InProgress | TaskStatus::Blocked

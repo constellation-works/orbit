@@ -64,8 +64,7 @@ fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
         assert_eq!(shown["control"]["last"]["action"], action, "{shown}");
         assert!(shown["live_cycle"].is_null(), "{action}: {shown}");
         assert!(
-            fx.runtime
-                .get_task_history(&mandate)
+            task::get_task_history(&fx.runtime, &mandate)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != RESIDENT_CYCLE_GRANTED_EVENT),
@@ -229,7 +228,7 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
     assert_eq!(shown["state"], "invalid", "{shown}");
 
     for action in ["pause", "resume", "wake", "takeover", "release"] {
-        let before = fx.runtime.get_task_history(&invalid).unwrap().len();
+        let before = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
         let refused = call(
             &fx.runtime,
             "orbit.resident.control",
@@ -246,7 +245,7 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
             refused.contains("invalid"),
             "{action}: refusal must name the invalid mandate state: {refused}"
         );
-        let after = fx.runtime.get_task_history(&invalid).unwrap().len();
+        let after = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
         assert_eq!(
             before, after,
             "{action}: a refused control must write no history"
@@ -314,8 +313,7 @@ fn control(fx: &super::Fixture, mandate: &str, action: &str, reason: &str) -> Va
 }
 
 fn granted_cycles(fx: &super::Fixture, mandate: &str) -> usize {
-    fx.runtime
-        .get_task_history(mandate)
+    task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)

@@ -5,7 +5,7 @@
 //! task and then claims it whatever machine runs the test.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_types::task::HostOs;
 
@@ -210,7 +210,7 @@ fn granted_tasks_stay_on_the_owner_before_any_claim_or_leaf() {
             assert!(reason.contains(tool), "{reason}");
         }
         assert_eq!(pair.owner_status(task), "backlog");
-        assert_eq!(owner.get_task(task).unwrap().granted_tools, *granted);
+        assert_eq!(task::get_task(owner, task).unwrap().granted_tools, *granted);
     }
     task::update_task_as_human(
         owner,
@@ -320,7 +320,7 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
     let matching_owner = owner.clone().with_machine_labels(vec!["gpu".to_string()]);
     assert!(
         matching_owner
-            .task_placement_wait(&owner.get_task(&task).unwrap())
+            .task_placement_wait(&task::get_task(owner, &task).unwrap())
             .is_none()
     );
     let eligible = orbit_core::test_support::EngineHost::new(&matching_owner)
@@ -339,7 +339,10 @@ fn grants_and_labels_require_the_owner_to_carry_every_label() {
         "{eligible}"
     );
     assert_eq!(pair.owner_status(&task), "backlog");
-    assert_eq!(owner.get_task(&task).unwrap().requires_labels, vec!["gpu"]);
+    assert_eq!(
+        task::get_task(owner, &task).unwrap().requires_labels,
+        vec!["gpu"]
+    );
 }
 
 /// An operator grant arriving after the initial hold snapshot still fences

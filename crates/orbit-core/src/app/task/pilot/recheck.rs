@@ -43,6 +43,7 @@ use super::{
     VALIDATION_TOOL_WARNINGS,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
 /// chosen when a prior assessment exists, and that assessment's id.
@@ -208,7 +209,7 @@ pub(super) fn plan(
         Some(true) => return Ok(RecheckPlan::full("footprint_moved", prior_id)),
         Some(false) => {}
     }
-    let history = runtime.get_task_history(&task.id)?;
+    let history = task::get_task_history(runtime, &task.id)?;
     let diff = task_diff(basis, task, &history, comment.at);
     if let Some(reason) = unbounded_scope(&diff) {
         return Ok(RecheckPlan::full(reason, prior_id));

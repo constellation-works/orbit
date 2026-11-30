@@ -4,7 +4,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
@@ -31,9 +31,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, path)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
             .unwrap()
             .unwrap()
             .content,
@@ -100,7 +98,7 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     );
     let hold: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);
     assert_eq!(hold.run_id, resumed, "the hold names the settling run");
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(task.status, TaskStatus::InProgress);
     assert_eq!(task.job_run_id.as_deref(), Some(owner.as_str()));
 
@@ -136,27 +134,27 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     let log = json!({"output": "passed"});
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress,
         "a hold cannot release an unrelated delivery"
     );
 
     bind(&owner);
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(
         task.status,
         TaskStatus::Backlog,
         "ORB-16407: evidence from a resumed review must requeue its checkpoint owner's task"
     );
     assert_eq!(task.job_run_id.as_deref(), Some(owner.as_str()));
-    let history = fixture.runtime.get_task_history(&fixture.task_id).unwrap();
+    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(history.last().unwrap().event, "review_evidence_received");
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
     assert_eq!(
-        fixture
-            .runtime
-            .get_task_history(&fixture.task_id)
+        task::get_task_history(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "review_evidence_received")
@@ -197,7 +195,9 @@ fn hold_and_receive(fixture: &mut Fixture) -> (ReviewEvidenceHold, Value) {
         &json!({"output": "passed"}),
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog,
         "the receipt requeues the held task"
     );

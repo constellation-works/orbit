@@ -14,10 +14,10 @@ use crate::app::task::pilot::{
     auto_approval_opted_out, promotion_findings, recommendation_has_evidence, required_string,
     required_string_array,
 };
-use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{
+use crate::app::task::{
     CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest, PromotionDecision,
 };
+use crate::application::contracts::CI_FAILURE_TAG;
 
 pub(crate) fn assess_ci_sweep_admission(
     request: CiSweepAdmissionRequest<'_>,

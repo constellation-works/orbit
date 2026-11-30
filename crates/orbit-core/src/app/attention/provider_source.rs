@@ -6,6 +6,7 @@ use super::source::{
     workspace_degraded,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::ToolInvocationPort;
 use chrono::{DateTime, Utc};
 use orbit_common::governance::attention::cursor;
@@ -155,7 +156,7 @@ fn build_repair_lookup(
         if task.status.is_terminal() {
             continue;
         }
-        let Ok(history) = runtime.get_task_history(&task.id) else {
+        let Ok(history) = task::get_task_history(runtime, &task.id) else {
             continue;
         };
         let Ok(Some(identity)) = CiFailureIdentity::from_history(&history) else {

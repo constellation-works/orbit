@@ -17,6 +17,7 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::run::DrainAdmissionWindow;
+use crate::app::task;
 
 const WAITING_STATUSES: [TaskStatus; 2] = [TaskStatus::Backlog, TaskStatus::Proposed];
 
@@ -79,9 +80,9 @@ pub(crate) fn drain_idle_with_work(
     let mut unreadable_histories = 0;
     // Each task's waiting time that fell outside every admission window.
     let mut idle_by_task: Vec<(String, Vec<Span>)> = Vec::new();
-    let candidates = rt.task_lifecycle_stamps_matching(&WAITING_STATUSES, since)?;
+    let candidates = task::task_lifecycle_stamps_matching(rt, &WAITING_STATUSES, since)?;
     let candidate_ids: Vec<String> = candidates.iter().map(|task| task.id.clone()).collect();
-    let histories = rt.get_task_histories(&candidate_ids);
+    let histories = task::get_task_histories(rt, &candidate_ids);
     for (task, history) in candidates.into_iter().zip(histories) {
         let history = match history {
             Ok(history) => history,

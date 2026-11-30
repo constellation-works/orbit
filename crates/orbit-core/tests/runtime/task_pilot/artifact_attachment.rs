@@ -9,7 +9,8 @@
 //! attachment, so it stays and holds the drain's approval.
 
 use chrono::Utc;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
@@ -171,7 +172,7 @@ fn apply(workspace: &Workspace, task: &Task, utility_warnings: &[&str]) -> (Valu
         })
         .unwrap_or_else(|| panic!("no drain approval decision for {}: {applied}", task.id))
         .clone();
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     (audit, decision)
 }

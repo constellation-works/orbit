@@ -22,7 +22,8 @@ use crate::app::run::pr_repair::ledger::{budget_note, ledger_admits};
 use crate::app::run::resume_lineage_run_ids;
 use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
 
 /// The held-leaf facts of a leaf, read once from its stored steps. The flags
@@ -89,7 +90,7 @@ pub(in crate::app::run::pr_repair) fn skip_detail_with_budget(
     let Some(number) = observation.pr_number.as_deref() else {
         return detail.to_string();
     };
-    let history = rt.get_task_history(task_id);
+    let history = task::get_task_history(rt, task_id);
     let note = budget_note(history.as_deref(), number);
     format!("{detail}; {note}")
 }
@@ -172,7 +173,7 @@ fn admit_local_leaf(
             "its newest delivery ran as a claimed execution on another machine".to_string(),
         ));
     }
-    let task = match rt.get_task(task_id) {
+    let task = match task::get_task(rt, task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => {
             return Err(Verdict::Ignore(
@@ -220,7 +221,7 @@ fn admit_local_leaf(
             format!("the task is tagged {NO_AUTO_APPROVE_TAG}; a person decides its delivery"),
         ));
     }
-    let history = match rt.get_task_history(task_id) {
+    let history = match task::get_task_history(rt, task_id) {
         Ok(history) => history,
         Err(error) => {
             return Err(skip(
@@ -285,7 +286,7 @@ fn admit_local_leaf(
             ));
         }
     }
-    if let Some(live) = rt.live_task_delivery(&task) {
+    if let Some(live) = task::live_task_delivery(rt, &task) {
         return Err(skip("live_run", live));
     }
     if run_owner_liveness(run) == RunOwnerLiveness::Alive
@@ -360,7 +361,7 @@ fn read_held_leaf(
         Ok(None) => return Err(leaf_held(None)),
         Err(error) => {
             if observation.pr_number.is_none()
-                && let Ok(task) = rt.get_task(task_id)
+                && let Ok(task) = task::get_task(rt, task_id)
             {
                 observation.pr_number = task.github_pr_number().map(str::to_string);
             }
@@ -520,7 +521,7 @@ fn observe_pull_request(
     }
     let authors = reads.authors.get_or_insert_with(|| {
         let repo_root = rt.paths().repo_root.clone();
-        rt.delivery_authors(rt.task_pr_forge(), &repo_root)
+        task::delivery_authors(rt, rt.task_pr_forge(), &repo_root)
             .map_err(|error| error.to_string())
     });
     match authors {

@@ -5,6 +5,7 @@ use orbit_types::task::TaskHistoryEntry;
 use std::path::PathBuf;
 
 use super::*;
+use crate::app::task;
 
 /// Status event recorded when `orbit task recheck-blocked --confirm` returns a
 /// task blocked by a missing provider launcher to backlog because the launcher
@@ -35,7 +36,7 @@ pub struct InfraBlockedTask {
 /// dispatch's own lookup, from this process's `PATH` and `HOME`.
 pub fn infra_blocked_tasks(rt: &OrbitRuntime) -> Result<Vec<InfraBlockedTask>, OrbitError> {
     let blocked =
-        rt.list_tasks_filtered(Some(TaskStatus::Blocked), None, None, None, None, None)?;
+        task::list_tasks_filtered(rt, Some(TaskStatus::Blocked), None, None, None, None, None)?;
     let mut infra_blocked = Vec::new();
     for task in blocked {
         if let Some(entry) = infra_block_of(rt, &task)? {
@@ -54,7 +55,7 @@ pub fn infra_block_of(
     if task.status != TaskStatus::Blocked {
         return Ok(None);
     }
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let Some((entry, program, provider)) = launcher_block(&history) else {
         return Ok(None);
     };
@@ -91,7 +92,7 @@ pub fn requeue_cleared_infra_blocked_tasks(
         rt.stores()
             .tasks()
             .with_task_write_lock(&scanned.task_id, &mut || {
-                let task = rt.get_task(&scanned.task_id)?;
+                let task = task::get_task(rt, &scanned.task_id)?;
                 let Some(current) = infra_block_of(rt, &task)? else {
                     return Ok(());
                 };

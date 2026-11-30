@@ -302,7 +302,7 @@ pub(super) fn dispatch(
             let request_key = input.required_string("request_key")?;
             review::resident_recovery_target(status)?;
             runtime.ensure_coordination_task_write_permitted()?;
-            let claim = review::current_claim(runtime.resolve_execution_claims()?, &claim_id)?;
+            let claim = review::current_claim(task::resolve_execution_claims(runtime)?, &claim_id)?;
             let host = review::ClaimingHostRun::of(
                 &claim,
                 runtime.automation_machine_identity(),

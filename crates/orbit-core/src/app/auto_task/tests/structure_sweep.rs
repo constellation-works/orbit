@@ -7,8 +7,8 @@ use orbit_types::task::{ContextCreationState, TaskStatus};
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::app::task::TaskWriteScreen;
-use crate::application::task::TaskAddParams;
 
 const NEW_MODULE: &str = "file:src/execute/mod.rs";
 
@@ -50,9 +50,7 @@ fn split_filing_with_allow_missing_context_grants_the_exact_destination() {
     .task;
     assert_eq!(filed.context_files, vec![NEW_MODULE.to_string()]);
 
-    let state = runtime
-        .context_creation_state(&filed)
-        .expect("read creation grant");
+    let state = task::context_creation_state(&runtime, &filed).expect("read creation grant");
     assert!(
         matches!(&state, ContextCreationState::Current(grant) if grant.selectors == vec![NEW_MODULE.to_string()]),
         "expected a current grant for {NEW_MODULE}, got {state:?}"

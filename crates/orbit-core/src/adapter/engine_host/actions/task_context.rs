@@ -12,7 +12,8 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::notice::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
-use crate::application::task::{context_workspace_root, finding_fingerprint, is_review_finding};
+use crate::app::task;
+use crate::app::task::{context_workspace_root, finding_fingerprint, is_review_finding};
 use crate::runtime::run_input::singular_task_id_from_input;
 
 /// Ceiling on the number of comments surfaced to an implementing agent.
@@ -119,14 +120,11 @@ pub(crate) fn task_context_for_agent_input(
     let Some(task_id) = singular_task_id_from_input(input) else {
         return Ok(None);
     };
-    let task = runtime
-        .get_task(task_id)
-        .map_err(|err| envelope_load_error(task_id, "", err))?;
-    let task_history = runtime
-        .get_task_history(task_id)
+    let task =
+        task::get_task(runtime, task_id).map_err(|err| envelope_load_error(task_id, "", err))?;
+    let task_history = task::get_task_history(runtime, task_id)
         .map_err(|err| envelope_load_error(task_id, " history", err))?;
-    let comments = runtime
-        .get_task_comments(task_id)
+    let comments = task::get_task_comments(runtime, task_id)
         .map_err(|err| envelope_load_error(task_id, " comments", err))?;
     let mut context = agent_task_context_json(
         &task,
@@ -163,8 +161,7 @@ pub(crate) fn task_context_for_agent_input(
         );
     }
     if runtime.mid_run_steering().enabled
-        && let Some(steering) = runtime
-            .steer_task_prompt(run_id, step_id, &task, &comments)
+        && let Some(steering) = task::steer_task_prompt(runtime, run_id, step_id, &task, &comments)
             .map_err(|error| {
                 DispatchError::CliInvocationFailed(format!(
                     "deliver steering for task `{task_id}` (run {run_id}, step `{step_id}`): \

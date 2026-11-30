@@ -9,7 +9,8 @@ use super::execution::{
 };
 use super::validation::{bounded_text, criteria, invalid};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task;
+use crate::app::task::{TaskJobPort, TaskReviewPort};
 
 /// The pull request a desktop review binds to, read from the provider by its
 /// exact identity.
@@ -60,7 +61,7 @@ pub(super) fn desktop_validate_verdict(
             "review verdict must cover every criterion and cite current evidence",
         ));
     }
-    let manifest = rt.get_task_artifact_manifest(&task.id)?;
+    let manifest = task::get_task_artifact_manifest(rt, &task.id)?;
     let known = |e: &str| {
         e == "execution_summary" && !task.execution_summary.trim().is_empty()
             || manifest.iter().any(|a| a.path == e)

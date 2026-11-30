@@ -19,6 +19,7 @@ use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
+use crate::app::task;
 
 use super::model::{
     ArmDelivery, CrewCount, DreamingOverhead, EXPERIMENT_READOUT_SCHEMA_VERSION, ExperimentReadout,
@@ -197,8 +198,7 @@ fn attribute_dreaming_cost(
         .rev()
         .find(|event| matches!(event.kind.as_str(), "concluded" | "abandoned"))
         .map_or(now, |event| event.at);
-    let ids: BTreeSet<String> = rt
-        .list_tasks_by_tags(&[CREW_MEMORY_DREAM_TAG.to_string()])?
+    let ids: BTreeSet<String> = task::list_tasks_by_tags(rt, &[CREW_MEMORY_DREAM_TAG.to_string()])?
         .into_iter()
         .filter(|task| task.created_at >= started && task.created_at < ended)
         .map(|task| task.id)

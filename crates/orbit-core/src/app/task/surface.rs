@@ -232,7 +232,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     let relation_statuses = if targets.is_empty() {
         BTreeMap::new()
     } else {
-        runtime.task_status_index_for(&targets)?
+        task::task_status_index_for(runtime, &targets)?
     };
     // The observed read neither reconciles nor changes a stale run.
     let run = answer
@@ -265,7 +265,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
 
 pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
     as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
-    let task = runtime.get_task(&archive.id)?;
+    let task = task::get_task(runtime, &archive.id)?;
     task_write_response_json(
         runtime,
         &task,
@@ -280,12 +280,11 @@ pub(super) fn flow(
     tags: &[String],
     task_type: Option<TaskType>,
 ) -> Result<Outcome, OrbitError> {
-    runtime
-        .list_tasks_by_tags(tags)?
+    task::list_tasks_by_tags(runtime, tags)?
         .into_iter()
         .filter(|task| task_type.is_none_or(|kind| task.task_type == kind))
         .map(|task| {
-            let history = runtime.get_task_history(&task.id)?;
+            let history = task::get_task_history(runtime, &task.id)?;
             Ok((task, history))
         })
         .collect::<Result<Vec<_>, OrbitError>>()
@@ -297,12 +296,12 @@ pub(super) fn recheck_blocked(
     confirm: bool,
 ) -> Result<Outcome, OrbitError> {
     let found = task::infra_blocked_tasks(runtime)?;
-    let transient = runtime.transient_infra_blocked_tasks()?;
+    let transient = task::transient_infra_blocked_tasks(runtime)?;
     let (requeued, transient_requeued) = if confirm {
         as_command_line_write(|| {
             Ok((
                 task::requeue_cleared_infra_blocked_tasks(runtime)?,
-                runtime.requeue_cleared_transient_infra_blocks()?,
+                task::requeue_cleared_transient_infra_blocks(runtime)?,
             ))
         })?
     } else {

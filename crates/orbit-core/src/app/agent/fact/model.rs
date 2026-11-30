@@ -13,7 +13,7 @@ use crate::app::agent::attribution::{Charge, Credit};
 use crate::app::agent::record::Cause;
 use crate::app::agent::role::pilot_warnings::Warnings;
 use crate::app::agent::role::pilots::Graded;
-use crate::application::task::FindingVerdict;
+use crate::app::task::FindingVerdict;
 
 /// How far back the scan reads. Every window, `all` included, fits inside it.
 pub(in crate::app::agent) const SCAN_DAYS: i64 = 90;

@@ -2,7 +2,8 @@
 
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
-use crate::application::task::TaskListFilter;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
 use orbit_automation::{AutomationError, DeferredReason, delivery::digest};
 use orbit_common::OrbitError;
 use orbit_types::task::ExternalRef;
@@ -182,8 +183,7 @@ pub(super) fn attribute(
             external_ref: Some(ExternalRef::github_pr(number).map_err(OrbitError::from)?),
             ..TaskListFilter::default()
         };
-        let mut task_ids = runtime
-            .task_candidates(&filter, MAX_LANDING_TASKS)
+        let mut task_ids = task::task_candidates(runtime, &filter, MAX_LANDING_TASKS)
             .map_err(unavailable)?
             .items
             .into_iter()

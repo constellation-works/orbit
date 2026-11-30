@@ -95,7 +95,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::task::{
         DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature,
         SeveritySource, TaskRelation, TaskRelationType, TaskStatus,

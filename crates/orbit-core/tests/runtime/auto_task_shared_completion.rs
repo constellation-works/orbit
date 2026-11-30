@@ -2,7 +2,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Recovery;
@@ -387,7 +387,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     ));
     let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
     git(&runtime, &["update-ref", &branch, &revision]);
-    assert_eq!(runtime.list_tasks().unwrap().len(), 1);
+    assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
 
     let execution = complete_with_evidence(&runtime, &child, &consumers[0].0, &revision);
     orbit_core::test_support::with_completion_adapter_run(adapter, || {
@@ -437,7 +437,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         }
     });
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         1,
         "acceptance never remints"
     );

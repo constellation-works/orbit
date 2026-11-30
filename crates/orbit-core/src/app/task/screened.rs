@@ -19,7 +19,7 @@ use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{
+use crate::app::task::{
     ContextCreationAuthorization, ResidentMandateAttachment, TaskAddParams, TaskAutomationPort,
     TaskResidentPort, TaskRow, TaskUpdateParams, compute_task_add_warnings,
     human_task_format_warnings,
@@ -149,15 +149,15 @@ pub(crate) fn add_task_screened_guarded(
     rt.ensure_coordination_task_write_permitted()?;
     admit_regression_sites(rt, Some(&mut params.relations), None)?;
     params.context_creation = if screen.allow_missing_context {
-        rt.authorize_missing_context(&params.context_files)?
+        task::authorize_missing_context(rt, &params.context_files)?
     } else {
-        rt.authorize_files_with_existing_parents(&params.context_files)?
+        task::authorize_files_with_existing_parents(rt, &params.context_files)?
     };
     let creation_warnings = automatic_creation_warnings(&params.context_creation, screen);
     let parent_warning = params
         .parent_id
         .as_deref()
-        .filter(|parent_id| rt.get_task(parent_id).is_err())
+        .filter(|parent_id| task::get_task(rt, parent_id).is_err())
         .map(|parent_id| {
             format!("parent task '{parent_id}' was not found; creating subtask anyway")
         });
@@ -374,7 +374,7 @@ fn write_screened_update(
         || writes_coverage
         || mandate_crew.is_some();
     let stored = if needs_prior_task {
-        Some(rt.get_task(id)?)
+        Some(task::get_task(rt, id)?)
     } else {
         None
     };
@@ -421,9 +421,10 @@ fn write_screened_update(
     let mut context_files_unverified = Vec::new();
     if let Some(candidates) = params.context_files.as_deref() {
         params.context_creation = if screen.allow_missing_context {
-            rt.authorize_missing_context(candidates)?
+            task::authorize_missing_context(rt, candidates)?
         } else {
-            let (unverified, authorization) = rt.ensure_context_selectors_exist_for_task_write(
+            let (unverified, authorization) = task::ensure_context_selectors_exist_for_task_write(
+                rt,
                 id,
                 screen.owner_run_id(),
                 candidates,
@@ -559,10 +560,7 @@ fn admit_regression_sites(
 fn unreadable_dependency_warnings(rt: &OrbitRuntime, dependencies: &[String]) -> Vec<String> {
     dependencies
         .iter()
-        .filter(|id| {
-            rt.dependency_task_is_readable(id)
-                .is_ok_and(|readable| !readable)
-        })
+        .filter(|id| task::dependency_task_is_readable(rt, id).is_ok_and(|readable| !readable))
         .map(|id| format!("dependency task '{id}' was not found; recording it anyway"))
         .collect()
 }

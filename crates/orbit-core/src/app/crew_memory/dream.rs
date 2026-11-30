@@ -31,7 +31,7 @@ use crate::OrbitRuntime;
 use crate::app::agent::{
     EvidenceSection, ModelEvidence, agent_scan, implementer_units_by_model, model_evidence,
 };
-use crate::application::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 
 /// The tag every dreaming task carries.
 pub(crate) const CREW_MEMORY_DREAM_TAG: &str = "crew-memory-dream";
@@ -92,7 +92,7 @@ pub(crate) fn crew_memory_dream(rt: &OrbitRuntime) -> Result<Value, OrbitError> 
     // One tag-indexed read serves the settle step and every key's
     // open-task check; a per-key filtered listing reads every task
     // bundle in the workspace once for each model.
-    let dreaming_tasks = rt.list_tasks_by_tags(&[CREW_MEMORY_DREAM_TAG.to_string()])?;
+    let dreaming_tasks = task::list_tasks_by_tags(rt, &[CREW_MEMORY_DREAM_TAG.to_string()])?;
     let no_revision = settle_dreaming_tasks(rt, now, &dreaming_tasks)?;
     let facts = agent_scan(rt)?;
     let mut minted = Vec::new();

@@ -8,6 +8,7 @@ use orbit_core::app::review::{
     ClaimingHostRun, ObservedClaim, abandoned_claim_evidence, current_claim,
     recover_claim_as_operator,
 };
+use orbit_core::app::task;
 use orbit_store::contract::ClaimWorkerUpdate;
 
 use super::*;
@@ -17,7 +18,7 @@ fn evidence(
     claim_id: &str,
     now: chrono::DateTime<Utc>,
 ) -> Result<&'static str, OrbitError> {
-    let claim = current_claim(owner.resolve_execution_claims()?, claim_id)?;
+    let claim = current_claim(task::resolve_execution_claims(owner)?, claim_id)?;
     let host = ClaimingHostRun::of(&claim, owner.automation_machine_identity(), |run_id| {
         owner.stores().jobs().get_job_run(run_id)
     })?;
@@ -111,7 +112,8 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
     let task = pair.claimed_task(&leaf);
     let claim_id = claim_id(&pair, &leaf);
     let owner = &pair.wire.owner;
-    let inspected = current_claim(owner.resolve_execution_claims().unwrap(), &claim_id).unwrap();
+    let inspected =
+        current_claim(task::resolve_execution_claims(owner).unwrap(), &claim_id).unwrap();
     assert_eq!(
         evidence(owner, &claim_id, after_reservation()).unwrap(),
         "claiming_host_unreachable"
@@ -126,19 +128,19 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
             run_id: leaf.clone(),
         }),
     );
-    owner
-        .mutate_execution_claim(
-            Some(&worker),
-            "post-inspection-update",
-            &ClaimMutation::Update(ClaimWorkerUpdate {
-                evidence: ClaimEvidence {
-                    comment: Some("The leaf is still working.".into()),
-                    ..Default::default()
-                },
+    task::mutate_execution_claim(
+        owner,
+        Some(&worker),
+        "post-inspection-update",
+        &ClaimMutation::Update(ClaimWorkerUpdate {
+            evidence: ClaimEvidence {
+                comment: Some("The leaf is still working.".into()),
                 ..Default::default()
-            }),
-        )
-        .expect("the bound worker's update commits");
+            },
+            ..Default::default()
+        }),
+    )
+    .expect("the bound worker's update commits");
     assert_eq!(pair.owner_claim(&claim_id)["claim"]["phase"], "running");
 
     let error = recover_inspected(owner, &inspected, "stale-snapshot")
@@ -151,7 +153,7 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
         "the claim stays active"
     );
 
-    let fresh = current_claim(owner.resolve_execution_claims().unwrap(), &claim_id).unwrap();
+    let fresh = current_claim(task::resolve_execution_claims(owner).unwrap(), &claim_id).unwrap();
     let recovered = recover_inspected(owner, &fresh, "fresh-snapshot").unwrap();
     assert_eq!(recovered["phase"], "revoked", "{recovered}");
     let replayed = recover_inspected(owner, &fresh, "fresh-snapshot")

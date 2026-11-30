@@ -17,8 +17,8 @@ use super::log_signature::{
     render_failed_step_excerpt, specific_command_from_log, specific_error_anchors,
 };
 use super::runner_os::{RunnerOsEvidence, RunnerOsSource};
+use crate::app::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::unit::sweep_filing::duplicate_tasks::{
     CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateMatchKind,
     DuplicateTaskLookup, DuplicateTaskMatch, find_covering_task,

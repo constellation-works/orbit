@@ -129,11 +129,11 @@ source scan, enforces the runtime direction.
 | Shared application constants and DTOs | `crates/orbit-core/src/application/contracts/` | [ORB-17924] |
 | Clock settings and schedule display state below `routines` | `crates/orbit-clock/src/clock_settings.rs` (re-exported from `contracts`), `crates/orbit-core/src/application/contracts/schedule_display.rs` | [ORB-22623], [ORB-22688] |
 | Host sweep clock (settings, unit install, pause, cadence, convergence, health), outside Core | `crates/orbit-clock/src/`; operations re-exported by `app::routine`, settings by `application::contracts` | [ORB-22688] |
-| Task-to-automation port | `crates/orbit-core/src/application/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
-| Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/application/task/*_port.rs`, implemented in each module's `task_port.rs` | [ORB-17936] |
-| Task-owned notice closure on done | `crates/orbit-core/src/application/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
-| Task-owned checkpoint cost projection | `crates/orbit-core/src/application/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
-| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/application/task/{base_revision,executor_host_os}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
+| Task-to-automation port | `crates/orbit-core/src/app/task/automation_port.rs`, implemented in `crates/orbit-core/src/app/automation/task/port.rs` | [ORB-17924], [ORB-17943] |
+| Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs`, implemented in each module's `task_port.rs` | [ORB-17936] |
+| Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
+| Task-owned checkpoint cost projection | `crates/orbit-core/src/app/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
+| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
@@ -504,7 +504,7 @@ suppression, role filtering, capture authority, errors and the combined byte
 budget stay here. The guard refuses a path, grouped tree, `super::` chain or
 inherent call from the single-file module into `experiment`; the helper reads
 stay a legal `experiment -> tag_instructions` edge [ORB-23019]. Executor
-`host_os` limits (`task::executor_host_os`) are a task module; the
+`host_os` limits (`task::executor_host_os_limit`) are a task module; the
 host-OS wait that resolves the draw's candidates is
 `job::crew_pools::host_os_wait`.
 

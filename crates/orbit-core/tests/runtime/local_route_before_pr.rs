@@ -10,7 +10,7 @@ use orbit_core::app::plugin::{PluginAddOptions, install_plugin};
 use orbit_core::app::review::review_switches;
 use orbit_core::app::run::ShipMode;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;

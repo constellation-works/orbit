@@ -2,7 +2,8 @@
 #![cfg(unix)]
 use chrono::{Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::tool::{
     ApplicationConsentRequest, ApplicationInvocation, ApplicationOperation, ApplicationScope,
@@ -76,7 +77,7 @@ fn application_task_consent_is_exact_and_wire_metadata_cannot_grant_it() {
             session.clone(),
         )
         .unwrap();
-    let updated = runtime.get_task_comments(&task.id).unwrap();
+    let updated = task::get_task_comments(&runtime, &task.id).unwrap();
     assert!(
         updated
             .iter()
@@ -154,8 +155,8 @@ fn application_task_consent_is_exact_and_wire_metadata_cannot_grant_it() {
 /// operator. A human operator's refusal for the same run still names `--force`.
 fn application_status_refusal_on_a_live_run_names_no_force() {
     use orbit_common::ForceOverridableKind;
+    use orbit_core::app::task::TaskUpdateParams;
     use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
-    use orbit_core::application::task::TaskUpdateParams;
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_core::test_support::EngineHost;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -273,7 +274,7 @@ fn application_status_refusal_on_a_live_run_names_no_force() {
     );
 
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&runtime, &task.id).unwrap().status,
         TaskStatus::Proposed
     );
     assert_eq!(

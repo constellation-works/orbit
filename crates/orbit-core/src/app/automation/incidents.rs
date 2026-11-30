@@ -1,5 +1,6 @@
 //! Bounded authoritative run lineage and current task-intent evidence.
 
+use crate::app::task;
 use crate::{
     OrbitRuntime,
     app::run::{RunOwnerLiveness, run_owner_liveness},
@@ -92,7 +93,7 @@ impl IncidentSession {
         let mut unsettled = BTreeSet::new();
 
         for candidate in &listed.items {
-            let task = runtime.get_task(&candidate.id)?;
+            let task = task::get_task(runtime, &candidate.id)?;
             if let Ok(diagnosis) = diagnose(runtime, &task, self) {
                 let facts = diagnosis.facts();
                 if let Ok(key) = incident_key(&facts) {
@@ -244,7 +245,7 @@ pub(crate) fn failure_coupled(
 
     // Only the latest status transition counts: an older failure the task has
     // since moved past is not what is blocking it now.
-    let history = runtime.get_task_history(&task.id)?;
+    let history = task::get_task_history(runtime, &task.id)?;
     let last = history.iter().rev().find(|entry| entry.to_status.is_some());
 
     Ok(last.is_some_and(|entry| {
@@ -469,7 +470,8 @@ fn child_dispatch_token(
 }
 
 fn blocked_candidates(runtime: &OrbitRuntime) -> Result<TaskCandidates, AutomationError> {
-    let candidates = runtime.task_candidates(
+    let candidates = task::task_candidates(
+        runtime,
         &orbit_store::contract::TaskListFilter {
             statuses: Some(vec![TaskStatus::Blocked]),
             ..Default::default()

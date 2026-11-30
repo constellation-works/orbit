@@ -5,7 +5,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::resident;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
@@ -239,15 +239,13 @@ fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
 }
 
 fn status(fx: &Fixture, task: &str) -> TaskStatus {
-    fx.runtime.get_task(task).unwrap().status
+    task::get_task(&fx.runtime, task).unwrap().status
 }
 
 /// The ledger rows the cycle recorded for `tool`, latest state per key.
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in fx
-        .runtime
-        .get_task_history(mandate)
+    for row in task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

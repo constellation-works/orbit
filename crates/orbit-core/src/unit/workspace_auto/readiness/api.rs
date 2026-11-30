@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::workspace_auto::drains::workspace_drains;
 
 /// Host-wide facts one fleet read fetches once and hands to every workspace's
@@ -83,7 +84,7 @@ pub fn fleet_readiness_facts(rt: &OrbitRuntime) -> FleetReadinessFacts {
         .stored()
         .task()
         .reads_visible()
-        .then(|| rt.task_status_index().ok())
+        .then(|| task::task_status_index(rt).ok())
         .flatten();
     FleetReadinessFacts { status_index }
 }

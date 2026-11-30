@@ -40,7 +40,8 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
 
 fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
     let observed =
-        task::final_recovery_revision(&f.runtime, &f.runtime.get_task(&f.task).unwrap()).unwrap();
+        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
+            .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -78,9 +79,9 @@ pub(super) fn requeue_refuses_a_publication_candidate_resume_would_refuse() {
             reason.contains(&format!(": {predicate} (")),
             "{predicate}: the refusal names its predicate: {reason}"
         );
-        let task = f.runtime.get_task(&f.task).unwrap();
+        let task = task::get_task(&f.runtime, &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked, "{predicate}");
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         assert!(
             !history
                 .iter()

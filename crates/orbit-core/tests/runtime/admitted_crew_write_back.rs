@@ -12,7 +12,7 @@ use orbit_core::app::experiment::{
 };
 use orbit_core::app::run::{JobRunCancelOutcome, JobRunListParams};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
 use orbit_core::unit::crew_pool;
@@ -234,13 +234,12 @@ fn mismatches_for(
 }
 
 fn crew_of(fx: &Fixture, task: &str) -> (Option<String>, Option<String>) {
-    let task = fx.runtime.get_task(task).unwrap();
+    let task = task::get_task(&fx.runtime, task).unwrap();
     (task.crew, task.crew_source.map(|source| source.to_string()))
 }
 
 fn last_crew_note(fx: &Fixture, task: &str) -> String {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .into_iter()
         .rev()
@@ -430,8 +429,7 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
 }
 
 fn crew_assigned_entries(fx: &Fixture, task: &str) -> usize {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "crew_assigned")
@@ -497,9 +495,7 @@ fn an_admitted_delivery_records_its_crew_exactly_once() {
         "crew changed from `sol` to `luna` at admission (run_crew)"
     );
     // The write-back records the change as a typed decision beside the note.
-    let recorded = fx
-        .runtime
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&fx.runtime, &task)
         .unwrap()
         .iter()
         .rev()

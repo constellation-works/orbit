@@ -80,8 +80,8 @@ use orbit_types::task::{CommentReceipt, TaskComment, TaskDecision, TaskHistoryEn
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::legacy_decisions;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::legacy_decision;
 use admission::pilot_native_hold_ignoring_pilot_skip;
 use assessment::{
     SelectorCheck, ValidatedSelectors, contract_conflicts, normalize_evidence_gaps,
@@ -267,7 +267,7 @@ pub(crate) fn unresolved_pilot_run_id(entry: &TaskHistoryEntry) -> Option<Cow<'_
             Some(Cow::Borrowed(pilot_run_id.as_str()))
         }
         Some(_) => None,
-        None => legacy_decisions::unresolved_pilot_note_run_id(entry).map(Cow::Owned),
+        None => legacy_decision::unresolved_pilot_note_run_id(entry).map(Cow::Owned),
     }
 }
 

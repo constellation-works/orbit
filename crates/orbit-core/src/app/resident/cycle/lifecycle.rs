@@ -7,7 +7,8 @@ use orbit_types::workflow::{RESIDENT_CYCLE_CHANGED_EVENT, ResidentCycleChange, R
 use super::test_support;
 use crate::OrbitRuntime;
 use crate::app::resident::ResidentMandateState;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// Publish or clear the live cycle under the assignment's write lock.
 /// Observe calls this after acquiring its lease; finalize clears with its
@@ -68,9 +69,9 @@ fn set_resident_live_cycle_inner(
         .map_or(ResidentCycleChange::Cleared, ResidentCycleChange::Started);
     let mut prior_history = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         crate::app::resident::comment::ensure_resident_comment_assignment(rt, &task)?;
-        let history = rt.get_task_history(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
         if capture_prior_history {
             prior_history = Some(history.clone());
         }

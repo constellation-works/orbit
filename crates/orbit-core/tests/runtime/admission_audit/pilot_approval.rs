@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -206,10 +206,10 @@ fn unchanged_task_gets_exactly_one_ordinary_approval() {
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
-    let history = runtime.get_task_history(&task.id).expect("history");
+    let history = task::get_task_history(runtime, &task.id).expect("history");
     let approvals = history
         .iter()
         .filter(|entry| entry.event == "proposal_approved")

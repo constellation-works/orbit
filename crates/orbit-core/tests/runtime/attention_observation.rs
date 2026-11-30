@@ -7,7 +7,7 @@ mod stalled_review;
 use chrono::{Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
@@ -144,9 +144,9 @@ fn attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = runtime.observe_task_metadata().unwrap();
+    let before = task::observe_task_metadata(&runtime).unwrap();
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "the pending journal makes claim inspection unavailable"
     );
 
@@ -180,20 +180,20 @@ fn attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "default attention must not recover the pending commit"
     );
-    assert_eq!(runtime.observe_task_metadata().unwrap(), before);
+    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Ordinary operational reads retain recovery behavior.
-    runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&runtime).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("aborted"),
         "an ordinary metadata read aborts the prepared journal row"
     );
-    assert!(runtime.inspect_execution_claims().is_ok());
+    assert!(task::inspect_execution_claims(&runtime).is_ok());
 }
 
 fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
@@ -317,7 +317,7 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
             .contains(&prerequisite)
     );
 
-    runtime.get_task(&proposal.id).unwrap();
+    task::get_task(&runtime, &proposal.id).unwrap();
     assert_eq!(journal_state(&runtime, journal).as_deref(), Some("aborted"));
     assert!(!lease.exists());
     let response = query();
@@ -393,8 +393,8 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("prepared")
     );
-    let before = runtime.observe_task_metadata().unwrap();
-    assert!(runtime.inspect_execution_claims().is_err());
+    let before = task::observe_task_metadata(&runtime).unwrap();
+    assert!(task::inspect_execution_claims(&runtime).is_err());
 
     // Friction reads use a separate workspace-partitioned store, so a
     // friction-only query must return the open record (never an empty
@@ -412,15 +412,15 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "friction attention must not abort or replay the pending commit: {response}"
     );
-    assert_eq!(runtime.observe_task_metadata().unwrap(), before);
+    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Once an ordinary read settles the journal, settled friction status
     // filtering continues to list only the open record.
-    runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&runtime).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("aborted")

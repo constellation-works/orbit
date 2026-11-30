@@ -10,7 +10,7 @@ use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::auto_task::{cursor_state_path, cursor_store};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_ARTIFACT};
@@ -485,8 +485,7 @@ fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
         },
     )
     .unwrap_or_else(|error| panic!("mint a task from the template criteria: {error}"));
-    runtime
-        .lint_task(task.id.as_str())
+    task::lint_task(&runtime, task.id.as_str())
         .unwrap_or_else(|error| panic!("lint the minted task: {error}"))
         .findings
         .into_iter()

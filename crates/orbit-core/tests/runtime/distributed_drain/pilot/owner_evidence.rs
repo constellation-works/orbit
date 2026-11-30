@@ -1,7 +1,7 @@
 //! Owner audit/cursor requirements are machine findings, not tool-name grants.
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 
@@ -64,10 +64,7 @@ fn scan() -> (Pair, String) {
 }
 
 fn assert_cursor(pair: &Pair, predecessor: &str) {
-    let artifact = pair
-        .wire
-        .owner
-        .get_task_artifact(predecessor, CURSOR_PATH)
+    let artifact = task::get_task_artifact(&pair.wire.owner, predecessor, CURSOR_PATH)
         .unwrap()
         .unwrap();
     assert_eq!(

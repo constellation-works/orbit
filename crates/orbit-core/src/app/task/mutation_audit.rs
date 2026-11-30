@@ -58,7 +58,7 @@ pub fn resolve_task_mutation_audit_role(
     let (canonical_agent, canonical_model) = rt
         .try_canonical_agent_model_identity(agent, model)
         .unwrap_or((None, None));
-    crate::application::task::effective_actor_label(
+    crate::app::task::effective_actor_label(
         &rt.actor().label,
         canonical_agent.as_deref(),
         canonical_model.as_deref(),

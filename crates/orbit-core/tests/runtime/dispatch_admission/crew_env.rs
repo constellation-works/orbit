@@ -153,7 +153,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     assert_eq!(readiness_task(&readiness, &task.id)["reason"], "ready");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().crew.as_deref(),
+        task::get_task(&runtime, &task.id).unwrap().crew.as_deref(),
         Some(crew)
     );
     let restricted = running_run(

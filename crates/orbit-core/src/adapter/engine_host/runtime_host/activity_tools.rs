@@ -15,6 +15,7 @@ use crate::app::run::{
     DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
     drops_disallowed_requirements, granted_tool_refusal,
 };
+use crate::app::task;
 
 /// Activities whose tool baseline carries the fleet-notice write tools, so
 /// a managed run can warn other agents about a problem outside its task
@@ -196,7 +197,7 @@ fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, 
     task_ids
         .iter()
         .map(|task_id| {
-            let task = runtime.get_task(task_id).map_err(|error| {
+            let task = task::get_task(runtime, task_id).map_err(|error| {
                 DispatchError::CliInvocationFailed(format!(
                     "load task `{task_id}` tool requirements: {error}"
                 ))

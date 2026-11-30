@@ -19,9 +19,10 @@ use super::{
     RESIDENT_REQUEUE_LABEL,
 };
 use crate::OrbitRuntime;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
-use crate::application::task::{TaskJobPort, TaskRecords};
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
+use crate::app::task::{TaskJobPort, TaskRecords};
 
 /// Return `task` to the backlog with `requeue`'s records, in one
 /// compare-and-set write. Called under the task write lock. The run the
@@ -101,7 +102,7 @@ pub(crate) fn unsettled_run_with(
     task: &Task,
     observational: bool,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(reason) = rt.live_task_delivery_with(task, observational) {
+    if let Some(reason) = task::live_task_delivery_with(rt, task, observational) {
         return Ok(Some(format!(
             "{reason}, so a failure handoff may still publish a candidate"
         )));
@@ -236,7 +237,7 @@ fn requeue_blocked_task_by(
         Some(actor) => actor.to_string(),
         None => rt.actor().resolve_write_label(None, None)?,
     };
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     ensure_requeueable(rt, &task, allow_discard_any_status)?;
     if allow_discard_any_status
         && task.status != TaskStatus::Blocked
@@ -294,8 +295,8 @@ fn requeue_blocked_task_by(
         )
     });
     let previous_status = task.status;
-    let task = rt.with_task_write_locked(id, || {
-        let current = rt.get_task(id)?;
+    let task = task::with_task_write_locked(rt, id, || {
+        let current = task::get_task(rt, id)?;
         ensure_requeueable(rt, &current, allow_discard_any_status)?;
         if current.updated_at != task.updated_at || current.job_run_id != task.job_run_id {
             return Err(OrbitError::InvalidInput(format!(
@@ -375,9 +376,11 @@ fn requeue_blocked_task_by(
                         Vec::new(),
                     )
                 }
-                (None, None) if held_status_note.is_some() => {
-                    (held_status_note.clone().unwrap_or_default(), None, Vec::new())
-                }
+                (None, None) if held_status_note.is_some() => (
+                    held_status_note.clone().unwrap_or_default(),
+                    None,
+                    Vec::new(),
+                ),
                 (None, None) => (format!("requeued: {reason}"), None, Vec::new()),
             }
         };
@@ -402,7 +405,8 @@ fn requeue_blocked_task_by(
     let discard_closure = discard.then(|| {
         if !orbit_types::workflow::PR_CLOSE_ON_TERMINAL {
             "disabled"
-        } else if rt.close_task_prs_after_requeue(
+        } else if task::close_task_prs_after_requeue(
+            rt,
             previous_status,
             &task,
             Some(&reason),

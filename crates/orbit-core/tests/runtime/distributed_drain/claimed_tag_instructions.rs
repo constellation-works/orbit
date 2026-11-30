@@ -34,7 +34,7 @@ fn a_claimed_leaf_applies_the_owners_captured_tag_instructions() {
         task::update_task_as_human(
             &pair.wire.owner,
             &pair.tasks[0],
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 tags: Some(vec!["no-diff-expected".into()]),
                 ..Default::default()
             },
@@ -170,7 +170,7 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         task::update_task_as_human(
             &pair.wire.owner,
             &pair.tasks[0],
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 tags: Some(if mode == ShipMode::Local {
                     vec!["changed".into()]
                 } else {

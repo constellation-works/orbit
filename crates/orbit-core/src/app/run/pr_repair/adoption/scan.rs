@@ -10,6 +10,7 @@ use super::{plan_repair, repair_verdict, skip_detail_with_budget, start_repair};
 use crate::OrbitRuntime;
 use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
+use crate::app::task;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose
@@ -83,7 +84,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
                         ]),
                         ..TaskListFilter::default()
                     };
-                    match rt.task_candidate_keys(&open_filter, usize::MAX) {
+                    match task::task_candidate_keys(rt, &open_filter, usize::MAX) {
                         Ok(Some(keys)) => {
                             let open: std::collections::BTreeSet<String> =
                                 keys.items.into_iter().map(|key| key.id).collect();
@@ -93,18 +94,18 @@ pub(crate) fn repair_out_of_run_pull_requests(
                             // The index cannot serve this filter: read
                             // envelopes for the open statuses only (the
                             // bounded side) and keep the projected ones.
-                            let candidates = rt.task_candidates(&open_filter, usize::MAX)?;
+                            let candidates = task::task_candidates(rt, &open_filter, usize::MAX)?;
                             return Ok(candidates
                                 .items
                                 .into_iter()
                                 .filter(|envelope| ids.contains(&envelope.id))
-                                .map(crate::application::task::metadata_task)
+                                .map(crate::app::task::metadata_task)
                                 .collect());
                         }
                         Err(error) => return Err(error),
                     }
                 }
-                rt.list_task_metadata_for_ids(&ids)
+                task::list_task_metadata_for_ids(rt, &ids)
             });
         match tasks {
             Ok(tasks) => tasks,

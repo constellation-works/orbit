@@ -2,7 +2,7 @@
 //! Each case runs in a child so environment and mutable Orbit state stay isolated.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
@@ -149,7 +149,7 @@ fn process_actor_is_used_for_task_attribution() {
     .unwrap();
     assert_eq!(task.created_by.as_deref(), Some(expected.as_str()));
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().created_by,
+        task::get_task(&runtime, &task.id).unwrap().created_by,
         task.created_by
     );
 }

@@ -13,7 +13,7 @@ use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 
 pub(crate) fn file_ci_failure_tasks(

@@ -24,10 +24,10 @@ use super::holds::{
 };
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskRecords;
+use crate::app::task::legacy_decision;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
-use crate::application::task::TaskRecords;
-use crate::application::task::legacy_decisions;
-use crate::application::task::{TaskUpdateParams, positive_validation_tools};
+use crate::app::task::{TaskUpdateParams, positive_validation_tools};
 
 /// The trusted history events an operator decision on a hold records.
 const OPERATOR_VALIDATION_RESOLVED: &str = "operator_validation_resolved";
@@ -56,9 +56,11 @@ pub(crate) fn pilot_admission_hold(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
-    let task = rt.get_task(task_id)?;
-    pilot_admission_hold_in(rt, &task, &comments, &|| rt.get_task_history(task_id))
+    let comments = task::get_task_comments(rt, task_id)?;
+    let task = task::get_task(rt, task_id)?;
+    pilot_admission_hold_in(rt, &task, &comments, &|| {
+        task::get_task_history(rt, task_id)
+    })
 }
 
 /// [`pilot_admission_hold`] over a task and comments the caller has
@@ -361,7 +363,7 @@ fn record_pilot_operator_handoff(
         let Some(current) = pilot_admission_hold(rt, task_id)? else {
             return Ok(());
         };
-        let comments = rt.get_task_comments(task_id)?;
+        let comments = task::get_task_comments(rt, task_id)?;
         let operation_id = crate::app::task::pilot::latest_pilot_operation_id(&comments)
             .ok_or_else(|| OrbitError::Execution("operator handoff has no pilot receipt".into()))?;
         let Some((mut event, header)) = hold.operator_handoff(operation_id) else {
@@ -373,8 +375,7 @@ fn record_pilot_operator_handoff(
         if event.event != current_event.event || event.decision != current_event.decision {
             return Ok(());
         }
-        if rt
-            .get_task_history(task_id)?
+        if task::get_task_history(rt, task_id)?
             .iter()
             .any(|entry| records_operator_handoff(entry, &event))
         {
@@ -389,7 +390,7 @@ fn record_pilot_operator_handoff(
         }];
         rt.stores().task_records().update(
             task_id,
-            crate::application::task::TaskRecordUpdateParams {
+            crate::app::task::TaskRecordUpdateParams {
                 actor: "system".into(),
                 append_history: vec![event],
                 append_comments,
@@ -457,11 +458,11 @@ pub(crate) fn load_backlog_handoff_rows(
     let order = backlog_ids_for_handoff(rt)?;
     let mut rows = BTreeMap::new();
     for id in &order {
-        rows.insert(id.clone(), rt.get_listed_task_row(id)?);
+        rows.insert(id.clone(), task::get_listed_task_row(rt, id)?);
     }
     let written = record_pilot_handoffs_from_rows(rt, &rows, &order)?;
     for id in &written {
-        rows.insert(id.clone(), rt.get_listed_task_row(id)?);
+        rows.insert(id.clone(), task::get_listed_task_row(rt, id)?);
     }
     Ok(rows)
 }
@@ -496,17 +497,17 @@ pub(crate) fn raise_pilot_decision_request(
         else {
             return Ok(());
         };
-        let comments = rt.get_task_comments(task_id)?;
+        let comments = task::get_task_comments(rt, task_id)?;
         let Some(operation_id) = crate::app::task::pilot::latest_pilot_operation_id(&comments)
         else {
             return Ok(());
         };
-        let history = rt.get_task_history(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
         let binding = DecisionBinding::PilotOperation {
             operation_id: operation_id.to_string(),
         };
         if decision_requests_from_history(
-            &rt.get_task(task_id)?,
+            &task::get_task(rt, task_id)?,
             &history,
             Some(operation_id),
             chrono::Utc::now(),
@@ -528,7 +529,7 @@ pub(crate) fn raise_pilot_decision_request(
         .with_category(&rt.workspace_id()?);
         rt.stores().task_records().update(
             task_id,
-            crate::application::task::TaskRecordUpdateParams {
+            crate::app::task::TaskRecordUpdateParams {
                 actor: "task-pilot".into(),
                 append_history: vec![request.history_entry("task-pilot")],
                 ..Default::default()
@@ -581,7 +582,7 @@ pub fn record_pilot_admission_as_human(
 pub(crate) fn pilot_hold_resolution(
     rt: &OrbitRuntime,
     task: &Task,
-    params: &crate::application::task::TaskUpdateParams,
+    params: &crate::app::task::TaskUpdateParams,
     actor: &str,
 ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
     let stated = params.comment.as_deref().and_then(stated_verdict);
@@ -631,7 +632,7 @@ pub(crate) fn pilot_hold_resolution(
             })
         };
         if !references_artifact(&params.upsert_artifacts)
-            && !references_artifact(&rt.get_task_artifacts(&task.id)?)
+            && !references_artifact(&task::get_task_artifacts(rt, &task.id)?)
         {
             return Err(OrbitError::InvalidInput(
                 "evaluated task-pilot admission decisions must reference a non-empty attached evaluation artifact"
@@ -639,7 +640,7 @@ pub(crate) fn pilot_hold_resolution(
             ));
         }
     }
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     let operation_id =
         crate::app::task::pilot::latest_pilot_operation_id(&comments).ok_or_else(|| {
             OrbitError::Execution("task-pilot admission decision has no pilot receipt".into())
@@ -684,7 +685,7 @@ pub(crate) fn pilot_hold_resolution(
 /// pilot assessed and still left without selectors is one it declined to
 /// prepare, so admission stops waiting for it.
 pub(crate) fn task_pilot_assessed(rt: &OrbitRuntime, task_id: &str) -> Result<bool, OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     Ok(crate::app::task::pilot::pilot_receipts(&comments)
         .next()
         .is_some())
@@ -848,7 +849,7 @@ fn operator_handoff_record(entry: &TaskHistoryEntry, event: &str) -> Option<(Str
             Some((operation_id.clone(), hold.clone()))
         }
         Some(_) => None,
-        None => legacy_decisions::pilot_operator_handoff_note(entry),
+        None => legacy_decision::pilot_operator_handoff_note(entry),
     }
 }
 
@@ -909,7 +910,7 @@ fn backlog_ids_for_handoff(runtime: &OrbitRuntime) -> Result<Vec<String>, OrbitE
         statuses: Some(vec![TaskStatus::Backlog]),
         ..Default::default()
     };
-    if let Some(keys) = runtime.task_candidate_keys(&filter, usize::MAX)? {
+    if let Some(keys) = task::task_candidate_keys(runtime, &filter, usize::MAX)? {
         let mut items = keys.items;
         items.sort_by(|left, right| {
             right
@@ -919,7 +920,7 @@ fn backlog_ids_for_handoff(runtime: &OrbitRuntime) -> Result<Vec<String>, OrbitE
         });
         return Ok(items.into_iter().map(|key| key.id).collect());
     }
-    let mut tasks = runtime.list_task_metadata()?;
+    let mut tasks = task::list_task_metadata(runtime)?;
     tasks.retain(|task| task.status == TaskStatus::Backlog);
     tasks.sort_by(|left, right| {
         right

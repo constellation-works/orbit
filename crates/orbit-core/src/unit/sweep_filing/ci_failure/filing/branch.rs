@@ -18,6 +18,7 @@ use super::super::cluster::FailureCluster;
 use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::sweep_filing::bounded_error;
 use crate::unit::sweep_filing::ci_failure::evidence::DeferredFailure;
 
@@ -61,7 +62,7 @@ pub(super) fn partition_branch_failures(
             excluded_branch_failures.push(failure);
             continue;
         };
-        match runtime.get_task(&owner) {
+        match task::get_task(runtime, &owner) {
             Ok(_) => branch_observations.push((owner, failure)),
             Err(error) => deferred.push(DeferredFailure {
                 row: json!({
@@ -146,11 +147,10 @@ pub(super) fn retain_compiler_observations(
             "CI compiler observation: run `{}` {}; checkout `{}`; exact failure key `{CI_FAILURE_KEY_TAG_PREFIX}{}`.",
             observation.run_id, observation.run_url, observation.checkout, observation.failure_key,
         );
-        let already_commented = runtime
-            .get_task_comments(owner)?
+        let already_commented = task::get_task_comments(runtime, owner)?
             .iter()
             .any(|comment| comment.message == message);
-        let artifact = runtime.get_task_artifact(owner, &path)?;
+        let artifact = task::get_task_artifact(runtime, owner, &path)?;
         if let Some(artifact) = &artifact {
             let stored: CiCompilerObservation = serde_json::from_slice(&artifact.content)
                 .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;

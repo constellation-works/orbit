@@ -6,6 +6,7 @@
 #![cfg(unix)]
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
@@ -151,12 +152,12 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
     .collect::<Vec<_>>();
     assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
 
-    let replay_count = fx.runtime.get_task_history(&task).unwrap().len();
+    let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
         .unwrap();
     assert_eq!(
-        fx.runtime.get_task_history(&task).unwrap().len(),
+        task::get_task_history(&fx.runtime, &task).unwrap().len(),
         replay_count,
         "held cleanup is idempotent"
     );
@@ -643,7 +644,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             TaskStatus::Backlog,
             "{recovery_activity}: task must return to backlog"
         );
-        let history = fx.runtime.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&fx.runtime, &task).unwrap();
         assert!(
             history
                 .iter()

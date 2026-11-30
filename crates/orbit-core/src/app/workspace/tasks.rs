@@ -21,7 +21,8 @@ use super::{
     AggregateTaskRow, AggregateTaskSection, AggregateWorkspaceSource, UnavailableWorkspace,
 };
 use crate::Core;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     TaskCandidateKey, TaskCandidateKeys, TaskListFilter, TaskListQuery, TaskRow,
 };
 
@@ -160,10 +161,8 @@ fn workspace_candidates(
         .map(|section| section_filter(section, workspace_index, resume_index))
         .collect();
     let pages = if batch_indexed {
-        let indexed = core
-            .runtime()
-            .observe_task_candidate_key_pages(&filters)
-            .map_err(|error| {
+        let indexed =
+            task::observe_task_candidate_key_pages(core.runtime(), &filters).map_err(|error| {
                 tracing::warn!(
                     workspace = %workspace_id,
                     %error,
@@ -229,12 +228,15 @@ fn section_keys(
 ) -> Result<TaskCandidateKeys, OrbitError> {
     let runtime = core.runtime();
     if pilot_warnings {
-        let page = runtime.query_task_rows(&TaskListQuery {
-            filter: filter.clone(),
-            pilot_warnings: true,
-            limit,
-            ..Default::default()
-        })?;
+        let page = task::query_task_rows(
+            runtime,
+            &TaskListQuery {
+                filter: filter.clone(),
+                pilot_warnings: true,
+                limit,
+                ..Default::default()
+            },
+        )?;
         return Ok(TaskCandidateKeys {
             items: page
                 .items
@@ -248,7 +250,7 @@ fn section_keys(
             total_without_cursor: page.total_without_cursor,
         });
     }
-    if let Some(keys) = runtime.observe_task_candidate_keys(filter, limit)? {
+    if let Some(keys) = task::observe_task_candidate_keys(runtime, filter, limit)? {
         return Ok(keys);
     }
     observed_keys(core, filter, limit)
@@ -259,7 +261,7 @@ fn observed_keys(
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidateKeys, OrbitError> {
-    let page = core.runtime().observe_task_candidates(filter, limit)?;
+    let page = task::observe_task_candidates(core.runtime(), filter, limit)?;
     Ok(TaskCandidateKeys {
         items: page
             .items
@@ -428,8 +430,7 @@ fn read_dependency_statuses(
     };
     let core = workspace_core(bound, &request.workspaces[first_row.workspace_index].source)
         .map_err(|error| OrbitError::Execution(error.to_string()))?;
-    core.runtime()
-        .dependency_status_index(rows.iter().map(|entry| &entry.row.task))
+    task::dependency_status_index(core.runtime(), rows.iter().map(|entry| &entry.row.task))
 }
 
 fn group_candidates_by_workspace(
@@ -451,7 +452,7 @@ fn hydrate_workspace_rows(core: &Core, ids: &[String]) -> WorkspaceRowBatch {
     let runtime = core.runtime();
     let rows: Vec<_> = ids
         .iter()
-        .map(|id| runtime.get_listed_task_row(id))
+        .map(|id| task::get_listed_task_row(runtime, id))
         .collect();
     let read = || {
         rows.iter()

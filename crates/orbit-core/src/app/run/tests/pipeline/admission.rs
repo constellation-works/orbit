@@ -552,7 +552,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     use orbit_types::workflow::JobRunTrigger;
     use serde_json::json;
 
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
 
     let root = tempfile::tempdir().expect("create tempdir");
     let global = root.path().join("global");
@@ -600,12 +600,11 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
         )
     };
     let crew_of = |runtime: &OrbitRuntime| {
-        let task = runtime.get_task(&task).expect("read task");
+        let task = task::get_task(runtime, &task).expect("read task");
         (task.crew, task.crew_source)
     };
     let assigned = |runtime: &OrbitRuntime| {
-        runtime
-            .get_task_history(&task)
+        task::get_task_history(runtime, &task)
             .expect("read task history")
             .iter()
             .filter(|entry| entry.event == "crew_assigned")

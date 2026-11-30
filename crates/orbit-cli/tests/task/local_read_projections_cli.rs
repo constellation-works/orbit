@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use isolated_cli_fixture::Fixture;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -570,7 +570,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
+    let task = task::get_task(runtime, id).unwrap();
     let observed = task::final_recovery_revision(runtime, &task).unwrap();
     let outcome = task::apply_final_recovery(
         runtime,

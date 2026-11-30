@@ -8,7 +8,7 @@ use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_c
 use super::grant::apply_resident_grant_answer;
 use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
-use crate::application::task::{ResidentMandateAttachment, TaskResidentPort};
+use crate::app::task::{ResidentMandateAttachment, TaskResidentPort};
 
 /// Binds task's resident policy to the current workspace runtime.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);

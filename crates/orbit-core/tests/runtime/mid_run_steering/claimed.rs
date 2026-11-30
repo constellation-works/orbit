@@ -12,6 +12,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_store::contract::{ClaimSteeringReading, ClaimSteeringRecord};
 use orbit_tools::OwnerCoordinator;
 use orbit_types::task::{Task, TaskComment};
@@ -41,7 +42,7 @@ impl SimulatedOwner {
     /// The owner of `fx`'s task, as admission left it, with no comments.
     fn of(fx: &Fixture) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
-            task: fx.runtime.get_task(&fx.task).unwrap(),
+            task: task::get_task(&fx.runtime, &fx.task).unwrap(),
             comments: Mutex::default(),
             steering: Mutex::default(),
             records: Mutex::default(),

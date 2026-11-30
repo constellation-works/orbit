@@ -188,7 +188,7 @@ fn a_load_failed_leaf_is_not_readmitted_by_the_same_drain() {
     task::update_task_as_human(
         &runtime,
         &first.id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             title: Some("load fails a (retried)".to_string()),
             ..Default::default()
         },

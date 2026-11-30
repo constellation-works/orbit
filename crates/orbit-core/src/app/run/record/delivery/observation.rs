@@ -17,6 +17,7 @@ use super::parsing::{observe_commit, observe_landing, parse_commit_output, summa
 use crate::OrbitRuntime;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
+use crate::app::task;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
 
@@ -112,7 +113,7 @@ pub fn observe_run_delivery(
     task_id: &str,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     observe_run_delivery_for_task(rt, run_id, &task)
 }
 
@@ -404,7 +405,7 @@ fn find_task_delivery_with_task_id(
     task_id: &str,
 ) -> Result<(String, Option<RunDeliveryObservation>), OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     // Filter submitted task bindings before hydrating run inputs, newest
     // first. No global cap: newer non-delivery jobs must not hide the
     // latest delivery run. Steps are not needed to choose the run.

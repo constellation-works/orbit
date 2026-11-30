@@ -2,7 +2,7 @@
 
 use chrono::{Duration, SecondsFormat, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::ActivityCrewDraw;
@@ -79,9 +79,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     &[],
                     &["file:src/pilot.rs"],
                 );
-                let operation = fixture
-                    .runtime
-                    .get_task_comments(&task.id)
+                let operation = task::get_task_comments(&fixture.runtime, &task.id)
                     .unwrap()
                     .last()
                     .unwrap()
@@ -102,7 +100,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                         &[],
                         &["file:src/pilot.rs"],
                     );
-                    let comments = fixture.runtime.get_task_comments(&task.id).unwrap();
+                    let comments = task::get_task_comments(&fixture.runtime, &task.id).unwrap();
                     let repaired = comments.last().unwrap().receipt().unwrap().operation_id;
                     state.pipeline["apply_repairs"] =
                         json!({"tasks": [{"task_id": task.id, "operation_id": repaired}]});
@@ -213,9 +211,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                 }
                 assert_eq!(detail["implemented_by"], "sol");
                 assert_eq!(
-                    fixture
-                        .runtime
-                        .get_task_comments(&tasks[case].0)
+                    task::get_task_comments(&fixture.runtime, &tasks[case].0)
                         .unwrap()
                         .len(),
                     count,

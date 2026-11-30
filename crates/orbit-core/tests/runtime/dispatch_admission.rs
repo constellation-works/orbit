@@ -60,8 +60,8 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::application::contracts::DrainEntryPoint;
-use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::{DiskSample, HostResourceProbe, HostResourceSample};
 use orbit_engine::Dispatch;
@@ -279,7 +279,7 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
         None => {
             let name = format!(
                 "fixture-{}.txt",
-                runtime.list_task_metadata().unwrap().len()
+                task::list_task_metadata(runtime).unwrap().len()
             );
             std::fs::write(runtime.paths().repo_root.join(&name), "fixture\n").unwrap();
             vec![format!("file:{name}")]
@@ -442,7 +442,7 @@ fn doc_duties_mints_an_admissible_locking_context() {
     task::update_task_as_human(
         &runtime,
         &minted.id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -610,7 +610,7 @@ fn release(runtime: &OrbitRuntime, task_id: &str) {
         task::update_task_as_human(
             runtime,
             task_id,
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 status: Some(status),
                 execution_summary: Some("Fixture delivery finished.".into()),
                 ..Default::default()
@@ -1150,7 +1150,7 @@ fn an_expired_workspace_claim_stops_gating_dispatch() {
 /// intervention, including replay and the coupled-repair selector write.
 fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
     use chrono::Utc;
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     use orbit_core::runtime::context::ActorIdentity;
     use orbit_types::workflow::{
         REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, REVIEW_MANIFEST_ARTIFACT,
@@ -1249,7 +1249,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             None,
         )
         .unwrap();
-        let history_before = runtime.get_task_history(&task.id).unwrap();
+        let history_before = task::get_task_history(&runtime, &task.id).unwrap();
         let mut input = json!({
             "job_run_id": run.run_id,
             "completed_task_ids": [task.id],
@@ -1324,8 +1324,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
             assert_eq!(settled.is_ok(), verdict.passed(), "{settled:?}");
         }
         let certificate: ReviewCertificate = serde_json::from_slice(
-            &runtime
-                .get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)
+            &task::get_task_artifact(&runtime, &task.id, REVIEW_GATE_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -1345,7 +1344,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 vec![]
             }
         );
-        let manifest = runtime.get_task_artifact_manifest(&task.id).unwrap();
+        let manifest = task::get_task_artifact_manifest(&runtime, &task.id).unwrap();
         for (path, author) in [
             (REVIEW_MANIFEST_ARTIFACT, "system"),
             (REVIEW_GATE_ARTIFACT, "system"),
@@ -1361,8 +1360,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 "ORB-13916: {path} must retain its actual writer"
             );
             assert_eq!(
-                runtime
-                    .get_task_artifact(&task.id, path)
+                task::get_task_artifact(&runtime, &task.id, path)
                     .unwrap()
                     .unwrap()
                     .created_by
@@ -1370,7 +1368,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 Some(author)
             );
         }
-        let comments = runtime.get_task_comments(&task.id).unwrap();
+        let comments = task::get_task_comments(&runtime, &task.id).unwrap();
         assert_eq!(comments.len(), 2, "replay must not duplicate settlement");
         assert_eq!(comments[0].by, "codex");
         assert_eq!(
@@ -1381,7 +1379,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         // human creation history must survive without new human entries; a
         // repair outside the selectors records the semantic scope update and
         // the widening provenance, both attributed to the system.
-        let history = runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&runtime, &task.id).unwrap();
         assert_eq!(history[..history_before.len()], history_before[..]);
         let added = &history[history_before.len()..];
         let (settled, added) = added.split_last().expect("typed settlement row");
@@ -1436,7 +1434,7 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         }
         if repaired {
             assert_eq!(
-                runtime.get_task(&task.id).unwrap().context_files,
+                task::get_task(&runtime, &task.id).unwrap().context_files,
                 [
                     "file:src.txt",
                     "file:coupled.txt",
@@ -2588,7 +2586,7 @@ fn no_drain_task_is_excluded_automatically_but_ships_explicitly() {
     task::update_task_as_human(
         &runtime,
         &held.id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             tags: Some(Vec::new()),
             ..Default::default()
         },

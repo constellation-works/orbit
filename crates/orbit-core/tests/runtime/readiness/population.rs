@@ -5,7 +5,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -228,7 +228,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
         &["file:src/sibling.rs"],
     );
     // One listing records the envelope stamps a later process accepts.
-    runtime.list_tasks().unwrap();
+    task::list_tasks(&runtime).unwrap();
     drop(runtime);
 
     let runtime = OrbitRuntime::from_roots(&global, &workspace)
@@ -315,7 +315,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         &[],
         &["file:src/child.rs"],
     );
-    runtime.list_tasks().unwrap();
+    task::list_tasks(&runtime).unwrap();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )

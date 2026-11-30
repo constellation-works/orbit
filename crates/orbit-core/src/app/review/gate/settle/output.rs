@@ -145,8 +145,7 @@ fn apply_mutation_proposals(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(());
     };
-    let reviewed = runtime
-        .get_task_artifact(task_id, REVIEW_MANIFEST_ARTIFACT)?
+    let reviewed = task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())
         .filter(|manifest| manifest.attempt_id == certificate.attempt_id)
         .map(|manifest| manifest.mutation_proposals)
@@ -174,12 +173,12 @@ fn handoff_evidence(
         .first()
         .ok_or_else(|| OrbitError::Execution("review evidence names no task".to_string()))?;
     let reference = |path: &str| -> Result<Option<HandoffArtifactRef>, OrbitError> {
-        Ok(runtime
-            .get_task_artifact(task_id, path)?
-            .map(|artifact| HandoffArtifactRef {
+        Ok(
+            task::get_task_artifact(runtime, task_id, path)?.map(|artifact| HandoffArtifactRef {
                 path: path.to_string(),
                 sha256: sha256_hex(&artifact.content),
-            }))
+            }),
+        )
     };
     let certificate_ref = reference(REVIEW_GATE_ARTIFACT)?.ok_or_else(|| {
         OrbitError::Execution(format!(

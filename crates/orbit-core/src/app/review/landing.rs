@@ -21,6 +21,7 @@ use serde_json::json;
 
 use super::REVIEW_AUDIT;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Record the landing of a reviewed candidate. Missing evidence records an
 /// uncovered landing rather than failing the completion that already
@@ -95,7 +96,8 @@ fn certificate_for_head(
     request: &ReviewLandingRequest,
 ) -> Result<Option<ReviewCertificate>, OrbitError> {
     for task_id in &request.task_ids {
-        let Some(artifact) = runtime.get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)?
+        else {
             continue;
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {

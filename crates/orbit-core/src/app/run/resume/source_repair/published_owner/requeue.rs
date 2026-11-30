@@ -102,7 +102,7 @@ pub(crate) fn held_forge_observation_source(
     if !held_on_forge_observation(&source)
         || (source.run_id != bound && source.retry_source_run_id.as_deref() != Some(bound))
         || owner_source_identity_refusal(rt, &source, task)?.is_some()
-        || rt.get_task_history(&task.id)?.iter().any(|e| {
+        || task::get_task_history(rt, &task.id)?.iter().any(|e| {
             e.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT && e.at >= source.created_at
         })
     {
@@ -194,7 +194,7 @@ pub(crate) fn published_resume(
     {
         return Ok(None);
     }
-    let entries = rt.get_task_history(&task.id)?;
+    let entries = task::get_task_history(rt, &task.id)?;
     let mut records = entries
         .iter()
         .filter(|e| e.event == PRESERVED)
@@ -214,7 +214,7 @@ pub(crate) fn published_resume(
     if record.schema_version != 1
         || record.failure_handoff
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
-            &rt.get_task(&task.id)?,
+            &task::get_task(rt, &task.id)?,
             &entries,
             preserved_at,
             &record.task_digest,
@@ -270,7 +270,7 @@ pub(crate) fn failure_handoff_local_gate_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = rt.get_task_history(&task.id)?;
+            loaded_entries = task::get_task_history(rt, &task.id)?;
             &loaded_entries
         }
     };
@@ -335,7 +335,7 @@ pub(crate) fn preservation_to_append_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = rt.get_task_history(&task.id)?;
+            loaded_entries = task::get_task_history(rt, &task.id)?;
             &loaded_entries
         }
     };
@@ -399,7 +399,7 @@ pub(crate) fn unbound_publication_on_record_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = rt.get_task_history(&task.id)?;
+            loaded_entries = task::get_task_history(rt, &task.id)?;
             &loaded_entries
         }
     };
@@ -563,7 +563,7 @@ pub(crate) fn owner_source_identity_refusal_with(
                 .tasks()
                 .observe_task_execution_claims(&task.id)?
         } else {
-            rt.resolve_task_execution_claims(&task.id)?
+            task::resolve_task_execution_claims(rt, &task.id)?
         };
         if claims.is_empty() {
             return Ok(None);

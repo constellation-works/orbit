@@ -10,6 +10,7 @@ use orbit_types::record::{
 use crate::OrbitRuntime;
 use crate::app::notice::authority::NoticePoster;
 use crate::app::notice::{limit as limits, refuse};
+use crate::app::task;
 
 /// The shortest expiry a post may set.
 const MIN_EXPIRY_MINUTES: i64 = 5;
@@ -342,7 +343,7 @@ pub(super) fn validate_notice_post(
             // holds is refused, because this owner could not evaluate
             // linked-task closure without a cross-host read.
             use orbit_store::RegisteredTaskResolution;
-            let task = match rt.resolve_dependency_task(id) {
+            let task = match task::resolve_dependency_task(rt, id) {
                 Ok(RegisteredTaskResolution::Resolved(task)) => *task,
                 Ok(RegisteredTaskResolution::ForeignAuthority) => {
                     return Err(refuse(
@@ -363,8 +364,7 @@ pub(super) fn validate_notice_post(
             };
             Some(NoticeLinkedTask {
                 id: task.id.to_string(),
-                workspace_id: rt
-                    .registered_task_workspace(&task.id.to_string())
+                workspace_id: task::registered_task_workspace(rt, &task.id.to_string())
                     .ok()
                     .flatten()
                     .unwrap_or_else(|| rt.workspace_id().unwrap_or_default()),

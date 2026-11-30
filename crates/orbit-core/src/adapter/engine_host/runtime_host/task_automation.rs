@@ -9,9 +9,10 @@ use orbit_types::workflow::ReviewGateHistoryEvent;
 use orbit_types::workflow::handoff::FindingInvalidReport;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
-use crate::application::task::TaskRecords;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
+use crate::app::task::TaskRecords;
+use crate::app::task::{
     AnalyzedFinding, FindingEvidence, InvalidFinding, SYSTEM_ACTOR_LABEL, TaskAttributionInput,
     TaskUpdateParams, VerdictConfidence, VerdictSource, VerdictWrite, assemble_task_attribution,
 };
@@ -69,8 +70,8 @@ pub(super) fn apply_locked_task_automation_update(
             "task automation update body did not run under the task lock".to_string(),
         )
     })?;
-    runtime.record_resolves_side_effects(previous_status, &task);
-    runtime.close_task_prs_after_transition(previous_status, &task, landing_note.as_deref());
+    task::record_resolves_side_effects(runtime, previous_status, &task);
+    task::close_task_prs_after_transition(runtime, previous_status, &task, landing_note.as_deref());
     Ok(())
 }
 
@@ -80,7 +81,7 @@ fn apply_task_automation_update_under_lock(
     task_id: &str,
     update: TaskAutomationUpdate,
 ) -> Result<(Task, TaskStatus), OrbitError> {
-    let existing_task = runtime.get_task(task_id)?;
+    let existing_task = task::get_task(runtime, task_id)?;
     if update
         .expected_status
         .is_some_and(|expected| expected != existing_task.status)
@@ -126,7 +127,7 @@ fn apply_task_automation_update_under_lock(
             // Merge against the latest locked state. `external_refs` is a
             // wholesale replacement in the store, so a re-entrant writer that
             // landed a ref after the decision snapshot would otherwise be lost.
-            let mut refs = runtime.get_task(task_id)?.external_refs;
+            let mut refs = task::get_task(runtime, task_id)?.external_refs;
             for external_ref in update.external_refs.clone() {
                 push_external_ref_if_missing(&mut refs, external_ref);
             }
@@ -244,7 +245,8 @@ pub(super) fn apply_task_automation_update(
 }
 
 /// Record an implementer's verified `finding-invalid.json` report as the
-/// REJECTED finding verdict [`OrbitRuntime::reject_invalid_finding`] writes,
+/// REJECTED finding verdict
+/// [`reject_invalid_finding`](crate::app::task::reject_invalid_finding) writes,
 /// attributed to the run and its resolved crew. A claimed leaf cannot write
 /// the owner's task, and a verdict that did not record refuses the commit.
 pub(super) fn reject_invalid_finding(
@@ -282,7 +284,7 @@ pub(super) fn reject_invalid_finding(
         crew: crew.as_deref(),
         run_id: Some(&report.run_id),
     };
-    match runtime.reject_invalid_finding(&report.task_id, &finding)? {
+    match task::reject_invalid_finding(runtime, &report.task_id, &finding)? {
         VerdictWrite::Recorded(_) => Ok(()),
         VerdictWrite::Superseded { reason, detail } => Err(OrbitError::Execution(format!(
             "finding_invalid_unrecorded: {reason}: {detail}"

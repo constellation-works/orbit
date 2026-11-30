@@ -11,6 +11,7 @@ use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation}
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::sweep_filing::bounded_error;
 
 /// What one retention pass did. `observation_errors` are recorded and do not
@@ -63,7 +64,7 @@ pub(super) fn retain_branch_observations(
             "ci-branch-observations/{}.json",
             sha256_hex(content.as_bytes())
         );
-        match runtime.get_task_artifact(owner, &path) {
+        match task::get_task_artifact(runtime, owner, &path) {
             Ok(Some(_)) => {
                 attributed.push(attributed_entry(owner, failure, &path));
                 continue;
@@ -104,17 +105,20 @@ pub(super) fn retain_owner_receipt(
     content: String,
     comment: Option<String>,
 ) -> Result<BranchObservationOutcome, OrbitError> {
-    runtime.record_deferred_branch_observation(&DeferredBranchObservation {
-        schema_version: 1,
-        task_id: owner.to_string(),
-        run_id: run.get("run_id").cloned().unwrap_or(Value::Null),
-        job_id: run.get("job_id").cloned().unwrap_or(Value::Null),
-        artifact_path,
-        content,
-        claiming_run_id: None,
-        comment,
-        applied: false,
-    })
+    task::record_deferred_branch_observation(
+        runtime,
+        &DeferredBranchObservation {
+            schema_version: 1,
+            task_id: owner.to_string(),
+            run_id: run.get("run_id").cloned().unwrap_or(Value::Null),
+            job_id: run.get("job_id").cloned().unwrap_or(Value::Null),
+            artifact_path,
+            content,
+            claiming_run_id: None,
+            comment,
+            applied: false,
+        },
+    )
 }
 
 /// The `deferred_attribution` entry for a receipt a claim is holding.

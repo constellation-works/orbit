@@ -173,7 +173,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     assert_eq!(fs::read(git_dir.join("HEAD")).unwrap(), head);
     assert_eq!(fs::read(git_dir.join("index")).unwrap(), index);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Proposed
     );
 
@@ -222,9 +222,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     }));
     assert_eq!(recorded["pilots"][0]["status"], "held");
     assert!(
-        workspace
-            .runtime
-            .get_task_history(&task.id)
+        task::get_task_history(&workspace.runtime, &task.id)
             .unwrap()
             .iter()
             .all(|entry| { entry.event != "task_pilot_unresolved" })

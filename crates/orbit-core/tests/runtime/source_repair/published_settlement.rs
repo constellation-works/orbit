@@ -79,10 +79,10 @@ fn requeued_publisher() -> Fixture {
         "{failure}"
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     let recovery = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -108,12 +108,11 @@ fn requeued_publisher() -> Fixture {
     f.source.pid = None;
     published_owner::save_run(&f, &f.source);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|entry| { entry.event == "published_owner_requeued" })
@@ -177,11 +176,11 @@ fn final_recovery_publication_settles_through_both_entry_points() {
         assert_eq!(settled.base_branch, merge.base_branch);
         assert_eq!(settled.merge_commit, merge.merge_commit);
         assert_eq!(count(), before, "settlement starts no new execution");
-        let task = runtime.get_task(&f.task).unwrap();
+        let task = task::get_task(&runtime, &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Done);
         assert_eq!(task.github_pr_number(), Some("17"));
         assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
-        let history = runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&runtime, &f.task).unwrap();
         let entry = history
             .iter()
             .find(|entry| entry.event == orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT)
@@ -202,7 +201,7 @@ fn assert_refused(runtime: &OrbitRuntime, id: &str, case: &str) {
         "{case}"
     );
     assert_eq!(
-        runtime.get_task(id).unwrap().status,
+        task::get_task(runtime, id).unwrap().status,
         TaskStatus::Backlog,
         "{case}"
     );
@@ -321,7 +320,7 @@ fn changes_during_forge_lookup_refuse_the_settlement_write() {
         );
         let failure = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
         assert!(failure.to_string().contains(refusal), "{failure}");
-        assert_eq!(runtime.get_task(&f.task).unwrap().status, status);
+        assert_eq!(task::get_task(&runtime, &f.task).unwrap().status, status);
     }
 }
 

@@ -1,7 +1,7 @@
 //! Waiting-task diagnostics name the blockers without changing JSON records.
 
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use serde_json::json;

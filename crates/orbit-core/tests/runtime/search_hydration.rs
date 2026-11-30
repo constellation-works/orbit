@@ -6,7 +6,7 @@ use orbit_common::OrbitError;
 use orbit_common::test_env::{self, FixtureProgress};
 use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_store::contract::FrictionAddParams;
@@ -287,7 +287,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     // Negative control after the cold search: canonical reads still reject
     // these same bytes. If hydration takes that path, the ten-hit assertion
     // above fails, independently of the host's filesystem or CPU speed.
-    let error = runtime.get_task(&matching_ids[0]).unwrap_err();
+    let error = task::get_task(&runtime, &matching_ids[0]).unwrap_err();
     assert!(
         matches!(&error, OrbitError::TaskBundleCorrupt { reason, .. }
             if reason.contains("artifact manifest sha256 mismatch")),

@@ -26,6 +26,7 @@ use orbit_types::task::{
 use orbit_types::workflow::FailureActivityCheckpoint;
 
 use super::*;
+use crate::app::task;
 
 /// The failure-handoff decisions that keep a pipeline-published PR open.
 const KEPT_PUBLICATION_DECISIONS: [&str; 2] =
@@ -58,7 +59,7 @@ pub(crate) fn escalated_publication_local_gate_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = rt.get_task_history(&task.id)?;
+            loaded_entries = task::get_task_history(rt, &task.id)?;
             &loaded_entries
         }
     };
@@ -82,9 +83,9 @@ pub(crate) fn escalated_publication_local_gate_with(
         validate_failure_handoff_receipt(receipt, &source_id, task)?;
     } else {
         let stored = if observational {
-            rt.observe_task(&task.id)?
+            task::observe_task(rt, &task.id)?
         } else {
-            rt.get_task(&task.id)?
+            task::get_task(rt, &task.id)?
         };
         if stored.spec_digest() != task.spec_digest()
             || entries.iter().any(|entry| {

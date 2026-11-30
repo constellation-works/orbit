@@ -1,6 +1,7 @@
 //! A shared boundary holder deterministically outlasts pilot admission.
 
 use orbit_common::fs::io::{FileLockOptions, with_shared_file_lock_options};
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
@@ -230,8 +231,8 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");
-    assert_eq!(workspace.runtime.get_task(&held.id).unwrap(), held);
-    assert_eq!(workspace.runtime.get_task(&free.id).unwrap(), free);
+    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
+    assert_eq!(task::get_task(&workspace.runtime, &free.id).unwrap(), free);
 
     // The state scheduler must observe the held member afresh, rather than
     // certifying a missing assessment as a permanent failure at this material.

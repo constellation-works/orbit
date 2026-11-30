@@ -3,7 +3,7 @@
 //! runtime as the CLI makes it, is another process's write to the server.
 
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{ActivityCrewDraw, FINAL_RECOVERY_CREWS_KEY, PipelineState};

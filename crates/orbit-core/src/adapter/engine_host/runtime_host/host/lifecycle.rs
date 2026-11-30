@@ -123,7 +123,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        OrbitRuntime::get_task(self.runtime, task_id)
+        task::get_task(self.runtime, task_id)
     }
 
     fn get_task_artifact(
@@ -131,7 +131,7 @@ impl RunLifecycle for EngineHost<'_> {
         task_id: &str,
         path: &str,
     ) -> Result<Option<orbit_types::task::TaskArtifact>, OrbitError> {
-        self.runtime.get_task_artifact_inline(task_id, path)
+        task::get_task_artifact_inline(self.runtime, task_id, path)
     }
 
     fn observe_task_artifact(
@@ -143,7 +143,7 @@ impl RunLifecycle for EngineHost<'_> {
         // behind every admission waiting on the partition. One queued behind
         // dashboard reads stalled a PR completion's CI poll for 62 s.
         orbit_store::TaskCommitBoundary::observe_for_status(|| {
-            self.runtime.get_task_artifact_inline(task_id, path)
+            task::get_task_artifact_inline(self.runtime, task_id, path)
         })
     }
 
@@ -151,26 +151,26 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         task_id: &str,
     ) -> Result<Vec<orbit_types::task::TaskArtifact>, OrbitError> {
-        OrbitRuntime::get_task_artifacts(self.runtime, task_id)
+        task::get_task_artifacts(self.runtime, task_id)
     }
 
     fn get_task_comments(&self, task_id: &str) -> Result<Vec<TaskComment>, OrbitError> {
-        OrbitRuntime::get_task_comments(self.runtime, task_id)
+        task::get_task_comments(self.runtime, task_id)
     }
 
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        OrbitRuntime::get_task_history(self.runtime, task_id)
+        task::get_task_history(self.runtime, task_id)
     }
 
     fn get_dependency_task(&self, task_id: &str) -> Result<Option<Task>, OrbitError> {
-        OrbitRuntime::get_dependency_task(self.runtime, task_id)
+        task::get_dependency_task(self.runtime, task_id)
     }
 
     fn get_dependency_history(
         &self,
         task_id: &str,
     ) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
-        OrbitRuntime::get_dependency_history(self.runtime, task_id)
+        task::get_dependency_history(self.runtime, task_id)
     }
 
     fn list_tasks_filtered(
@@ -182,7 +182,7 @@ impl RunLifecycle for EngineHost<'_> {
         external_ref: Option<&ExternalRef>,
         has_external_ref_system: Option<&str>,
     ) -> Result<Vec<Task>, OrbitError> {
-        OrbitRuntime::list_tasks_filtered(
+        task::list_tasks_filtered(
             self.runtime,
             status,
             priority,
@@ -194,7 +194,7 @@ impl RunLifecycle for EngineHost<'_> {
     }
 
     fn list_run_tasks(&self, run_id: &str) -> Result<Vec<Task>, OrbitError> {
-        OrbitRuntime::list_run_tasks(self.runtime, run_id)
+        task::list_run_tasks(self.runtime, run_id)
     }
 
     fn start_task(

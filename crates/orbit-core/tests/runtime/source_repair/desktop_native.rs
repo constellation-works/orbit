@@ -66,7 +66,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
     assert_eq!(single.reviewed_head.as_deref(), Some(f.head.as_str()));
     let accepted = write(&f, request(&f, &single, "single-reference-review")).unwrap();
     assert_eq!(accepted.snapshot.task.status, TaskStatus::Review);
-    let prior = f.runtime.get_task(&f.task).unwrap();
+    let prior = task::get_task(&f.runtime, &f.task).unwrap();
     let prior_state = serde_json::to_value(
         orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
     )
@@ -84,7 +84,7 @@ fn desktop_reviews_current_native_publication_after_discard() {
     )
     .unwrap();
     publication_number(&mut f, false, false, true, "18", true);
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(task.external_refs.len(), prior.external_refs.len() + 1);
     assert_eq!(
         &task.external_refs[..prior.external_refs.len()],
@@ -286,7 +286,7 @@ fn desktop_reviews_canonical_mixed_case_publication() {
     )
     .unwrap();
     publication_at(&mut f, false, false, true, "18", true, SLUG);
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(task.external_refs.len(), 2, "{:?}", task.external_refs);
     let observed = snapshot(&f);
     assert_eq!(
@@ -373,7 +373,7 @@ fn same_pr_task_link_uses_authenticated_target() {
         "{initial}"
     );
     assert!(initial.contains("Missing required section"), "{initial}");
-    let refs = f.runtime.get_task(&f.task).unwrap().external_refs;
+    let refs = task::get_task(&f.runtime, &f.task).unwrap().external_refs;
     task::update_task_with_identity(&f.runtime, &f.task, task::TaskUpdateParams {
         description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
         upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text("pr-sections.json", r#"{"sections":{"Rollback":"Revert this bounded change."}}"#)],
@@ -404,7 +404,10 @@ fn same_pr_task_link_uses_authenticated_target() {
         !refreshed.contains("https://github.com/owner/repository/pull/12"),
         "{refreshed}"
     );
-    assert_eq!(f.runtime.get_task(&f.task).unwrap().external_refs, refs);
+    assert_eq!(
+        task::get_task(&f.runtime, &f.task).unwrap().external_refs,
+        refs
+    );
     let calls = std::fs::read_to_string(f._root.path().join("gh-calls")).unwrap();
     assert!(calls.contains("pr edit 17 --body"), "{calls}");
     assert!(calls.contains("pr ready 17"), "{calls}");

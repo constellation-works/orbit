@@ -9,7 +9,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::agent::{AgentFacts, AgentQuery, AgentRole, Owner, Problem, agent_scorecard};
 use orbit_core::app::task;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,

@@ -9,6 +9,7 @@ use orbit_types::task::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// The page size of a listing that includes a closed state when the caller
 /// names none.
@@ -405,7 +406,7 @@ fn scan_decision_projections(
     // terminal tasks. Only clean, closed projections can skip a read.
     let use_cache = task_id.is_none() && !rt.stored().task().held_by_owner();
     let stamps = if use_cache {
-        rt.task_bundle_stamps(&ids)
+        task::task_bundle_stamps(rt, &ids)
     } else {
         Default::default()
     };
@@ -454,10 +455,8 @@ fn scan_decision_projections(
             None => {
                 let read = super::query::get_task_decision_requests_for_scan(rt, &id);
                 let (requests, observed_at) = if tolerate_corrupt {
-                    let Some(requests) = crate::application::task::task_bundle_scan_result(
-                        read,
-                        &mut listing.warnings,
-                    )?
+                    let Some(requests) =
+                        crate::app::task::task_bundle_scan_result(read, &mut listing.warnings)?
                     else {
                         continue;
                     };
@@ -512,8 +511,7 @@ fn decision_scan_task_ids(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> 
             return Ok(ids);
         }
     }
-    Ok(rt
-        .list_task_metadata()?
+    Ok(task::list_task_metadata(rt)?
         .into_iter()
         .map(|task| task.id)
         .collect())

@@ -65,7 +65,7 @@ use crate::app::task::pilot::{
     classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
     promote_reusable_assessment, unresolved_pilot_run_id,
 };
-use crate::application::task::{TaskAutomationPort, TaskListFilter, metadata_task};
+use crate::app::task::{TaskAutomationPort, TaskListFilter, metadata_task};
 use crate::runtime::engine::crew::normalized_task_crew;
 
 pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed_approvals};
@@ -111,18 +111,18 @@ impl ApprovalSnapshot {
 
 /// The workspace's `proposed` tasks, as envelope metadata.
 pub(super) fn proposed_tasks(runtime: &OrbitRuntime) -> Result<Vec<Task>, OrbitError> {
-    Ok(runtime
-        .task_candidates(
-            &TaskListFilter {
-                statuses: Some(vec![TaskStatus::Proposed]),
-                ..TaskListFilter::default()
-            },
-            usize::MAX,
-        )?
-        .items
-        .into_iter()
-        .map(metadata_task)
-        .collect())
+    Ok(task::task_candidates(
+        runtime,
+        &TaskListFilter {
+            statuses: Some(vec![TaskStatus::Proposed]),
+            ..TaskListFilter::default()
+        },
+        usize::MAX,
+    )?
+    .items
+    .into_iter()
+    .map(metadata_task)
+    .collect())
 }
 
 /// Classify the workspace's `proposed` tasks against the drain's task-pilot
@@ -221,7 +221,7 @@ pub(super) fn approval_snapshot(
             snapshot.held.push(held(reason, None, Vec::new()));
             continue;
         }
-        let history = runtime.get_task_history(&task.id)?;
+        let history = task::get_task_history(runtime, &task.id)?;
         let latest = history
             .iter()
             .rev()
@@ -235,7 +235,7 @@ pub(super) fn approval_snapshot(
                     runtime,
                     &task,
                     &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
-                    &|id: &str| runtime.warning_prerequisite_is_done(id),
+                    &|id: &str| task::warning_prerequisite_is_done(runtime, id),
                 )
             } else {
                 Vec::new()
@@ -304,7 +304,7 @@ pub(super) fn approval_snapshot(
                             runtime,
                             &task,
                             &crate::app::task::pilot::get_task_pilot_comments(runtime, &task.id)?,
-                            &|id: &str| runtime.warning_prerequisite_is_done(id),
+                            &|id: &str| task::warning_prerequisite_is_done(runtime, id),
                         )
                     } else {
                         Vec::new()

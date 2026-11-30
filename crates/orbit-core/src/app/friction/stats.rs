@@ -4,6 +4,7 @@ use orbit_common::OrbitError;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
     // One span per workspace-wide computation, so a fixture can count them.
@@ -18,9 +19,9 @@ pub(super) fn stats(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
     // workspace index. Dashboard list and stats polls hit that window on
     // every in-flight commit. A worker still reads through its owner.
     let tasks = if runtime.stored().task().held_by_owner() {
-        runtime.list_task_metadata()?
+        task::list_task_metadata(runtime)?
     } else {
-        runtime.observe_task_metadata()?
+        task::observe_task_metadata(runtime)?
     };
     crate::runtime::stored::friction::store_for(runtime)?.stats(&tasks)
 }

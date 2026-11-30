@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::task;
-use crate::application::task::TaskNoticePort;
+use crate::app::task::TaskNoticePort;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -50,8 +50,8 @@ pub(crate) fn transition_task_to_backlog_with_identity(
     agent: Option<String>,
     model: Option<String>,
 ) -> Result<Task, OrbitError> {
-    rt.with_task_write_locked(id, || {
-        let task = rt.get_task(id)?;
+    task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
         if task.status == TaskStatus::Proposed {
             ensure_status_change_not_run_owned(rt, id, RunOwnershipRecovery::WaitOrAskOperator)?;
             approve_task_with_identity(rt, id, note, comment, agent, model)
@@ -207,8 +207,8 @@ pub(crate) fn guard_open_approval_decision(
         && let Some(request) = task::task_decision_requests_in(
             rt,
             task,
-            &rt.get_task_history(&task.id)?,
-            &rt.get_task_comments(&task.id)?,
+            &task::get_task_history(rt, &task.id)?,
+            &task::get_task_comments(rt, &task.id)?,
             chrono::Utc::now(),
         )?
         .into_iter()
@@ -274,13 +274,13 @@ pub(crate) fn run_deferred_approval_effects(rt: &OrbitRuntime, effects: Deferred
     } = effects;
     match task.status {
         TaskStatus::Done => {
-            rt.record_resolves_side_effects(previous, &task);
-            rt.close_task_prs_after_transition(previous, &task, note.as_deref());
+            task::record_resolves_side_effects(rt, previous, &task);
+            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
         }
         TaskStatus::Rejected => {
             crate::app::port::TaskNotice(rt)
                 .close_resident_status_line_for_ended_mandate(task.id.as_str());
-            rt.close_task_prs_after_transition(previous, &task, note.as_deref());
+            task::close_task_prs_after_transition(rt, previous, &task, note.as_deref());
         }
         _ => {}
     }
@@ -323,8 +323,8 @@ fn approve_task_deferring_effects(
         canonical_model.as_deref(),
     )?;
     let append_comments = build_task_comments(comment, effective_label.as_str())?;
-    let result = rt.with_task_write_locked(id, || {
-        let task = rt.get_task(id)?;
+    let result = task::with_task_write_locked(rt, id, || {
+        let task = task::get_task(rt, id)?;
         #[cfg(test)]
         super::reject::apply_transition_read_hook(rt, id)?;
         if guard_open_decision {

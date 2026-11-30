@@ -9,7 +9,8 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
-use orbit_core::application::task::BASELINE_HOLD_REFRESH_JOB;
+use orbit_core::app::task;
+use orbit_core::app::task::BASELINE_HOLD_REFRESH_JOB;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRunState;
@@ -389,9 +390,7 @@ fn refresh_runs(fixture: &Fixture) -> Vec<String> {
 
 /// Every verdict recorded on the task since its hold, oldest first.
 fn verdicts(fixture: &Fixture) -> Vec<Value> {
-    fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "baseline_red_hold_verdict")
@@ -530,7 +529,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
     move_base(&fixture, "echo 'test suite::other ... FAILED'\nexit 1\n");
     let deadline = || Instant::now() + Duration::from_secs(60);
 
-    let first = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let first = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(first.unchecked, vec![fixture.task_id.clone()], "{first:?}");
     let run_id = first.dispatched.clone().expect("a refresh run");
     assert_eq!(base_check_runs(&fixture), 0, "the tick ran the command");
@@ -547,7 +546,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
 
     // The tip's result is recorded now: the tick judges it the same way,
     // records nothing new and starts no run.
-    let next = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let next = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert!(next.unchecked.is_empty(), "{next:?}");
     assert_eq!(next.dispatched, None, "{next:?}");
     assert!(
@@ -567,10 +566,10 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     move_base(&fixture, "exit 127\n");
     let deadline = || Instant::now() + Duration::from_secs(60);
 
-    let first = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let first = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(first.unchecked, vec![fixture.task_id.clone()], "{first:?}");
     let first_run = first.dispatched.expect("an unattempted tip gets a refresh");
-    let live = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let live = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(live.dispatched, None, "one refresh at a time: {live:?}");
     execute(&fixture, &workers, &first_run);
     assert_eq!(base_check_runs(&fixture), 1);
@@ -579,7 +578,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     assert_eq!(recorded[0]["lifted"], false, "inconclusive keeps the hold");
 
     for _ in 0..3 {
-        let next = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+        let next = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
         assert!(
             next.unchecked.is_empty(),
             "attempt already recorded: {next:?}"
@@ -587,7 +586,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
         assert_eq!(next.dispatched, None, "inconclusive back-off: {next:?}");
     }
     // A refresh submitted for another hold must respect the same back-off.
-    fixture.runtime.refresh_baseline_holds(None).unwrap();
+    task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     assert_eq!(base_check_runs(&fixture), 1);
     assert_eq!(refresh_runs(&fixture), vec![first_run]);
     assert_eq!(verdicts(&fixture), recorded);
@@ -601,7 +600,7 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     let mut attempt: Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
     attempt["recorded_at"] = serde_json::to_value(Utc::now() - chrono::Duration::days(1)).unwrap();
     std::fs::write(&marker, serde_json::to_vec(&attempt).unwrap()).unwrap();
-    let expired = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let expired = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(
         expired.unchecked,
         vec![fixture.task_id.clone()],
@@ -613,13 +612,13 @@ fn an_inconclusive_tip_waits_for_backoff_or_a_new_tip_before_another_refresh() {
     execute(&fixture, &workers, &retry);
     assert_eq!(base_check_runs(&fixture), 2);
     assert_eq!(verdicts(&fixture), recorded, "the verdict stays unchanged");
-    let after_retry = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let after_retry = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     assert_eq!(after_retry.dispatched, None, "retry renews back-off");
     assert_eq!(refresh_runs(&fixture).len(), 2);
 
     // A different tip bypasses the recent inconclusive marker immediately.
     move_base(&fixture, "exit 0\n");
-    let moved = fixture.runtime.run_baseline_hold_tick(deadline()).unwrap();
+    let moved = task::run_baseline_hold_tick(&fixture.runtime, deadline()).unwrap();
     let new_tip = moved.dispatched.expect("a new tip is checked immediately");
     execute(&fixture, &workers, &new_tip);
     assert_eq!(base_check_runs(&fixture), 3);

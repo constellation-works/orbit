@@ -14,6 +14,7 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::review::automation_error;
+use crate::app::task;
 
 use super::super::context::GateContext;
 
@@ -40,10 +41,12 @@ impl Judgement {
         let mut revisions = Vec::new();
         let mut stale = false;
         for task_id in &context.task_ids {
-            let Some(artifact) = runtime.get_task_artifact(task_id, REVIEW_REPORT_ARTIFACT)? else {
+            let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_REPORT_ARTIFACT)?
+            else {
                 continue;
             };
-            let history = runtime.get_task_artifact(task_id, REVIEW_REPORT_HISTORY_ARTIFACT)?;
+            let history =
+                task::get_task_artifact(runtime, task_id, REVIEW_REPORT_HISTORY_ARTIFACT)?;
             let initial = match retained_revisions(task_id, history, attempt, &artifact.content) {
                 Ok((kept, initial)) => {
                     revisions.extend(kept);
@@ -51,7 +54,7 @@ impl Judgement {
                 }
                 Err(reason) => return Ok(incomplete(&reason)),
             };
-            let manifest = runtime.get_task_artifact_manifest(task_id)?;
+            let manifest = task::get_task_artifact_manifest(runtime, task_id)?;
             if manifest
                 .iter()
                 .find(|file| file.path == REVIEW_REPORT_ARTIFACT)

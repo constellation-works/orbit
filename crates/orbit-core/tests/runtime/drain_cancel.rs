@@ -4,7 +4,7 @@ use chrono::Utc;
 use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::app::run::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -124,7 +124,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
                 JobRunState::Cancelled
             );
         }
-        let task = runtime.get_task(&task.id).unwrap();
+        let task = task::get_task(&runtime, &task.id).unwrap();
         assert_eq!(
             task.status, expected,
             "forced cancellation must honor the task policy"

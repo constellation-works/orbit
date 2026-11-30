@@ -237,12 +237,10 @@ fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState)
         TaskReservationReleaseReason::RunTerminal,
     )
     .unwrap();
-    let blocked = workspace.runtime.get_task(&review.review).unwrap();
+    let blocked = task::get_task(&workspace.runtime, &review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(
-        workspace
-            .runtime
-            .get_task_history(&review.review)
+        task::get_task_history(&workspace.runtime, &review.review)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "workflow_run_failed"),
@@ -285,7 +283,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
-    let review = workspace.runtime.get_task(&incomplete.review).unwrap();
+    let review = task::get_task(&workspace.runtime, &incomplete.review).unwrap();
 
     // Settlement claims attempt 2 over the same frozen batch.
     let settled = evaluate_auto_task(
@@ -331,7 +329,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     task::update_task_as_human(
         &workspace.runtime,
         &second_task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         },
@@ -414,7 +412,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
             )
             .unwrap();
     }
-    let history = workspace.runtime.get_task_history(&review.review).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &review.review).unwrap();
     assert_eq!(
         history
             .iter()

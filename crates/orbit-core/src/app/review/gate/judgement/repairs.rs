@@ -11,6 +11,7 @@ use orbit_types::task::{ContextWideningStep, Task};
 use orbit_types::workflow::{CommitIdentity, FindingDisposition, ReviewAttempt, ReviewerIdentity};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 use super::super::context::GateContext;
 
@@ -129,7 +130,8 @@ impl Judgement {
             }
             return Ok(());
         }
-        let widened = runtime.widen_context_files_for_paths(
+        let widened = task::widen_context_files_for_paths(
+            runtime,
             &task_id,
             &context.run_id,
             ContextWideningStep::Review,
@@ -139,7 +141,7 @@ impl Judgement {
         if widened.is_empty() {
             return Ok(());
         }
-        context.tasks[0] = runtime.get_task(&task_id)?;
+        context.tasks[0] = task::get_task(runtime, &task_id)?;
         context.refresh_task_digests()?;
         self.task_meaning_digest = context.task_digests.1.clone();
         self.selectors_widened = widened;

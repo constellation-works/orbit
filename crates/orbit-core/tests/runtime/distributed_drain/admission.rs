@@ -1,8 +1,8 @@
 //! Pull admission: cancel-state reads, owner negotiation, the failure breaker, the crew window, `os:` tag routing, host throttling and local/claim exclusion.
 
 use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::application::contracts::DrainEntryPoint;
-use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::pending_pull_settlements;
@@ -165,7 +165,7 @@ fn pull_admission_preserves_execution_machine_name() {
         assert_eq!(leaf.executed_on, Some(location.clone()));
         let task = pair.owner_task(&pair.tasks[0]);
         assert_eq!(task["job_run_machine"], json!(location));
-        let history = pair.wire.owner.get_task_history(&pair.tasks[0]).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, &pair.tasks[0]).unwrap();
         let pulled = history
             .iter()
             .find(|entry| entry.event == "pulled_by")
@@ -1860,7 +1860,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
     .unwrap();
     git(repo, &["add", "Makefile"]);
     git(repo, &["commit", "-q", "-m", "still red"]);
-    let refresh = pair.wire.owner.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&pair.wire.owner, None).unwrap();
     assert_eq!(refresh.held, vec![task.clone()], "{refresh:?}");
     let moved_red = pair.pass(&drain);
     assert_eq!(
@@ -1878,7 +1878,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
         "admission waits for the tick's verdict on the green tip: {unchecked}"
     );
     assert_eq!(pair.leaf_runs(), leaves);
-    let refresh = pair.wire.owner.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&pair.wire.owner, None).unwrap();
     assert_eq!(refresh.lifted, vec![task.clone()], "{refresh:?}");
     let next = pair.queued_leaf(&drain, 1);
     assert_eq!(
@@ -2449,7 +2449,7 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
         "task-pilot".into(),
     );
     assert_eq!(
-        owner.get_task_comments(&malformed).unwrap().len(),
+        task::get_task_comments(owner, &malformed).unwrap().len(),
         1,
         "the malformed receipt must be recorded"
     );
@@ -2748,7 +2748,7 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
     // The workspace-local read the claim used before cannot see it; the
     // owner-qualified dependency lookup can.
     assert!(
-        owner_a.get_task(&prerequisite).is_err(),
+        task::get_task(&owner_a, &prerequisite).is_err(),
         "the prerequisite is not in the dependent's workspace"
     );
     let resolved = RunLifecycle::get_dependency_task(
@@ -3101,7 +3101,7 @@ fn a_perf_claim_in_one_workspace_blocks_another_workspaces_perf_pull_on_the_same
         "must not grant overlapping perf claim on {FOLLOWER}: {pull_idle}"
     );
     assert_eq!(
-        owner_b.get_task(&waiting_b).unwrap().status,
+        task::get_task(&owner_b, &waiting_b).unwrap().status,
         TaskStatus::Backlog
     );
 

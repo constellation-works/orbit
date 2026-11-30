@@ -27,9 +27,9 @@ use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_adm
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ProviderLimit;
+use crate::app::task::TaskRecords;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::application::contracts::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
-use crate::application::task::TaskRecords;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
 
@@ -91,8 +91,7 @@ pub(super) fn task_crew_has_admitted_delivery(
         task.status,
         TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Someday
     ) || task.job_run_id.is_some()
-        || rt
-            .inspect_task_execution_claims(&task.id)?
+        || task::inspect_task_execution_claims(rt, &task.id)?
             .iter()
             .any(|inspection| inspection.claim.phase.protects_footprint())
     {
@@ -283,7 +282,7 @@ fn capture_auto_task_selection(
     task_id: &str,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<Option<AdmissionTaskWrites>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let writes = capture_task_crew_selection(rt, input, &task, random)?;
     // A claimed leaf's task lives in its owner's store: the owner writes
     // its crew back when the leaf settles.
@@ -584,8 +583,11 @@ fn persist_provider_limit_reassignment(
     else {
         return Ok(false);
     };
-    let pool =
-        reresolve_auto_candidates(rt, pool, &task_auto_effort_subject(&rt.get_task(task_id)?))?;
+    let pool = reresolve_auto_candidates(
+        rt,
+        pool,
+        &task_auto_effort_subject(&task::get_task(rt, task_id)?),
+    )?;
     let Some(replacement_candidate) = pool
         .iter()
         .find(|candidate| candidate.weight > 0 && candidate.crew.name == replacement)
@@ -607,7 +609,7 @@ fn persist_provider_limit_reassignment(
     );
     let mut recorded = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         if current.crew.as_deref() != Some(plan.original.as_str())
             || !matches!(current.status, TaskStatus::Backlog | TaskStatus::Proposed)
             || !auto_task_minted(&current.tags)
@@ -616,7 +618,7 @@ fn persist_provider_limit_reassignment(
         {
             return Ok(());
         }
-        match rt.inspect_task_execution_claims(task_id) {
+        match task::inspect_task_execution_claims(rt, task_id) {
             Ok(claims)
                 if claims
                     .iter()
@@ -748,7 +750,7 @@ fn persist_usage_pressure_redraw(
 ) -> Result<(), OrbitError> {
     let now = chrono::Utc::now();
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         if current.crew.as_deref() != Some(original)
             || task_crew_source(rt, &current)?.as_ref() != Some(source)
         {

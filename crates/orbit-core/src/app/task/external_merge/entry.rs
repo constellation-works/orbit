@@ -10,8 +10,8 @@ use super::persistence::{write_settlement, write_settlement_as};
 use super::{candidate, refusal};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskWorkspaceAutoPort;
-use crate::application::task::{TaskJobPort, TaskListFilter};
+use crate::app::task::TaskWorkspaceAutoPort;
+use crate::app::task::{TaskJobPort, TaskListFilter};
 
 /// Settle every task whose delivery PR is among the forge's most recently
 /// merged ones (the owner pass; see the module docs). One task that cannot
@@ -79,7 +79,7 @@ pub(crate) fn settle_externally_merged_task_as(
 ) -> Result<ExternalMergeSettlement, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     let candidate =
         settlement_candidate(rt, task, &carried).map_err(|reason| refusal::refused(id, &reason))?;
 
@@ -122,10 +122,8 @@ pub(super) fn backlog_delivery(
         return Ok(BacklogDelivery::OwnerPublication(number));
     }
     if let Some(receipt) = task::handoff_receipt(rt, task)?
-        && task::current_run_requeue_stands(task, &rt.get_task_history(&task.id)?)
-        && rt
-            .get_task(&task.id)?
-            .spec_digest_matches(&receipt.task_spec_digest)
+        && task::current_run_requeue_stands(task, &task::get_task_history(rt, &task.id)?)
+        && task::get_task(rt, &task.id)?.spec_digest_matches(&receipt.task_spec_digest)
         && let Ok(number) = receipt.pull_request.parse()
     {
         return Ok(BacklogDelivery::FailureHandoff(number));

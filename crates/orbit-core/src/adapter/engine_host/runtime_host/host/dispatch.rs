@@ -20,6 +20,7 @@ use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::{cli_executor, dispatch, sandbox, task_context};
 use crate::adapter::engine_host::runtime_host::{agent, invocation, recovery};
 use crate::app::resident;
+use crate::app::task;
 
 impl Dispatch for EngineHost<'_> {
     fn run_script_step(
@@ -160,8 +161,7 @@ impl Dispatch for EngineHost<'_> {
         task_id: &str,
         candidate_source: Option<&str>,
     ) -> Result<SteeringGateReading, OrbitError> {
-        self.runtime
-            .steering_gate_reading(run_id, task_id, candidate_source)
+        task::steering_gate_reading(self.runtime, run_id, task_id, candidate_source)
     }
 
     fn admit_steering_round(
@@ -171,13 +171,7 @@ impl Dispatch for EngineHost<'_> {
         outstanding: &[CommentLogMark],
         candidate_source: Option<&str>,
     ) -> Result<SteeringRoundAdmission, OrbitError> {
-        OrbitRuntime::admit_steering_round(
-            self.runtime,
-            run_id,
-            task_id,
-            outstanding,
-            candidate_source,
-        )
+        task::admit_steering_round(self.runtime, run_id, task_id, outstanding, candidate_source)
     }
 
     fn run_deferral_probe(

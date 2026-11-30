@@ -10,7 +10,8 @@ use orbit_types::task::{TaskComplexity, TaskPriority, TaskType};
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use super::readout::ExperimentReadout;
 use crate::OrbitRuntime;
-use crate::application::task::ProposedTaskInput;
+use crate::app::task;
+use crate::app::task::ProposedTaskInput;
 
 /// `bounded_text` refuses a description longer than this.
 const DESCRIPTION_LIMIT: usize = 32_768;
@@ -67,7 +68,7 @@ pub(super) fn file_experiment_promotion(
         priority: TaskPriority::Medium,
         task_type: Some(TaskType::Feature),
     };
-    match rt.create_proposed_task(input) {
+    match task::create_proposed_task(rt, input) {
         Err(OrbitError::InvalidInput(message)) if message == "action key input changed" => {
             Err(OrbitError::InvalidInput(format!(
                 "experiment `{}` already has a promotion task for a different conclusion. Conclude again with the same arm and the same readout verdict, or remove that proposed task before choosing another",

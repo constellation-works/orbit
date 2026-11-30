@@ -7,6 +7,7 @@
 //! holds again with the same code on the same head stops at a ceiling and is
 //! then reported under its hold code.
 
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField};
@@ -17,8 +18,7 @@ use super::*;
 const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
 
 fn out_of_run_records(fx: &Fixture, task: &str) -> Vec<Value> {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -107,7 +107,7 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
         assert_eq!(records[0]["hold_code"], *code);
         assert_eq!(records[0]["resumed_run_id"], retries[0].run_id);
         assert_eq!(
-            fx.runtime.get_task(&leaf.task).unwrap().status,
+            task::get_task(&fx.runtime, &leaf.task).unwrap().status,
             TaskStatus::Review
         );
     }
@@ -277,7 +277,7 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["hold_code"], code);
     assert_eq!(
-        fx.runtime.get_task(&leaf.task).unwrap().status,
+        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(

@@ -532,7 +532,7 @@ fn operator_handoff_audit_never_contains_unbounded_or_invalid_reason_or_key() {
 
 #[test]
 fn handoff_approval_respects_open_revision_decisions() {
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
     use orbit_types::task::{
         DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskHistoryEntry,
@@ -580,7 +580,7 @@ fn handoff_approval_respects_open_revision_decisions() {
                         },
                     )
                     .unwrap();
-                let task = runtime.get_task(&task.id).unwrap();
+                let task = task::get_task(runtime, &task.id).unwrap();
                 let request = DecisionRequest::new(
                     task.id.clone(),
                     DecisionGate::AgentRequest,
@@ -705,11 +705,13 @@ fn handoff_approval_respects_open_revision_decisions() {
                     }
                 }
                 let before_task =
-                    serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap();
+                    serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap();
                 let before_history =
-                    serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap();
+                    serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
+                        .unwrap();
                 let before_comments =
-                    serde_json::to_value(runtime.get_task_comments(&task.id).unwrap()).unwrap();
+                    serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
+                        .unwrap();
                 let server = fixture.server(true);
                 let uri =
                     "/api/distributed/handoffs/handoff-fixture/approve?workspace=ws_http_fixture";
@@ -737,15 +739,17 @@ fn handoff_approval_respects_open_revision_decisions() {
                     );
                     assert_eq!(
                         before_task,
-                        serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap()
+                        serde_json::to_value(task::get_task(runtime, &task.id).unwrap()).unwrap()
                     );
                     assert_eq!(
                         before_history,
-                        serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap()
+                        serde_json::to_value(task::get_task_history(runtime, &task.id).unwrap())
+                            .unwrap()
                     );
                     assert_eq!(
                         before_comments,
-                        serde_json::to_value(runtime.get_task_comments(&task.id).unwrap()).unwrap()
+                        serde_json::to_value(task::get_task_comments(runtime, &task.id).unwrap())
+                            .unwrap()
                     );
                     assert_eq!(count_authorizations(), 0);
                     continue;

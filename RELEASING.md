@@ -79,7 +79,7 @@ Archiving happens only on a **major** release, so not before `1.0.0`. Until then
 On a major release:
 
 - Move the released `## <X.Y.Z>` sections byte-for-byte into `docs/changelogs/`. Don't edit old bullets or stale task IDs. `## Unreleased` never moves.
-- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/application/task/paths.rs` depend on that path.
+- Keep `CHANGELOG.md` at the repo root under the same name. `scripts/check-changelog-style.sh` and the convention-file allowlist in `crates/orbit-core/src/app/task/paths.rs` depend on that path.
 - Start the live file fresh with the new version's section and a blank `## Unreleased`.
 - Link the two locations both ways.
 

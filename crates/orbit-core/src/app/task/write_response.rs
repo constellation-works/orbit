@@ -27,7 +27,7 @@
 //!
 //! Writes never carry the show-only `block`, `next_step`,
 //! `final_recovery` or `owed_criteria` guidance: those stay on
-//! [`crate::application::task::task_show_json`].
+//! [`crate::app::task::task_show_json`].
 
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
@@ -43,11 +43,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::screened::ScreenedTaskWrite;
 use crate::OrbitRuntime;
-use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     PullRequestLinks, TaskAutomationPort, TaskJobPort, TaskOsReadout, TaskRow, task_record_json,
     task_show_field_json_with_row,
 };
+use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
 
 const STATUS_ORDER: [TaskStatus; 9] = [
     TaskStatus::InProgress,
@@ -227,12 +228,12 @@ pub(crate) fn task_write_response_from_row(
 ) -> Result<Value, OrbitError> {
     let mut response = match policy {
         TaskWriteResponsePolicy::FullRecord | TaskWriteResponsePolicy::DashboardFullRecord => {
-            let status_by_id = runtime.dependency_status_index([task])?;
+            let status_by_id = task::dependency_status_index(runtime, [task])?;
             let loaded;
             let row = if let Some(row) = row {
                 row
             } else {
-                loaded = runtime.task_row_with_sidecars(task.clone())?;
+                loaded = task::task_row_with_sidecars(runtime, task.clone())?;
                 &loaded
             };
             let object = task_record_json(runtime, row, &status_by_id)?;
@@ -302,7 +303,7 @@ pub fn task_write_response_from_tool_answer(
     let id = answer.get("id").and_then(Value::as_str).ok_or_else(|| {
         OrbitError::Execution("task write answer did not name the task".to_string())
     })?;
-    let task = runtime.get_task(id)?;
+    let task = task::get_task(runtime, id)?;
     let metadata = TaskWriteMetadata::from_tool_answer(answer);
     let document = task_write_response_json(
         runtime,
@@ -395,8 +396,8 @@ pub(crate) fn task_reference_status_index(
         )
         .filter(|id| is_valid_orb_task_id(id))
         .collect::<BTreeSet<_>>();
-    let mut status_by_id = runtime.task_status_index_for(&referenced_ids)?;
-    runtime.satisfy_completed_archived_dependencies(&mut status_by_id, [task]);
+    let mut status_by_id = task::task_status_index_for(runtime, &referenced_ids)?;
+    task::satisfy_completed_archived_dependencies(runtime, &mut status_by_id, [task]);
     Ok(status_by_id)
 }
 
@@ -695,7 +696,7 @@ pub fn task_detail_with_dashboard_extras(
     status_by_id: &BTreeMap<String, TaskStatus>,
     page: &DashboardPageReads<'_>,
 ) -> Result<Value, OrbitError> {
-    let object = runtime.observe_task_show_json(row, status_by_id)?;
+    let object = task::observe_task_show_json(runtime, row, status_by_id)?;
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     let attention = match page.delivery_attention {
         Some(map) => map.get(&row.task.id).cloned(),

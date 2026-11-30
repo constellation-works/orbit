@@ -65,9 +65,7 @@ fn pilot_can_record_a_claimed_prerequisite_without_mutating_it() {
         assert_eq!(output["status"], "succeeded", "{output}");
         assert_eq!(output["applied_count"], 1, "{output}");
         assert_eq!(
-            pair.wire
-                .owner
-                .get_task(dependent)
+            task::get_task(&pair.wire.owner, dependent)
                 .unwrap()
                 .dependencies()
                 .as_slice(),
@@ -231,7 +229,7 @@ fn owner_pull_holds_host_operational_until_a_decision_or_newer_assessment() {
             .unwrap();
         assert_eq!(receipt.queue_depth, 0);
 
-        let history = pair.wire.owner.get_task_history(held_task).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, held_task).unwrap();
         let hold = history
             .iter()
             .find(|entry| entry.event == "host_operational_held")
@@ -322,7 +320,7 @@ fn owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for() {
     assert!(!pair.owner_has_claim_for_task(task));
     let (_, detail) = recorded_wait(&pair, &drain, task);
     assert!(detail.contains("no-pilot"), "{detail}");
-    let mut tags = pair.wire.owner.get_task(task).unwrap().tags;
+    let mut tags = task::get_task(&pair.wire.owner, task).unwrap().tags;
     tags.push("no-pilot".into());
     task::update_task_as_human(
         &pair.wire.owner,
@@ -420,7 +418,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
             held_task,
             "Run a live evaluation with `orbit.pipeline.invoke`.",
         );
-        let history = pair.wire.owner.get_task_history(held_task).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, held_task).unwrap();
         assert!(history.iter().any(|entry| entry.from_status
             == Some(orbit_types::task::TaskStatus::Proposed)
             && entry.to_status == Some(orbit_types::task::TaskStatus::Backlog)
@@ -463,7 +461,7 @@ fn owner_pull_holds_operator_validation_until_the_operator_resolves_it() {
             .unwrap();
         assert_eq!(receipt.queue_depth, 0);
 
-        let mut resolution = orbit_core::application::task::TaskUpdateParams::default();
+        let mut resolution = orbit_core::app::task::TaskUpdateParams::default();
         if decision == "rescope" {
             resolution.acceptance_criteria = Some(vec![
                 "Observe the repair through the runtime fixture.".into(),
@@ -539,7 +537,7 @@ fn a_native_os_finding_tags_the_task_so_a_follower_of_another_os_does_not_claim_
         }]}),
     );
     // The untagged task now routes by the tag the pilot added.
-    let task = pair.wire.owner.get_task(&pair.tasks[0]).unwrap();
+    let task = task::get_task(&pair.wire.owner, &pair.tasks[0]).unwrap();
     assert!(
         task.tags.contains(&"os:macos".to_string()),
         "{:?}",
@@ -581,7 +579,7 @@ fn a_machine_finding_keeps_the_task_off_every_other_machine() {
         }]}),
     );
     // A machine requirement has no tag: routing is the owner's hold alone.
-    let task = pair.wire.owner.get_task(&pair.tasks[0]).unwrap();
+    let task = task::get_task(&pair.wire.owner, &pair.tasks[0]).unwrap();
     assert!(
         !task.tags.iter().any(|tag| tag.starts_with("os:")),
         "{:?}",

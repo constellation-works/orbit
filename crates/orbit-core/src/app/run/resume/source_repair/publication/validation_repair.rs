@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::run::resume::source_repair::{field, observation, refuse};
+use crate::app::task;
 
 /// Owner binding for the validation repair proof.
 pub(in crate::app::run::resume::source_repair) struct ValidationEvidence<'a> {
@@ -87,7 +88,7 @@ impl ValidationEvidence<'_> {
         synced: &str,
         implementation: &str,
     ) -> Result<(), OrbitError> {
-        let manifest = self.runtime.get_task_artifact_manifest(self.task_id)?;
+        let manifest = task::get_task_artifact_manifest(self.runtime, self.task_id)?;
         let references: Vec<HandoffArtifactRef> =
             serde_json::from_value(validation["validation"].clone())
                 .map_err(|_| refuse("validation retry lacks host receipts"))?;
@@ -184,9 +185,7 @@ impl ValidationEvidence<'_> {
     }
 
     fn read_log(&self, entry: &ArtifactManifestFileV2) -> Result<Value, OrbitError> {
-        let artifact = self
-            .runtime
-            .observe_task_artifact(self.task_id, &entry.path)?
+        let artifact = task::observe_task_artifact(self.runtime, self.task_id, &entry.path)?
             .ok_or_else(|| refuse("validation repair log is missing"))?;
         if release::sha256_hex(&artifact.content) != entry.sha256 {
             return Err(refuse("validation repair log digest disagrees"));

@@ -1175,7 +1175,7 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
     use orbit_types::workflow::{ChildDispatch, PipelineState};
 

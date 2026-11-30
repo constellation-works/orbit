@@ -23,8 +23,8 @@ use super::{RECONCILIATION_AUDIT, next_step};
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::application::contracts::{EngineHostPort, RetryKey};
-use crate::application::task::TaskUpdateParams;
 
 /// Governed tool name; operator-only.
 pub(crate) const RECONCILE_REVIEW_OPERATION_ID: &str = "orbit.task.reconcile_review";
@@ -771,7 +771,7 @@ fn record_remediation_check(
 }
 
 fn records(runtime: &OrbitRuntime, task_id: &str) -> Result<Vec<ReviewReconciliation>, OrbitError> {
-    runtime.get_task(task_id)?;
+    task::get_task(runtime, task_id)?;
     runtime.sqlite_store()?.read().and_then(|snapshot| {
         snapshot
             .review()

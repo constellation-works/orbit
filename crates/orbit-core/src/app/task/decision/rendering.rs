@@ -3,7 +3,7 @@
 use super::rules::{
     CorpusDecisionRule, CorpusRuleStatus, OPERATOR_AUTO, rule_fences, rules_section,
 };
-use crate::application::task::corpus_path;
+use crate::app::task::corpus_path;
 
 /// Replace `auto` on the rule `rule_ref` (`rule` or `topic/rule`) inside `markdown`.
 /// Returns the rewritten document and the rule. `auto_set_by` is `operator`

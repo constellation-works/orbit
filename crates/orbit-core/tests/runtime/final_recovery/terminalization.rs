@@ -4,7 +4,8 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
@@ -336,7 +337,7 @@ fn a_later_resume_target_records_the_downgrade_on_the_task() {
         "review",
         TaskStatus::InProgress,
     );
-    let comments = fixture.runtime.get_task_comments(&task).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &task).unwrap();
     let downgrades: Vec<_> = comments
         .iter()
         .filter(|comment| {
@@ -404,7 +405,7 @@ fn a_requeue_survives_failed_run_terminalization_even_if_the_outcome_write_fails
                     assert_eq!(after[field], before[field], "cleanup changed {field}");
                 }
                 assert_eq!(after["job_run_id"], run, "keep the run link for diagnosis");
-                let history = fixture.runtime.get_task_history(&task).unwrap();
+                let history = task::get_task_history(&fixture.runtime, &task).unwrap();
                 let requeues: Vec<_> = history
                     .iter()
                     .filter(|entry| entry.event == "final_recovery_requeued")
@@ -525,7 +526,7 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
                     "{kind}: cleanup changed {field}"
                 );
             }
-            let history = fixture.runtime.get_task_history(&task).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &task).unwrap();
             assert_eq!(
                 history.iter().filter(|entry| entry.event == event).count(),
                 1
@@ -735,7 +736,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
             .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(fixture.status(&task), "blocked", "{case}");
-        let history = fixture.runtime.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&fixture.runtime, &task).unwrap();
         assert_eq!(
             history
                 .iter()

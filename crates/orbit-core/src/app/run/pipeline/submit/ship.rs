@@ -275,7 +275,7 @@ pub fn submit_ship_run(
             !operator_override,
         )?;
         if operator_override {
-            let hold = rt.schedule_hold(&task)?;
+            let hold = task::schedule_hold(rt, &task)?;
             let gates =
                 crate::app::port::JobAdmission(rt).operator_overridden_gates(&task, hold.is_some());
             if !gates.is_empty() {
@@ -359,7 +359,7 @@ pub fn submit_ship_run(
     let overrider = actor.unwrap_or(&rt.actor().label).to_string();
     for (task_id, not_before, gates) in &overridden {
         if let Some(not_before) = not_before {
-            rt.record_schedule_override(task_id, *not_before, &overrider)?;
+            task::record_schedule_override(rt, task_id, *not_before, &overrider)?;
         }
         crate::app::port::JobAdmission(rt).record_readiness_override(task_id, gates, &overrider)?;
     }

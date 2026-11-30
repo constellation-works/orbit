@@ -12,6 +12,7 @@
 //! same rules decide which runs' activities list the tools at all.
 
 use crate::app::experiment;
+use crate::app::task;
 use std::collections::BTreeSet;
 
 use chrono::{SubsecRound, Utc};
@@ -87,16 +88,16 @@ fn resolve_memory_caller(
         non_empty(&caller.worker_run_id),
     ) {
         return Ok(ResolvedCaller::Run {
-            task: Box::new(rt.get_task(&task_id)?),
+            task: Box::new(task::get_task(rt, &task_id)?),
             run_id,
             claimed: true,
         });
     }
     if let Some(run_id) = non_empty(&caller.scope_run_id) {
         let task = match non_empty(&caller.scope_task_id) {
-            Some(task_id) => Some(rt.get_task(&task_id)?),
+            Some(task_id) => Some(task::get_task(rt, &task_id)?),
             None => {
-                let tasks = rt.list_run_tasks(&run_id)?;
+                let tasks = task::list_run_tasks(rt, &run_id)?;
                 let dreaming = tasks
                     .iter()
                     .position(|task| dreaming_task_key(task).is_some());

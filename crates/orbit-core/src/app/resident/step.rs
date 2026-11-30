@@ -27,7 +27,7 @@ use super::guard::action_rows;
 use super::{ResidentDue, ResidentEffectiveAuthority, ResidentMandateState};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
@@ -86,8 +86,8 @@ pub fn begin_resident_cycle(
 ) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
-    let task = rt.get_task(&task_id)?;
-    let history = rt.get_task_history(&task_id)?;
+    let task = task::get_task(rt, &task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let view = super::read::resident_view(rt, task.clone(), &history)?;
     let state = view.state().0;
     if state != ResidentMandateState::Active {
@@ -130,7 +130,7 @@ pub fn begin_resident_cycle(
     }
     // A mandate attached before core owned this status starts here.
     super::assignment::activate_resident_assignment(rt, &task_id);
-    let history = rt.get_task_history(&task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let brief = launch_resident_cycle_brief(
         rt,
         &task_id,
@@ -245,7 +245,7 @@ fn may_skip_unchanged_heartbeat(
     if !eligible {
         return Ok(false);
     }
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let previous = checkpoints(task_id, &comments);
     let last_real = previous.iter().rev().find(|c| c.outcome != "unchanged");
     let previous_allows_skip = previous.last().is_some_and(|checkpoint| {
@@ -474,7 +474,7 @@ pub fn record_resident_continuity_rebuilt_for_run(
     let Ok(task_id) = resident_cycle_mandate_of_run(rt, run_id) else {
         return Ok(());
     };
-    let history = rt.get_task_history(&task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let cycle = live_cycle_from_history(&history)?
         .filter(|live| live.run_id == run_id)
         .map(|live| live.cycle)
@@ -500,7 +500,7 @@ fn resident_brief(
     notices: Option<&[orbit_types::record::Notice]>,
     worktree: Option<std::path::PathBuf>,
 ) -> Result<Value, OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let all = checkpoints(task_id, &comments);
     // Heartbeat skips record scheduling state, not a new agent observation.
     let real: Vec<_> = all.iter().filter(|c| c.outcome != "unchanged").collect();
@@ -761,7 +761,7 @@ pub(super) fn resident_open_requests(
 pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
-    let history = rt.get_task_history(&task_id)?;
+    let history = task::get_task_history(rt, &task_id)?;
     let Some(live) = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id) else {
         return Ok(json!({"task_id": task_id, "finalized": false}));
     };
@@ -879,14 +879,14 @@ pub(crate) fn synthesize_resident_checkpoint(
     let resolved_error = resolve_synthesized_checkpoint_error(rt, cycle, error);
     let mut wrote = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let comments = rt.get_task_comments(task_id)?;
+        let comments = task::get_task_comments(rt, task_id)?;
         if checkpoints(task_id, &comments)
             .iter()
             .any(|checkpoint| checkpoint.cycle == cycle.cycle)
         {
             return Ok(());
         }
-        let history = rt.get_task_history(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
         let grant = cycle_grant(&history, &cycle.cycle);
         let mandate = super::resident_mandate_from_artifact(rt, task_id)?
             .map_err(OrbitError::InvalidInput)?;

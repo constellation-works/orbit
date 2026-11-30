@@ -1,5 +1,5 @@
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 
 use super::task_support::{enter_isolated_child, test_runtime};
 
@@ -66,11 +66,11 @@ fn task_add_redacts_secrets_in_stored_fields() {
     // The returned (just-created) record is redacted...
     check(&task, "returned");
     // ...and so is the persisted record read back from the store.
-    let reloaded = runtime.get_task(&task.id).expect("get task");
+    let reloaded = task::get_task(&runtime, &task.id).expect("get task");
     check(&reloaded, "reloaded");
 
     // The creation comment is persisted separately — it must be redacted too.
-    let comments = runtime.get_task_comments(&task.id).expect("get comments");
+    let comments = task::get_task_comments(&runtime, &task.id).expect("get comments");
     assert!(
         !comments.iter().any(|c| c.message.contains(sk_key)),
         "creation comment leaked key: {comments:?}"

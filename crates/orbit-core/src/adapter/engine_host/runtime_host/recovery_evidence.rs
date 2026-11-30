@@ -11,8 +11,8 @@ use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::app::task::admit_agent_artifact;
-use crate::application::task::TaskUpdateParams;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,7 +66,7 @@ pub(super) fn persist_final_recovery_evidence(
             return Err(refused("the task is not the claimed task"));
         }
     } else {
-        let task = runtime.get_task(task_id)?;
+        let task = task::get_task(runtime, task_id)?;
         let owns_task = match task.job_run_id.as_deref() {
             Some(owner) => {
                 crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
@@ -157,7 +157,7 @@ pub(super) fn persist_final_recovery_evidence(
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
-                let task = runtime.get_task(task_id)?;
+                let task = task::get_task(runtime, task_id)?;
                 let owns_task = match task.job_run_id.as_deref() {
                     Some(owner) => {
                         crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?

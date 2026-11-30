@@ -29,7 +29,7 @@
 //! supersedes it. While it stands, admission draws the task's crew from the
 //! crews it does not exclude — its own crew or pool, then its complexity
 //! pool, then the workspace default — and defers the task when every one is
-//! excluded (`application::task::provider_hold`).
+//! excluded (`app::task::provider_hold`).
 //!
 //! [ORB-17288] A crew that sets `env` is its own provider account. A failure
 //! names that account when its crew is one (`account=<crew>` after the

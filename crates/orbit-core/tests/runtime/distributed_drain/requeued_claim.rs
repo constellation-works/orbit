@@ -36,7 +36,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     task::update_task_as_human(
         &owner.pair.wire.owner,
         &task,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             crew: Some(Some("implementer".into())),
             ..Default::default()
         },
@@ -129,11 +129,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         "the escalation names the owner's requeue, never a resume: {comments}"
     );
     // [ORB-16770] The owner's task records the candidate the claim kept.
-    let recorded = owner
-        .pair
-        .wire
-        .owner
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&owner.pair.wire.owner, &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -286,11 +282,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .validation
         .iter()
         .map(|log| {
-            let artifact = owner
-                .pair
-                .wire
-                .owner
-                .get_task_artifact(&task, &log.path)
+            let artifact = task::get_task_artifact(&owner.pair.wire.owner, &task, &log.path)
                 .unwrap()
                 .expect("the owner holds the validation log");
             serde_json::from_slice::<orbit_types::workflow::handoff::HandoffValidationLog>(

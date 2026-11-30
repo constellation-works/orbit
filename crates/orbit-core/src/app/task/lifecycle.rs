@@ -208,11 +208,11 @@ pub(super) fn lint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         ));
     }
     let restoration = if restore {
-        Some(runtime.restore_pruned_context_files(&id)?.1)
+        Some(task::restore_pruned_context_files(runtime, &id)?.1)
     } else {
         None
     };
-    let mut value = serialize_task_lint_report(&runtime.lint_task(&id)?)?;
+    let mut value = serialize_task_lint_report(&task::lint_task(runtime, &id)?)?;
     if let (Some(restoration), Some(object)) = (restoration, value.as_object_mut()) {
         object.insert("restored".to_string(), json!(restoration.restored));
         object.insert("unrestorable".to_string(), json!(restoration.unrestorable));
@@ -225,7 +225,7 @@ fn sweep(
     statuses: &[TaskStatus],
     restore: bool,
 ) -> Result<Value, OrbitError> {
-    let candidates = runtime.sweep_context_repairs(statuses, restore)?;
+    let candidates = task::sweep_context_repairs(runtime, statuses, restore)?;
     let tasks: Vec<Value> = candidates
         .iter()
         .map(|candidate| {

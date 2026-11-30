@@ -1,6 +1,7 @@
 //! Whether the latest admitted delivery actually received its enrolled arm.
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInspection, JobRunQuery};
@@ -26,7 +27,7 @@ pub(super) fn latest_claim_experiment_treatments(
     tasks: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, ClaimTreatment>, OrbitError> {
     let mut claims: BTreeMap<String, (DateTime<Utc>, ClaimInspection)> = BTreeMap::new();
-    for inspection in rt.inspect_execution_claims()? {
+    for inspection in task::inspect_execution_claims(rt)? {
         if !tasks.contains(&inspection.claim.task_id) {
             continue;
         }

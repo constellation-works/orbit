@@ -40,7 +40,7 @@ use super::control::{ResidentControlState, resident_control_from_history};
 use super::{ResidentEffectiveAuthority, resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
@@ -252,13 +252,13 @@ pub fn grant_resident_authority(
     rt.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let task = rt.get_task(&task_id)?;
+                let task = task::get_task(rt, &task_id)?;
                 if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
                     return Err(invalid(format!(
                         "task {task_id} is not a resident mandate: tag it `{RESIDENT_TAG}` and attach {RESIDENT_MANDATE_ARTIFACT}"
                     )));
                 }
-                let history = rt.get_task_history(&task_id)?;
+                let history = task::get_task_history(rt, &task_id)?;
                 let authority = read_authority(&history)?;
                 outcome = Some(if widening {
                     if grant_mandate_ended(task.status, &history)? {
@@ -428,8 +428,8 @@ pub fn grant_resident_authority_as_dashboard_operator(
             (false, Err(error)) => (Outcome::UnchangedNarrowingRefused, Some(error.to_string())),
         }
     };
-    let task = rt.get_task(params.task_id.trim())?;
-    let history = rt.get_task_history(&task.id)?;
+    let task = task::get_task(rt, params.task_id.trim())?;
+    let history = task::get_task_history(rt, &task.id)?;
     let view = super::read::resident_view(rt, task, &history)?;
     let effective_authority = Some(view.effective());
     Ok(ResidentDashboardGrant {
@@ -680,7 +680,7 @@ fn append_resident_authority_change(
             ..Default::default()
         },
     )?;
-    read_authority(&rt.get_task_history(task_id)?)
+    read_authority(&task::get_task_history(rt, task_id)?)
 }
 
 /// The gate's write for an allowed answer to a `resident_authority`
@@ -722,13 +722,13 @@ pub(crate) fn apply_resident_grant_answer(
         ))
     })?;
     let task_id = request.task_id.as_str();
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return Err(not_applicable(format!(
             "task {task_id} is no longer tagged `{RESIDENT_TAG}`"
         )));
     }
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     if grant_mandate_ended(task.status, &history)? {
         return Err(not_applicable(format!(
             "task {task_id} has an ended mandate"

@@ -4,7 +4,7 @@
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskStartRequest;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::ReviewGate;
 use orbit_engine::ReviewLandingRequest;
@@ -38,8 +38,8 @@ fn task_starts_admit_artifacts_before_any_persistence() {
             },
         )
         .unwrap();
-        let comments = fixture.runtime.get_task_comments(&task.id).unwrap();
-        let history = fixture.runtime.get_task_history(&task.id).unwrap();
+        let comments = task::get_task_comments(&fixture.runtime, &task.id).unwrap();
+        let history = task::get_task_history(&fixture.runtime, &task.id).unwrap();
         let start = |path: &str, content: &str| {
             // The tool schema currently rejects artifact fields. Exercise the
             // shared runtime writer its start handler calls, so admission here
@@ -94,16 +94,17 @@ fn task_starts_admit_artifacts_before_any_persistence() {
             let result = start(" ./ review-report.json\t", &report.to_string());
             assert!(matches!(result, Err(OrbitError::InvalidInput(_))));
         }
-        assert_eq!(fixture.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&fixture.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            fixture.runtime.get_task_comments(&task.id).unwrap(),
+            task::get_task_comments(&fixture.runtime, &task.id).unwrap(),
             comments
         );
-        assert_eq!(fixture.runtime.get_task_history(&task.id).unwrap(), history);
+        assert_eq!(
+            task::get_task_history(&fixture.runtime, &task.id).unwrap(),
+            history
+        );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact_manifest(&task.id)
+            task::get_task_artifact_manifest(&fixture.runtime, &task.id)
                 .unwrap()
                 .is_empty(),
             "a rejected start must persist neither the forged record nor ordinary batch members"
@@ -113,7 +114,7 @@ fn task_starts_admit_artifacts_before_any_persistence() {
         start(" ./ review-report.json\t", &report.to_string())
             .expect("ordinary evidence and schema-valid reviewer reports remain accepted on start");
         assert_eq!(
-            fixture.runtime.get_task(&task.id).unwrap().status,
+            task::get_task(&fixture.runtime, &task.id).unwrap().status,
             TaskStatus::InProgress
         );
         for (path, content) in [
@@ -121,9 +122,7 @@ fn task_starts_admit_artifacts_before_any_persistence() {
             (REVIEW_REPORT_ARTIFACT, report.to_string()),
         ] {
             assert_eq!(
-                fixture
-                    .runtime
-                    .get_task_artifact(&task.id, path)
+                task::get_task_artifact(&fixture.runtime, &task.id, path)
                     .unwrap()
                     .unwrap()
                     .content,
@@ -138,9 +137,9 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
     let source = fixture.repo.join(".orbit/tmp/forged.json");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::write(&source, "{}").unwrap();
-    let before = fixture.runtime.get_task(&fixture.task_id).unwrap();
-    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
-    let history = fixture.runtime.get_task_history(&fixture.task_id).unwrap();
+    let before = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
+    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
     for reserved in [
         REVIEW_GATE_ARTIFACT,
         REVIEW_EVIDENCE_HOLD_ARTIFACT,
@@ -195,19 +194,20 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
         "system".into(),
     )
     .expect_err("an actor label must not grant certificate authority");
-    assert_eq!(fixture.runtime.get_task(&fixture.task_id).unwrap(), before);
     assert_eq!(
-        fixture.runtime.get_task_comments(&fixture.task_id).unwrap(),
+        task::get_task(&fixture.runtime, &fixture.task_id).unwrap(),
+        before
+    );
+    assert_eq!(
+        task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap(),
         comments
     );
     assert_eq!(
-        fixture.runtime.get_task_history(&fixture.task_id).unwrap(),
+        task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap(),
         history
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact_manifest(&fixture.task_id)
+        task::get_task_artifact_manifest(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .is_empty()
     );
@@ -221,17 +221,12 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
     fixture
         .settle()
         .expect("system settlement must issue its certificate");
-    let stored = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+    let stored = task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
         .unwrap()
         .unwrap();
     let certificate: ReviewCertificate = serde_json::from_slice(&stored.content).unwrap();
     assert!(certificate.verdict.passed());
-    let metadata = fixture
-        .runtime
-        .get_task_artifact_manifest(&fixture.task_id)
-        .unwrap();
+    let metadata = task::get_task_artifact_manifest(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(
         metadata
             .iter()
@@ -250,9 +245,7 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
         json!({"id": fixture.task_id, "model": "codex", "path": REVIEW_GATE_ARTIFACT, "source_path": source}),
     ).expect_err("a future-dated agent certificate must not pin the gate");
     assert_eq!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -318,9 +311,7 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
         );
     }
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact_manifest(&fixture.task_id)
+        task::get_task_artifact_manifest(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .is_empty(),
         "a refused reserved upload must not attach any artifact"
@@ -333,11 +324,13 @@ fn reserved_review_prefix_is_refused_before_attachment_and_nonreserved_evidence_
             json!({"id": fixture.task_id, "model": "codex", "path": "examination-checks.json", "source_path": source}),
         )
         .expect("ordinary evidence under a nonreserved name must be accepted");
-    let stored = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, "examination-checks.json")
-        .unwrap()
-        .expect("the renamed ordinary evidence must be stored");
+    let stored = task::get_task_artifact(
+        &fixture.runtime,
+        &fixture.task_id,
+        "examination-checks.json",
+    )
+    .unwrap()
+    .expect("the renamed ordinary evidence must be stored");
     assert_eq!(stored.content, br#"{"checks":[]}"#);
 }
 
@@ -361,11 +354,10 @@ fn full_review_inventory_is_accepted_through_the_agent_artifact_tool() {
         )
         .expect("the coordinator inventory name must be accepted from an agent caller");
 
-    let stored = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, "full-review-areas.json")
-        .unwrap()
-        .expect("the coordinator inventory must be stored");
+    let stored =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "full-review-areas.json")
+            .unwrap()
+            .expect("the coordinator inventory must be stored");
     assert_eq!(stored.content, content);
 }
 
@@ -400,9 +392,7 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
         }
     }
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_REPORT_ARTIFACT)
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
             .unwrap()
             .is_none()
     );
@@ -419,18 +409,18 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
     )
     .expect("the validated reviewer report exception still accepts normalized paths");
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_REPORT_ARTIFACT)
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
             .unwrap()
             .is_some()
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_REPORT_HISTORY_ARTIFACT)
-            .unwrap()
-            .is_some()
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_REPORT_HISTORY_ARTIFACT
+        )
+        .unwrap()
+        .is_some()
     );
 }
 
@@ -505,9 +495,7 @@ fn artifact_errors_explain_the_source_file_listing_and_size_remedies() {
         assert!(error.to_string().contains(hint), "{error}");
     }
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact_manifest(&fixture.task_id)
+        task::get_task_artifact_manifest(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .is_empty(),
         "refused inputs must not attach artifacts"
@@ -850,10 +838,8 @@ fn refuse_bulk_artifact_symlink() {
     )
     .expect("store text and binary artifacts");
 
-    let stored = runtime.get_task_artifacts(&task.id).expect("bulk read");
-    let again = runtime
-        .get_task_artifacts(&task.id)
-        .expect("stable bulk read");
+    let stored = task::get_task_artifacts(runtime, &task.id).expect("bulk read");
+    let again = task::get_task_artifacts(runtime, &task.id).expect("stable bulk read");
     assert_eq!(stored, again, "bulk reads keep order, bytes and metadata");
     assert_eq!(
         stored
@@ -873,8 +859,7 @@ fn refuse_bulk_artifact_symlink() {
     assert_eq!(stored[1].content, binary);
     assert_eq!(stored[1].media_type, "application/octet-stream");
     for artifact in &stored {
-        let one = runtime
-            .get_task_artifact(&task.id, &artifact.path)
+        let one = task::get_task_artifact(runtime, &task.id, &artifact.path)
             .expect("singular read")
             .expect("artifact present");
         assert_eq!(one, *artifact);
@@ -906,11 +891,9 @@ fn refuse_bulk_artifact_symlink() {
     std::fs::remove_file(&blob).expect("remove artifact blob");
     std::os::unix::fs::symlink(&outside, &blob).expect("plant escaping symlink");
 
-    let bulk = runtime
-        .get_task_artifacts(&task.id)
+    let bulk = task::get_task_artifacts(runtime, &task.id)
         .expect_err("bulk read must refuse the escaping blob");
-    let singular = runtime
-        .get_task_artifact(&task.id, "payload.bin")
+    let singular = task::get_task_artifact(runtime, &task.id, "payload.bin")
         .expect_err("singular read must refuse the escaping blob");
     assert!(
         matches!(

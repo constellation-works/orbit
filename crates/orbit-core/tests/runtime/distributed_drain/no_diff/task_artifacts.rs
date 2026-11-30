@@ -1,4 +1,5 @@
 //! Required task evidence crosses the same claimed commit boundary for every delivery shape.
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
 
 use super::*;
@@ -38,8 +39,7 @@ fn assert_owner_artifact(fixture: &CleanLeaf, path: &str, content: &[u8], media:
         assert_eq!(decoded, content);
     }
 
-    let stored = owner
-        .get_task_artifact(&fixture.task, path)
+    let stored = task::get_task_artifact(owner, &fixture.task, path)
         .unwrap()
         .unwrap();
     assert_eq!(stored.content, content);
@@ -263,11 +263,7 @@ fn claimed_artifact_refusals_name_path_and_attach_nothing() {
         };
         assert!(refused.contains(reason), "{case}: {refused}");
         assert!(
-            fixture
-                .pair
-                .wire
-                .owner
-                .get_task_artifact_manifest(&fixture.task)
+            task::get_task_artifact_manifest(&fixture.pair.wire.owner, &fixture.task)
                 .unwrap()
                 .is_empty(),
             "{case}: validate the whole batch before attachment"

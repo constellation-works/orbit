@@ -4,7 +4,7 @@ use orbit_types::task::Task;
 use orbit_types::workflow::automation::members::PreparationPolicy;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskAutomationPort;
+use crate::app::task::TaskAutomationPort;
 
 use super::super::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
 use super::history::{MATERIAL_CHANGED_DETAIL, material_change_detail, status_only_fingerprint};

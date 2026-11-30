@@ -14,9 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
+use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
+use crate::app::task::standing_baseline_hold_from_history;
 use crate::application::host_labels;
-use crate::application::task::standing_baseline_hold_from_history;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
@@ -70,7 +71,7 @@ pub(crate) fn admit_pull_request(
     // pilot holds only for the candidate it is about to claim, from the
     // bundle it read, so one applied after this read is still honoured.
     let backlog =
-        rt.list_tasks_filtered(Some(TaskStatus::Backlog), None, None, None, None, None)?;
+        task::list_tasks_filtered(rt, Some(TaskStatus::Backlog), None, None, None, None, None)?;
     // A native-host finding holds only an executor whose OS or machine
     // cannot produce the evidence, so it is judged against the requesting
     // executor.
@@ -95,13 +96,13 @@ pub(crate) fn admit_pull_request(
             if let Some(cached) = history_cache.borrow().as_ref() {
                 return Ok(cached.clone());
             }
-            let history = rt.get_task_history(&task.id)?;
+            let history = task::get_task_history(rt, &task.id)?;
             *history_cache.borrow_mut() = Some(history.clone());
             Ok(history)
         };
         // A task scheduled ahead is claimed by no follower until its
         // time; the first request after it may take it.
-        if let Some(hold) = crate::application::task::schedule_hold_in(task, now, &load_history)? {
+        if let Some(hold) = crate::app::task::schedule_hold_in(task, now, &load_history)? {
             admission_holds.insert(task.id.clone(), hold.detail());
             if let Some(cached) = history_cache.borrow().as_ref() {
                 history_by_task.insert(task.id.clone(), cached.clone());
@@ -119,7 +120,7 @@ pub(crate) fn admit_pull_request(
             }
             continue;
         }
-        let comments = rt.get_task_comments(&task.id)?;
+        let comments = task::get_task_comments(rt, &task.id)?;
         match crate::app::task::pilot::pilot_admission_hold_in(rt, task, &comments, &load_history)?
         {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
@@ -247,7 +248,7 @@ pub(crate) fn admit_pull_request(
             // Re-read under the section: a `not_before` set after the
             // backlog read above still holds the candidate.
             if let Some(hold) =
-                crate::application::task::schedule_hold_in(task, chrono::Utc::now(), &|| {
+                crate::app::task::schedule_hold_in(task, chrono::Utc::now(), &|| {
                     Ok(history.to_vec())
                 })?
             {
@@ -357,7 +358,7 @@ fn baseline_held_tasks(
     let mut held = BTreeMap::new();
     for task in backlog {
         match histories.get(&task.id).map_or_else(
-            || rt.standing_baseline_hold(task),
+            || task::standing_baseline_hold(rt, task),
             |history| Ok(standing_baseline_hold_from_history(task, history)),
         ) {
             Ok(Some(why)) => {

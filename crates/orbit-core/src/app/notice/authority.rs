@@ -6,6 +6,7 @@
 //! mistaken unmanaged session could use without lasting harm.
 
 use crate::app::resident;
+use crate::app::task;
 use chrono::Duration;
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_tools::ActivityBinding;
@@ -187,7 +188,7 @@ pub(super) fn resident_control_line_poster(
     task_id: &str,
     lasting: bool,
 ) -> Result<NoticePoster, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let resident = if lasting {
         ResidentNoticePoster {
             status_line_ttl: Duration::hours(i64::from(limits::RESIDENT_CONTROL_LINE_EXPIRY_HOURS)),
@@ -330,7 +331,7 @@ pub(super) fn resolve_notice_poster(
         },
     };
     if let Some((task_id, run_id, machine_id)) = bound {
-        let task = rt.get_task(&task_id).map_err(|_| {
+        let task = task::get_task(rt, &task_id).map_err(|_| {
             OrbitError::notice_refused(
                 NoticeRefusalCode::PosterUnidentified,
                 "the bound task is not in this workspace",

@@ -238,7 +238,7 @@ fn fresh_processes_reuse_decision_proofs() {
     task::update_task_with_identity(
         &fx.runtime,
         &empty,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
                 "checks/fixture.log",
                 "passed",
@@ -270,7 +270,7 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     assert_eq!(
-        fx.runtime.get_task(&closed).unwrap().status,
+        task::get_task(&fx.runtime, &closed).unwrap().status,
         orbit_types::task::TaskStatus::Done
     );
     let root = fx._root.path();
@@ -301,9 +301,7 @@ fn fresh_processes_reuse_decision_proofs() {
     let bundle = registry
         .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), &empty)
         .unwrap();
-    let file = fx
-        .runtime
-        .get_task_artifact_manifest(&empty)
+    let file = task::get_task_artifact_manifest(&fx.runtime, &empty)
         .unwrap()
         .remove(0);
     std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();

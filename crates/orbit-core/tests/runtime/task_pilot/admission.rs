@@ -2,7 +2,7 @@
 //! ship-selection and readiness boundaries, with assessment-scoped decisions.
 
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::{
@@ -88,7 +88,7 @@ fn bump_priority(workspace: &Workspace, task: &Task) {
     );
 }
 fn hist(workspace: &Workspace, task: &Task) -> Vec<TaskHistoryEntry> {
-    workspace.runtime.get_task_history(&task.id).unwrap()
+    task::get_task_history(&workspace.runtime, &task.id).unwrap()
 }
 fn has_event(workspace: &Workspace, task: &Task, event: &str) -> bool {
     hist(workspace, task)
@@ -108,7 +108,7 @@ fn assert_no_event(workspace: &Workspace, task: &Task, event: &str) {
     assert!(!has_event(workspace, task, event), "{event}");
 }
 fn task_comments(workspace: &Workspace, task: &Task) -> Vec<TaskComment> {
-    workspace.runtime.get_task_comments(&task.id).unwrap()
+    task::get_task_comments(&workspace.runtime, &task.id).unwrap()
 }
 fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
     super::pilot_audit(
@@ -119,7 +119,7 @@ fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
 }
 
 fn got(workspace: &Workspace, task: &Task) -> Task {
-    workspace.runtime.get_task(&task.id).unwrap()
+    task::get_task(&workspace.runtime, &task.id).unwrap()
 }
 fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
     hist(workspace, task)
@@ -1027,9 +1027,7 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
         }
         if decision == "evaluated" {
             assert!(
-                workspace
-                    .runtime
-                    .get_task_artifact(&task.id, "operator-evaluation.json")
+                task::get_task_artifact(&workspace.runtime, &task.id, "operator-evaluation.json")
                     .unwrap()
                     .is_some()
             );
@@ -2059,9 +2057,7 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
         json!({"id": fresh.id, "model": "codex", "tags": ["no-pilot"]}),
     );
     for id in [&task.id, &fresh.id] {
-        let skips = workspace
-            .runtime
-            .get_task_history(id)
+        let skips = task::get_task_history(&workspace.runtime, id)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "pilot_skipped")

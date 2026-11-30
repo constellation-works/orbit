@@ -27,6 +27,7 @@ use orbit_types::workflow::{
 use crate::OrbitRuntime;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
@@ -175,7 +176,7 @@ fn expire_forge_hold(
         rt.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
-                let current = rt.get_task(&task_id)?;
+                let current = task::get_task(rt, &task_id)?;
                 if current.status != TaskStatus::InProgress
                     || current.job_run_machine.as_ref().is_some_and(|bound| {
                         run.executed_on
@@ -185,7 +186,7 @@ fn expire_forge_hold(
                 {
                     return Ok(());
                 }
-                let history = rt.get_task_history(&task_id)?;
+                let history = task::get_task_history(rt, &task_id)?;
                 let coupled_run = current
                     .job_run_id
                     .as_deref()

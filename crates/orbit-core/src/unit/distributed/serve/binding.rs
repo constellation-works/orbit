@@ -3,6 +3,7 @@ use orbit_store::contract::{ClaimInvocation, ClaimMutation, ClaimMutationResult,
 use orbit_types::tool::ToolSessionContext;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
 /// Bind the follower's one local leaf run to its claim, `claimed → running`.
@@ -34,7 +35,8 @@ pub fn serve_claim_bind(
         machine.clone(),
         None,
     );
-    rt.mutate_execution_claim(
+    task::mutate_execution_claim(
+        rt,
         Some(&context),
         &bind_mutation_id(&claim.claim_id),
         &ClaimMutation::Bind {

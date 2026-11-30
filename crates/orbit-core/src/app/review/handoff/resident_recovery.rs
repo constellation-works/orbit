@@ -110,7 +110,7 @@ pub fn abandoned_claim_evidence(
                 format!(
                     "claim '{claim_id}' is '{}'; a resident recovers only a claimed or running \
                      attempt, and this one needs an operator",
-                    crate::application::task::execution_claim_phase_label(phase)
+                    crate::app::task::execution_claim_phase_label(phase)
                 ),
             ));
         }

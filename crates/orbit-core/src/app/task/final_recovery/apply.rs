@@ -21,14 +21,15 @@ use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use super::{FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::app::task::requeue::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
     run_published_through_pipeline,
 };
+use crate::app::task::{SYSTEM_ACTOR_LABEL, authoritative_recovery_outcome};
+use crate::app::task::{TaskJobPort, TaskRecords};
 use crate::app::task::{ensure_completion_gates, ensure_completion_run_stopped};
-use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, authoritative_recovery_outcome};
-use crate::application::task::{TaskJobPort, TaskRecords};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -299,41 +300,42 @@ pub(crate) fn apply_classified_final_recovery(
     }
     rt.ensure_coordination_task_write_permitted()?;
     // The status and note this run wrote, for the after-lock PR closure.
-    let (outcome, replayed, transition) = rt.with_task_write_locked(&request.task_id, || {
-        if let Some(recorded) = recorded_final_recovery(rt, &request.task_id, &request.run_id)? {
-            let transition = rt
-                .get_task_history(&request.task_id)?
-                .into_iter()
-                .find(|entry| {
-                    matches!(
-                        entry.event.as_str(),
-                        FINAL_RECOVERY_COMPLETED_EVENT | REJECTED_EVENT | ARCHIVED_EVENT
-                    ) && entry.transition_run_id() == Some(request.run_id.as_str())
-                })
-                .and_then(|entry| Some((entry.from_status?, entry.to_status?, entry.note?)));
-            return Ok((recorded, true, transition));
-        }
-        let task = rt.get_task(&request.task_id)?;
-        let current = final_recovery_revision_after(rt, &request.observed, &task)?;
-        let mut plan = match refusal(&task, &current, request) {
-            Some(reason) => Plan::refused(&task, request, &decision, reason),
-            None => plan(rt, &task, request, &decision, infra.as_ref())?,
-        };
-        if completion_observation {
-            plan.held_on_completion_observation(request);
-        }
-        // Completion checks guard a transition into done. `Plan::refused`
-        // copies the current status, so an already-done task is not a
-        // completion: the refusal comment and decision must still be
-        // recorded, including when a mutation proposal is unapplied.
-        if plan.status == TaskStatus::Done && task.status != TaskStatus::Done {
-            ensure_completion_gates(rt, &task)?;
-            ensure_completion_run_stopped(rt, &task, None, Some(&request.run_id))?;
-        }
-        write_plan(rt, &task, request, &decision, &fault, &plan)?;
-        let transition = Some((task.status, plan.status, plan.note.clone()));
-        Ok((plan.outcome, false, transition))
-    })?;
+    let (outcome, replayed, transition) =
+        task::with_task_write_locked(rt, &request.task_id, || {
+            if let Some(recorded) = recorded_final_recovery(rt, &request.task_id, &request.run_id)?
+            {
+                let transition = task::get_task_history(rt, &request.task_id)?
+                    .into_iter()
+                    .find(|entry| {
+                        matches!(
+                            entry.event.as_str(),
+                            FINAL_RECOVERY_COMPLETED_EVENT | REJECTED_EVENT | ARCHIVED_EVENT
+                        ) && entry.transition_run_id() == Some(request.run_id.as_str())
+                    })
+                    .and_then(|entry| Some((entry.from_status?, entry.to_status?, entry.note?)));
+                return Ok((recorded, true, transition));
+            }
+            let task = task::get_task(rt, &request.task_id)?;
+            let current = final_recovery_revision_after(rt, &request.observed, &task)?;
+            let mut plan = match refusal(&task, &current, request) {
+                Some(reason) => Plan::refused(&task, request, &decision, reason),
+                None => plan(rt, &task, request, &decision, infra.as_ref())?,
+            };
+            if completion_observation {
+                plan.held_on_completion_observation(request);
+            }
+            // Completion checks guard a transition into done. `Plan::refused`
+            // copies the current status, so an already-done task is not a
+            // completion: the refusal comment and decision must still be
+            // recorded, including when a mutation proposal is unapplied.
+            if plan.status == TaskStatus::Done && task.status != TaskStatus::Done {
+                ensure_completion_gates(rt, &task)?;
+                ensure_completion_run_stopped(rt, &task, None, Some(&request.run_id))?;
+            }
+            write_plan(rt, &task, request, &decision, &fault, &plan)?;
+            let transition = Some((task.status, plan.status, plan.note.clone()));
+            Ok((plan.outcome, false, transition))
+        })?;
     if let Some((previous_status, committed_status, note)) = transition
         && committed_status.is_terminal()
     {
@@ -342,7 +344,8 @@ pub(crate) fn apply_classified_final_recovery(
         if task.status != committed_status {
             return Ok(outcome);
         }
-        rt.record_resolves_side_effects(
+        task::record_resolves_side_effects(
+            rt,
             if replayed {
                 task.status
             } else {
@@ -350,7 +353,7 @@ pub(crate) fn apply_classified_final_recovery(
             },
             &task,
         );
-        rt.close_task_prs_after_transition(previous_status, &task, Some(&note));
+        task::close_task_prs_after_transition(rt, previous_status, &task, Some(&note));
     }
     Ok(outcome)
 }
@@ -363,8 +366,8 @@ pub fn final_recovery_revision(
 ) -> Result<FinalRecoveryTaskRevision, OrbitError> {
     Ok(FinalRecoveryTaskRevision::of(
         task,
-        &rt.get_task_comments(&task.id)?,
-        &rt.get_task_history(&task.id)?,
+        &task::get_task_comments(rt, &task.id)?,
+        &task::get_task_history(rt, &task.id)?,
     ))
 }
 
@@ -379,8 +382,8 @@ pub(crate) fn final_recovery_revision_after(
     Ok(FinalRecoveryTaskRevision::after(
         observed,
         task,
-        &rt.get_task_comments(&task.id)?,
-        &rt.get_task_history(&task.id)?,
+        &task::get_task_comments(rt, &task.id)?,
+        &task::get_task_history(rt, &task.id)?,
     ))
 }
 
@@ -406,7 +409,7 @@ pub(crate) fn recorded_final_recovery_with(
     let history = match history {
         Some(history) => history,
         None => {
-            loaded = rt.get_task_history(task_id)?;
+            loaded = task::get_task_history(rt, task_id)?;
             &loaded
         }
     };
@@ -421,7 +424,7 @@ fn final_recovery_side_effect_task(rt: &OrbitRuntime, task_id: &str) -> Result<T
             "injected post-lock task read failure".to_string(),
         ));
     }
-    rt.get_task(task_id)
+    task::get_task(rt, task_id)
 }
 
 fn plan(
@@ -699,8 +702,7 @@ pub(crate) fn recent_requeues(
         ));
     }
     let since = Utc::now() - window;
-    Ok(rt
-        .get_task_history(task_id)?
+    Ok(task::get_task_history(rt, task_id)?
         .iter()
         .filter(|entry| {
             matches!(
@@ -889,7 +891,7 @@ fn raise_final_recovery_decision(
     raise: &RaisedDecision,
     mut comment: TaskComment,
 ) -> Result<(), OrbitError> {
-    let history = rt.get_task_history(task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
     let Some(blocked) = history
         .iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -908,7 +910,7 @@ fn raise_final_recovery_decision(
     };
     let now = Utc::now().max(blocked.at);
     let mut answers = raise.answers.clone();
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if handoff_receipt(rt, &task)?.is_none()
         && !run_published_through_pipeline(rt, &task)?
         && held_candidate_requeue(rt, &task)?.is_none()

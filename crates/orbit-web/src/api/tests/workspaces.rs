@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::audit::ActorIdentity;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::{FixtureRuntime, fixture_runtime};
 use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
@@ -94,16 +94,16 @@ fn registry_state(global_root: &Path) -> DashboardState {
 
 /// Metadata selection used by the aggregate exposes a runtime's binding.
 fn runtime_task_titles(runtime: &FixtureRuntime) -> Vec<String> {
-    runtime
-        .task_candidates(
-            &Default::default(),
-            orbit_types::task::DEFAULT_TASK_LIST_LIMIT,
-        )
-        .expect("list candidates")
-        .items
-        .into_iter()
-        .map(|task| task.title)
-        .collect()
+    task::task_candidates(
+        runtime,
+        &Default::default(),
+        orbit_types::task::DEFAULT_TASK_LIST_LIMIT,
+    )
+    .expect("list candidates")
+    .items
+    .into_iter()
+    .map(|task| task.title)
+    .collect()
 }
 
 /// Barrier-controlled rebind-during-build: a runtime built against the old

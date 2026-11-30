@@ -68,7 +68,7 @@ fn try_apply_settled_final_recovery(
         // A legacy receipt cannot prove which failed revision it owns.
         return Ok(());
     };
-    let task = rt.get_task(&claim.task_id)?;
+    let task = task::get_task(rt, &claim.task_id)?;
     if task.status != TaskStatus::Blocked {
         return Ok(());
     }

@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::test_support::fixture_store::contract::{
     InvocationInsertParams, TaskArtifactUpdateParams,
 };
@@ -81,10 +81,7 @@ fn write_metadata_later(fixture: &Fixture, task: &str) {
 }
 
 fn assert_index_moved_to_now(fixture: &Fixture, tasks: &[&str], now: DateTime<Utc>) {
-    let rows = fixture
-        .runtime
-        .task_terminal_transitions(Some(now))
-        .unwrap();
+    let rows = task::task_terminal_transitions(&fixture.runtime, Some(now)).unwrap();
     for task in tasks {
         assert!(
             rows.iter()

@@ -3,7 +3,7 @@
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use serde_json::{Value, json};
 use std::fs;
 use std::time::Duration;
@@ -43,8 +43,9 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         },
     )
     .unwrap();
-    let before_task = serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap();
-    let before_history = serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap();
+    let before_task = serde_json::to_value(task::get_task(&runtime, &task.id).unwrap()).unwrap();
+    let before_history =
+        serde_json::to_value(task::get_task_history(&runtime, &task.id).unwrap()).unwrap();
     let before_runs = fixture.snapshot();
     // Limit successful controls to the real prepare boundary, without providers
     // or apply writes. Preparation still resolves the requested source.
@@ -105,11 +106,11 @@ fn task_pilot_branch_admission_preserves_source_identity() {
             "a mistaken revision must create no pilot run"
         );
         assert_eq!(
-            serde_json::to_value(runtime.get_task(&task.id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task(&runtime, &task.id).unwrap()).unwrap(),
             before_task
         );
         assert_eq!(
-            serde_json::to_value(runtime.get_task_history(&task.id).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(&runtime, &task.id).unwrap()).unwrap(),
             before_history
         );
     }

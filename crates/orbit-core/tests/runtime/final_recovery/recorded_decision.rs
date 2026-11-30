@@ -29,9 +29,11 @@ fn requeue() -> Value {
 
 /// Apply `decision` as `RUN`'s final recovery, through the task applier.
 fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome {
-    let observed =
-        task::final_recovery_revision(&fixture.runtime, &fixture.runtime.get_task(task).unwrap())
-            .unwrap();
+    let observed = task::final_recovery_revision(
+        &fixture.runtime,
+        &task::get_task(&fixture.runtime, task).unwrap(),
+    )
+    .unwrap();
     task::apply_final_recovery(
         &fixture.runtime,
         &FinalRecoveryRequest {
@@ -50,9 +52,7 @@ fn apply(fixture: &Fixture, task: &str, decision: Value) -> FinalRecoveryOutcome
 
 /// The typed final-recovery decisions recorded on `task`, oldest first.
 fn typed_decisions(fixture: &Fixture, task: &str) -> Vec<(String, RecordedFinalRecovery)> {
-    fixture
-        .runtime
-        .get_task_history(task)
+    task::get_task_history(&fixture.runtime, task)
         .unwrap()
         .into_iter()
         .filter_map(|entry| match entry.decision {
@@ -179,9 +179,7 @@ fn a_decision_records_its_fault_and_shows_it() {
         apply(&fixture, &task, decision),
         FinalRecoveryOutcome::Rejected
     );
-    let recorded = fixture
-        .runtime
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&fixture.runtime, &task)
         .unwrap()
         .into_iter()
         .find_map(|entry| match entry.decision {

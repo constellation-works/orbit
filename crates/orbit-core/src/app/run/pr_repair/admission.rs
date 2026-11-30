@@ -23,6 +23,7 @@ use serde_json::json;
 
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
@@ -98,7 +99,7 @@ pub(crate) fn admit_pr_auto_fix(
     };
     let mut decision = None;
     rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let history = rt.get_task_history(primary)?;
+        let history = task::get_task_history(rt, primary)?;
         let attempts = pr_auto_fix_attempts(&history, &request.pr_number);
         // An earlier run's attempt on this head that ended without
         // publishing a new head leaves the head repairable.
@@ -174,7 +175,7 @@ pub(crate) fn admit_pr_infrastructure(
     };
     let mut decision = None;
     rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let history = rt.get_task_history(primary)?;
+        let history = task::get_task_history(rt, primary)?;
         let admitted = decide_pr_infrastructure(&history, execution, evidence);
         if let PrInfrastructureAdmission::Reserved(reservation) = &admitted {
             let note = serde_json::to_string(reservation)
@@ -221,7 +222,7 @@ pub(crate) fn admit_handoff_base_update(
     handoff_id: &str,
     request: &orbit_types::workflow::PrBaseUpdateReservation,
 ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
-    let (claim, accepted) = rt.landing_claim(handoff_id)?;
+    let (claim, accepted) = task::landing_claim(rt, handoff_id)?;
     if request.execution != handoff_id
         || accepted.handoff.candidate.repository != request.repository
         || accepted.handoff.candidate.source_branch != request.head_branch
@@ -270,8 +271,11 @@ pub(crate) fn admit_handoff_base_update(
         // accepted candidate. The base-update recheck has to do the same,
         // or a skip-validation or skip-review handoff that acceptance
         // already authorized is refused before a provider update is reserved.
-        light_delivery: rt
-            .owner_light_delivery(&accepted.handoff.task_id, &accepted.handoff.candidate)?,
+        light_delivery: task::owner_light_delivery(
+            rt,
+            &accepted.handoff.task_id,
+            &accepted.handoff.candidate,
+        )?,
     };
     let auth = orbit_store::contract::ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
@@ -304,7 +308,7 @@ fn reserve_pr_base_update(
         .ok_or_else(|| OrbitError::InvalidInput("no owning task for base update".into()))?;
     let mut decision = None;
     rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        let admitted = decide_pr_base_update(&rt.get_task_history(primary)?, request);
+        let admitted = decide_pr_base_update(&task::get_task_history(rt, primary)?, request);
         if matches!(admitted, PrBaseUpdateAdmission::Reserved) {
             rt.engine_host().apply_task_automation_update(
                 primary,
@@ -361,7 +365,7 @@ pub(crate) fn admit_ci_rerun(
                 CiRerunRefusal::InvalidAuthorization,
             ));
         }
-        let (claim, accepted) = rt.landing_claim(handoff_id)?;
+        let (claim, accepted) = task::landing_claim(rt, handoff_id)?;
         let candidate = &accepted.handoff.candidate;
         if plan.repository != candidate.repository
             || plan.head_branch != candidate.source_branch
@@ -405,7 +409,7 @@ pub(crate) fn admit_ci_rerun(
                 .handoff_completion_authority(),
             review: None,
             known_red: vec![],
-            light_delivery: rt.owner_light_delivery(&accepted.handoff.task_id, candidate)?,
+            light_delivery: task::owner_light_delivery(rt, &accepted.handoff.task_id, candidate)?,
         };
         let auth = orbit_store::contract::ClaimInvocation::trusted_operator(
             claim.claim.task_id.clone(),
@@ -429,14 +433,14 @@ pub(crate) fn admit_ci_rerun(
         .ok_or_else(|| OrbitError::InvalidInput("CI retry has no owning task".into()))?;
     let mut decision = None;
     rt.stores().tasks().with_task_write_lock(primary, &mut || {
-        if rt.get_task(primary)?.status.is_terminal() {
+        if task::get_task(rt, primary)?.status.is_terminal() {
             decision = Some(CiRerunAdmission::Refused(
                 CiRerunRefusal::OwningTaskTerminal,
             ));
             return Ok(());
         }
         let admitted = decide_ci_rerun_with_policy(
-            &rt.get_task_history(primary)?,
+            &task::get_task_history(rt, primary)?,
             plan,
             rt.pr_config().ci_infrastructure_retry,
             now_ms,

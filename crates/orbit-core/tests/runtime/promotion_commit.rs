@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -78,10 +78,10 @@ fn no_diff_promotion_records_attribution_and_review_in_one_commit() {
     .expect("promote");
     assert_eq!(output["decision"], "performed");
 
-    let promoted = runtime.get_task(&task.id).expect("promoted");
+    let promoted = task::get_task(&runtime, &task.id).expect("promoted");
     assert_eq!(promoted.status, TaskStatus::Review);
     assert!(promoted.implemented_by.is_some(), "attribution is recorded");
-    let history = runtime.get_task_history(&task.id).expect("history");
+    let history = task::get_task_history(&runtime, &task.id).expect("history");
     let [.., fields, status] = history.as_slice() else {
         panic!("promotion records attribution and status events: {history:?}");
     };

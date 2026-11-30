@@ -22,17 +22,17 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::handoff_landing::land_handoff_decision;
 use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
-use crate::app::task::{get_decision_request, get_task_decision_requests};
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskUpdateParams;
-use crate::application::task::{
+use crate::app::task::{
     TaskJobPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort,
 };
+use crate::app::task::{get_decision_request, get_task_decision_requests};
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
 const APPLY_SUMMARY_MAX_CHARS: usize = 300;
@@ -421,7 +421,7 @@ fn apply_decision_answer(
                 }
                 TriageTarget::Description => params.description = Some(edit.replacement),
             }
-            let task = rt.get_task(task_id)?;
+            let task = task::get_task(rt, task_id)?;
             params.discard_candidate = task::rewrite_strands_candidate(
                 rt,
                 &task,
@@ -514,7 +514,7 @@ fn apply_decision_answer(
             Ok(DecisionAnswerEffects::default())
         }
         DecisionGate::AgentRequest => {
-            let task = rt.get_task(task_id)?;
+            let task = task::get_task(rt, task_id)?;
             if !rt.is_human_crew(task.crew.as_deref()) {
                 return Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotApplicable,

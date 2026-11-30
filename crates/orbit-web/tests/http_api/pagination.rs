@@ -1,5 +1,5 @@
 use orbit_core::app::task;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
@@ -222,15 +222,14 @@ fn refused(server: &Server, endpoint: &str, filter: &str, cursor: &str) {
 
 fn snapshot(runtime: &OrbitRuntime) -> Value {
     json!(
-        runtime
-            .list_tasks()
+        task::list_tasks(runtime)
             .unwrap()
             .iter()
             .map(|task| json!({
                 "task": task,
-                "comments": runtime.get_task_comments(&task.id).unwrap(),
-                "history": runtime.get_task_history(&task.id).unwrap(),
-                "artifacts": runtime.get_task_artifacts(&task.id).unwrap(),
+                "comments": task::get_task_comments(runtime, &task.id).unwrap(),
+                "history": task::get_task_history(runtime, &task.id).unwrap(),
+                "artifacts": task::get_task_artifacts(runtime, &task.id).unwrap(),
             }))
             .collect::<Vec<_>>()
     )
@@ -299,7 +298,7 @@ fn invalid_filter_workspace_and_endpoint_cursors_are_refused_without_state_chang
                 &filter,
                 first[1]["next_cursor"].as_str().unwrap(),
             );
-            assert!(single.runtime.list_tasks().unwrap().is_empty());
+            assert!(task::list_tasks(&single.runtime).unwrap().is_empty());
         },
     );
 }
@@ -430,7 +429,7 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
             task::update_task_as_human(
                 runtime,
                 &mover.id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
                 },

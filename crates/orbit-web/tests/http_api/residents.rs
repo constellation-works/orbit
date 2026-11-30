@@ -51,9 +51,7 @@ fn mandate(goal: &str) -> Value {
 }
 
 fn resident_tasks(fixture: &Fixture) -> usize {
-    fixture
-        .runtime
-        .list_task_metadata()
+    task::list_task_metadata(&fixture.runtime)
         .unwrap()
         .iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "resident"))
@@ -243,7 +241,7 @@ fn dashboard_assignment_preserves_mandate_fields() {
                 }),
                 "{created}"
             );
-            let task = fixture.runtime.get_task(id).unwrap();
+            let task = task::get_task(&fixture.runtime, id).unwrap();
             assert_eq!(task.crew.as_deref(), Some("sol"));
             assert_eq!(
                 task.acceptance_criteria,
@@ -812,7 +810,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
                 json!(["dispatch", "merge"]),
                 "{shown}"
             );
-            let history = fixture.runtime.get_task_history(&id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
             let controls = history
                 .iter()
                 .filter(|entry| entry.event == "resident_control")
@@ -848,7 +846,7 @@ fn ended_resident_reads_use_the_ending_event() {
                 json!({"action": "wake", "reason": "Earlier wake"}),
             ));
             task::archive_task_as_operator(&fixture.runtime, &archived, false).unwrap();
-            let history = fixture.runtime.get_task_history(&archived).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &archived).unwrap();
             let archive_at = history
                 .iter()
                 .find(|entry| entry.to_status == Some(orbit_types::task::TaskStatus::Archived))

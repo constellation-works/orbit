@@ -7,9 +7,10 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, AutoTaskTempla
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::OrbitRuntime;
 use crate::app::auto_task::{self, AutoTaskAddParams, AutoTaskUpdateParams};
 use crate::app::task;
-use crate::{OrbitRuntime, application::task::TaskUpdateParams};
+use crate::app::task::TaskUpdateParams;
 
 impl OrbitRuntime {
     pub(crate) fn execute_application_builtin(

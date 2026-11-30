@@ -57,9 +57,14 @@ pub(crate) fn accept_task_handoff_outcome(
 ) -> Result<ClaimMutationOutcome, OrbitError> {
     let claim_id = handoff.claim_id.clone();
     // A worker cannot owe a criterion its pilot finding did not type.
-    rt.check_owed_criteria(&rt.get_task(&handoff.task_id)?, &handoff.owed_criteria)?;
+    task::check_owed_criteria(
+        rt,
+        &task::get_task(rt, &handoff.task_id)?,
+        &handoff.owed_criteria,
+    )?;
     let context = context.clone().with_handoff_observation(observation);
-    let outcome = rt.mutate_execution_claim_outcome(
+    let outcome = task::mutate_execution_claim_outcome(
+        rt,
         Some(&context),
         request_id,
         &ClaimMutation::AcceptHandoff(handoff),
@@ -67,8 +72,7 @@ pub(crate) fn accept_task_handoff_outcome(
     record_handoff_review_certificate(rt, &claim_id)?;
     let accepted = accepted_task_handoff(rt, &claim_id)?;
     for reference in &accepted.handoff.validation {
-        let artifact = rt
-            .get_task_artifact(&accepted.handoff.task_id, &reference.path)?
+        let artifact = task::get_task_artifact(rt, &accepted.handoff.task_id, &reference.path)?
             .ok_or_else(|| {
                 OrbitError::PolicyDenied("accepted validation artifact missing".into())
             })?;
@@ -113,17 +117,17 @@ pub(crate) fn approve_task_handoff(
     observation: HandoffObservation,
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
-    let result = rt
-        .mutate_execution_claim_guarded(
-            Some(&context),
-            request_id,
-            &ClaimMutation::ApproveHandoff {
-                handoff_id,
-                candidate,
-            },
-            || task::guard_open_approval_decision(rt, &rt.get_task(context.task_id())?),
-        )?
-        .result;
+    let result = task::mutate_execution_claim_guarded(
+        rt,
+        Some(&context),
+        request_id,
+        &ClaimMutation::ApproveHandoff {
+            handoff_id,
+            candidate,
+        },
+        || task::guard_open_approval_decision(rt, &task::get_task(rt, context.task_id())?),
+    )?
+    .result;
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
     Ok(result)
 }
@@ -135,7 +139,8 @@ pub(crate) fn revoke_task_handoff(
     handoff_id: String,
     reason: String,
 ) -> Result<ClaimMutationResult, OrbitError> {
-    rt.mutate_execution_claim(
+    task::mutate_execution_claim(
+        rt,
         Some(context),
         request_id,
         &ClaimMutation::RevokeHandoff { handoff_id, reason },

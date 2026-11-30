@@ -5,7 +5,7 @@
 
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_engine::Dispatch;
@@ -80,9 +80,7 @@ fn definition_description(runtime: &OrbitRuntime) -> String {
 }
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> Option<T> {
-    fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, path)
+    task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
         .unwrap()
         .map(|artifact| serde_json::from_slice(&artifact.content).unwrap())
 }
@@ -211,9 +209,7 @@ fn same_key_paths_apply_once_case() {
     fixture.report("accept");
     fixture.settle().unwrap();
     let count = || {
-        fixture
-            .runtime
-            .list_tasks()
+        task::list_tasks(&fixture.runtime)
             .unwrap()
             .iter()
             .filter(|task| task.title == "[auto-task] Counted proposal effect")
@@ -256,7 +252,7 @@ fn failed_application_is_visible_case() {
     let failed = receipt(&fixture, &proposal).expect("a failed receipt");
     assert_eq!(failed.state, MutationReceiptState::Failed, "{failed:?}");
     assert!(failed.error.is_some(), "{failed:?}");
-    let comments = fixture.runtime.get_task_comments(&fixture.task_id).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &fixture.task_id).unwrap();
     assert!(
         comments
             .iter()
@@ -392,7 +388,7 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
 }
 
 fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
-    if runtime.get_task(task_id).unwrap().status == TaskStatus::Review {
+    if task::get_task(runtime, task_id).unwrap().status == TaskStatus::Review {
         return;
     }
     task::update_task_with_identity(
@@ -453,7 +449,7 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         .expect_err("approve must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&runtime, &task_id).unwrap().status,
         TaskStatus::Review
     );
     let human = runtime
@@ -472,7 +468,10 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         None,
     )
     .unwrap();
-    assert_eq!(human.get_task(&task_id).unwrap().status, TaskStatus::Done);
+    assert_eq!(
+        task::get_task(&human, &task_id).unwrap().status,
+        TaskStatus::Done
+    );
 }
 
 fn automation_done_unapplied_proposal_blocks_case() {
@@ -488,7 +487,7 @@ fn automation_done_unapplied_proposal_blocks_case() {
     .expect_err("automation done must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&runtime, &task_id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -507,7 +506,7 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     git(&["config", "user.email", "orbit-test@example.com"]);
     git(&["commit", "--allow-empty", "-q", "-m", "landed"]);
     let commit = git(&["rev-parse", "HEAD"]);
-    let task = runtime.get_task(&task_id).unwrap();
+    let task = task::get_task(&runtime, &task_id).unwrap();
     let observed = task::final_recovery_revision(&runtime, &task).unwrap();
     let error = task::apply_final_recovery(
         &runtime,
@@ -529,7 +528,7 @@ fn final_recovery_done_unapplied_proposal_blocks_case() {
     .expect_err("final recovery to done must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
-        runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&runtime, &task_id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -554,7 +553,10 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
         None,
     )
     .expect("a human force still completes a task that has an unapplied proposal");
-    assert_eq!(runtime.get_task(&task_id).unwrap().status, TaskStatus::Done);
+    assert_eq!(
+        task::get_task(&runtime, &task_id).unwrap().status,
+        TaskStatus::Done
+    );
     let repo = root.path().join("repo");
     let git = |args: &[&str]| {
         let mut command = crate::git_test_support::command();
@@ -567,7 +569,7 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     git(&["config", "user.email", "orbit-test@example.com"]);
     git(&["commit", "--allow-empty", "-q", "-m", "landed"]);
     let commit = git(&["rev-parse", "HEAD"]);
-    let task = runtime.get_task(&task_id).unwrap();
+    let task = task::get_task(&runtime, &task_id).unwrap();
     assert!(
         task.relations.is_empty(),
         "the fixture's resolves are workspace-local because it names none"
@@ -600,8 +602,11 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
             && reason.contains("final recovery never reopens settled work"),
         "{reason}"
     );
-    assert_eq!(runtime.get_task(&task_id).unwrap().status, TaskStatus::Done);
-    let comments = runtime.get_task_comments(&task_id).unwrap();
+    assert_eq!(
+        task::get_task(&runtime, &task_id).unwrap().status,
+        TaskStatus::Done
+    );
+    let comments = task::get_task_comments(&runtime, &task_id).unwrap();
     assert!(
         comments.iter().any(|comment| {
             comment.message.contains("outcome=refused") && comment.message.contains(&reason)
@@ -690,7 +695,7 @@ fn external_merge_unapplied_proposal_blocks_case() {
         .expect_err("external-merge settlement must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_ne!(
-        runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&runtime, &fixture.task_id).unwrap().status,
         TaskStatus::Done
     );
 }
@@ -701,7 +706,9 @@ fn applied_proposals_still_complete_case() {
     move_to_review(&fixture.runtime, &fixture.task_id);
     task::approve_task(&fixture.runtime, &fixture.task_id, None, None).unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 
@@ -717,7 +724,9 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 
@@ -741,7 +750,9 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 
@@ -750,7 +761,7 @@ fn applied_proposals_still_complete_case() {
     let runtime = external_merge_runtime(&fixture);
     task::settle_externally_merged_task(&runtime, &fixture.task_id).unwrap();
     assert_eq!(
-        runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&runtime, &fixture.task_id).unwrap().status,
         TaskStatus::Done
     );
 
@@ -768,7 +779,7 @@ fn applied_proposals_still_complete_case() {
     };
     let commit = git(&["rev-parse", "main"]);
     move_to_review(&fixture.runtime, &fixture.task_id);
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     let observed = task::final_recovery_revision(&fixture.runtime, &task).unwrap();
     task::apply_final_recovery(
         &fixture.runtime,
@@ -789,7 +800,9 @@ fn applied_proposals_still_complete_case() {
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Done
     );
 }

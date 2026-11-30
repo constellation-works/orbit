@@ -297,7 +297,8 @@ impl Wire {
                     sha256: sha256_hex(&artifact.content),
                 })
                 .collect();
-            self.owner.mutate_execution_claim(
+            task::mutate_execution_claim(
+                &self.owner,
                 Some(&context),
                 "validation-logs",
                 &ClaimMutation::Evidence(ClaimEvidence {
@@ -415,10 +416,12 @@ impl DrainOwnerTransport for Wire {
             && !*self.observe_handoffs.lock().unwrap()
             && let Some(handoff) = input["settlement"].get("AcceptHandoff")
             && handoff["candidate"]["delivery"]["kind"] != "no_diff"
-            && self.owner.inspect_execution_claims()?.iter().any(|state| {
-                state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
-                    && state.claim.phase.is_unsettled()
-            })
+            && task::inspect_execution_claims(&self.owner)?
+                .iter()
+                .any(|state| {
+                    state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
+                        && state.claim.phase.is_unsettled()
+                })
         {
             self.accept(serde_json::from_value(handoff.clone()).unwrap())?;
             return Ok(json!({"phase": "handed_off"}));
@@ -633,7 +636,7 @@ fn backlog_task_with_input(
     task::update_task_as_human(
         owner,
         &id,
-        orbit_core::application::task::TaskUpdateParams {
+        orbit_core::app::task::TaskUpdateParams {
             status: Some(orbit_types::task::TaskStatus::Backlog),
             ..Default::default()
         },

@@ -14,7 +14,8 @@ use super::super::{
 use super::admission::PreparedTaskSnapshot;
 use super::task::{Assessed, Scope, Settled, refused};
 use super::{ApplyContext, footprint, invalid_finding};
-use crate::application::task::TaskAutomationPort;
+use crate::app::task;
+use crate::app::task::TaskAutomationPort;
 use orbit_types::task::{Task, TaskComplexity};
 use serde_json::{Value, json};
 
@@ -47,14 +48,14 @@ pub(super) fn assess_with(
     // would raise the architecture ratchet.
     if let Some(current) = pre_current {
         named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
-            let task = match context.runtime.get_task(id) {
+            let task = match task::get_task(context.runtime, id) {
                 Ok(task) => task,
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step task was not readable");
                     return None;
                 }
             };
-            let note = match context.runtime.get_task_history(id) {
+            let note = match task::get_task_history(context.runtime, id) {
                 Ok(history) => named_step::closure_note(&history, task.status),
                 Err(error) => {
                     tracing::debug!(%error, %id, "named step history was not readable");

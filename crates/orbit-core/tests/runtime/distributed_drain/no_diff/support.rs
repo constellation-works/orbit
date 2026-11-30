@@ -3,6 +3,7 @@
 //! Extracted from `no_diff.rs` (ORB-17794) so the scenario file holds only
 //! scenarios; every helper here is shared by at least one scenario or by
 //! `task_artifacts`.
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::already_landed_scope;
@@ -614,7 +615,7 @@ impl CleanLeaf {
             orbit_core::app::task::update_task_as_human(
                 &pair.wire.owner,
                 &task,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
                     ..Default::default()
                 },
@@ -626,7 +627,7 @@ impl CleanLeaf {
             orbit_core::app::task::update_task_as_human(
                 &pair.wire.owner,
                 &task,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     upsert_artifacts: evidence.artifacts.to_vec(),
                     ..Default::default()
                 },
@@ -798,7 +799,7 @@ impl CleanLeaf {
                         .is_some_and(|path| path.starts_with("qa/"))),
             "verification must never request unrelated media payloads"
         );
-        let retained = self.pair.wire.owner.get_task_artifacts(&self.task).unwrap();
+        let retained = task::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap();
         for artifact in artifacts {
             let kept = retained
                 .iter()

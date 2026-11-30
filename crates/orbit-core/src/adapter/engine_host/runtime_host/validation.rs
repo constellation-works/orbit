@@ -44,7 +44,7 @@ pub(super) fn attach_task_validation_log(
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
     orbit_types::task::validate_relative_artifact_path(path)?;
-    let task = runtime.get_task(task_id)?;
+    let task = task::get_task(runtime, task_id)?;
     if task.job_run_id.as_deref() != Some(run_id) {
         return Err(OrbitError::PolicyDenied(format!(
             "run '{run_id}' does not own task '{task_id}'; it cannot attach validation evidence"
@@ -53,7 +53,7 @@ pub(super) fn attach_task_validation_log(
     task::update_task_as_system(
         runtime,
         task_id,
-        crate::application::task::TaskUpdateParams {
+        crate::app::task::TaskUpdateParams {
             upsert_artifacts: vec![orbit_types::task::TaskArtifact {
                 path: path.to_string(),
                 content,
@@ -136,7 +136,7 @@ pub(super) fn admit_owed_criteria(
     run_id: &str,
     owed: &[orbit_types::workflow::OwedCriterion],
 ) -> Result<(), OrbitError> {
-    OrbitRuntime::admit_owed_criteria(runtime, task_id, run_id, owed)
+    task::admit_owed_criteria(runtime, task_id, run_id, owed)
 }
 
 pub(super) fn outstanding_owed_criteria(
@@ -144,5 +144,5 @@ pub(super) fn outstanding_owed_criteria(
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {
-    OrbitRuntime::outstanding_owed_criteria(runtime, task_id, run_id)
+    task::outstanding_owed_criteria(runtime, task_id, run_id)
 }

@@ -9,7 +9,7 @@ use orbit_types::record::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskNoticePort;
+use crate::app::task::TaskNoticePort;
 
 #[cfg(feature = "test-support")]
 use super::test_support;

@@ -2,7 +2,8 @@
 
 use super::observation::{authenticated_checkpoint, auto_fix_advanced_head};
 use super::*;
-use crate::application::task::NativePublicationIdentity;
+use crate::app::task;
+use crate::app::task::NativePublicationIdentity;
 
 /// The flags a publication-chain read takes: the explicit operator path, the
 /// held retry lineage, preloaded history, and whether the read observes.
@@ -341,7 +342,7 @@ pub(super) fn authenticate_publication_chain_with(
     let history = match history {
         Some(history) => history,
         None => {
-            loaded_history = rt.get_task_history(task_id)?;
+            loaded_history = task::get_task_history(rt, task_id)?;
             &loaded_history
         }
     };

@@ -14,12 +14,12 @@ use std::sync::{Arc, Mutex};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
+use crate::app::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::git_test_support::run as run_git;
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use crate::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
@@ -121,7 +121,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 },
             )
             .expect("record PR");
-        let task = runtime.get_task(&task.id).expect("task with PR");
+        let task = task::get_task(&runtime, &task.id).expect("task with PR");
         *forge.open.lock().unwrap() = Some(ForgePullRequest {
             number: 17,
             head_branch: format!("orbit/{}-0123abcd", task.id),
@@ -162,9 +162,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
                 FrictionStatus::Open
             }
         );
-        let history = runtime
-            .get_task_history(&task.id)
-            .expect("history after recovery");
+        let history = task::get_task_history(&runtime, &task.id).expect("history after recovery");
         if expected_status == TaskStatus::Done {
             runtime
                 .run_tool(
@@ -176,7 +174,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
         assert_eq!(apply(&runtime, &request, output), outcome);
         assert_eq!(decision_comment(&runtime, &task.id), comment);
         assert_eq!(
-            runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&runtime, &task.id).unwrap(),
             history,
             "successful effects are not repeated"
         );
@@ -243,7 +241,7 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
     let output =
         json!({"decision": "complete_no_diff", "evidence_commit": commit, "rationale": "landed"});
-    crate::application::task::FAIL_HISTORY_READ.with(|fail| fail.set(true));
+    crate::app::task::FAIL_HISTORY_READ.with(|fail| fail.set(true));
     let outcome = apply(&runtime, &request, output.clone());
     assert_eq!(status(&runtime, &task.id), TaskStatus::Done);
     for target in &targets {
@@ -265,9 +263,9 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
         );
         bodies.push(resolved.body);
     }
-    let history = runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&runtime, &task.id).unwrap();
     assert_eq!(apply(&runtime, &request, output), outcome);
-    assert_eq!(runtime.get_task_history(&task.id).unwrap(), history);
+    assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
     for (target, body) in targets.iter().zip(bodies) {
         assert_eq!(
             frictions.show(&target.id).unwrap().unwrap().record.body,
@@ -357,8 +355,7 @@ fn apply(
 
 /// The one comment the applier wrote for this run's decision.
 fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = runtime
-        .get_task_comments(task_id)
+    let comments = task::get_task_comments(runtime, task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -368,5 +365,5 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 }
 
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    runtime.get_task(task_id).expect("read task").status
+    task::get_task(runtime, task_id).expect("read task").status
 }

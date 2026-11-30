@@ -8,6 +8,7 @@
 //! file lock, not failed.
 
 use orbit_core::app::gc::test_support as gc;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_tools::ToolContext;
@@ -190,7 +191,7 @@ fn store_gc_allows_task_updates_and_dispatch_during_history_selection() {
         *failures
     );
     assert_eq!(
-        writer.get_task(&task.id).unwrap().title,
+        task::get_task(&writer, &task.id).unwrap().title,
         format!("updated during GC {}", attempted.load(Ordering::SeqCst))
     );
 }
