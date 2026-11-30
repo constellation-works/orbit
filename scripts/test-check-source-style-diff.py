@@ -135,6 +135,15 @@ RAW_IDENTIFIER_IMPORTS = "pub use std::io;\nuse std::sync;\nuse std::r#thread;\n
 RAW_IDENTIFIER_IMPORTS_FIXED = (
     "use std::sync;\nuse std::r#thread;\n\npub use std::io;\n"
 )
+# A rewritten block with a non-blank line directly above it gets one blank line between them.
+UNDER_MOD = "mod alpha;\npub(crate) use crate::b::B;\nuse std::fmt;\nuse crate::a::A;\n" + TAIL
+UNDER_MOD_FIXED = "mod alpha;\n\nuse std::fmt;\n\nuse crate::a::A;\n\npub(crate) use crate::b::B;\n" + TAIL
+UNDER_ITEM = "pub fn head() -> u32 {\n    0\n}\npub(crate) use crate::b::B;\nuse std::fmt;\n" + TAIL
+UNDER_ITEM_FIXED = "pub fn head() -> u32 {\n    0\n}\n\nuse std::fmt;\n\npub(crate) use crate::b::B;\n" + TAIL
+UNDER_DOC = "//! Doc.\npub(crate) use crate::b::B;\nuse std::fmt;\n" + TAIL
+UNDER_DOC_FIXED = "//! Doc.\n\nuse std::fmt;\n\npub(crate) use crate::b::B;\n" + TAIL
+# A block already in its groups, under `mod x;`, is unchanged by the fixer and keeps no blank line.
+UNCHANGED = "mod alpha;\nuse std::fmt;\n\nuse crate::a::A;\n" + TAIL
 
 
 def run_git(root, *args):
@@ -299,10 +308,14 @@ class SourceStyleRules(unittest.TestCase):
                 )
 
     def test_fix_output_passes_and_is_idempotent(self):
-        # The fixer regroups use blocks and closes mod runs; it adds no R12 separator.
+        # The fixer regroups use blocks, separates a regrouped block from the line above it and
+        # closes mod runs.
         files = {path: text for path, (text, _, rule) in FAILING.items() if rule.startswith("R27")}
         files["src/scrambled.rs"] = SCRAMBLED
         files["src/mod_gaps.rs"] = MOD_GAPS
+        files["src/under_mod.rs"] = UNDER_MOD
+        files["src/under_item.rs"] = UNDER_ITEM
+        files["src/under_doc.rs"] = UNDER_DOC
         root = scratch_repo(self, files)
         fix(root, "--mod-block", *files)
         self.assertEqual(check(root), [])
@@ -345,6 +358,27 @@ class SourceStyleRules(unittest.TestCase):
         fix(root, "src/scrambled.rs", "src/mod_gaps.rs")
         self.assertEqual((root / "src/mod_gaps.rs").read_text(encoding="utf-8"), MOD_GAPS)
         self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+
+    def test_fix_separates_a_regrouped_block_from_the_line_above(self):
+        files = {"src/under_mod.rs": UNDER_MOD, "src/under_item.rs": UNDER_ITEM,
+                 "src/under_doc.rs": UNDER_DOC}
+        root = scratch_repo(self, files)
+        self.assertIn("rewrote 3 of 3", fix(root, *files).stdout)
+        self.assertEqual((root / "src/under_mod.rs").read_text(encoding="utf-8"), UNDER_MOD_FIXED)
+        self.assertEqual((root / "src/under_item.rs").read_text(encoding="utf-8"), UNDER_ITEM_FIXED)
+        self.assertEqual((root / "src/under_doc.rs").read_text(encoding="utf-8"), UNDER_DOC_FIXED)
+        self.assertEqual(check(root), [])
+        self.assertIn("rewrote 0 of 3", fix(root, *files).stdout)
+
+    def test_fix_leaves_an_unchanged_block_under_the_line_above_as_found(self):
+        root = scratch_repo(self, {"src/unchanged.rs": UNCHANGED})
+        fix(root, "src/unchanged.rs")
+        self.assertEqual((root / "src/unchanged.rs").read_text(encoding="utf-8"), UNCHANGED)
+        self.assertTrue(
+            any(line.startswith("src/unchanged.rs:2: R12: no blank line before this use block")
+                for line in check(root)),
+            check(root),
+        )
 
     def test_fix_directory_rewrites_its_sources_and_skips_ignored_ones(self):
         files = {
@@ -593,6 +627,27 @@ class SourceStyleDiffGate(unittest.TestCase):
         result = gate(root, base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/doc.rs:2: R12: no blank line after the module documentation", result.stderr)
+
+    def test_regrouped_block_with_recorded_debt_passes_after_fix(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/regroup.rs": "mod alpha;\nuse crate::a::A;\nuse std::fmt;\n" + TAIL},
+               "record regroup debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        fix(root, "src/regroup.rs")
+        fixed = (root / "src/regroup.rs").read_text(encoding="utf-8")
+        commit(root, {"src/regroup.rs": fixed}, "regroup the block")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_removed_blank_above_unchanged_use_block_is_new(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/boundary.rs": "mod alpha;\n\nuse std::fmt;\n" + TAIL}, "clean boundary")
+        base = run_git(root, "rev-parse", "HEAD")
+        commit(root, {"src/boundary.rs": "mod alpha;\nuse std::fmt;\n" + TAIL}, "remove blank")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/boundary.rs:2: R12: no blank line before this use block", result.stderr)
 
     def test_other_r12_on_changed_line_is_new(self):
         root, base = make_repo(self)
