@@ -8,6 +8,10 @@ use crate::OrbitError;
 /// `orbit.task.artifact.put` accepts it, and run-scoped in a job worktree.
 pub use crate::env_vars::ORBIT_SCRATCH_DIR as ORBIT_SCRATCH_DIR_ENV;
 
+/// Host-owned application-consent witnesses, relative to Orbit's global root.
+/// Runtime storage and both sandbox boundaries use this same directory.
+pub const APPLICATION_CONSENT_WITNESS_DIR: &str = "state/application-consents";
+
 /// The directory that holds `path`, with the empty parent of a bare relative
 /// name (`state.json`) read as the current directory (`.`), as an atomic write
 /// target does. `None` for a path with no parent, such as a root.
