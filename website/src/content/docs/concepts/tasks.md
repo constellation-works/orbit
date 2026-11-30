@@ -109,7 +109,9 @@ A task assigned to a [human crew](/reference/config/#human-crews) is work an
 operator does outside the pipeline. An operator's move to any status skips the
 table and its plan, review, evidence and verdict gates, so `--status done` from
 `proposed` works without `--force`. The dashboard's status control offers every
-status directly, with no off-table group and no confirmation. Orbit records the
+status directly, with no off-table group and no forced confirmation. Moving to
+`blocked`, `archived`, or `rejected` still asks for confirmation before the
+change is applied. Orbit records the
 move as a `forced` history event whose note names the human-crew bypass.
 
 Two limits stay in force. Leaving `done` or `archived` still needs `--force`,
