@@ -210,19 +210,26 @@ Don't commit until the human approves the task (`proposed → backlog`). Then st
 ### 8. Commit and open the release PR
 
 Keep the Cargo, npm, and `server.json` version bumps, lockfile refresh, and
-any smoke update together. Push the preparation commit to a release branch
-and open a pull request against `agent-main`:
+any smoke update together. Stage them on a clean `agent-main`, then create the
+release branch, commit there, push it and open a pull request against
+`agent-main`. Each command runs only if the one before it succeeded, so a
+failed commit or a rejected push stops the block before the next step. Local
+`agent-main` keeps tracking `origin/agent-main`; only the release branch tracks
+`origin/release/vX.Y.Z`:
 
 ```sh
-release_branch=release/vX.Y.Z
+release_branch=release/vX.Y.Z &&
+git switch -c "$release_branch" &&
 git -c user.name='<agent>' -c user.email='<agent-email>' commit \
   --author='<agent> <agent-email>' \
   -m "chore: prepare v<X.Y.Z> release [<task-id>]
 
-<one or two sentences>"
-git push --set-upstream origin "HEAD:refs/heads/$release_branch"
+<one or two sentences>" &&
+git push --set-upstream origin "$release_branch" &&
 gh pr create --base agent-main --head "$release_branch"
 ```
+
+If the block stops, fix the cause and rerun it with `git switch` in place of `git switch -c`. A rejected push means `origin/release/vX.Y.Z` already exists; inspect it rather than force-pushing.
 
 Use the commit identity of the agent running the release. `git log` shows each agent's canonical email.
 

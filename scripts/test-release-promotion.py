@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the documented release tag, promotion and hotfix back-port against isolated Git repositories.
+"""Run the documented release preparation, tag, promotion and hotfix back-port against isolated Git repositories.
 
 The fixture origin takes changes to `main` only through a simulated pull request
 merge, as the repository ruleset does, and refuses non-fast-forward updates. Each
@@ -99,6 +99,21 @@ def tag_script(text, version, release):
         raise AssertionError("runbook has no step 7 tag section")
     block = fenced_block(text[start:end], "git tag -a", "release tag")
     return block.replace("vX.Y.Z", f"v{version}").replace("<merged-commit-sha>", release)
+
+
+def preparation_script(text, version):
+    """Return the Step 8 commit-push-open block with its placeholders filled in."""
+    body = section(text, "### 8. Commit and open the release PR", 3)
+    block = fenced_block(body, "gh pr create --base agent-main", "release preparation")
+    return (
+        block.replace("<agent> <agent-email>", "Release Agent <agent@example.com>")
+        .replace("<agent-email>", "agent@example.com")
+        .replace("<agent>", "Release Agent")
+        .replace("<task-id>", "ORB-0")
+        .replace("<one or two sentences>", "Bump the version.")
+        .replace("<X.Y.Z>", version)
+        .replace("vX.Y.Z", f"v{version}")
+    )
 
 
 class GitFixtureCase(unittest.TestCase):
@@ -369,6 +384,95 @@ class PromotionFixture(GitFixtureCase):
         self.assertEqual(self.rev(self.origin, "main"), main_sha, "remote main must not move")
         self.assertEqual(self.main_updates(), [], "promotion must not push to main")
         self.assertFalse(self.ref_exists(f"refs/heads/{branch}"), f"promotion must not push {branch}")
+
+
+class ReleasePreparationTests(PromotionFixture):
+    """Step 8: commit the bump on a release branch, push it, open the PR."""
+
+    def setUp(self):
+        super().setUp()
+        self.build()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        self.gh_log = self.root / "gh.log"
+        stub = bin_dir / "gh"
+        stub.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {shlex.quote(str(self.gh_log))}\n')
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        self.branch = f"release/v{self.VERSION}"
+        # An unrelated local commit that the old block pushed as the release branch.
+        self.commit_file(self.operator, "unrelated.txt", "local\n", "unrelated local commit")
+        self.unrelated = self.rev(self.operator, "HEAD")
+
+    def stage_bump(self):
+        (self.operator / "version.txt").write_text(f"{self.VERSION}\n")
+        self.git(self.operator, "add", "--", "version.txt")
+
+    def prepare(self):
+        script = preparation_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
+        self.log_before = len(self.push_log())
+        # No `-e`: the documented block must stop itself, not rely on the shell.
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release preparation",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def gh_calls(self):
+        return self.gh_log.read_text().splitlines() if self.gh_log.exists() else []
+
+    def upstream(self, branch):
+        result = self.git(self.operator, "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}", check=False)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def assert_agent_main_tracks_integration(self):
+        self.assertEqual(self.upstream("agent-main"), "origin/agent-main")
+
+    def test_pushes_the_release_branch_and_opens_its_pull_request(self):
+        self.stage_bump()
+
+        result = self.prepare()
+
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.git(self.operator, "branch", "--show-current").stdout.strip(), self.branch)
+        pushed = self.rev(self.origin, f"refs/heads/{self.branch}")
+        self.assertEqual(pushed, self.rev(self.operator, "HEAD"))
+        self.assertEqual(self.git(self.operator, "log", "-1", "--format=%s", pushed).stdout.strip(),
+                         f"chore: prepare v{self.VERSION} release [ORB-0]")
+        self.assertEqual(self.show(self.operator, f"{pushed}:version.txt"), f"{self.VERSION}\n")
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1)
+        self.assertEqual(self.gh_calls(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
+        self.assert_agent_main_tracks_integration()
+        self.assertEqual(self.rev(self.operator, "agent-main"), self.unrelated)
+
+    def test_failed_commit_pushes_nothing_and_opens_no_pull_request(self):
+        # Empty index: `git commit` has nothing to commit and fails.
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [])
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "release branch must not be pushed")
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
+
+    def test_rejected_push_opens_no_pull_request(self):
+        self.stage_bump()
+        # A same-named branch already on origin with other history: the push is not a fast-forward.
+        self.git(self.other, "checkout", "-b", "stale", "origin/main")
+        self.commit_file(self.other, "stale.txt", "stale\n", "stale release branch")
+        stale = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", f"HEAD:refs/heads/{self.branch}")
+
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale)
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
 
 
 class ReleaseTagTests(PromotionFixture):
