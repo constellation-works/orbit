@@ -3,9 +3,8 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
-use orbit_common::governance::authorization::TASK_GRANT_TOOLS_OPERATION_ID;
+use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
 use orbit_tools::ToolContext;
-use orbit_types::task::GRANTED_TOOLS_FIELD;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -114,46 +113,23 @@ impl RuntimeKernel {
                 capability_enforcement,
             )?;
         }
-        // Input-dependent floors. Keep them in step with
-        // `INPUT_DEPENDENT_OPERATION_FLOORS`, which application consent reads
-        // to refuse such inputs outright.
-        if (name == "orbit.pipeline.invoke"
-            && input.get("default_input") == Some(&Value::Bool(true)))
-            || (name == "orbit.auto_task.update" && input.get("expected_enabled").is_some())
-            || (name == "orbit.auto_task.mint" && input.get("acknowledge_unconditional").is_some())
+        // Input-dependent floors, refused (never stripped) for a caller
+        // without the operation.
+        for floor in INPUT_DEPENDENT_OPERATION_FLOORS
+            .iter()
+            .filter(|floor| floor.applies(name, input))
         {
             self.authorize_tool_operation(
-                "orbit.routine.control",
+                floor.operation,
                 &tool_context.session_context,
                 capability_enforcement,
-            )?;
-        }
-        // [granted-tools §1] A grant lifts an activity's deny list, so writing
-        // one is operator authority, refused (never stripped) for anyone else.
-        // Keyed on presence: an empty list clears a grant, which is a change.
-        // An auto-task definition's grant is copied to every task it mints.
-        if matches!(
-            name,
-            "orbit.task.add"
-                | "orbit.task.update"
-                | "orbit.auto_task.add"
-                | "orbit.auto_task.update"
-        ) && input.get(GRANTED_TOOLS_FIELD).is_some()
-        {
-            self.authorize_tool_operation(
-                TASK_GRANT_TOOLS_OPERATION_ID,
-                &tool_context.session_context,
-                capability_enforcement,
-            )?;
-        }
-        if name == "orbit.auto_task.list"
-            && input.get("view").and_then(Value::as_str) == Some("bounded")
-        {
-            self.authorize_tool_operation(
-                "orbit.workflow.run.show",
-                &tool_context.session_context,
-                capability_enforcement,
-            )?;
+            )
+            .map_err(|error| match (error, floor.remedy) {
+                (OrbitError::CapabilityDenied(message), Some(remedy)) => {
+                    OrbitError::CapabilityDenied(format!("{message} {remedy}"))
+                }
+                (other, _) => other,
+            })?;
         }
         Ok(())
     }

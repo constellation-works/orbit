@@ -7,10 +7,7 @@
 //! the operator command's semantics (its screening, `--approve`, `--force`),
 //! which no MCP request can reach.
 
-use crate::app::resident;
-use std::collections::BTreeSet;
-
-use orbit_common::governance::authorization::agent_context_declared;
+use orbit_common::governance::authorization::{TASK_REPILOT_REMEDY, agent_context_declared};
 use orbit_common::governance::task::TASK_CLI_OPTIONS_PARAM;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string,
@@ -22,8 +19,10 @@ use orbit_types::task::{
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
+use crate::app::resident;
 use crate::app::resident::ResidentActionTicket;
 use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
 use crate::application::task::{
@@ -312,9 +311,9 @@ fn update_tool_task(
     runtime
         .admit_operator_operation("orbit.task.repilot", caller.session_context)
         .map_err(|error| match error {
-            OrbitError::CapabilityDenied(message) => OrbitError::CapabilityDenied(format!(
-                "{message} An operator can run `orbit task repilot <task-id>` on the owning workspace outside a managed activity."
-            )),
+            OrbitError::CapabilityDenied(message) => {
+                OrbitError::CapabilityDenied(format!("{message} {TASK_REPILOT_REMEDY}"))
+            }
             other => other,
         })?;
     let id = required_string(input, &["id"], "id")?;

@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::classic_required_contexts;
+use super::rollup::{check_name, contexts, head_rollup};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
@@ -88,27 +89,17 @@ fn read_delivery(
         Some("OPEN") => {}
         _ => return Err(unreadable()),
     }
-    let head = pull["headRefOid"]
-        .as_str()
-        .filter(|sha| !sha.is_empty())
-        .ok_or_else(unreadable)?;
-    let commit = &pull["commits"]["nodes"][0]["commit"];
-    if commit["oid"].as_str() != Some(head) {
-        return Err(unreadable());
-    }
-    let checks = contexts(commit).ok_or_else(unreadable)?;
+    let rollup = head_rollup(pull).ok_or_else(unreadable)?;
+    let (head, checks) = (rollup.head_sha, rollup.contexts);
     let mut required = classic_required_contexts(pull)
         .into_iter()
         .collect::<BTreeSet<_>>();
     let mut failed_required_checks = Vec::new();
     let mut pending_required_checks = false;
-    for check in checks {
-        if !check["isRequired"].as_bool().ok_or_else(unreadable)? {
-            continue;
-        }
-        let name = check_name(check).ok_or_else(unreadable)?;
+    for check in rollup.required_checks().ok_or_else(unreadable)? {
+        let name = check.name.ok_or_else(unreadable)?;
         required.insert(name.to_owned());
-        match classify_rollup_context(check) {
+        match check.state {
             Some(CheckState::Failed) => failed_required_checks.push(name.to_owned()),
             Some(CheckState::Passed) => {}
             _ => pending_required_checks = true,
@@ -163,22 +154,6 @@ fn read_delivery(
         pushed_at,
         activity_at,
     }))
-}
-
-fn contexts(commit: &Value) -> Option<&[Value]> {
-    let rollup = commit.get("statusCheckRollup")?;
-    if rollup.is_null() {
-        return Some(&[]);
-    }
-    let contexts = &rollup["contexts"];
-    if contexts["pageInfo"]["hasNextPage"].as_bool()? {
-        return None;
-    }
-    Some(contexts["nodes"].as_array()?)
-}
-
-fn check_name(check: &Value) -> Option<&str> {
-    check["name"].as_str().or_else(|| check["context"].as_str())
 }
 
 fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
