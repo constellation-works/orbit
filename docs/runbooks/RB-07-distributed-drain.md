@@ -909,6 +909,14 @@ live drain's restriction, if any. All three JSON responses include `replica`
 and `validation_env_warning` (null when no warning applies). CLI text prints
 that warning when present. Selection never reserves work or starts a drain.
 
+Readiness and automatic admission batch the Git history lookup for completed
+prerequisites. A running process can reuse that evidence for the same base
+commit and prerequisites. A result that also depended on commits outside the
+base is reused only while those Git refs can be verified unchanged. Readiness
+uses the current task and run state on each request, and reads the local
+tracking ref without fetching. Admission can refresh the tracking ref when
+the dependency check would hold work.
+
 Readiness reports this machine's active `orbit host offline` marks under
 `acknowledged`, with one entry per host and its reason and optional deadline.
 This is an observation. Registered routes, lockstep and pull admission still apply.

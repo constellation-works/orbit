@@ -13,7 +13,9 @@ mod setup;
 
 use identity::require_run_id;
 
-pub use dependency_delivery::undelivered_dependency_for_admission;
+pub use dependency_delivery::{
+    DependencyDeliveryEvidence, DependencyDeliveryScan, undelivered_dependency_for_admission,
+};
 pub use gc::{
     WorktreeGcOptions, WorktreeGcResult, collect_worktrees, run_worktree_has_reclaim_output,
     run_worktree_paths,
