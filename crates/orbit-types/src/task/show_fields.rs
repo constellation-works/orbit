@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 
 use crate::task::{
     ArtifactManifestFileV2, GITHUB_PR_EXTERNAL_REF_SYSTEM, LazyTaskReferenceIndex, Task,
-    TaskOsRequirement, TaskStatus, project_task_relations_lazily, resolve_task_dependencies_lazily,
-    task_readiness_json,
+    TaskOsRequirement, TaskPilotState, TaskStatus, project_task_relations_lazily,
+    resolve_task_dependencies_lazily, task_readiness_json,
 };
 
 /// Defines the authoritative `orbit.task.show` `--fields` / `fields` / `field`
@@ -259,8 +259,8 @@ pub fn ordered_external_refs_for_show(
 /// `os_requirement` here is a tags-only fallback; hosts replace it with their
 /// crew-aware readout. Returns `None` for sidecar names, cross-task fields
 /// (`resolved_dependencies`, `relations`), the crew enrichments a host resolves
-/// (`resolved_crew`, `crew_model`, `crew_unresolved`), and unknown names, so
-/// callers can keep those on their existing fetch paths.
+/// (`resolved_crew`, `crew_model`, `crew_unresolved`), workspace-dependent
+/// readiness, and unknown names.
 pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
     match field {
         "id" => Some(json!(task.id)),
@@ -294,7 +294,6 @@ pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
         "job_run_machine" => Some(json!(task.job_run_machine)),
         "crew" => Some(json!(task.crew)),
         "os_requirement" => Some(task_os_requirement_json(task).unwrap_or(Value::Null)),
-        "readiness" => Some(task_readiness_json(task).unwrap_or(Value::Null)),
         "orchestrator" => Some(json!(task.orchestrator)),
         "orchestrator_model" => Some(json!(task.orchestrator_model)),
         "orchestrator_model_source" => Some(json!(
@@ -347,6 +346,7 @@ fn reference_field_json(
 pub fn task_base_json(
     task: &Task,
     status_by_id: &BTreeMap<String, TaskStatus>,
+    pilot: TaskPilotState,
 ) -> Map<String, Value> {
     let mut object = Map::new();
     // Both reference fields share one prefix index, built only if a target
@@ -384,7 +384,7 @@ pub fn task_base_json(
     if let Some(requirement) = task_os_requirement_json(task) {
         object.insert("os_requirement".to_string(), requirement);
     }
-    if let Some(readiness) = task_readiness_json(task) {
+    if let Some(readiness) = task_readiness_json(task, pilot) {
         object.insert("readiness".to_string(), readiness);
     }
     object

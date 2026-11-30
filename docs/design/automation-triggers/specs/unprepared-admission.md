@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec (proposal): when no task pilot is enabled, automatic admission starts a backlog task that has no context files or no assessed complexity beside other work, and warns"
+summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work"
 last_validated: 2026-11-28
 title: Spec — Unprepared admission when the task pilot is off
 owner: claude
@@ -14,8 +14,9 @@ last_updated: 2026-11-28
 
 # Spec: Unprepared admission when the task pilot is off
 
-Status: proposal ([ORB-30077]). Nothing here is built, and no build task is filed until the
-operator approves this spec.
+Status: [ORB-30082] implements slice 1, the waiver, task readiness messages and write
+warnings, forecast behavior and admission history. Slice 2 covers drain and routine notices
+and dashboard cards.
 
 When no task pilot is enabled for a workspace, automatic admission treats every backlog task
 as if the operator had waived its readiness gaps. A task with no `context_files` starts
@@ -26,12 +27,12 @@ every other pilot state, admission is unchanged.
 ## Why This Exists
 
 A backlog task is *unprepared* when it has no `context_files` (and no `no-diff-expected`
-tag), or its complexity is `unassessed`. The task pilot is what prepares it. Admission today
-holds unprepared work whether or not a pilot exists
+tag), or its complexity is `unassessed`. The task pilot is what prepares it. Before the waiver, admission
+held unprepared work whether or not a pilot existed
 ([design §8](../2_design.md#8-proposed-yaml-examples),
 [distributed-drain §2](../../distributed-drain/2_design.md)):
 
-| Unprepared backlog task | Admission today, with no pilot that would prepare it |
+| Unprepared backlog task | Admission before the waiver, with no pilot that would prepare it |
 | --- | --- |
 | No `context_files`, drain with more than one slot | Starts only when no other leaf is in flight (`awaiting_exclusive_slot`). The first such task reserves the whole tree, so lower-ranked editing work stops filling slots, and the task holds the tree while it runs [ORB-15191]. |
 | Unassessed complexity, any slot count | Withheld until someone sets a complexity. |
@@ -71,8 +72,8 @@ the collision guard, so only the versioned `enabled: false` counts.
 The state is read once per admission pass from the checkout the drain runs in, by the same
 read that loads the pilots today
 (`crates/orbit-core/src/app/automation/preparation.rs`, `FootprintPilots::load`).
-Nothing is stored on a task. Enabling the routine again applies the present rule from the
-next pass: unprepared backlog tasks wait for the pilot, and a leaf that was admitted without
+The task stores no waiver tag or pilot setting. Enabling a preparation routine again applies the
+ordinary readiness rule from the next pass: unprepared backlog tasks wait for the pilot, and a leaf that was admitted without
 a lock holds the tree until it ends.
 
 ## 2. Admission while the pilot is off

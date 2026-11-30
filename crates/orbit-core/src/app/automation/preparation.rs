@@ -13,7 +13,7 @@ use orbit_common::fs::selector::Selector;
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_store::RegisteredTaskResolution;
 use orbit_store::contract::JobRunQuery;
-use orbit_types::task::{NO_DRAIN_TAG, Task, TaskStatus};
+use orbit_types::task::{NO_DRAIN_TAG, Task, TaskPilotState, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::automation::members::{
     MaterialField, MemberAttempt, PreparationEligibility, PreparationPolicy, SourceSensitivity,
@@ -21,7 +21,7 @@ use orbit_types::workflow::automation::members::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Repository instructions captured from one immutable source revision.
 ///
@@ -38,47 +38,66 @@ pub(crate) struct InstructionSnapshot(String);
 /// long-lived process.
 type SelectorObjectCache = std::collections::HashMap<(String, String), Option<String>>;
 
-/// The enabled state-triggered task pilots this host evaluates, read once per
-/// admission pass [ORB-15191]. Each entry is a pilot's eligibility and how
-/// long a task it would prepare waits for it: the trigger's admission window
-/// plus its run deadline, from the task's last change.
-pub(crate) struct FootprintPilots(Vec<(PreparationEligibility, chrono::Duration)>);
+pub(super) struct PreparationRoutine {
+    pub(super) name: String,
+    pub(super) path: PathBuf,
+    pub(super) enabled: bool,
+    pub(super) owned_here: bool,
+    eligibility: PreparationEligibility,
+    wait: chrono::Duration,
+}
+
+/// The preparation routines this checkout declares, captured for one
+/// admission pass. Ownership limits which routines can make a task wait.
+pub(crate) struct FootprintPilots {
+    pub(super) routines: Vec<PreparationRoutine>,
+}
 
 impl FootprintPilots {
-    /// The routines this workspace declares that would prepare a task here:
-    /// enabled, `preparation_eligible`, and owned by this machine. A routine
+    /// Read preparation routines from both definition origins. A routine
     /// that does not parse prepares nothing.
     pub(crate) fn load(runtime: &OrbitRuntime) -> Self {
         let identity = runtime.automation_machine_identity();
-        let pilots = declared_routine_names(&runtime.shared_root())
+        let routines = declared_routine_names(&runtime.shared_root())
             .into_values()
             .filter_map(|path| {
-                let definition = parse_routine_yaml(&std::fs::read_to_string(path).ok()?).ok()?;
-                let trigger = definition.trigger.state.as_ref()?;
-                (definition.enabled
-                    && trigger.kind == StateTriggerKind::PreparationEligible
-                    && identity == Some(trigger.owner_machine.as_str()))
-                .then(|| {
+                let definition = parse_routine_yaml(&std::fs::read_to_string(&path).ok()?).ok()?;
+                let trigger = definition.trigger.state?;
+                (trigger.kind == StateTriggerKind::PreparationEligible).then(|| {
                     let wait = trigger
                         .max_wait_minutes
                         .saturating_add(trigger.deadline_minutes);
-                    (
-                        trigger.eligibility.clone(),
-                        chrono::Duration::minutes(i64::from(wait)),
-                    )
+                    PreparationRoutine {
+                        name: definition.name,
+                        path,
+                        enabled: definition.enabled,
+                        owned_here: identity == Some(trigger.owner_machine.as_str()),
+                        eligibility: trigger.eligibility,
+                        wait: chrono::Duration::minutes(i64::from(wait)),
+                    }
                 })
             })
             .collect();
-        Self(pilots)
+        Self { routines }
+    }
+
+    /// The workspace setting, independent of pauses, ownership and eligibility.
+    pub(crate) fn state(&self) -> TaskPilotState {
+        if self.routines.iter().any(|routine| routine.enabled) {
+            TaskPilotState::Enabled
+        } else {
+            TaskPilotState::Off
+        }
     }
 
     /// Until when `task` waits for a pilot to prepare it, or `None` when no
     /// pilot here would.
     pub(crate) fn prepares_until(&self, task: &Task) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.0
+        self.routines
             .iter()
-            .filter(|(eligibility, _)| routine_pilot_exclusion(task, eligibility).is_none())
-            .map(|(_, wait)| task.updated_at + *wait)
+            .filter(|routine| routine.enabled && routine.owned_here)
+            .filter(|routine| routine_pilot_exclusion(task, &routine.eligibility).is_none())
+            .map(|routine| task.updated_at + routine.wait)
             .max()
     }
 }

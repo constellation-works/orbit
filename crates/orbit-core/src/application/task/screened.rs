@@ -174,7 +174,10 @@ impl OrbitRuntime {
         warnings.extend(self.missing_resident_mandate_warning(&task));
         // [ORB-15191] Filed straight into the backlog with no footprint, a
         // live drain admits it before a pilot can prepare one.
-        warnings.extend(backlog_footprint_warning(&task));
+        warnings.extend(backlog_footprint_warning(
+            &task,
+            crate::app::port::TaskAutomation(self).task_pilot_state(),
+        ));
         if self.is_human_crew(task.crew.as_deref()) {
             warnings.extend(human_task_format_warnings(&task.description));
         }
@@ -299,7 +302,7 @@ impl OrbitRuntime {
     ) -> Result<ScreenedTaskWrite, OrbitError> {
         let warnings = self.approval_blocker_warnings(id)?;
         let task = self.approve_task_guarding_run_ownership(id, note, comment, agent, model)?;
-        Ok(Self::approval_write(task, warnings))
+        Ok(self.approval_write(task, warnings))
     }
 
     /// Dashboard approval preserves an open revision-bound decision.
@@ -313,7 +316,7 @@ impl OrbitRuntime {
     ) -> Result<ScreenedTaskWrite, OrbitError> {
         let warnings = self.approval_blocker_warnings(id)?;
         let task = self.approve_task_for_dashboard(id, note, comment, agent, model)?;
-        Ok(Self::approval_write(task, warnings))
+        Ok(self.approval_write(task, warnings))
     }
 
     /// The `orbit.task.update` approval (`status: backlog` on a proposed
@@ -329,7 +332,7 @@ impl OrbitRuntime {
         let warnings = self.approval_blocker_warnings(id)?;
         let task =
             self.transition_task_to_backlog_with_identity(id, note, comment, agent, model)?;
-        Ok(Self::approval_write(task, warnings))
+        Ok(self.approval_write(task, warnings))
     }
 
     /// Screen an update's replacement selectors, write it with `write`, and
@@ -455,7 +458,10 @@ impl OrbitRuntime {
             warnings.extend(self.missing_resident_mandate_warning(&task));
         }
         if updates_readiness {
-            warnings.extend(backlog_footprint_warning(&task));
+            warnings.extend(backlog_footprint_warning(
+                &task,
+                crate::app::port::TaskAutomation(self).task_pilot_state(),
+            ));
         }
         if started_from_other_status
             && task.status == TaskStatus::InProgress
@@ -566,8 +572,11 @@ impl OrbitRuntime {
         )
     }
 
-    fn approval_write(task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {
-        warnings.extend(backlog_footprint_warning(&task));
+    fn approval_write(&self, task: Task, mut warnings: Vec<String>) -> ScreenedTaskWrite {
+        warnings.extend(backlog_footprint_warning(
+            &task,
+            crate::app::port::TaskAutomation(self).task_pilot_state(),
+        ));
         ScreenedTaskWrite {
             task,
             row: None,

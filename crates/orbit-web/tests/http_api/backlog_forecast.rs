@@ -52,6 +52,16 @@ struct RiskinessScanWindow {
     window_days: u64,
 }
 
+fn enable_preparation_routine(fixture: &Fixture) {
+    let routines = fixture.work.join("routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("fixture-pilot.yaml"),
+        "schemaVersion: 1\nname: fixture-pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: fixture-machine\n    branch: main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\npolicy:\n  timeout_minutes: 90\n  overlap: forbid\n  retries: { max: 1, backoff_minutes: 5 }\n",
+    )
+    .unwrap();
+}
+
 pub(super) fn forecast_tick(fixture: &Fixture, now: DateTime<Utc>, dry_run: bool) {
     let outcome = orbit_core::test_support::run_sweep_at(
         &fixture.global,
@@ -1665,6 +1675,7 @@ fn overlapping_locks_serialize_and_unknown_footprints_run_alone() {
                 ),
             ] {
                 let fixture = Fixture::new();
+                enable_preparation_routine(&fixture);
                 one_hour_history(&fixture);
                 for (index, (files, tags)) in tasks.iter().enumerate() {
                     backlog_task(&fixture, &format!("{case} {index}"), files, tags, &[]);

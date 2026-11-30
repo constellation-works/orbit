@@ -137,6 +137,8 @@ pub(super) fn backlog_snapshot_in_mode(
     // One host outage query for every provider-hold check in this snapshot,
     // including the crew redraw. One lightweight row per backlog task feeds
     // the pilot, baseline and provider holds.
+    let footprint_pilots = crate::app::automation::FootprintPilots::load(runtime);
+    let pilot = footprint_pilots.state();
     let _provider_pass = AdmissionProviderPass::enter(runtime);
     let _model_access_pass = AdmissionModelAccessPass::enter();
     let prepared_rows = match &mut read_mode {
@@ -305,7 +307,7 @@ pub(super) fn backlog_snapshot_in_mode(
     }
     backlog = kept;
     backlog.retain(|task| {
-        if clears_complexity_gate(task) {
+        if clears_complexity_gate(task, pilot) {
             return true;
         }
         excluded.push(BacklogTaskExclusion {
@@ -809,7 +811,13 @@ pub(super) fn backlog_snapshot_in_mode(
         matches!(read_mode, BacklogReadMode::Admission { .. }),
     );
     excluded.sort_by(|a, b| a.id.cmp(&b.id));
-    let footprint_waits = footprint_waits(runtime, action, backlog.iter().copied(), Utc::now())?;
+    let footprint_waits = footprint_waits(
+        runtime,
+        action,
+        backlog.iter().copied(),
+        Utc::now(),
+        &footprint_pilots,
+    )?;
     let admissible_leaves = backlog.into_iter().map(|task| task.id.clone()).collect();
     Ok(BacklogSnapshot {
         task_lookup,
@@ -825,6 +833,7 @@ pub(super) fn backlog_snapshot_in_mode(
         ),
         expiring_batches,
         dispatch_order,
+        footprint_pilots,
         footprint_waits,
         published_resumes,
         shared_base_waits,

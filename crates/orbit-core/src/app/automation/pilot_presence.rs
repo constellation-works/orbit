@@ -7,20 +7,10 @@
 //! Drain start and every local admission pass report that, naming the
 //! workspace, the machine and the fix.
 
-use orbit_automation::routines::loader::declared_routine_names;
-use orbit_common::protocol::yaml::parse_routine_yaml;
-use orbit_types::workflow::automation::members::StateTriggerKind;
 use std::path::{Path, PathBuf};
 
+use super::preparation::{FootprintPilots, PreparationRoutine};
 use crate::OrbitRuntime;
-
-/// One task-pilot routine this workspace declares.
-struct PilotRoutine {
-    name: String,
-    path: PathBuf,
-    enabled: bool,
-    owned_here: bool,
-}
 
 /// Why no task pilot prepares tasks on this machine.
 enum PilotGap {
@@ -37,22 +27,9 @@ enum PilotGap {
 /// The warning a local drain reports while no enabled, unpaused task-pilot
 /// routine of this workspace is owned by this machine; `None` when one is,
 /// or when this runtime carries no machine identity to judge ownership by.
-pub(crate) fn task_pilot_warning(rt: &OrbitRuntime) -> Option<String> {
+pub(crate) fn task_pilot_warning(rt: &OrbitRuntime, pilots: &FootprintPilots) -> Option<String> {
     let machine_id = rt.automation_machine_identity()?;
-    let routines = declared_routine_names(&rt.shared_root())
-        .into_values()
-        .filter_map(|path| {
-            let definition = parse_routine_yaml(&std::fs::read_to_string(&path).ok()?).ok()?;
-            let trigger = definition.trigger.state.as_ref()?;
-            (trigger.kind == StateTriggerKind::PreparationEligible).then(|| PilotRoutine {
-                name: definition.name,
-                path,
-                enabled: definition.enabled,
-                owned_here: trigger.owner_machine == machine_id,
-            })
-        })
-        .collect::<Vec<_>>();
-    let gap = pilot_gap(&routines, || paused_routines(rt))?;
+    let gap = pilot_gap(&pilots.routines, || paused_routines(rt))?;
     Some(describe_pilot_gap(rt, machine_id, gap))
 }
 
@@ -114,7 +91,10 @@ fn workspace_relative<'a>(rt: &OrbitRuntime, path: &'a Path) -> &'a Path {
 
 /// The gap, if any. `paused` is read only when an enabled routine is owned
 /// here, so a workspace without one never opens the scheduler store.
-fn pilot_gap(routines: &[PilotRoutine], paused: impl FnOnce() -> Vec<String>) -> Option<PilotGap> {
+fn pilot_gap(
+    routines: &[PreparationRoutine],
+    paused: impl FnOnce() -> Vec<String>,
+) -> Option<PilotGap> {
     let owned = routines
         .iter()
         .filter(|routine| routine.owned_here)

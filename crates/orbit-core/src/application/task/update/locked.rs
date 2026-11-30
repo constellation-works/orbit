@@ -30,7 +30,7 @@ use super::entry::{
 };
 use crate::OrbitRuntime;
 use crate::application::task::{
-    TaskEvolutionPort, TaskJobPort, TaskResidentPort, TaskReviewPort, TaskRow,
+    TaskAutomationPort, TaskEvolutionPort, TaskJobPort, TaskResidentPort, TaskReviewPort, TaskRow,
 };
 
 impl OrbitRuntime {
@@ -478,6 +478,7 @@ impl OrbitRuntime {
             &task,
             &params,
             &effective_label,
+            || crate::app::port::TaskAutomation(self).task_pilot_state(),
         ) {
             append_history.push(waiver);
         }

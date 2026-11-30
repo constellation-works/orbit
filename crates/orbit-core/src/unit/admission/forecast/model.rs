@@ -55,7 +55,7 @@ impl ForecastWait {
 /// caller passed it, so the forecast's own task list indexes it directly.
 pub(crate) struct ForecastAdmission {
     pub(super) tasks: Vec<Task>,
-    pub(super) lookup: BTreeMap<String, Task>,
+    pub(super) pilot: orbit_types::task::TaskPilotState,
     pub(super) order: Vec<usize>,
     /// `held[a]` holds `b` when `a`'s surface overlaps what `b` locks while
     /// it runs (nothing for `no-diff-expected`).

@@ -1,7 +1,7 @@
 use orbit_engine::DispatchError;
 use orbit_store::contract::{ExecutionClaim, OwnerWaveCandidate};
 use orbit_types::task::{
-    EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots, is_no_diff_expected,
+    EpicHierarchyNode, TaskPilotState, has_epic_tag, inherited_only_epic_roots, is_no_diff_expected,
 };
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
@@ -180,9 +180,14 @@ fn list_backlog_tasks_impl(
                 message: format!("read live leaf tasks: {error}"),
             })?;
         let mut wave = FootprintWave::new(FootprintGuard {
+            pilot: snapshot.footprint_pilots.state(),
             enabled: max_tasks > 1,
             leaves_in_flight: !live_tasks.is_empty(),
-            whole_tree_holder: whole_tree_holder(&live_tasks, &snapshot.task_lookup),
+            whole_tree_holder: whole_tree_holder(
+                &live_tasks,
+                &snapshot.task_lookup,
+                snapshot.footprint_pilots.state(),
+            ),
             waits: &snapshot.footprint_waits,
         });
         let mut shipped = Vec::new();
@@ -264,6 +269,11 @@ fn list_backlog_tasks_impl(
             .get(crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT)
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let pilot = if preview || operator_override {
+            TaskPilotState::Enabled
+        } else {
+            crate::app::automation::FootprintPilots::load(runtime).state()
+        };
         for task_id in &explicit_task_ids {
             let task = runtime.get_task(task_id).map_err(|err| {
                 DispatchError::DeterministicActionFailed {
@@ -376,7 +386,7 @@ fn list_backlog_tasks_impl(
             // to the dispatch-time check: only a hold that no ship input can
             // clear (a pilot lock, human crew, claim conflict) refuses a
             // named request before a run exists.
-            if !preview && !operator_override && !clears_complexity_gate(&task) {
+            if !preview && !operator_override && !clears_complexity_gate(&task, pilot) {
                 excluded.push(BacklogTaskExclusion {
                     id: task.id,
                     reason: BacklogTaskExclusionReason::UnassessedComplexity,

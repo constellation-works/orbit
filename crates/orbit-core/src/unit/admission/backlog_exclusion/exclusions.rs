@@ -1,7 +1,7 @@
 use chrono::Utc;
 use orbit_types::task::{
     ExecutorOsLimit, NO_DRAIN_TAG, ReadinessGap, ReadinessStage, Task, TaskHistoryEntry, TaskHold,
-    browser_kit_wait, readiness_gaps, requires_browser_kit,
+    TaskPilotState, TaskStatus, browser_kit_wait, readiness_gaps, requires_browser_kit,
 };
 use std::collections::BTreeMap;
 
@@ -246,12 +246,18 @@ pub(super) fn inherited_only_epic_root_exclusion(
 /// Whether a backlog task has no blocking readiness gap. Missing context
 /// files are advisory in the backlog, so this is the assessed-complexity gate
 /// with its `no-diff-expected` exemption.
-pub(super) fn clears_complexity_gate(task: &Task) -> bool {
+pub(super) fn clears_complexity_gate(task: &Task, pilot: TaskPilotState) -> bool {
+    let pilot = if task.status == TaskStatus::Backlog {
+        pilot
+    } else {
+        TaskPilotState::Enabled
+    };
     !readiness_gaps(
         ReadinessStage::Backlog,
         &task.tags,
         &task.context_files,
         task.complexity,
+        pilot,
     )
     .iter()
     .any(ReadinessGap::is_blocking)

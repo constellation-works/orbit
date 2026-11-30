@@ -741,27 +741,27 @@ and the idempotency receipt at one task-bundle boundary. `context_files` are
 optional for admission, but empty context holds no context lock. A
 single-slot local drain, an explicit ship and owner pull admit selector-free
 backlog tasks on the next pass. A local drain or discovery ship with more than
-one slot waits for an enabled task-pilot routine this host owns to prepare
-such a task (`awaiting_footprint`, bounded by the trigger's
-`max_wait_minutes + deadline_minutes` from the task's last change), then runs
-it only alone (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
-leaves the task without selectors ends the wait. An operator's `readiness-waived` tag
-waives the rule and the complexity gate: the task is admitted like ready work
-without the whole-tree reservation, holding no file lock unless it declares selectors, and counts as editing
-work in its wave ([decision](4_decisions.md#readiness-waived-is-an-operator-waiver-of-readiness-gaps))
-[ORB-25084]. Proposed, not built: when no task pilot is enabled for the
-workspace, admission applies that waiver to every backlog task and warns
-([spec](specs/unprepared-admission.md)) [ORB-30077]. A live pilot's preparation
-reservation or successful checkpoint still holds its tasks until that run
-settles.
-Local automatic admission rejects any
-still-unassessed task, including urgent security work, except
-one tagged exactly `no-diff-expected`, which is admitted without an assessment
-because an implementation lane sizes no diff for it [ORB-12118], and a backlog
-task an operator tagged `readiness-waived`, which is admitted with its
-configured or default crew [ORB-25084]; missing
-validation permission is a readiness blocker rather than a complexity or
-priority inference. The low/medium/hard examples in the activity contract are
+one slot waits for a task-pilot routine this host owns to prepare an unwaived
+task (`awaiting_footprint`, bounded by the trigger's
+`max_wait_minutes + deadline_minutes` from the task's last change). With a pilot
+enabled somewhere, an unwaived task runs only alone once no pilot here will
+supply selectors (`awaiting_exclusive_slot`) [ORB-15191]. A pilot assessment that
+leaves the task without selectors ends the wait.
+
+The operator's `readiness-waived` tag or the absence of any enabled
+`preparation_eligible` routine waives the footprint rule and complexity gate.
+Admission gives selector-free work no file lock or whole-tree reservation, and
+counts it as editing work in its wave. Declared selectors still lock. Task
+readiness reports the waiver source, the write warning uses the same gap text,
+and the local drain records an `admitted_unprepared` history event for a task
+admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
+A live pilot's preparation reservation or successful checkpoint still holds
+its tasks until that run settles.
+
+Local automatic admission withholds still-unassessed work unless
+`no-diff-expected` exempts it [ORB-12118] or a readiness waiver applies.
+Exempt and waived tasks use their configured or default crew. Missing
+validation permission still holds admission. The low/medium/hard examples in the activity contract are
 deterministic policy fixtures, not a claim about live-model accuracy.
 
 For the routine example Core supplies a reserved `trigger_batch` input plus
@@ -922,7 +922,8 @@ to change; future implementation scope and changes to live defaults still requir
   still follow ordinary-failure handling.
 - [ORB-15191] — bounds how long multi-slot admission waits for a task pilot to prepare empty-context backlog work.
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
-- [ORB-30077] — proposes that a disabled task pilot waives backlog readiness for the workspace.
+- [ORB-30077] — designed the workspace-wide backlog waiver when the task pilot is off.
+- [ORB-30082] — implemented the waiver, task warnings and admission history.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use orbit_types::task::{Task, TaskStatus, footprint_rule_applies};
+use orbit_types::task::{Task, TaskPilotState, TaskStatus, footprint_rule_applies};
 use std::collections::{BTreeMap, HashMap};
 
 use super::model::ForecastAdmission;
@@ -123,17 +123,27 @@ pub(crate) fn forecast_admission(
     sort_tasks_for_automatic_dispatch(&mut refs, &expiring, &owner_dispatch_order(rt, &limits));
     let order = refs.iter().map(|task| index_of[task.id.as_str()]).collect();
 
+    let pilots = crate::app::automation::FootprintPilots::load(rt);
+    let pilot = pilots.state();
     let no_footprint: Vec<bool> = tasks
         .iter()
-        .map(|task| footprint_rule_applies(&task.tags, &task.context_files))
+        .map(|task| {
+            let pilot = if task.status == TaskStatus::Proposed {
+                TaskPilotState::Enabled
+            } else {
+                pilot
+            };
+            footprint_rule_applies(&task.tags, &task.context_files, pilot)
+        })
         .collect();
     let waiting = tasks
         .iter()
         .filter(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed));
-    let waits = footprint_waits(rt, "backlog_forecast", waiting, now).unwrap_or_else(|error| {
-        tracing::warn!(%error, "backlog forecast: footprint waits unreadable; no pilot wait");
-        BTreeMap::new()
-    });
+    let waits =
+        footprint_waits(rt, "backlog_forecast", waiting, now, &pilots).unwrap_or_else(|error| {
+            tracing::warn!(%error, "backlog forecast: footprint waits unreadable; no pilot wait");
+            BTreeMap::new()
+        });
     let footprint_deadline = tasks
         .iter()
         .map(|task| match waits.get(&task.id) {
@@ -156,10 +166,6 @@ pub(crate) fn forecast_admission(
             no_footprint_set.insert(index);
         }
     }
-    let lookup = tasks
-        .iter()
-        .map(|task| (task.id.clone(), task.clone()))
-        .collect();
     let edits = surfaces
         .iter()
         .map(|selectors| !selectors.is_empty())
@@ -168,7 +174,7 @@ pub(crate) fn forecast_admission(
 
     ForecastAdmission {
         tasks,
-        lookup,
+        pilot,
         order,
         held,
         surface,

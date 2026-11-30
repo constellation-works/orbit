@@ -231,6 +231,8 @@ pub(crate) struct BacklogSnapshot {
     /// The owner-local dispatch order `admissible_leaves` follows, so
     /// readiness sorts its preview the same way [ORB-17304].
     pub(crate) dispatch_order: crate::unit::admission::executor_order::DispatchOrder,
+    /// The preparation routine definitions read for this pass.
+    pub(crate) footprint_pilots: crate::app::automation::FootprintPilots,
     /// The admissible leaves that declare no footprint, and what each waits
     /// for in a multi-slot run [ORB-15191]. The snapshot does not know the
     /// run's slots, so the wave applies them, not this filter.

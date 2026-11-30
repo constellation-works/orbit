@@ -5,7 +5,7 @@ use orbit_common::fs::selector::{
 };
 use orbit_types::task::{
     CONTEXT_FILES_PRUNED_EVENT, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,
-    ReadinessGapCode, Task, TaskHistoryEntry, task_readiness,
+    ReadinessGapCode, Task, TaskHistoryEntry, TaskPilotState, TaskStatus, task_readiness,
 };
 use orbit_types::workspace::WorkspacePaths;
 use std::path::{Path, PathBuf};
@@ -533,12 +533,13 @@ pub(super) fn compute_task_add_warnings(context_files: &[String], task: &Task) -
 /// warned like any other task. A backlog task's gap is advisory, and its
 /// backlog footprint warning already says so, so it gets no second warning.
 fn missing_context_blocks_readiness(task: &Task) -> bool {
-    task_readiness(task).is_some_and(|readiness| {
-        readiness
-            .gaps
-            .iter()
-            .any(|gap| gap.code == ReadinessGapCode::MissingContextFiles && gap.is_blocking())
-    })
+    task.status == TaskStatus::Proposed
+        && task_readiness(task, TaskPilotState::Enabled).is_some_and(|readiness| {
+            readiness
+                .gaps
+                .iter()
+                .any(|gap| gap.code == ReadinessGapCode::MissingContextFiles && gap.is_blocking())
+        })
 }
 
 /// Returns true for entries that match the over-inclusion patterns (repo-root

@@ -29,7 +29,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
-use orbit_types::task::{Task, TaskHistoryEntry, declares_no_footprint};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskPilotState, declares_no_footprint};
 use std::collections::BTreeMap;
 
 use super::exclusions::clears_complexity_gate;
@@ -52,7 +52,7 @@ pub(in crate::unit::admission) fn operator_overridden_gates(
     if schedule_held {
         gates.push("scheduled".to_string());
     }
-    if !clears_complexity_gate(task) {
+    if !clears_complexity_gate(task, TaskPilotState::Enabled) {
         gates.push("unassessed_complexity".to_string());
     }
     if declares_no_footprint(&task.tags, &task.context_files) {
