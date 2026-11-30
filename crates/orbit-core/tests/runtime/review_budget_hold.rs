@@ -160,13 +160,15 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             task::get_task(runtime, &fixture.task_id).unwrap().status,
             status
         );
-        let metrics = runtime
-            .pipeline_reliability(&ReliabilityWindow::ending_at(
+        let metrics = orbit_core::app::run::pipeline_reliability(
+            runtime,
+            &ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + Duration::seconds(1),
                 Duration::minutes(10),
-            ))
-            .unwrap();
+            ),
+        )
+        .unwrap();
         assert_eq!(metrics.job_runs.overall.held, 1);
         assert_eq!(metrics.job_runs.overall.failed, 0);
 
