@@ -25,6 +25,48 @@ const PLUGIN_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
 const MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl";
 const MANAGED_MANIFEST: &str = ".orbit-managed-assets.json";
 
+const BOUNDARY_DEFINITION: &str = "\
+schemaVersion: 1
+name: boundary-review
+description: Workspace-local review
+enabled: false
+schedule:
+  cron: 0 * * * *
+template:
+  title: Boundary review
+  description: Review orbit.task.artifact.put in prose.
+  required_tools:
+    - \"orbit.task.artifact.get\"
+    - orbit.task.show  # then orbit.task.artifact.put, a note
+    # orbit.task.artifact.put is named in a comment line
+    - orbit.task.artifact.put.extra
+    - orbit.task.artifact.put ready
+    - orbit.task.artifactput
+    - orbit.decision.raise  # ask the operator
+  tags: [boundary]
+";
+
+const BOUNDARY_HEALED: &str = "\
+schemaVersion: 1
+name: boundary-review
+description: Workspace-local review
+enabled: false
+schedule:
+  cron: 0 * * * *
+template:
+  title: Boundary review
+  description: Review orbit.task.artifact.put in prose.
+  required_tools:
+    - \"orbit.task.artifact:get\"
+    - orbit.task.show  # then orbit.task.artifact.put, a note
+    # orbit.task.artifact.put is named in a comment line
+    - orbit.task.artifact.put.extra
+    - orbit.task.artifact.put ready
+    - orbit.task.artifactput
+    - orbit.decision:raise  # ask the operator
+  tags: [boundary]
+";
+
 struct Fixture {
     _root: TempDir,
     global: PathBuf,
@@ -889,5 +931,25 @@ fn a_competing_plugin_migration_survives_a_failed_digest_write() {
     assert!(
         marker.is_file(),
         "the later open loads the plugin without deleting the marker"
+    );
+}
+
+/// Only a whole list item is offered to the mapper. A quoted item and an item
+/// with a trailing comment convert; a partial name, an item followed by prose,
+/// and a name in a comment or in a trailing comment stay byte for byte.
+#[test]
+fn token_boundaries_rewrite_only_whole_list_items() {
+    if !super::dispatch_admission::isolated(
+        "pre_family_tool_names::token_boundaries_rewrite_only_whole_list_items",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::fs::write(fixture.auto_task("boundary-review"), BOUNDARY_DEFINITION).unwrap();
+    fixture.forget_migration();
+    let _runtime = fixture.open();
+    assert_eq!(
+        std::fs::read_to_string(fixture.auto_task("boundary-review")).unwrap(),
+        BOUNDARY_HEALED,
     );
 }
