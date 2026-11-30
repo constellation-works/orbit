@@ -233,6 +233,10 @@ pub fn auto_drain_submission_receipt(
     let mut allowed_crews = json!([]);
     let mut review = Value::Null;
     let mut auto_concurrency = Value::Null;
+    // [ORB-31111] Best-effort side channel (STD-02 R31): a catalog reread
+    // that fails after admission must not fail the admitted receipt. The
+    // failure stays observable as a receipt warning (R32) and a trace.
+    let mut limit_warnings: Vec<String> = Vec::new();
 
     match (source, profile) {
         (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Cli) => {
@@ -250,7 +254,25 @@ pub fn auto_drain_submission_receipt(
             auto_concurrency = crate::app::port::JobAutoConcurrency(rt)
                 .captured_auto_concurrency(&invoke.run_id)?;
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-            max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
+            // The Tool receipt keeps no limit field; the lookup only serves
+            // the task-pilot note below, so a catalog failure stays
+            // best-effort and observable instead of failing the admitted
+            // start (STD-02 R31/R32, R29: the fallback says it is one).
+            match recorded_auto_drain_limit(rt, &run) {
+                Ok(limit) => max_active_leaf_runs = limit,
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = %invoke.run_id,
+                        job_id = %run.job_id,
+                        error = %error,
+                        "best-effort recorded drain limit unreadable; using default",
+                    );
+                    limit_warnings.push(format!(
+                        "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
+                        run.job_id,
+                    ));
+                }
+            }
             completion = recorded_auto_drain_completion(&run);
             approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
         }
@@ -272,12 +294,31 @@ pub fn auto_drain_submission_receipt(
                 );
         }
         (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Cli) => {}
-        (
-            AutoDrainSubmissionSource::Pull { .. },
-            AutoDrainSubmissionProfile::Http | AutoDrainSubmissionProfile::Tool,
-        ) => {
+        (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Http) => {
             let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
             max_active_leaf_runs = recorded_auto_drain_limit(rt, &run)?;
+            allowed_crews = recorded_auto_drain_allowed_crews(&run);
+        }
+        (AutoDrainSubmissionSource::Pull { .. }, AutoDrainSubmissionProfile::Tool) => {
+            // The Pull Tool receipt keeps no limit field and never adds the
+            // local pilot note, so the lookup is best-effort like the Local
+            // Tool path (STD-02 R31/R32).
+            let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+            match recorded_auto_drain_limit(rt, &run) {
+                Ok(limit) => max_active_leaf_runs = limit,
+                Err(error) => {
+                    tracing::warn!(
+                        run_id = %invoke.run_id,
+                        job_id = %run.job_id,
+                        error = %error,
+                        "best-effort recorded drain limit unreadable; using default",
+                    );
+                    limit_warnings.push(format!(
+                        "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
+                        run.job_id,
+                    ));
+                }
+            }
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
     }
@@ -289,6 +330,8 @@ pub fn auto_drain_submission_receipt(
         },
     );
     // The CLI profile records no limit in the receipt, so read the run's own.
+    // Notice-only like the Tool path: a catalog failure stays best-effort
+    // and observable instead of failing the admitted start (STD-02 R31/R32).
     let slots = if matches!(
         (source, profile),
         (
@@ -297,7 +340,22 @@ pub fn auto_drain_submission_receipt(
         )
     ) {
         let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
-        recorded_auto_drain_limit(rt, &run)?
+        match recorded_auto_drain_limit(rt, &run) {
+            Ok(limit) => limit,
+            Err(error) => {
+                tracing::warn!(
+                    run_id = %invoke.run_id,
+                    job_id = %run.job_id,
+                    error = %error,
+                    "best-effort recorded drain limit unreadable; using default",
+                );
+                limit_warnings.push(format!(
+                    "could not read recorded drain limit for job '{}': {error}; using default {DEFAULT_AUTO_DRAIN_CONCURRENCY}",
+                    run.job_id,
+                ));
+                json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)
+            }
+        }
     } else {
         max_active_leaf_runs.clone()
     };
@@ -306,6 +364,7 @@ pub fn auto_drain_submission_receipt(
         slots.as_u64().unwrap_or(1),
     );
     let mut warnings = notices.warnings();
+    warnings.extend(limit_warnings);
     if matches!(source, AutoDrainSubmissionSource::Pull { .. }) {
         // [ORB-15622] A replica whose gates drifted from the owner's.
         warnings.extend(crate::app::port::JobDrain(rt).drain_pull_gate_drift(&invoke.run_id)?);
@@ -335,16 +394,20 @@ pub fn auto_drain_submission_receipt(
 }
 
 fn recorded_auto_drain_limit(rt: &OrbitRuntime, run: &JobRun) -> Result<Value, OrbitError> {
-    let default = crate::app::run::job_default_input(rt, &run.job_id)?;
-    Ok(run
+    // [ORB-31111] The persisted ceiling decides first: an explicit start
+    // already carries it, so a later catalog reread must not be needed for
+    // it. Only the fallback consults the catalog.
+    if let Some(limit) = run
         .input
         .as_ref()
         .and_then(|input| input.get("max_active_leaf_runs"))
-        .or_else(|| {
-            default
-                .as_ref()
-                .and_then(|input| input.get("max_active_leaf_runs"))
-        })
+    {
+        return Ok(limit.clone());
+    }
+    let default = crate::app::run::job_default_input(rt, &run.job_id)?;
+    Ok(default
+        .as_ref()
+        .and_then(|input| input.get("max_active_leaf_runs"))
         .cloned()
         .unwrap_or_else(|| json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)))
 }

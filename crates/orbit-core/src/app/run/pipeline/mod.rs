@@ -68,6 +68,8 @@ pub(crate) use claude_credential::{
 pub use notices::submission_notices;
 pub use notices::{SubmissionKind, SubmissionNotices};
 pub(crate) use parked::wake_parked_job_runs;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use submit::auto_drain_submission_receipt;
 pub use submit::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
     AutoDrainSubmissionSource, ShipModeResolutionProfile, ShipRunRequest, ShipSubmissionProfile,
@@ -76,10 +78,9 @@ pub use submit::{
 pub(crate) use submit::{ChildPipelineAdmission, ChildSubmission};
 pub(crate) use submit::{PipelineSubmission, SubmittedDefinition};
 pub(crate) use submit::{
-    auto_drain_submission_receipt, canonical_allowed_crews, in_flight_ship_run_for_tasks,
-    resolve_ship_mode, ship_submission_receipt, submit_automation_pipeline_run,
-    submit_catalog_job_run, submit_child_pipeline_run, submit_no_input_catalog_job_run,
-    submit_pipeline_run_with_trigger,
+    canonical_allowed_crews, in_flight_ship_run_for_tasks, resolve_ship_mode,
+    ship_submission_receipt, submit_automation_pipeline_run, submit_catalog_job_run,
+    submit_child_pipeline_run, submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger,
 };
 pub use submit::{submit_job_run, submit_pipeline_run, submit_ship_run, submit_workspace_auto_run};
 #[cfg(test)]
@@ -107,6 +108,8 @@ pub(crate) use worker::{
     worker_resource_limit_evidence,
 };
 
+#[cfg(feature = "test-support")]
+pub use submit::auto_drain_submission_receipt;
 #[cfg(feature = "test-support")]
 pub use wait::{pipeline_worker_observer_completed, pipeline_workers_spawned};
 #[cfg(feature = "test-support")]
