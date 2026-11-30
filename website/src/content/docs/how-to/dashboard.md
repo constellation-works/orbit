@@ -1023,15 +1023,16 @@ Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
 **Remote access**. The address keeps the selected tab (`#fleet/hosts`,
 `#fleet/workspaces`, `#fleet/drains` or `#fleet/remote-access`), so a reload
 or a shared link opens the same tab. Banners about the whole page, and a notice
-naming each host that is down, sit above the tabs. A down host was probed and
-did not answer, or answered with an error instead of its membership, as the
-serving host does when its workspace catalog cannot be read. The notice says
-**unreachable** when every named host did not answer, and **unavailable** when
-at least one answered with an error. Select a name in the notice to open that
-host's drawer. A host that is pending (being checked, never probed, or with a
-discarded reading) or marked offline is not named, even when its membership is
-unknown. On the **Workspaces** tab, its cells show the unknown symbol unless it
-reported membership.
+naming each host that is down, sit above the tabs. A down host has a failed
+workspace reading. For the serving host, that can be a local read failure: if
+its workspace catalog cannot be read, Fleet can show the error in the notice
+before remote probes finish. The notice says **unreachable** when every named
+host is recorded as unreachable, and **unavailable** when at least one named
+host is recorded as reachable with a failed reading. Select a name in the
+notice to open that host's drawer. A host that is pending (being checked, never
+probed, or with a discarded reading) or marked offline is not named, even when
+its membership is unknown. On the **Workspaces** tab, its cells show the
+unknown symbol unless it reported membership.
 
 ### Workspaces
 
