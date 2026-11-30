@@ -15,11 +15,11 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::codebase::TaskRiskinessModel;
 use crate::app::task;
-use crate::application::task::{
-    DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskUpdateParams,
-    TaskWriteResponsePolicy, TaskWriteScreen, screened_task_write_response_json,
-    with_task_write_provenance,
+use crate::app::task::{
+    DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
+    TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
+use crate::application::task::TaskUpdateParams;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -82,7 +82,8 @@ fn apply(
         DashboardAction::Add {
             params,
             allow_missing_context,
-        } => screened(runtime.add_task_screened(
+        } => screened(task::add_task_screened(
+            runtime,
             *params,
             &TaskWriteScreen::unbound(allow_missing_context),
             None,
@@ -94,7 +95,8 @@ fn apply(
             allow_missing_context,
             authority,
             status_note,
-        } => screened(runtime.update_task_screened_with_note(
+        } => screened(task::update_task_screened_with_note(
+            runtime,
             &id,
             *params,
             &TaskWriteScreen::unbound(allow_missing_context),
@@ -107,25 +109,23 @@ fn apply(
             message,
             author,
         } => screened(
-            runtime
-                .update_task_as_human(
-                    &id,
-                    TaskUpdateParams {
-                        comment: Some(message),
-                        ..TaskUpdateParams::default()
-                    },
-                    author,
-                )
-                .map(ScreenedTaskWrite::from),
+            task::update_task_as_human(
+                runtime,
+                &id,
+                TaskUpdateParams {
+                    comment: Some(message),
+                    ..TaskUpdateParams::default()
+                },
+                author,
+            )
+            .map(ScreenedTaskWrite::from),
         ),
-        DashboardAction::Approve { id, note, comment } => {
-            screened(runtime.approve_task_dashboard_screened(&id, note, comment, None, None))
+        DashboardAction::Approve { id, note, comment } => screened(
+            task::approve_task_dashboard_screened(runtime, &id, note, comment, None, None),
+        ),
+        DashboardAction::Reject { id, note, comment } => {
+            screened(task::reject_task(runtime, &id, note, comment).map(ScreenedTaskWrite::from))
         }
-        DashboardAction::Reject { id, note, comment } => screened(
-            runtime
-                .reject_task(&id, note, comment)
-                .map(ScreenedTaskWrite::from),
-        ),
         DashboardAction::Requeue {
             id,
             reason,
@@ -151,9 +151,9 @@ fn apply(
             Some("dashboard".to_string()),
         )
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
-        DashboardAction::Archive { id, force } => runtime
-            .archive_task_as_operator(&id, force)
-            .map(|()| outcome(Outcome::Done)),
+        DashboardAction::Archive { id, force } => {
+            task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))
+        }
         DashboardAction::SettleMerged { id, actor } => {
             super::settle_externally_merged_task_as(runtime, &id, Some(actor))
                 .map(|settlement| outcome(Outcome::Settled(vec![settlement])))

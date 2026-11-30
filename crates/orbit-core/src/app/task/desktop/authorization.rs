@@ -9,7 +9,9 @@ use orbit_types::tool::ToolSessionContext;
 use super::execution::desktop_foreign_execution;
 use super::validation::{criteria, invalid};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskJobPort, TaskUpdateParams, ensure_status_change_allowed};
+use crate::app::task;
+use crate::app::task::ensure_status_change_allowed;
+use crate::application::task::{TaskJobPort, TaskUpdateParams};
 
 fn desktop_tool_allowed(session: &ToolSessionContext, name: &str) -> Result<(), OrbitError> {
     let operation = governed_tool(name).ok_or_else(|| invalid("unknown governed operation"))?;
@@ -96,8 +98,8 @@ pub(super) fn desktop_completion_allowed(
         Some(foreign) => foreign.ensure_stopped()?,
         None => desktop_local_runs_stopped(rt, task)?,
     }
-    rt.ensure_resolves_are_workspace_local(task)?;
-    rt.ensure_mutation_proposals_applied(task)?;
+    task::ensure_resolves_are_workspace_local(rt, task)?;
+    task::ensure_mutation_proposals_applied(rt, task)?;
     ensure_status_change_allowed(rt, task, &TaskUpdateParams::default(), TaskStatus::Done)
 }
 

@@ -267,15 +267,17 @@ fn owner_runtime(home: &Path, repo: &Path) -> OrbitRuntime {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("fixture task")
-        .id
-        .to_string()
+        },
+    )
+    .expect("fixture task")
+    .id
+    .to_string()
 }
 
 fn comments_in(runtime: &OrbitRuntime, id: &str) -> Vec<String> {
@@ -291,18 +293,17 @@ fn task_show_projections_match_the_owning_host() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
-    routed
-        .remote_runtime
-        .update_task_with_identity(
-            remote,
-            TaskUpdateParams {
-                comment: Some("a comment for the array projection".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("owning runtime fixture comment");
+    task::update_task_with_identity(
+        &routed.remote_runtime,
+        remote,
+        TaskUpdateParams {
+            comment: Some("a comment for the array projection".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("owning runtime fixture comment");
 
     let local_json = |fields: &str| {
         let args = ["task", "show", remote, "--fields", fields, "--json"];
@@ -510,9 +511,9 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     const FIRST_PARAGRAPH: &str = "The routed description is long enough to wrap on every checked terminal width, so each field has prose to fold.";
     const CRITERION: &str = "The routed criterion is one long sentence naming several observable outcomes, so it must wrap onto continuation lines at every width the command supports.";
     let routed = Routed::new();
-    let id = routed
-        .remote_runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &routed.remote_runtime,
+        TaskAddParams {
             title: "Wrapped routed task show".into(),
             description: format!(
                 "{FIRST_PARAGRAPH}\nA second paragraph keeps its own explicit line break."
@@ -520,10 +521,11 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
             acceptance_criteria: vec![CRITERION.into()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("fixture task")
-        .id
-        .to_string();
+        },
+    )
+    .expect("fixture task")
+    .id
+    .to_string();
     let id = id.as_str();
     let selector = routed.bravo_selector();
     // The id's prefix alone, a host-qualified `--workspace`, and `--host`.
@@ -1393,26 +1395,25 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
             &[0x00, 0x9f, 0x92, 0x96, 0xff],
         ),
     ];
-    routed
-        .remote_runtime
-        .update_task_with_identity(
-            remote,
-            TaskUpdateParams {
-                upsert_artifacts: cases
-                    .iter()
-                    .map(|(path, media_type, content)| TaskArtifact {
-                        path: (*path).into(),
-                        media_type: (*media_type).into(),
-                        content: content.to_vec(),
-                        created_by: None,
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("owning runtime fixture artifacts");
+    task::update_task_with_identity(
+        &routed.remote_runtime,
+        remote,
+        TaskUpdateParams {
+            upsert_artifacts: cases
+                .iter()
+                .map(|(path, media_type, content)| TaskArtifact {
+                    path: (*path).into(),
+                    media_type: (*media_type).into(),
+                    content: content.to_vec(),
+                    created_by: None,
+                })
+                .collect(),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("owning runtime fixture artifacts");
     let exports = routed.fleet.temp.path().join("exports");
     fs::create_dir_all(&exports).expect("export directory");
     let without = |mut doc: Value, keys: &[&str]| {
@@ -1880,17 +1881,16 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
     fs::write(routine_path,
         "schemaVersion: 1\nname: artifact-cycle\nenabled: false\ntrigger:\n  cron: '0 * * * *'\ntarget: job:resident_cycle_pipeline\n",
     ).unwrap();
-    routed
-        .remote_runtime
-        .update_task_as_human(
-            &routed.remote_task,
-            TaskUpdateParams {
-                tags: Some(vec!["resident".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &routed.remote_runtime,
+        &routed.remote_task,
+        TaskUpdateParams {
+            tags: Some(vec!["resident".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let source = routed.bravo.repo().join(".orbit/tmp/mandate.json");
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(

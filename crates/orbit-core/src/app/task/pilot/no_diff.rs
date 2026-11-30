@@ -431,7 +431,7 @@ pub(crate) fn close_verified_no_diff(
                             covering_commits.join(", "),
                             finding.evidence,
                         );
-                        rt.update_task_as_system(
+                        crate::app::task::update_task_as_system(rt,
                             task_id,
                             TaskUpdateParams {
                                 comment: Some(comment),

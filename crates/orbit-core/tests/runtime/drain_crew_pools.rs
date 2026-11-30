@@ -5,6 +5,7 @@
 
 use chrono::Utc;
 use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
@@ -104,8 +105,9 @@ impl LocalDrainFixture {
                 .unwrap()
                 .success()
         );
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: name.into(),
                 description: format!("Ship {name}."),
                 acceptance_criteria: vec!["The change is in place.".into()],
@@ -114,8 +116,9 @@ impl LocalDrainFixture {
                 context_files: vec![format!("file:{file}")],
                 complexity,
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn leaf_for(&self, drain: &str, task: &Task) -> Option<JobRun> {

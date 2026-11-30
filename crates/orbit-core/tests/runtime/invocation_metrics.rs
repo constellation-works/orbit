@@ -1,6 +1,7 @@
 //! Orchestrator accounting isolates workspaces sharing the host invocation store.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::OrchestratorMetricsBucketKind;
@@ -60,13 +61,15 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     let b = open("b");
     assert_ne!(a.workspace_id().unwrap(), b.workspace_id().unwrap());
     let task = |runtime: &OrbitRuntime| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            runtime,
+            TaskAddParams {
                 title: "Accounting fixture".to_string(),
                 ..Default::default()
-            })
-            .expect("create task in fixture workspace")
-            .id
+            },
+        )
+        .expect("create task in fixture workspace")
+        .id
     };
     let a_task = task(&a);
     let b_task = task(&b);
@@ -173,13 +176,15 @@ fn linked_token_total_excludes_taskless_invocations() {
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Accounting fixture".to_string(),
             ..Default::default()
-        })
-        .expect("create task in fixture workspace")
-        .id;
+        },
+    )
+    .expect("create task in fixture workspace")
+    .id;
     record(&runtime, std::slice::from_ref(&task), 1);
     record(&runtime, &[], 9);
     let tokens = runtime

@@ -70,23 +70,27 @@ fn metrics(runtime: &OrbitRuntime, input: Value) -> Value {
 
 fn mandate_with_watched(runtime: &OrbitRuntime) -> (String, String) {
     let workspace = runtime.workspace_id().unwrap();
-    let watched = runtime
-        .add_task(TaskAddParams {
+    let watched = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "leaf slice".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let id = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "[orchestration]: scribe v2 - sol".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
@@ -96,19 +100,19 @@ fn mandate_with_watched(runtime: &OrbitRuntime) -> (String, String) {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     (id, watched)
 }
 
@@ -118,16 +122,16 @@ fn human_write_undoes_checkpoint_action_once() {
     let (id, watched) = mandate_with_watched(&runtime);
 
     // The resident promoted the watched task; the checkpoint records it.
-    runtime
-        .update_task_as_human(
-            &watched,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     let live = ResidentLiveCycle {
         cycle: "rcy-live".into(),
         run_id: "jrun-live".into(),
@@ -165,32 +169,32 @@ fn human_write_undoes_checkpoint_action_once() {
 
     // Two human writes undo the same recorded action: a status write back
     // to `proposed`, and a relay naming the action key. Counted once.
-    runtime
-        .update_task_as_human(
-            &watched,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Proposed),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Proposed),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     let answer = json!({"kind": "resident.answer", "schema": 1, "mandate": id,
         "request_id": null, "reverses": key,
         "quote": "undo that promotion",
         "source": {"human": "daniel", "via": "cli", "session": null,
                    "said_at": Utc::now().to_rfc3339()},
         "relayed_by": null});
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                comment: Some(answer.to_string()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            comment: Some(answer.to_string()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let after = metrics(&runtime, json!({"mandate": id}));
     let reversals = &after["mandates"][0]["reversals"];
@@ -209,24 +213,26 @@ fn human_write_undoes_checkpoint_action_once() {
 fn baseline_marks_underivable_measures_not_derivable() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
-    let baseline = runtime
-        .add_task(TaskAddParams {
+    let baseline = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "[orchestration]: interactive scribe v2".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    runtime
-        .update_task_as_human(
-            &baseline,
-            TaskUpdateParams {
-                comment: Some("steering: hold the schema slice until Monday".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    task::update_task_as_human(
+        &runtime,
+        &baseline,
+        TaskUpdateParams {
+            comment: Some("steering: hold the schema slice until Monday".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let report = metrics(&runtime, json!({"baseline": baseline}));
     let baseline_report = &report["baseline"];
@@ -255,15 +261,18 @@ fn baseline_marks_underivable_measures_not_derivable() {
 fn closed_interactive_baseline_bounds_related_task_events_to_active_span() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
-    let related = runtime
-        .add_task(TaskAddParams {
+    let related = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "interactive baseline related task".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let related_id = related.id.to_string();
-    let baseline = runtime
-        .add_task(TaskAddParams {
+    let baseline = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "closed interactive baseline".into(),
             relations: vec![TaskRelation {
                 relation_type: TaskRelationType::RelatedTo,
@@ -272,8 +281,9 @@ fn closed_interactive_baseline_bounds_related_task_events_to_active_span() {
             }],
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let baseline_id = baseline.id.to_string();
 
     // The related task records events on both sides of the baseline's active
@@ -395,16 +405,16 @@ fn task_creation_is_not_an_intervention_but_later_status_changes_are() {
         "{before}"
     );
 
-    runtime
-        .update_task_as_human(
-            &watched,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &watched,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let after = metrics(&runtime, json!({"mandate": id}));
     let items = after["mandates"][0]["interventions"]["items"]
@@ -417,24 +427,28 @@ fn task_creation_is_not_an_intervention_but_later_status_changes_are() {
 
 fn mandate_with_human_watched(runtime: &OrbitRuntime, leaf_title: &str) -> (String, String) {
     let workspace = runtime.workspace_id().unwrap();
-    let watched = runtime
-        .add_task(TaskAddParams {
+    let watched = task::add_task(
+        runtime,
+        TaskAddParams {
             title: leaf_title.into(),
             crew: Some("dk".into()),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let id = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("[orchestration]: scribe v2 - {leaf_title}"),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
@@ -444,19 +458,19 @@ fn mandate_with_human_watched(runtime: &OrbitRuntime, leaf_title: &str) -> (Stri
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     (id, watched)
 }
 
@@ -471,16 +485,16 @@ fn totals_divide_per_mandate_day_by_summed_active_days() {
         (watched_a.clone(), "steering: hold the alpha slice"),
         (watched_b.clone(), "steering: hold the beta slice"),
     ] {
-        runtime
-            .update_task_as_human(
-                &watched,
-                TaskUpdateParams {
-                    comment: Some(note.into()),
-                    ..Default::default()
-                },
-                "human:daniel".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &runtime,
+            &watched,
+            TaskUpdateParams {
+                comment: Some(note.into()),
+                ..Default::default()
+            },
+            "human:daniel".into(),
+        )
+        .unwrap();
     }
 
     // One resident escalation per mandate: an agent-raised decision on its
@@ -612,21 +626,24 @@ fn baseline_reads_references_in_another_workspace() {
     std::fs::write(foreign_orbit.join("config.toml"), CONFIG).unwrap();
     let foreign =
         OrbitRuntime::from_roots(&root.path().join("home/.orbit"), &foreign_orbit).unwrap();
-    let foreign_id = foreign
-        .add_task(TaskAddParams {
+    let foreign_id = task::add_task(
+        &foreign,
+        TaskAddParams {
             title: "owning-workspace slice".into(),
             crew: Some("dk".into()),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     assert!(
         runtime.get_task(&foreign_id.to_string()).is_err(),
         "the fixture task must live outside the baseline's workspace"
     );
 
-    let baseline = runtime
-        .add_task(TaskAddParams {
+    let baseline = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "[orchestration]: interactive cross-workspace".into(),
             relations: vec![TaskRelation {
                 relation_type: TaskRelationType::RelatedTo,
@@ -634,23 +651,24 @@ fn baseline_reads_references_in_another_workspace() {
                 regression: None,
             }],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
 
     // A human status write and an agent-raised decision request, both in
     // the owning workspace and after the baseline began.
-    foreign
-        .update_task_as_human(
-            &foreign_id.to_string(),
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &foreign,
+        &foreign_id.to_string(),
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     task::raise_agent_decision_request(
         &foreign,
         AgentDecisionRaise {
@@ -850,38 +868,40 @@ fn tag_without_mandate_artifact_is_excluded_from_mandates_and_totals() {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let runtime = runtime_at(root.path());
     let (real_id, watched) = mandate_with_watched(&runtime);
-    runtime
-        .update_task_as_human(
-            &watched,
-            TaskUpdateParams {
-                comment: Some("steering: real mandate intervention".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &watched,
+        TaskUpdateParams {
+            comment: Some("steering: real mandate intervention".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     // A bug task tagged `resident` without a `resident/mandate.json` artifact,
     // plus its own human comment that must not leak into totals.
-    let tag_only = runtime
-        .add_task(TaskAddParams {
+    let tag_only = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "resident bug task without mandate artifact".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    runtime
-        .update_task_as_human(
-            &tag_only,
-            TaskUpdateParams {
-                comment: Some("unrelated bug note".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    task::update_task_as_human(
+        &runtime,
+        &tag_only,
+        TaskUpdateParams {
+            comment: Some("unrelated bug note".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let report = metrics(&runtime, json!({}));
     let mandates = report["mandates"].as_array().unwrap();
@@ -903,15 +923,17 @@ fn ended_mandate_bounds_active_days_by_its_end() {
     // 9-hour ended mandate inside a 21-day window: activated 10d ago, ended by
     // deadline 9h later.
     let workspace = runtime.workspace_id().unwrap();
-    let short_id = runtime
-        .add_task(TaskAddParams {
+    let short_id = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "short 9h mandate".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let deadline = now - Duration::days(10) + Duration::hours(9);
     let body = json!({
         "schema": "resident.mandate/v1",
@@ -923,19 +945,19 @@ fn ended_mandate_bounds_active_days_by_its_end() {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &short_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &short_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     seed_cycle_grant(&runtime, &short_id, now - Duration::days(10), "rcy-9h");
 
     // Assignment closed via Review 6d ago (activated 8d ago -> 2 active days).
@@ -1035,16 +1057,16 @@ fn interventions_and_escalations_outside_active_span_are_excluded() {
 
     // Also verify real-time stop edge via `control_resident`.
     let (live_id, live_watched) = mandate_with_human_watched(&runtime, "live stop");
-    runtime
-        .update_task_as_human(
-            &live_watched,
-            TaskUpdateParams {
-                comment: Some("in live span".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &live_watched,
+        TaskUpdateParams {
+            comment: Some("in live span".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     resident::control_resident(
         &runtime,
         &ResidentChannelCaller::default(),
@@ -1057,16 +1079,16 @@ fn interventions_and_escalations_outside_active_span_are_excluded() {
         },
     )
     .unwrap();
-    runtime
-        .update_task_as_human(
-            &live_watched,
-            TaskUpdateParams {
-                comment: Some("after control stop".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &live_watched,
+        TaskUpdateParams {
+            comment: Some("after control stop".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let report = metrics(&runtime, json!({"since": "21d"}));
     let mandates = report["mandates"].as_array().unwrap();
@@ -1232,26 +1254,30 @@ fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
     let mut leaves = Vec::new();
     for label in ["ans", "sup", "exp"] {
         leaves.push(
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("escalation leaf {label}"),
                     crew: Some("dk".into()),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string(),
+                },
+            )
+            .unwrap()
+            .id
+            .to_string(),
         );
     }
-    let mandate_id = runtime
-        .add_task(TaskAddParams {
+    let mandate_id = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "[orchestration]: escalation buckets".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Check escalation buckets and divisors",
@@ -1261,19 +1287,19 @@ fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &mandate_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &mandate_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     // Mandate active for ~2 days (47h59m < 48h, so ceil() is deterministically 2.0) inside a 21-day window.
     seed_cycle_grant(
         &runtime,

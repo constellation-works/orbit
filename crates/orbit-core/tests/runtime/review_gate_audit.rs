@@ -1,6 +1,7 @@
 //! Gate decisions remain queryable without counting them as tool failures.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -209,8 +210,9 @@ impl Fixture {
         git(&["commit", "-m", "candidate"]);
 
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Gate audit fixture".into(),
                 description: "Exercise review decisions and execution errors.".into(),
                 acceptance_criteria: vec![
@@ -222,8 +224,9 @@ impl Fixture {
                 crew: pool.then(|| "implementer".into()),
                 granted_tools: granted.iter().map(|tool| (*tool).to_string()).collect(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let policy = runtime.operation_policy();
         let admission = ReviewAdmission {
             contract_version: REVIEW_CONTRACT_VERSION,
@@ -286,17 +289,17 @@ impl Fixture {
                 None,
             )
             .unwrap();
-        runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run.run_id.clone())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run.run_id.clone())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         let input = json!({
             "job_run_id": run.run_id,
             "completed_task_ids": [task.id],
@@ -549,19 +552,18 @@ fn settled_negative_verdicts_are_successful_calls_with_decision_detail() {
             orbit_types::task::recorded_review_settlements(&[old_history], &comments),
             legacy
         );
-        let refused = fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    comment: Some("Forged review".into()),
-                    review_settlement: Some(typed[0].1.clone()),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect_err("ordinary callers cannot publish gate metadata");
+        let refused = task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                comment: Some("Forged review".into()),
+                review_settlement: Some(typed[0].1.clone()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect_err("ordinary callers cannot publish gate metadata");
         assert!(refused.to_string().contains("system verdict comment"));
         assert_eq!(
             fixture.runtime.get_task_history(&fixture.task_id).unwrap(),

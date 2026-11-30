@@ -1,6 +1,7 @@
 //! Regression costs must be visible at the public forecast boundary.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
 use orbit_core::unit::backlog_forecast::{backlog_forecasts, record_backlog_forecast};
@@ -284,17 +285,18 @@ fn known_proposed_fix_only_suppresses_rework_in_the_approved_scenario() {
             let fixture = Fixture::new();
             measured_history(&fixture, Duration::hours(1), false);
             let origin = backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
-            fixture
-                .runtime
-                .add_task(orbit_core::application::task::TaskAddParams {
+            task::add_task(
+                &fixture.runtime,
+                orbit_core::application::task::TaskAddParams {
                     title: "Known proposed fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Proposed),
                     context_files: vec!["file:safe.rs".into()],
                     relations: vec![link(&origin)],
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let server = fixture.server(false);
             let response = json_ok(server.get(&format!("{ENDPOINT}&concurrency=1")));
             let base = response["forecast"]["regression_rework"]["expected_followups"]
@@ -453,17 +455,18 @@ fn unsupported_fix_footprints_do_not_make_the_bundle_cheaper() {
             edit_task(&fixture, &fixes[1].id, |task| task.context_files.clear());
             // A completed fix with no measured delivery.
             let origin = fixes[2].relations[0].target.to_string();
-            fixture
-                .runtime
-                .add_task(orbit_core::application::task::TaskAddParams {
+            task::add_task(
+                &fixture.runtime,
+                orbit_core::application::task::TaskAddParams {
                     title: "Unmeasured fix".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Done),
                     context_files: vec!["file:unmeasured.rs".into()],
                     relations: vec![link(&origin)],
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let id = backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             let server = fixture.server(false);
             let forecast = json_ok(server.get(ENDPOINT));
@@ -512,17 +515,18 @@ fn origin_completion_gaps_stay_unsupported_and_non_simulating_links_are_excluded
             // regressions of completed work, which is all the model draws.
             let fixture = Fixture::new();
             measured_history(&fixture, Duration::hours(1), false);
-            let rejected = fixture
-                .runtime
-                .add_task(orbit_core::application::task::TaskAddParams {
+            let rejected = task::add_task(
+                &fixture.runtime,
+                orbit_core::application::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Rejected),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
             measured_fix(&fixture, &rejected, &["file:abandoned.rs"]);
             measured_fix(&fixture, "ORB-404404", &["file:foreign.rs"]);
             backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
@@ -679,17 +683,18 @@ fn missing_regression_evidence_is_not_free_work() {
             completed(&fixture, Utc::now() - Duration::days(1));
             // Its only fix names work that never completed: no legitimate
             // regression history, which is unknown rework, not zero.
-            let rejected = fixture
-                .runtime
-                .add_task(orbit_core::application::task::TaskAddParams {
+            let rejected = task::add_task(
+                &fixture.runtime,
+                orbit_core::application::task::TaskAddParams {
                     title: "Never completed".into(),
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Rejected),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
             measured_fix(&fixture, &rejected, &["file:abandoned.rs"]);
             backlog_task(&fixture, "Unknown risk", &[], &[], &[]);
             let server = fixture.server(false);
@@ -814,9 +819,9 @@ fn unmeasured_fix(fixture: &Fixture, origin: &str, tags: &[&str], spawned: bool)
             regression: None,
         });
     }
-    fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        orbit_core::application::task::TaskAddParams {
             title: "Unmeasured fix".into(),
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Done),
@@ -824,10 +829,11 @@ fn unmeasured_fix(fixture: &Fixture, origin: &str, tags: &[&str], spawned: bool)
             tags: tags.iter().map(|tag| (*tag).into()).collect(),
             relations,
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 #[test]

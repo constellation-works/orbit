@@ -51,7 +51,7 @@
 //!
 //! The write is Orbit's own: `done` with a landing note naming the PR, its
 //! merge time and commit, recorded in history as
-//! [`crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT`]. It starts no
+//! [`crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT`]. It starts no
 //! execution, so no footprint guard applies to it. A task with an
 //! execution claim of its own is still refused by the store, except through
 //! the claim journal: a revoked handoff's settlement is one owner store write

@@ -1,4 +1,5 @@
 use crate::app::run::run_definition_snapshot_path;
+use crate::app::task;
 
 use crate::OrbitRuntime;
 
@@ -578,15 +579,17 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
 
     write_pool("medium_complexity_crews = [\"luna\"]");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Keyed delivery crew fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(orbit_types::task::TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task")
-        .id;
+        },
+    )
+    .expect("add task")
+    .id;
     let keyed = |runtime: &OrbitRuntime| {
         crate::app::run::submit_automation_pipeline_run(
             runtime,

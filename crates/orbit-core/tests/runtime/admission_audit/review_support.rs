@@ -5,6 +5,7 @@
 //! paths [ORB-11333].
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
@@ -83,8 +84,9 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 
 /// A task in progress whose scope is the seeded source file.
 fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The fixture outcome is observable.".to_string()],
@@ -94,8 +96,9 @@ fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::InProgress),
             ..TaskAddParams::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 /// Persist a delivery run for `job` carrying the captured review admission,
@@ -148,20 +151,20 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 /// Point the tasks at `run_id`, as admitting them to a delivery run does.
 fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
-        runtime
-            .force_update_task_with_identity(
-                task_id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run_id.to_string())),
-                    execution_summary: Some(
-                        "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
-                    ),
-                    ..TaskUpdateParams::default()
-                },
-                None,
-                None,
-            )
-            .expect("bind task to run");
+        task::force_update_task_with_identity(
+            runtime,
+            task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run_id.to_string())),
+                execution_summary: Some(
+                    "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
+                ),
+                ..TaskUpdateParams::default()
+            },
+            None,
+            None,
+        )
+        .expect("bind task to run");
     }
 }
 
@@ -251,22 +254,22 @@ pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &Revie
 
 /// Persist report bytes exactly as given, drifted or malformed.
 pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content: Vec<u8>) {
-    runtime
-        .force_update_task_with_identity(
-            task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: REVIEW_REPORT_ARTIFACT.to_string(),
-                    content,
-                    media_type: "application/json".to_string(),
-                    created_by: None,
-                }],
-                ..TaskUpdateParams::default()
-            },
-            None,
-            None,
-        )
-        .expect("write review report");
+    task::force_update_task_with_identity(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: REVIEW_REPORT_ARTIFACT.to_string(),
+                content,
+                media_type: "application/json".to_string(),
+                created_by: None,
+            }],
+            ..TaskUpdateParams::default()
+        },
+        None,
+        None,
+    )
+    .expect("write review report");
 }
 
 /// Fixture with a task bundle, its admitted run, and a checked-out

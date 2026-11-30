@@ -8,6 +8,7 @@
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -92,19 +93,19 @@ impl Fixture {
         )
         .expect("start experiment");
         assert_eq!(started.status, "running");
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Assigned readout sample".into(),
                 description: "Settled so the intention-to-treat table renders.".into(),
                 acceptance_criteria: vec!["The readout renders both views.".into()],
                 complexity: TaskComplexity::Low,
                 status: Some(TaskStatus::Backlog),
                 ..TaskAddParams::default()
-            })
-            .expect("add task");
-        runtime
-            .archive_task_as_operator(&task.id, false)
-            .expect("archive task");
+            },
+        )
+        .expect("add task");
+        task::archive_task_as_operator(&runtime, &task.id, false).expect("archive task");
         let workspace_id = runtime.workspace_id().expect("workspace id");
         let digest = started
             .arms
@@ -255,14 +256,16 @@ fn shadow_memory_readout_labels_captures_not_delivered() {
             actor,
         )
         .expect("start shadow experiment");
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Shadow memory sample".into(),
                 complexity: TaskComplexity::Low,
                 status: Some(TaskStatus::Backlog),
                 ..TaskAddParams::default()
-            })
-            .expect("add task");
+            },
+        )
+        .expect("add task");
         let arm = started
             .arms
             .iter()

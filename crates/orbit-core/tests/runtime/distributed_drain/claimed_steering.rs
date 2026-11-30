@@ -10,6 +10,7 @@
 //! task's next claim, or the owner's own later run, starts from it and never
 //! delivers the same comment again.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::SteeringGateReading;
@@ -24,16 +25,16 @@ const STEERING: &str = "\n[workflow.mid_run_steering]\nenabled = true\n";
 /// An operator's comment on the owner's task, which the owner takes even
 /// while an execution claim protects the task [ORB-16723].
 fn operator_comment(owner: &OrbitRuntime, task: &str, message: &str) -> CommentLogMark {
-    owner
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                comment: Some(message.into()),
-                ..Default::default()
-            },
-            "human:operator".into(),
-        )
-        .expect("an operator comments on the owner's task");
+    task::update_task_as_human(
+        owner,
+        task,
+        TaskUpdateParams {
+            comment: Some(message.into()),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .expect("an operator comments on the owner's task");
     let comments = owner.get_task_comments(task).unwrap();
     CommentLogMark {
         position: (comments.len() - 1) as u64,

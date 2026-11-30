@@ -464,7 +464,7 @@ only a missing or invalid proof, or an open request, requires a bundle read.
 ### 3.1 The gap, precisely
 
 A decision counts as human today through one funnel: `update_task_as_human`
-(`crates/orbit-core/src/application/task/update/entry.rs`) sets
+(`crates/orbit-core/src/app/task/update/entry.rs`) sets
 `operator_decision_authority: true` and an explicit human `actor_label`; the bare
 CLI and the dashboard are its only callers. Everything downstream keys off the
 persisted writer label: `operator_resolution` drops a resolution whose writer

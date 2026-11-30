@@ -1,6 +1,7 @@
 //! A final-recovery `resume` applied in the publishing run itself, then a later
 //! auto-fix publication and failure with an expired completion deadline, still
 //! leaves the published PR repairable through explicit fresh operator authority.
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryDecision,
@@ -372,27 +373,27 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
 
     // Changed task specification refuses, and a clean worktree is required.
     let task = f.runtime.get_task(&f.task).unwrap();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A different scope".into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A different scope".into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     refused_without_effects(&f, f.request("inspect"), "changed specification");
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(task.description),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some(task.description),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     let retained = Path::new(
         original.pipeline["worktree"]["workspace_path"]
             .as_str()

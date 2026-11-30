@@ -6,6 +6,7 @@
 //! record lists what each dispatch received.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -69,16 +70,18 @@ impl Fixture {
     }
 
     fn task(&self, tags: &[&str]) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Tag instruction fixture".into(),
                 description: "A task whose tags select instructions.".into(),
                 acceptance_criteria: vec!["The activity receives its tag's text.".into()],
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// A pipeline run whose `worktree` step recorded `base_sha`.

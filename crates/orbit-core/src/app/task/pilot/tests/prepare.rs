@@ -5,24 +5,26 @@ use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
+use super::super::prepare::hydration_test_hook;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
-use super::super::prepare::hydration_test_hook;
-
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
             acceptance_criteria: vec![format!("{title} is done")],
             plan: format!("{title} plan"),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn run(workspace: &Workspace, action: &str, input: Value) -> Value {
@@ -143,15 +145,15 @@ fn automatic_admission_between_selection_and_hydration_settles_superseded() {
     let (admitted_id, promoted_id) = (admitted.id.clone(), promoted.id.clone());
     let prepared = prepare_racing(&workspace, &[], move |runtime| {
         admit(runtime, &admitted_id);
-        runtime
-            .update_task(
-                &promoted_id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-            )
-            .expect("promote");
+        task::update_task(
+            runtime,
+            &promoted_id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .expect("promote");
     });
     // The admitted task leaves the pilot; the promoted one is still selected
     // and is assessed against its status after the promotion.

@@ -1,5 +1,6 @@
 //! Publication through the real private provider adapter and public runtime.
 use orbit_common::security::release::sha256_hex;
+use orbit_core::app::task;
 use orbit_engine::execute_deterministic_action;
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
 use orbit_types::{
@@ -666,17 +667,17 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
 fn publication_lag_refuses_changed_metadata_without_waiting() {
     let p = Publication::new();
     let secret = "private-password-marker";
-    p.f.runtime
-        .update_task_with_identity(
-            &p.f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(format!("{secret}{}", "x".repeat(20_000))),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &p.f.runtime,
+        &p.f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some(format!("{secret}{}", "x".repeat(20_000))),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let error = orbit_engine::test_support::with_vcs_retry_wait(
         |_| panic!("invalid authority must not wait"),
         || p.open().unwrap_err().to_string(),
@@ -758,43 +759,43 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                 .unwrap();
                 match case {
                     "scope" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    description: Some("unrelated work".into()),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::application::task::TaskUpdateParams {
+                                description: Some("unrelated work".into()),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "footprint" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    context_files: Some(vec!["file:.gitignore".into()]),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::application::task::TaskUpdateParams {
+                                context_files: Some(vec!["file:.gitignore".into()]),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "tags" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    tags: Some(vec!["breaking-change".into()]),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::application::task::TaskUpdateParams {
+                                tags: Some(vec!["breaking-change".into()]),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "hostile_authority" => {
                         let mut run = orbit_core::test_support::EngineHost::new(&runtime)

@@ -292,52 +292,54 @@ fn unapplied_proposal_blocks_completion_case() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Granted completion".into(),
             plan: "Propose the definition change.".into(),
             granted_tools: vec![GRANT.into()],
             ..Default::default()
-        })
-        .unwrap();
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    PROPOSAL,
-                    describe("revised").to_string(),
-                )],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                PROPOSAL,
+                describe("revised").to_string(),
+            )],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
-    }
-    let error = runtime
-        .update_task_with_identity(
+        task::update_task_with_identity(
+            &runtime,
             &task.id,
             TaskUpdateParams {
-                status: Some(TaskStatus::Done),
+                status: Some(status),
                 ..Default::default()
             },
             None,
             None,
         )
-        .expect_err("a task is never done while its proposed change did not happen");
+        .unwrap();
+    }
+    let error = task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect_err("a task is never done while its proposed change did not happen");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
 }
 
@@ -349,40 +351,42 @@ fn unapplied_review_task() -> (tempfile::TempDir, OrbitRuntime, String) {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Granted completion".into(),
             plan: "Propose the definition change.".into(),
             granted_tools: vec![GRANT.into()],
             ..Default::default()
-        })
-        .unwrap();
-    runtime
-        .update_task_with_identity(
+        },
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                PROPOSAL,
+                describe("revised").to_string(),
+            )],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    for status in [TaskStatus::InProgress, TaskStatus::Review] {
+        task::update_task_with_identity(
+            &runtime,
             &task.id,
             TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    PROPOSAL,
-                    describe("revised").to_string(),
-                )],
+                status: Some(status),
                 ..Default::default()
             },
             None,
             None,
         )
         .unwrap();
-    for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
     }
     (root, runtime, task.id)
 }
@@ -391,17 +395,17 @@ fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
     if runtime.get_task(task_id).unwrap().status == TaskStatus::Review {
         return;
     }
-    runtime
-        .update_task_with_identity(
-            task_id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Review),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn stop_fixture_run(fixture: &Fixture) {
@@ -419,7 +423,8 @@ fn stop_fixture_run(fixture: &Fixture) {
         chrono::Utc::now(),
         Some(1),
     );
-    let _ = fixture.runtime.update_task_with_identity(
+    let _ = task::update_task_with_identity(
+        &fixture.runtime,
         &fixture.task_id,
         TaskUpdateParams {
             job_run_id: Some(None),
@@ -444,8 +449,7 @@ fn applied_fixture() -> Fixture {
 
 fn approve_unapplied_proposal_blocks_and_force_completes_case() {
     let (_root, runtime, task_id) = unapplied_review_task();
-    let error = runtime
-        .approve_task(&task_id, None, None)
+    let error = task::approve_task(&runtime, &task_id, None, None)
         .expect_err("approve must refuse an unapplied proposal");
     assert!(error.to_string().contains(PROPOSAL), "{error}");
     assert_eq!(
@@ -457,17 +461,17 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
         .with_actor(orbit_core::runtime::context::ActorIdentity::human(
             "human:operator",
         ));
-    human
-        .force_update_task_with_identity(
-            &task_id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &human,
+        &task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(human.get_task(&task_id).unwrap().status, TaskStatus::Done);
 }
 
@@ -539,17 +543,17 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
         .with_actor(orbit_core::runtime::context::ActorIdentity::human(
             "human:operator",
         ));
-    human
-        .force_update_task_with_identity(
-            &task_id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("a human force still completes a task that has an unapplied proposal");
+    task::force_update_task_with_identity(
+        &human,
+        &task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("a human force still completes a task that has an unapplied proposal");
     assert_eq!(runtime.get_task(&task_id).unwrap().status, TaskStatus::Done);
     let repo = root.path().join("repo");
     let git = |args: &[&str]| {
@@ -695,10 +699,7 @@ fn applied_proposals_still_complete_case() {
     // approve
     let fixture = applied_fixture();
     move_to_review(&fixture.runtime, &fixture.task_id);
-    fixture
-        .runtime
-        .approve_task(&fixture.task_id, None, None)
-        .unwrap();
+    task::approve_task(&fixture.runtime, &fixture.task_id, None, None).unwrap();
     assert_eq!(
         fixture.runtime.get_task(&fixture.task_id).unwrap().status,
         TaskStatus::Done

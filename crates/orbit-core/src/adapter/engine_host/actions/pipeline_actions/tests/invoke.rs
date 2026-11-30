@@ -23,6 +23,7 @@ use crate::OrbitRuntime;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::test_support::runtime_with_workspace_config;
 
@@ -300,8 +301,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").expect("write ignore");
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Deliver past the gate deadline".into(),
             description: "A delivery still validating when its gate stops waiting.".into(),
             acceptance_criteria: vec!["The candidate survives the timeout.".into()],
@@ -310,9 +312,10 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
             task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task")
-        .id;
+        },
+    )
+    .expect("add task")
+    .id;
     let worktree = root.path().join("worktree");
     let branch = format!("orbit/{task}");
     git(

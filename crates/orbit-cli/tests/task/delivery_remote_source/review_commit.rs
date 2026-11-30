@@ -5,6 +5,7 @@
 //! derives one from evidence the automation would accept for the frozen
 //! batch, and from nothing else.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, TaskComplexity};
@@ -113,13 +114,15 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     }
 
     // An ordinary task in the same workspace has no coverage to stand on.
-    let plain = runtime
-        .add_task(TaskAddParams {
+    let plain = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Ordinary implementation".into(),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let plain_run = RunLifecycle::insert_job_run(
         &orbit_core::test_support::EngineHost::new(&runtime),
         "task-pr-pipeline",

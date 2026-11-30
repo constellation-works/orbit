@@ -100,18 +100,17 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
                 Default::default(),
             )
         };
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec![SKIP_REVIEW_TAG.into()]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                tags: Some(vec![SKIP_REVIEW_TAG.into()]),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         let untagged = gate(&fixture, &fixture.input).unwrap();
         assert_eq!(untagged["applies"], false);
         assert_eq!(
@@ -123,21 +122,20 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
             }
         );
 
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec![
-                        SECURITY_STATE_REVIEW_TAG.into(),
-                        SKIP_REVIEW_TAG.into(),
-                    ]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                tags: Some(vec![
+                    SECURITY_STATE_REVIEW_TAG.into(),
+                    SKIP_REVIEW_TAG.into(),
+                ]),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
 
         let err = gate(
             &fixture,

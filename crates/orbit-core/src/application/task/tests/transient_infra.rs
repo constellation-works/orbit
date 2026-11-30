@@ -12,6 +12,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::TaskAddParams;
 use crate::application::task::params::TaskRecordUpdateParams;
@@ -30,14 +31,16 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Infra blocked".into(),
             description: "The publication could not be authenticated.".into(),
             acceptance_criteria: vec!["The history note is redacted.".into()],
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let run = runtime
         .stores()
         .jobs()

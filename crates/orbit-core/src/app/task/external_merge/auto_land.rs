@@ -60,6 +60,7 @@ use super::entry::settle_externally_merged_task_as;
 use super::land::{DeliveryMergeOutcome, OpenDelivery};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{
     DeliveryCompletion, TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskReviewPort,
     TaskWorkspaceAutoPort,
@@ -182,9 +183,7 @@ fn auto_land_one(
         return Ok(None);
     };
     if candidate.revoked.is_some()
-        || rt
-            .ensure_mutation_proposals_applied(&candidate.task)
-            .is_err()
+        || task::ensure_mutation_proposals_applied(rt, &candidate.task).is_err()
     {
         return Ok(None);
     }

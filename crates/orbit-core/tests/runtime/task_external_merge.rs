@@ -9,7 +9,7 @@ mod pr_supersession;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::task;
-use orbit_core::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::runtime::task_pr_forge::ForgePullRequest;
 use orbit_core::unit::landing;
 use orbit_store::contract::HandoffObservation;
@@ -191,7 +191,7 @@ fn external_merge_settlement_refuses_every_ineligible_status() {
             &[105],
         );
         if status == TaskStatus::Archived {
-            fx.runtime.archive_task_as_operator(&task, false).unwrap();
+            task::archive_task_as_operator(&fx.runtime, &task, false).unwrap();
         }
         fx.merge(105, &task, BOT, &fx.base.clone());
         let error = fx.settle_err(&task, "ineligible status refuses");

@@ -4,6 +4,7 @@
 //! and every write records one event with actor `dashboard` and the reason.
 
 use orbit_core::app::experiment;
+use orbit_core::app::task;
 use serde_json::{Value, json};
 use std::fs;
 
@@ -279,15 +280,17 @@ fn experiment_cumulative_series_is_ratio_of_sums_for_per_line_primary() {
             let mut seq = 0u64;
             let mut measured = |arm: &str, cost: f64, lines: u64| {
                 seq += 1;
-                let task = runtime
-                    .add_task(TaskAddParams {
+                let task = task::add_task(
+                    runtime,
+                    TaskAddParams {
                         title: format!("per-line cumulative {arm}"),
                         complexity: TaskComplexity::Low,
                         task_type: Some(TaskType::Chore),
                         status: Some(TaskStatus::Done),
                         ..TaskAddParams::default()
-                    })
-                    .unwrap();
+                    },
+                )
+                .unwrap();
                 let workspace_id = runtime.workspace_id().unwrap();
                 runtime
                     .sqlite_store()

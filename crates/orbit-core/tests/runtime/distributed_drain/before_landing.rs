@@ -3,6 +3,7 @@
 //! the owner accepts — and so can land — only a handoff whose before-landing
 //! review settled the exact head handed off [ORB-14849].
 
+use orbit_core::app::task;
 use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{Recovery, RunLifecycle};
@@ -36,18 +37,17 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
             |pair, drain| {
                 // Only an earlier attempt can have written this owner
                 // summary: seed it before the new execution claim exists.
-                pair.wire
-                    .owner
-                    .update_task_with_identity(
-                        &pair.tasks[0],
-                        orbit_core::application::task::TaskUpdateParams {
-                            execution_summary: Some(owner_summary.into()),
-                            ..Default::default()
-                        },
-                        Some("codex".into()),
-                        None,
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &pair.wire.owner,
+                    &pair.tasks[0],
+                    orbit_core::application::task::TaskUpdateParams {
+                        execution_summary: Some(owner_summary.into()),
+                        ..Default::default()
+                    },
+                    Some("codex".into()),
+                    None,
+                )
+                .unwrap();
                 pair.launched_leaf(drain, 1, std::process::id())
             },
         );

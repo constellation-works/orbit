@@ -10,12 +10,12 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use super::model::Settled;
 use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
-
-use super::model::Settled;
 
 /// The settlement of a gate that did not apply, for `reason`.
 pub(super) fn not_required(reason: Option<String>) -> Value {
@@ -151,7 +151,8 @@ fn apply_mutation_proposals(
         .filter(|manifest| manifest.attempt_id == certificate.attempt_id)
         .map(|manifest| manifest.mutation_proposals)
         .unwrap_or_default();
-    runtime.apply_reviewed_mutation_proposals(
+    task::apply_reviewed_mutation_proposals(
+        runtime,
         &context.run_id,
         &certificate.attempt_id,
         &context.task_ids,

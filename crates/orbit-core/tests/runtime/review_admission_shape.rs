@@ -4,6 +4,7 @@
 //! its later fields existed still settles.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -290,18 +291,17 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
                 None,
             )
             .unwrap();
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run.run_id.clone())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run.run_id.clone())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         fixture.input["job_run_id"] = json!(run.run_id);
 
         fixture.admit();

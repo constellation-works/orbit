@@ -7,6 +7,7 @@
 //! puts its 6-core spike at +1m, where `medium` would put its own.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
@@ -156,8 +157,9 @@ impl Fixture {
     fn task(&self, title: &str, priority: TaskPriority, complexity: TaskComplexity) -> String {
         let file = format!("{title}.txt");
         std::fs::write(self.runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
                 acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -168,9 +170,10 @@ impl Fixture {
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// The delivery of `task` ran and ended, so its reservation leaves the

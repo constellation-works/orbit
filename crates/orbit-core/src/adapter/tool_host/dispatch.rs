@@ -13,11 +13,12 @@ use std::time::Instant;
 use crate::Core;
 use crate::app::attention;
 use crate::app::resident::{self, ResidentActionTicket, ResidentCallAdmission};
-use crate::app::task::{ToolCall, ToolCaller};
-use crate::app::tool_call;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     TaskMutationAudit, audit_status_for_task_mutation_error, with_task_write_provenance,
 };
+use crate::app::task::{ToolCall, ToolCaller};
+use crate::app::tool_call;
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// Provenance for a run this call submits [ORB-13016].
@@ -209,22 +210,26 @@ fn execute_admitted(
                         Some(error.to_string()),
                     ),
                 };
-                let role = runtime.resolve_task_mutation_audit_role(
+                let role = task::resolve_task_mutation_audit_role(
+                    runtime,
                     agent_for_audit.as_deref(),
                     model_for_audit.as_deref(),
                 );
-                runtime.record_task_mutation_audit(TaskMutationAudit {
-                    verb: "desktop_write",
-                    target_id: target_id.as_deref(),
-                    role: &role,
-                    surface,
-                    caller: caller.as_deref(),
-                    status,
-                    duration_ms: started.elapsed().as_millis() as i64,
-                    error_message,
-                    detail: json!({"tool": "orbit.desktop.task.write"}),
-                    session_context: Some(session_context),
-                });
+                task::record_task_mutation_audit(
+                    runtime,
+                    TaskMutationAudit {
+                        verb: "desktop_write",
+                        target_id: target_id.as_deref(),
+                        role: &role,
+                        surface,
+                        caller: caller.as_deref(),
+                        status,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                        error_message,
+                        detail: json!({"tool": "orbit.desktop.task.write"}),
+                        session_context: Some(session_context),
+                    },
+                );
             }
             result
         }
@@ -303,7 +308,8 @@ fn execute_admitted(
                         Some(error.to_string()),
                     ),
                 };
-                let role = runtime.resolve_task_mutation_audit_role(
+                let role = task::resolve_task_mutation_audit_role(
+                    runtime,
                     agent_for_audit.as_deref(),
                     model_for_audit.as_deref(),
                 );
@@ -312,18 +318,21 @@ fn execute_admitted(
                     DecisionVerb::PluginRaise => "decision_plugin_raise",
                     _ => "decision_raise",
                 };
-                runtime.record_task_mutation_audit(TaskMutationAudit {
-                    verb: verb_label,
-                    target_id: target_id.as_deref(),
-                    role: &role,
-                    surface,
-                    caller: caller.as_deref(),
-                    status,
-                    duration_ms: started.elapsed().as_millis() as i64,
-                    error_message,
-                    detail: json!({"tool": "orbit.decision"}),
-                    session_context: Some(session_context),
-                });
+                task::record_task_mutation_audit(
+                    runtime,
+                    TaskMutationAudit {
+                        verb: verb_label,
+                        target_id: target_id.as_deref(),
+                        role: &role,
+                        surface,
+                        caller: caller.as_deref(),
+                        status,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                        error_message,
+                        detail: json!({"tool": "orbit.decision"}),
+                        session_context: Some(session_context),
+                    },
+                );
             }
             result
         }
@@ -440,7 +449,8 @@ fn execute_admitted(
                         input_task_id,
                     ),
                 };
-                let role = runtime.resolve_task_mutation_audit_role(
+                let role = task::resolve_task_mutation_audit_role(
+                    runtime,
                     agent_for_audit.as_deref(),
                     model_for_audit.as_deref(),
                 );
@@ -449,18 +459,21 @@ fn execute_admitted(
                 if let Some(requested_status) = requested_status {
                     detail.insert("status".into(), json!(requested_status));
                 }
-                runtime.record_task_mutation_audit(TaskMutationAudit {
-                    verb: mutation_verb,
-                    target_id: resolved_target.as_deref(),
-                    role: &role,
-                    surface,
-                    caller: caller.as_deref(),
-                    status,
-                    duration_ms: started.elapsed().as_millis() as i64,
-                    error_message,
-                    detail: Value::Object(detail),
-                    session_context: Some(session_context),
-                });
+                task::record_task_mutation_audit(
+                    runtime,
+                    TaskMutationAudit {
+                        verb: mutation_verb,
+                        target_id: resolved_target.as_deref(),
+                        role: &role,
+                        surface,
+                        caller: caller.as_deref(),
+                        status,
+                        duration_ms: started.elapsed().as_millis() as i64,
+                        error_message,
+                        detail: Value::Object(detail),
+                        session_context: Some(session_context),
+                    },
+                );
             }
             let (response, written) = result?;
             persisted_task_id = written;

@@ -7,14 +7,13 @@
 //! instead of returning it to the backlog. The signal seam places that read
 //! exactly in the gap, against real processes and with no timing involved.
 
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
-
 use chrono::Utc;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRun, JobRunState, OPERATOR_STOPPED_ERROR_CODE, PipelineState};
 use serde_json::json;
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
 
 use super::drain_cancel::in_progress_task;
 use super::run::{insert_pending_run, test_runtime};
@@ -25,6 +24,7 @@ use crate::app::run::record::WORKER_TERMINATED_ERROR_CODE;
 use crate::app::run::record::action::{CANCELLATION_REQUEST_AUDIT, CancellationRequest};
 use crate::app::run::record::owner::signal_run_owner_process;
 use crate::app::run::record::root_cause::{RunFailureContextProfile, RunFailureRead};
+use crate::app::task;
 use crate::application::run_isolated_test;
 
 /// What preservation must not change: the branch, both distinct file versions,
@@ -368,12 +368,14 @@ fn reconciliation_keeps_a_rescue_candidate_for_a_host_manager_stopped_worker() {
     );
     assert!(!worktree.exists());
     assert_eq!(git(&repo, &["rev-parse", &rescue_ref]), commit);
-    let task = runtime
-        .add_task(crate::application::task::TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        crate::application::task::TaskAddParams {
             title: "Stopped worker task".into(),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let retained = runtime.retained_candidate(&task, Some(&run.run_id), Some(&shown));
     assert!(
         retained.summary().contains(&rescue_ref),

@@ -350,16 +350,16 @@ fn escalated_publication_requeue_keeps_its_neighbouring_refusals() {
 fn escalated_publication_requeue_refuses_a_changed_specification_and_terminal_tasks() {
     let (mut f, _, _) = escalated_completion_fixture();
     green_forge(&mut f);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A different mandate than the one published".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A different mandate than the one published".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = refused(&f, false, "changed specification");
     assert!(error.contains("specification changed"), "{error}");
     assert!(error.contains("--discard-candidate"), "{error}");
@@ -498,16 +498,16 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     f.source.state = JobRunState::Cancelled;
     published_owner::save_run(&f, &f.source);
     green_forge(&mut f);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A new specification after cancellation".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A new specification after cancellation".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = refused(&f, false, "cancelled with changed specification");
     assert!(error.contains("specification changed"), "{error}");
     assert!(error.contains("--discard-candidate"), "{error}");
@@ -689,18 +689,18 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         );
 
         // An explicit discard still starts fresh work with the new text.
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    discard_candidate: true,
-                    description: Some("A different specification".into()),
-                    ..Default::default()
-                },
-                "human".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            orbit_core::application::task::TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                discard_candidate: true,
+                description: Some("A different specification".into()),
+                ..Default::default()
+            },
+            "human".into(),
+        )
+        .unwrap();
         assert_eq!(
             f.runtime.get_task(&f.task).unwrap().status,
             TaskStatus::Backlog

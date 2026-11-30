@@ -11,6 +11,7 @@ use orbit_types::task::{TaskRelation, TaskRelationType, TaskStatus};
 use serde_json::json;
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::resolves::FAIL_HISTORY_READ;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
@@ -57,8 +58,9 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
         frictions.show(&record.id).unwrap().unwrap().record
     };
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Landing resolves its frictions".to_string(),
             description: format!("Fix {}; {} is already settled.", described.id, settled.id),
             acceptance_criteria: vec![format!("Friction {} is resolved.", criterion.id)],
@@ -70,8 +72,9 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
             plan: "1) implement 2) validate".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     runtime
         .engine_host()
         .apply_task_automation_update(
@@ -108,17 +111,17 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     }
 
     let write = |comment: &str| {
-        runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some(comment.to_string()),
-                    ..Default::default()
-                },
-                Some("codex".to_string()),
-                None,
-            )
-            .expect("write to the done task");
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(comment.to_string()),
+                ..Default::default()
+            },
+            Some("codex".to_string()),
+            None,
+        )
+        .expect("write to the done task");
     };
     write("A later write retries the landing's targets.");
     for target in targets {

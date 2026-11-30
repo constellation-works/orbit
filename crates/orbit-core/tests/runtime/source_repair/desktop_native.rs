@@ -72,17 +72,17 @@ fn desktop_reviews_current_native_publication_after_discard() {
     )
     .unwrap();
     let prior_run = f.source.run_id.clone();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     publication_number(&mut f, false, false, true, "18", true);
     let task = f.runtime.get_task(&f.task).unwrap();
     assert_eq!(task.external_refs.len(), prior.external_refs.len() + 1);
@@ -274,17 +274,17 @@ fn desktop_reviews_canonical_mixed_case_publication() {
     let single = snapshot(&f);
     let accepted = write(&f, request(&f, &single, "mixed-case-first-review")).unwrap();
     assert_eq!(accepted.snapshot.task.status, TaskStatus::Review);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     publication_at(&mut f, false, false, true, "18", true, SLUG);
     let task = f.runtime.get_task(&f.task).unwrap();
     assert_eq!(task.external_refs.len(), 2, "{:?}", task.external_refs);
@@ -374,7 +374,7 @@ fn same_pr_task_link_uses_authenticated_target() {
     );
     assert!(initial.contains("Missing required section"), "{initial}");
     let refs = f.runtime.get_task(&f.task).unwrap().external_refs;
-    f.runtime.update_task_with_identity(&f.task, orbit_core::application::task::TaskUpdateParams {
+    task::update_task_with_identity(&f.runtime, &f.task, task::TaskUpdateParams {
         description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
         upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text("pr-sections.json", r#"{"sections":{"Rollback":"Revert this bounded change."}}"#)],
         ..Default::default()

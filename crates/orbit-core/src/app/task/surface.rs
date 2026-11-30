@@ -2,8 +2,6 @@
 //! identity, the registry verbs sent as fields, and the hand-written task
 //! commands. Every flow calls the runtime method the surface called before.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::governance::decision::DecisionVerb;
@@ -13,18 +11,20 @@ use orbit_registry::workspace_registry;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskType, TaskWriteProvenance, TaskWriteSurface};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, Written,
 };
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
+use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
-use crate::application::contracts::ToolInvocationPort;
-use crate::application::task::{
+use crate::app::task::{
     TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
     task_write_response_json, with_task_write_provenance,
 };
+use crate::application::contracts::ToolInvocationPort;
 use crate::{Core, OrbitRuntime};
 
 /// The operation `command` performs: the names its governance rows and its
@@ -264,7 +264,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
 }
 
 pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
-    as_command_line_write(|| runtime.archive_task_as_operator(&archive.id, archive.force))?;
+    as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
     let task = runtime.get_task(&archive.id)?;
     task_write_response_json(
         runtime,
@@ -296,12 +296,12 @@ pub(super) fn recheck_blocked(
     runtime: &OrbitRuntime,
     confirm: bool,
 ) -> Result<Outcome, OrbitError> {
-    let found = runtime.infra_blocked_tasks()?;
+    let found = task::infra_blocked_tasks(runtime)?;
     let transient = runtime.transient_infra_blocked_tasks()?;
     let (requeued, transient_requeued) = if confirm {
         as_command_line_write(|| {
             Ok((
-                runtime.requeue_cleared_infra_blocked_tasks()?,
+                task::requeue_cleared_infra_blocked_tasks(runtime)?,
                 runtime.requeue_cleared_transient_infra_blocks()?,
             ))
         })?

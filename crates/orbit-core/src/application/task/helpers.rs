@@ -124,7 +124,7 @@ pub(crate) fn assemble_task_attribution(
     })
 }
 
-pub(super) fn build_task_comments(
+pub(crate) fn build_task_comments(
     message: Option<String>,
     by: &str,
 ) -> Result<Vec<TaskComment>, OrbitError> {
@@ -154,7 +154,7 @@ pub(super) fn build_task_comments(
 
 /// Render an optional task field value for a history note, giving unset values a
 /// clear textual marker instead of an empty string (ORB-10311).
-pub(super) fn describe_optional_field_value(value: Option<&str>) -> String {
+pub(crate) fn describe_optional_field_value(value: Option<&str>) -> String {
     value
         .map(str::to_string)
         .unwrap_or_else(|| "(none)".to_string())
@@ -168,7 +168,7 @@ pub(crate) fn effective_actor_label(
     resolve_write_actor_label(default_label, agent, model)
 }
 
-pub(super) fn implementation_label(
+pub(crate) fn implementation_label(
     task: &Task,
     actor_label: &str,
     explicit_model: Option<&str>,
@@ -183,7 +183,7 @@ pub(super) fn implementation_label(
     )
 }
 
-pub(super) fn authored_role_value(content: &str, actor_label: &str) -> Option<String> {
+pub(crate) fn authored_role_value(content: &str, actor_label: &str) -> Option<String> {
     if content.trim().is_empty() {
         None
     } else {

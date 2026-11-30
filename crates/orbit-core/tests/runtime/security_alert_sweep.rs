@@ -7,7 +7,8 @@
 #![cfg(unix)]
 
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, TaskAddParams};
+use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_tools::ToolContext;
@@ -127,22 +128,25 @@ fn consolidation_retires_every_duplicate_alert_owner_once() {
     // contains only one unique alert.
     for numbers in [vec![81, 81], vec![81, 81, 82]] {
         let (root, runtime) = fixture();
-        let prerequisite = runtime
-            .add_task(TaskAddParams {
+        let prerequisite = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Shared prerequisite".to_string(),
                 complexity: TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let mut source_ids = Vec::new();
         let mut selectors = Vec::new();
         for (index, number) in numbers.iter().enumerate() {
             let path = format!("source-{index}.rs");
             std::fs::write(root.path().join("repo").join(&path), "").unwrap();
             let selector = format!("file:{path}");
-            let source = runtime
-                .add_task(TaskAddParams {
+            let source = orbit_core::app::task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("Historical alert {number}, owner {index}"),
                     description: format!(
                         "## Alert evidence\n\n\
@@ -172,8 +176,9 @@ fn consolidation_retires_every_duplicate_alert_owner_once() {
                     complexity: TaskComplexity::Medium,
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             source_ids.push(source.id);
             selectors.push(selector);
         }
@@ -498,13 +503,13 @@ fn rejected_code_scanning_owner_suppresses_refiling_until_the_alert_changes() {
     assert_eq!(covered["filed_count"], 0);
     assert_eq!(covered["skipped_existing"][0]["match_kind"], "exact_key");
 
-    runtime
-        .reject_task(
-            &owner,
-            "false positive: trusted_* name heuristic".to_string(),
-            None,
-        )
-        .unwrap();
+    orbit_core::app::task::reject_task(
+        &runtime,
+        &owner,
+        "false positive: trusted_* name heuristic".to_string(),
+        None,
+    )
+    .unwrap();
 
     let suppressed = file(&runtime, code_snapshot(484, rule, path), None);
     assert_eq!(suppressed["filed_count"], 0, "{suppressed}");
@@ -533,8 +538,7 @@ fn rejected_code_scanning_owner_suppresses_refiling_until_the_alert_changes() {
         let (_root, runtime) = fixture();
         let first = file(&runtime, code_snapshot(484, rule, path), None);
         let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
-        runtime
-            .reject_task(&owner, "false positive".to_string(), None)
+        orbit_core::app::task::reject_task(&runtime, &owner, "false positive".to_string(), None)
             .unwrap();
         let refiled = file(&runtime, changed, None);
         assert_eq!(refiled["filed_count"], 1, "{refiled}");
@@ -554,8 +558,7 @@ fn rejected_owner_distinguishes_punctuation_only_path_and_rule_changes() {
     let first = file(&runtime, code_snapshot(484, rule, path), None);
     assert_eq!(first["filed_count"], 1, "{first}");
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
-    runtime
-        .reject_task(&owner, "false positive".to_string(), None)
+    orbit_core::app::task::reject_task(&runtime, &owner, "false positive".to_string(), None)
         .unwrap();
 
     let unchanged = file(&runtime, code_snapshot(484, rule, path), None);
@@ -572,8 +575,7 @@ fn rejected_owner_distinguishes_punctuation_only_path_and_rule_changes() {
         let (_root, runtime) = fixture();
         let first = file(&runtime, code_snapshot(484, rule, path), None);
         let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
-        runtime
-            .reject_task(&owner, "false positive".to_string(), None)
+        orbit_core::app::task::reject_task(&runtime, &owner, "false positive".to_string(), None)
             .unwrap();
         let refiled = file(&runtime, changed, None);
         assert_eq!(refiled["filed_count"], 1, "{refiled}");
@@ -612,8 +614,7 @@ fn rejected_grouped_owner_refills_alert_moved_onto_a_sibling_location() {
         assert_eq!(matched[0]["task_id"], owner.as_str());
     }
 
-    runtime
-        .reject_task(&owner, "false positive".to_string(), None)
+    orbit_core::app::task::reject_task(&runtime, &owner, "false positive".to_string(), None)
         .unwrap();
 
     let suppressed = file(&runtime, original, None);
@@ -647,13 +648,13 @@ fn rejection_naming_a_covering_task_does_not_suppress_code_scanning_refiling() {
     let snapshot = || code_snapshot(484, "rust/cleartext-logging", "crates/a/src/lib.rs");
     let first = file(&runtime, snapshot(), None);
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
-    runtime
-        .reject_task(
-            &owner,
-            "Consolidated".to_string(),
-            Some("Consolidated into covering task ORB-1: one task owns the repair.".to_string()),
-        )
-        .unwrap();
+    orbit_core::app::task::reject_task(
+        &runtime,
+        &owner,
+        "Consolidated".to_string(),
+        Some("Consolidated into covering task ORB-1: one task owns the repair.".to_string()),
+    )
+    .unwrap();
 
     let refiled = file(&runtime, snapshot(), None);
     assert_eq!(refiled["filed_count"], 1, "{refiled}");
@@ -665,17 +666,20 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
         let snapshot = || code_snapshot(484, "rust/cleartext-logging", "crates/a/src/lib.rs");
         let first = file(&runtime, snapshot(), None);
         let source_id = first["filed"][0]["task_id"].as_str().unwrap();
-        let decoy = runtime
-            .add_task(TaskAddParams {
+        let decoy = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Unrelated repair".to_string(),
                 complexity: TaskComplexity::Medium,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         // No copied exact tag or matching prose: only the inbound relation
         // (or the old consolidation comment) can identify this owner.
-        let owner = runtime
-            .add_task(TaskAddParams {
+        let owner = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Replacement repair".to_string(),
                 complexity: TaskComplexity::Medium,
                 relations: if typed {
@@ -688,16 +692,20 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
                     Vec::new()
                 },
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         if terminal {
-            runtime
-                .reject_task(&owner.id, "No longer covers the alert".to_string(), None)
-                .unwrap();
+            orbit_core::app::task::reject_task(
+                &runtime,
+                &owner.id,
+                "No longer covers the alert".to_string(),
+                None,
+            )
+            .unwrap();
         }
         let named_owner = if typed { &decoy.id } else { &owner.id };
-        runtime
-            .reject_task(
+        orbit_core::app::task::reject_task(&runtime,
                 source_id,
                 format!("Consolidated into covering task {named_owner}"),
                 Some(format!(
@@ -796,8 +804,9 @@ fn typed_code_scanning_evidence_consolidates_despite_edited_prose() {
     let (_root, runtime) = fixture();
     let mut source_ids = Vec::new();
     for number in [81_u64, 82] {
-        let source = runtime
-            .add_task(TaskAddParams {
+        let source = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("Typed alert {number}"),
                 description: "Edited by an operator; the evidence block is gone.".to_string(),
                 tags: vec![
@@ -810,8 +819,9 @@ fn typed_code_scanning_evidence_consolidates_despite_edited_prose() {
                 complexity: TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         source_ids.push(source.id);
     }
     source_ids.sort();
@@ -840,8 +850,7 @@ fn typed_code_scanning_evidence_consolidates_despite_edited_prose() {
     // valid legacy markdown in its description must not be consulted.
     let (_root, runtime) = fixture();
     for number in [81_u64, 82] {
-        runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(&runtime, TaskAddParams {
                 title: format!("Mismatched alert {number}"),
                 description: format!(
                     "## Alert evidence\n\n- Repository: `acme/orbit`\n- Alert: `#{number}`\n- Rule: `rust/example` (Unsafe input)\n- Security severity: `high`\n- Tool: `CodeQL` (version `1`, guid `rust`)\n- Message: Unsafe input\n- Ref: `refs/heads/main`\n- Commit: `fixture`\n- Location: `src/lib.rs` line {number}\n"
@@ -888,8 +897,9 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
     // 1. Mixed pair with missing GUID (alert 81 is legacy with guid `unknown`,
     //    alert 82 is typed with empty guid ""). Both share the same cause:
     //    rule rust/example, message "Unsafe input", tool CodeQL v1, ref refs/heads/main.
-    let legacy_missing_guid = runtime
-        .add_task(TaskAddParams {
+    let legacy_missing_guid = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Legacy alert #81 missing guid".to_string(),
             description: "## Alert evidence\n\n\
                  - Repository: `acme/orbit`\n\
@@ -910,11 +920,13 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
-    let typed_missing_guid = runtime
-        .add_task(TaskAddParams {
+    let typed_missing_guid = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Typed alert #82 missing guid".to_string(),
             description: "Prose does not matter for typed decision".to_string(),
             tags: vec![
@@ -943,13 +955,15 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // 2. Control: Distinct scanner identity with a populated guid "distinct-scanner".
     //    Same rule and message, but must not consolidate with the missing-guid cause.
-    let distinct_scanner = runtime
-        .add_task(TaskAddParams {
+    let distinct_scanner = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Typed alert #83 distinct scanner".to_string(),
             description: "Distinct scanner guid".to_string(),
             tags: vec![
@@ -978,12 +992,14 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // 3. Control: Present-GUID pair (one legacy, one typed, both with guid "rust").
-    let legacy_present_guid = runtime
-        .add_task(TaskAddParams {
+    let legacy_present_guid = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Legacy alert #84 present guid".to_string(),
             description: "## Alert evidence\n\n\
                  - Repository: `acme/orbit`\n\
@@ -1004,11 +1020,13 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
-    let typed_present_guid = runtime
-        .add_task(TaskAddParams {
+    let typed_present_guid = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Typed alert #85 present guid".to_string(),
             description: "Present guid typed".to_string(),
             tags: vec![
@@ -1019,12 +1037,14 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // 4. Control: Legacy-only missing GUID pair (alerts #86 and #87).
-    let legacy_missing_86 = runtime
-        .add_task(TaskAddParams {
+    let legacy_missing_86 = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Legacy alert #86 missing guid".to_string(),
             description: "## Alert evidence\n\n\
                  - Repository: `acme/orbit`\n\
@@ -1045,11 +1065,13 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
-    let legacy_missing_87 = runtime
-        .add_task(TaskAddParams {
+    let legacy_missing_87 = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Legacy alert #87 missing guid".to_string(),
             description: "## Alert evidence\n\n\
                  - Repository: `acme/orbit`\n\
@@ -1070,8 +1092,9 @@ fn mixed_legacy_and_typed_code_scanning_evidence_with_missing_guid_consolidates(
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let consolidate = |apply| {
         orbit_core::test_support::EngineHost::new(&runtime)
@@ -1699,15 +1722,17 @@ fn pre_fix_code_scanning_replay_defers_all_18_alerts_until_post_fix_scan() {
     );
 
     // Seed an archived duplicate carrying the same exact tags (like ORB-29173).
-    let archived = runtime
-        .add_task(TaskAddParams {
+    let archived = orbit_core::app::task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Archived duplicate".to_string(),
             tags: runtime.get_task(&task_ids[0]).unwrap().tags,
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &archived.id,
@@ -2394,8 +2419,9 @@ fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShap
         GroupShape::DescriptionOnly => None,
         GroupShape::TypedDecision => created.decision.clone(),
     };
-    runtime
-        .add_task(TaskAddParams {
+    orbit_core::app::task::add_task(
+        runtime,
+        TaskAddParams {
             title: task.title,
             description: task.description,
             acceptance_criteria: task.acceptance_criteria,
@@ -2405,9 +2431,10 @@ fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShap
             system_created: true,
             creation_decision,
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 /// A group task records repository, ref, cause and alerts as a typed creation
@@ -2471,8 +2498,7 @@ fn grouped_code_scanning_identity_reads_typed_decision_or_legacy_description() {
             code_alert(485, rule, "crates/b/src/lib.rs", 12),
         ]);
         let owner = group_task_in_shape(&runtime, original.clone(), shape);
-        runtime
-            .reject_task(&owner, "false positive".to_string(), None)
+        orbit_core::app::task::reject_task(&runtime, &owner, "false positive".to_string(), None)
             .unwrap();
         let suppressed = file(&runtime, original, None);
         assert_eq!(suppressed["filed_count"], 0, "{shape:?}: {suppressed}");

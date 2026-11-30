@@ -1,6 +1,7 @@
 //! The bundled routine reassesses edited backlog requirements without an
 //! operator request, while preserving execution and failure holds.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 
@@ -28,17 +29,16 @@ fn assessed_backlog(workspace: &Workspace) -> Task {
 fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     let task = workspace.task("backlog requirements");
     freshness::apply_explicit_pilot_assessment(workspace, &task, warning);
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     assert_eq!(
         workspace.runtime.get_task(&task.id).unwrap().status,
         TaskStatus::Backlog
@@ -224,7 +224,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         .unwrap();
         let members = due.state.unwrap().members.unwrap();
         let run = members.active;
-        let started = workspace.runtime.start_task(&task.id, None, None);
+        let started = task::start_task(&workspace.runtime, &task.id, None, None);
         // Cancel an unexpected run before asserting, including when reproducing
         // the original refusal on the unmodified scheduler.
         if let Some(run_id) = run.as_ref().and_then(|attempt| attempt.action_id.as_ref()) {
@@ -247,17 +247,16 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         );
 
         if field == "acceptance_criteria" {
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
             let explicit = orbit_core::app::run::submit_explicit_task_pilot(
                 &workspace.runtime,
                 &task.id,
@@ -282,10 +281,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 None,
             )
             .unwrap();
-            let refused = workspace
-                .runtime
-                .start_task(&task.id, None, None)
-                .unwrap_err();
+            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
             let owner = refused.force_overridable().unwrap();
             assert_eq!(
                 owner.kind,
@@ -302,10 +298,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             .unwrap();
 
             let _connection = hold_execution_claim(&workspace, &task);
-            let refused = workspace
-                .runtime
-                .start_task(&task.id, None, None)
-                .unwrap_err();
+            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
             assert!(
                 refused.to_string().contains("fixture-claim-run"),
                 "{refused}"

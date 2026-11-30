@@ -10,7 +10,9 @@ use super::model::{BacklogDelivery, ExternalMergeSettlement};
 use super::rescued::check_recovered_merge;
 use super::{refusal, rescued};
 use crate::OrbitRuntime;
-use crate::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, SYSTEM_ACTOR_LABEL};
+use crate::app::task;
+use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use crate::application::task::SYSTEM_ACTOR_LABEL;
 use crate::application::task::{
     TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort,
 };
@@ -120,9 +122,9 @@ fn write_revoked_handoff_settlement(
     if let Some(owed) = owed_settlement_hold(rt, id) {
         return Err(refusal::refused(id, &owed));
     }
-    rt.ensure_mutation_proposals_applied(observed)
+    task::ensure_mutation_proposals_applied(rt, observed)
         .map_err(|error| refusal::refused(id, &error.to_string()))?;
-    rt.ensure_resolves_are_workspace_local(observed)?;
+    task::ensure_resolves_are_workspace_local(rt, observed)?;
     let history_actor = actor.unwrap_or(SYSTEM_ACTOR_LABEL).to_string();
     let context = external_handoff_settlement_context(
         rt,
@@ -252,9 +254,9 @@ pub(super) fn write_external_merge_settlement_as(
         if let Some(owed) = owed_settlement_hold(rt, id) {
             return Err(refusal::refused(id, &owed));
         }
-        rt.ensure_mutation_proposals_applied(&task)
+        task::ensure_mutation_proposals_applied(rt, &task)
             .map_err(|error| refusal::refused(id, &error.to_string()))?;
-        rt.ensure_resolves_are_workspace_local(&task)?;
+        task::ensure_resolves_are_workspace_local(rt, &task)?;
         let mut external_refs = task.external_refs.clone();
         push_external_ref_if_missing(
             &mut external_refs,

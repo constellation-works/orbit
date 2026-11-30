@@ -198,7 +198,8 @@ fn try_append_resident_checkpoint(
     ) {
         return Err(invalid("checkpoint requires a resident.checkpoint record"));
     }
-    rt.update_task_with_identity(
+    crate::app::task::update_task_with_identity(
+        rt,
         task_id,
         TaskUpdateParams {
             comment: Some(message),

@@ -53,6 +53,7 @@ use orbit_automation::delivery::digest;
 use orbit_core::app::automation::{
     consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -385,16 +386,18 @@ impl Workspace {
     }
 
     fn task(&self, title: &str) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
                 plan: "Inspect README.md.".into(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn action(&self, action: &str, input: Value) -> Value {
@@ -576,18 +579,17 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
 
     let workspace = Workspace::new();
     let in_progress = workspace.task("already in progress");
-    let in_progress = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &in_progress.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let in_progress = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &in_progress.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let proposed = workspace.task("ready to assess");
 
     let prepared = workspace.prepare(&[&in_progress.id, &proposed.id]);
@@ -657,18 +659,17 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
 
     let workspace = Workspace::new();
     let active = workspace.task("active task");
-    let active = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &active.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let active = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &active.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
@@ -888,15 +889,16 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
     let shipped: RoutineDefinition = serde_yaml::from_str(&template).unwrap();
     let routines = [pilot_routine(), shipped];
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
-        let task = workspace
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: format!("no pilot {status:?}"),
                 status: Some(status),
                 tags: vec!["no-pilot".into()],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         for routine in &routines {
             let observed = evaluate_routine(&workspace.runtime, routine, true, Utc::now()).unwrap();
             let members = observed.state.unwrap().members.unwrap();
@@ -911,15 +913,16 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
 fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let workspace = Workspace::new();
     for index in 0..50 {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: format!("opted out {index}"),
                 tags: vec!["no-diff-expected".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let task = workspace.task("newest pending member");
     let routine = pilot_routine();

@@ -564,8 +564,7 @@ fn ensure_requeueable(
         ));
     }
     if allow_discard_any_status
-        && let Some((run_id, state)) =
-            crate::application::task::live_local_run_owning(rt, &task.id)?
+        && let Some((run_id, state)) = crate::app::task::live_local_run_owning(rt, &task.id)?
     {
         return Err(OrbitError::InvalidInput(format!(
             "{} cannot be requeued yet: run `{run_id}` is {state}. Nothing was changed; \

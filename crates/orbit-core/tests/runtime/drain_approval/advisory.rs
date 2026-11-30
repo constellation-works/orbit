@@ -330,17 +330,18 @@ fn dependency_warnings_agree_across_promotion_projection_and_triage() {
         );
         let unfinished =
             workspace.task("unrecorded", &[], &["file:README.md"], TaskComplexity::Low);
-        let done = workspace
-            .runtime
-            .add_task(TaskAddParams {
+        let done = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: "landed prerequisite".into(),
                 description: "Already landed.".into(),
                 acceptance_criteria: vec!["Done.".into()],
                 plan: "Nothing remains.".into(),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         for field in ["utility_warnings", "surface_warnings"] {
             for (case, text, holds) in [
                 (

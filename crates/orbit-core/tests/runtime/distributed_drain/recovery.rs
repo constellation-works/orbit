@@ -308,15 +308,17 @@ model = "fixture-b"
         local_jobs
             .finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();
-        let task = owner
-            .add_task(orbit_core::application::task::TaskAddParams {
+        let task = task::add_task(
+            &owner,
+            orbit_core::application::task::TaskAddParams {
                 title: "Local recovery evidence".into(),
                 plan: "Exercise recorded run evidence".into(),
                 crew: Some("sol".into()),
                 complexity: orbit_types::task::TaskComplexity::Low,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
@@ -419,30 +421,30 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     jobs.finalize_job_run(&leaf, JobRunState::Success, Utc::now(), None)
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        owner
-            .update_task_as_human(
-                &task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    plan: Some("Verify completion evidence".into()),
-                    execution_summary: Some(String::new()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            owner,
+            &task,
+            TaskUpdateParams {
+                status: Some(status),
+                plan: Some("Verify completion evidence".into()),
+                execution_summary: Some(String::new()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
     }
     assert!(
-        owner
-            .update_task_as_human(
-                &task,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Done),
-                    ..Default::default()
-                },
-                "human:fixture".into()
-            )
-            .is_err(),
+        task::update_task_as_human(
+            owner,
+            &task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Done),
+                ..Default::default()
+            },
+            "human:fixture".into()
+        )
+        .is_err(),
         "ORB-14635: a successful local collision must not supply evidence for a foreign task"
     );
     assert_eq!(owner.get_task(&task).unwrap().status, TaskStatus::Review);
@@ -460,17 +462,17 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         jobs.get_job_run(&leaf).unwrap().unwrap().state,
         JobRunState::Running
     );
-    owner
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Follower stopped; work independently verified".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("ORB-14635: an unrelated live local run must not veto foreign completion");
+    task::update_task_as_human(
+        owner,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Follower stopped; work independently verified".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("ORB-14635: an unrelated live local run must not veto foreign completion");
     assert_eq!(owner.get_task(&task).unwrap().status, TaskStatus::Done);
     assert_eq!(
         jobs.get_job_run(&leaf).unwrap().unwrap().state,
@@ -953,17 +955,16 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(kept_records(&task), 1, "the kept candidate is recorded");
 
     // The operator rewrites the task: the candidate implements the old one.
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A rewritten task the candidate does not implement.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the operator edits the task");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A rewritten task the candidate does not implement.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the operator edits the task");
     let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
         .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
@@ -1152,17 +1153,16 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.leaf_fails_with(&next, "worktree setup failed before a candidate");
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A rewritten task the candidate does not implement.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the operator edits the task");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("A rewritten task the candidate does not implement.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the operator edits the task");
     let refused = task::requeue_blocked_task(&pair.wire.owner, &task, "keep the candidate", false)
         .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
@@ -1259,19 +1259,19 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
             // failure, interrupted before its best-effort applier ran.
             match intervention {
                 "description" | "criteria" => {
-                    owner
-                        .update_task_as_human(
-                            &claim.task_id,
-                            TaskUpdateParams {
-                                description: (intervention == "description")
-                                    .then(|| "operator revised request".into()),
-                                acceptance_criteria: (intervention == "criteria")
-                                    .then(|| vec!["operator revised criterion".into()]),
-                                ..Default::default()
-                            },
-                            "human:fixture".into(),
-                        )
-                        .unwrap();
+                    task::update_task_as_human(
+                        owner,
+                        &claim.task_id,
+                        TaskUpdateParams {
+                            description: (intervention == "description")
+                                .then(|| "operator revised request".into()),
+                            acceptance_criteria: (intervention == "criteria")
+                                .then(|| vec!["operator revised criterion".into()]),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                 }
                 "episode" => {
                     for status in [
@@ -1279,31 +1279,31 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                         TaskStatus::InProgress,
                         TaskStatus::Blocked,
                     ] {
-                        owner
-                            .update_task_as_human(
-                                &claim.task_id,
-                                TaskUpdateParams {
-                                    status: Some(status),
-                                    ..Default::default()
-                                },
-                                "human:fixture".into(),
-                            )
-                            .unwrap();
-                    }
-                }
-                _ => {
-                    // Run bookkeeping may advance updated_at without granting
-                    // a new lifecycle episode or invalidating this recovery.
-                    owner
-                        .update_task_as_human(
+                        task::update_task_as_human(
+                            owner,
                             &claim.task_id,
                             TaskUpdateParams {
-                                execution_summary: Some("settlement transport retried".into()),
+                                status: Some(status),
                                 ..Default::default()
                             },
                             "human:fixture".into(),
                         )
                         .unwrap();
+                    }
+                }
+                _ => {
+                    // Run bookkeeping may advance updated_at without granting
+                    // a new lifecycle episode or invalidating this recovery.
+                    task::update_task_as_human(
+                        owner,
+                        &claim.task_id,
+                        TaskUpdateParams {
+                            execution_summary: Some("settlement transport retried".into()),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                 }
             }
             let input = json!({"claim_id": claim.claim_id, "run_id": leaf, "settlement": {"Fail": evidence}});

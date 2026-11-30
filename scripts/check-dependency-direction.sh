@@ -1682,7 +1682,8 @@ if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|com
   fail=1
 fi
 
-task_flows=(app/task/pilot app/task/decision app/task/decision_channel app/task/blocked_recovery app/task/final_recovery app/task/requeue app/task/provider_limit app/task/escalation_triage_step app/task/external_merge app/task/desktop)
+task_flows=(app/task/pilot app/task/decision app/task/decision_channel app/task/blocked_recovery app/task/final_recovery app/task/requeue app/task/provider_limit app/task/escalation_triage_step app/task/external_merge app/task/desktop
+  app/task/transition app/task/update app/task/add.rs app/task/mutation_audit.rs app/task/mutation_proposal.rs app/task/screened.rs app/task/write_response.rs)
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.

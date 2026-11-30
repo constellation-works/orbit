@@ -8,6 +8,7 @@ use orbit_core::app::crew_memory::{MemoryFile, MemoryToolCaller, MemoryWrite};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
@@ -293,23 +294,27 @@ fn memory_read_grant_is_refused() {
         None,
     )
     .expect("operator seeds model-b's space");
-    let refused = runtime
-        .add_task(TaskAddParams {
+    let refused = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Consolidate crew memory".into(),
             granted_tools: vec!["orbit.memory.show".into()],
             ..Default::default()
-        })
-        .expect_err("a crew memory tool cannot be granted");
+        },
+    )
+    .expect_err("a crew memory tool cannot be granted");
     assert!(
         refused.to_string().contains("orbit.memory.show"),
         "the refusal names the tool: {refused}"
     );
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Consolidate crew memory".into(),
             ..Default::default()
-        })
-        .expect("task without a grant");
+        },
+    )
+    .expect("task without a grant");
     let run = MemoryToolCaller {
         scope_task_id: Some(task.id.to_string()),
         scope_run_id: Some("jrun-ungranted-read".to_string()),

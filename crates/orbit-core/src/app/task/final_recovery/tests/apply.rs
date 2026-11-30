@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
 use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
@@ -97,19 +98,19 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             .record
             .id;
         let task = failed_task(&runtime, "Recover terminal side effects");
-        let task = runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    relations: Some(vec![TaskRelation {
-                        relation_type: TaskRelationType::Resolves,
-                        target: friction.clone(),
-                        regression: None,
-                    }]),
-                    ..Default::default()
-                },
-            )
-            .expect("record relation");
+        let task = task::update_task(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                relations: Some(vec![TaskRelation {
+                    relation_type: TaskRelationType::Resolves,
+                    target: friction.clone(),
+                    regression: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .expect("record relation");
         runtime
             .engine_host()
             .apply_task_automation_update(
@@ -224,21 +225,21 @@ fn replay_resolves_text_targets_with_the_covering_commit_after_a_failed_history_
     };
     let targets = [add(), add(), add()];
     let task = failed_task(&runtime, "Recover named frictions");
-    let task = runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                description: Some(format!("Fix {}.", targets[0].id)),
-                acceptance_criteria: Some(vec![format!("{} is resolved.", targets[1].id)]),
-                relations: Some(vec![TaskRelation {
-                    relation_type: TaskRelationType::Resolves,
-                    target: targets[2].id.clone(),
-                    regression: None,
-                }]),
-                ..Default::default()
-            },
-        )
-        .expect("name frictions");
+    let task = task::update_task(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            description: Some(format!("Fix {}.", targets[0].id)),
+            acceptance_criteria: Some(vec![format!("{} is resolved.", targets[1].id)]),
+            relations: Some(vec![TaskRelation {
+                relation_type: TaskRelationType::Resolves,
+                target: targets[2].id.clone(),
+                regression: None,
+            }]),
+            ..Default::default()
+        },
+    )
+    .expect("name frictions");
     let request = request(&runtime, &task, &repo, FinalRecoveryCompletion::Done);
     let output =
         json!({"decision": "complete_no_diff", "evidence_commit": commit, "rationale": "landed"});
@@ -307,24 +308,26 @@ fn repository(path: &Path) -> (String, String) {
 
 /// An in-progress task, as a failed run leaves it.
 fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise the final-recovery applier.".to_string(),
             acceptance_criteria: vec!["The decision is applied exactly once.".to_string()],
             plan: "1) implement 2) validate".to_string(),
             ..Default::default()
-        })
-        .expect("add task");
-    runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-        )
-        .expect("start task")
+        },
+    )
+    .expect("add task");
+    task::update_task(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .expect("start task")
 }
 
 fn request(

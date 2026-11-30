@@ -545,15 +545,16 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
 /// does not open the failure activity.
 fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     let fixture = fixture("[\"sol\"]");
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = orbit_core::app::task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Already done with an open proposal".into(),
             plan: "Propose the definition change.".into(),
             granted_tools: vec!["orbit.auto_task:update".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task_id = task.id;
     fixture
         .runtime
@@ -592,35 +593,34 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         )
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &task_id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
-    }
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .force_update_task_with_identity(
+        orbit_core::app::task::update_task_with_identity(
+            &fixture.runtime,
             &task_id,
             TaskUpdateParams {
-                status: Some(TaskStatus::Done),
+                status: Some(status),
                 ..Default::default()
             },
             None,
             None,
         )
-        .expect("a human force still completes a task that has an unapplied proposal");
+        .unwrap();
+    }
+    orbit_core::app::task::force_update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("a human force still completes a task that has an unapplied proposal");
     assert_eq!(fixture.status(&task_id), "done");
     let run = fixture.pipeline_run(&task_id, "task_pr_pipeline");
     let handoffs = AtomicUsize::new(0);

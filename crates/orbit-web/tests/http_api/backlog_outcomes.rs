@@ -2,6 +2,7 @@
 //! [ORB-18688], from dated status histories at the HTTP boundary.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::StoredBacklogForecast;
@@ -30,18 +31,19 @@ fn dated_task_with(
     status: TaskStatus,
     steps: &[(DateTime<Utc>, TaskStatus)],
 ) -> String {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Observed attempts".into(),
             complexity,
             crew: crew.map(str::to_string),
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
@@ -317,28 +319,30 @@ fn abandoned_and_blocked_tasks_do_not_corrupt_settled_actuals() {
             let now = Utc::now();
             let done_at = now - Duration::days(2);
             let delivered = completed(&fixture, done_at);
-            let rejected = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let rejected = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Abandoned".into(),
                     complexity: TaskComplexity::Medium,
                     status: Some(TaskStatus::Rejected),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
-            let blocked = fixture
-                .runtime
-                .add_task(TaskAddParams {
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
+            let blocked = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Still blocked".into(),
                     complexity: TaskComplexity::Medium,
                     status: Some(TaskStatus::Blocked),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
             let quantiles = json!({"p50": 1.0, "p90": 2.0});
             let store = |version: u32, minutes: i64, ids: &[&str]| {
                 let tasks: Vec<Value> = ids

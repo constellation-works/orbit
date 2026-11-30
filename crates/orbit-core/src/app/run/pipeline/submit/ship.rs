@@ -1,6 +1,7 @@
 use super::AutoDrainRequest;
 use crate::app::run::pipeline::*;
 use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
+use crate::app::task;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -267,7 +268,8 @@ pub fn submit_ship_run(
         // no-oped at the gate. Refuse it here, naming the status and the
         // way back into the backlog. A task scheduled ahead is refused
         // the same way unless an operator's ship overrides its schedule.
-        let task = rt.ensure_task_can_enter_workflow_honouring_schedule(
+        let task = task::ensure_task_can_enter_workflow_honouring_schedule(
+            rt,
             task_id,
             crate::application::workflow::SHIP_WORKFLOW_ALIAS,
             !operator_override,

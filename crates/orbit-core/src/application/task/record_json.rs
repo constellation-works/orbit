@@ -111,7 +111,7 @@ impl OrbitRuntime {
 
     /// The dashboard's show projection observes pilot evidence from settled
     /// bundles so a warning or admission-hold hint cannot wait on task commits.
-    pub(super) fn observe_task_show_json(
+    pub(crate) fn observe_task_show_json(
         &self,
         row: &TaskRow,
         status_by_id: &BTreeMap<String, TaskStatus>,
@@ -514,7 +514,7 @@ pub(crate) fn task_listing_field_json(
     status_by_id: &BTreeMap<String, TaskStatus>,
     warnings: &mut Vec<String>,
 ) -> Result<Value, OrbitError> {
-    let result = super::write_response::task_fields_response_json_projected_hydrated(
+    let result = crate::app::task::task_fields_response_json_projected_hydrated(
         runtime,
         &row.task,
         Some(row),

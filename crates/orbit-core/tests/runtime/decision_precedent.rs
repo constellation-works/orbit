@@ -79,8 +79,9 @@ impl Fixture {
     }
 
     fn task_with(&self, title: &str, relations: Vec<TaskRelation>) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Fixture work".into(),
                 acceptance_criteria: vec!["Done".into()],
@@ -90,10 +91,11 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 relations,
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 
     fn raise_as(&self, model: &str, input: Value) -> Result<Value, OrbitError> {
@@ -272,9 +274,9 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
     fx.commit_all("arm auto rule");
 
     let decision = fx.task("Sign off a different wording");
-    let dependent = fx
-        .runtime
-        .add_task(TaskAddParams {
+    let dependent = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Apply the price".into(),
             description: "Fixture work".into(),
             acceptance_criteria: vec!["Done".into()],
@@ -288,10 +290,11 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
                 regression: None,
             }],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let raised = fx
         .raise(raise_input(
             &decision,

@@ -3,6 +3,7 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_core::app::task;
 use serde_json::Value;
 use std::fs;
 #[cfg(unix)]
@@ -666,8 +667,9 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     config["review"]["before_pr"] = toml_edit::value(true);
     fs::write(&config_path, config.to_string()).unwrap();
     let runtime = crate::review_after_landing_cli::open_runtime(&fixture);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Native evidence fixture".into(),
             description: "Preserve authenticated artifact writer provenance".into(),
             acceptance_criteria: vec!["Queue fresh review after the exact evidence pair".into()],
@@ -675,8 +677,9 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             context_files: vec!["file:candidate.txt".into()],
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let id = task.id.as_str();
     let policy = runtime.operation_policy();
     let admission = ReviewAdmission {
@@ -703,17 +706,17 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
             None,
         )
         .unwrap();
-    runtime
-        .update_task_with_identity(
-            id,
-            TaskUpdateParams {
-                job_run_id: Some(Some(run.run_id.clone())),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        id,
+        TaskUpdateParams {
+            job_run_id: Some(Some(run.run_id.clone())),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let mut input = json!({
         "job_run_id": run.run_id, "completed_task_ids": [id],
         "workspace_path": fixture.repo.canonicalize().unwrap(),

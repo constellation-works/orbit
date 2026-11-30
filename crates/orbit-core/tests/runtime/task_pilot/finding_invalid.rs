@@ -3,6 +3,7 @@
 //! evidence, is refused before any write. Fixtures drive the real prepare and
 //! apply actions against a real store and repository in isolated children.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{
     FindingVerdict, TaskAddParams, TaskUpdateParams, VerdictSource,
 };
@@ -21,8 +22,9 @@ const EVIDENCE: &str =
 
 impl Workspace {
     fn finding(&self, tags: &[&str]) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
                 acceptance_criteria: vec!["README.md is parsed once.".into()],
@@ -32,8 +34,9 @@ impl Workspace {
                 tags: tags.iter().map(|tag| tag.to_string()).collect(),
                 context_files: vec!["file:README.md".into()],
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn judge(&self, prepared: &Value, finding_invalid: Value) -> Value {
@@ -217,17 +220,17 @@ impl Workspace {
     }
 
     fn set_status(&self, task_id: &str, status: TaskStatus) {
-        self.runtime
-            .force_update_task_with_identity(
-                task_id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::force_update_task_with_identity(
+            &self.runtime,
+            task_id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
     }
 
     fn start(&self, task: &Task) {
@@ -242,18 +245,17 @@ fn implementer_rejection_binds_the_material_its_prompt_carried() {
     let report = workspace.implementer_report(&task);
 
     // An edit after the prompt: the report judged a different claim.
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                description: Some("The review now claims README.md is empty.".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            description: Some("The review now claims README.md is empty.".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let history = workspace.runtime.get_task_history(&task.id).unwrap();
     let error = RunLifecycle::reject_invalid_finding(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),

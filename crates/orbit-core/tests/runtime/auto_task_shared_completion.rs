@@ -1,6 +1,7 @@
 //! Compatible jobs share a child without sharing their durable obligations.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
@@ -286,32 +287,32 @@ pub(super) fn complete_with_evidence(
         },
         "artifacts": [{"path": "report.json", "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())}],
     });
-    runtime
-        .force_update_task_with_identity(
-            child,
-            TaskUpdateParams {
-                job_run_id: Some(Some(execution.run_id.clone())),
-                upsert_artifacts: vec![
-                    TaskArtifact::from_text("report.json", report),
-                    TaskArtifact::from_text("evidence.json", candidate.to_string()),
-                ],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    runtime
-        .force_update_task_with_identity(
-            child,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        child,
+        TaskUpdateParams {
+            job_run_id: Some(Some(execution.run_id.clone())),
+            upsert_artifacts: vec![
+                TaskArtifact::from_text("report.json", report),
+                TaskArtifact::from_text("evidence.json", candidate.to_string()),
+            ],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        child,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     execution.run_id
 }
 

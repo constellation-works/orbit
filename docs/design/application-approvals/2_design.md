@@ -569,7 +569,7 @@ and the new ones marked **new**:
 Execution (**new**, `crates/orbit-core/src/application/application_authority.rs`):
 
 - `orbit.task.update` passes `plan`, `execution_summary` and `note` through to
-  `update_task_as_application` (`crates/orbit-core/src/application/task/update/entry.rs`).
+  `update_task_as_application` (`crates/orbit-core/src/app/task/update/entry.rs`).
   The ordinary lifecycle checks run, including the atomic start transition, and the
   write rechecks under the task lock the status admission saw (the invocation's
   `predicate.status_seen`).

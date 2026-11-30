@@ -174,7 +174,7 @@ pub struct TaskAddParams {
     /// Every other creator leaves it unset.
     pub rule_fingerprint: Option<String>,
     /// Creation intent an operator surface's selector screening established
-    /// for `context_files` (`OrbitRuntime::add_task_screened`).
+    /// for `context_files` (`crate::app::task::add_task_screened`).
     pub context_creation: ContextCreationAuthorization,
     /// Typed decision recorded on the task's `created` history event.
     pub creation_decision: Option<TaskDecision>,
@@ -281,7 +281,7 @@ pub struct TaskUpdateParams {
 impl TaskUpdateParams {
     /// Whether the update's only requested effect is appending its comment:
     /// the one shape an execution claim admits from an operator [ORB-16723].
-    pub(super) fn is_comment_only(&self) -> bool {
+    pub(crate) fn is_comment_only(&self) -> bool {
         let Self {
             // Transport context and flags that change nothing on their own.
             trusted_artifact_origin: _,

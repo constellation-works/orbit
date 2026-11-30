@@ -44,9 +44,9 @@ fn install_real_implement_activity(workspace: &Workspace) {
 }
 
 fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    orbit_core::app::task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Show drain approval findings".into(),
             description: "The dashboard approval hold should name each pilot warning.".into(),
             acceptance_criteria: criteria,
@@ -56,8 +56,9 @@ fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
             context_files: vec!["file:README.md".into()],
             tags: vec!["ui".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// A running auto drain that started with `approve_proposed` and dispatched a

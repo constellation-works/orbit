@@ -1,6 +1,7 @@
 use super::fixture::{PluginFixture, PluginSpecFixture, enter_isolated_child};
 use crate::OrbitRuntime;
 use crate::app::plugin::{PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin};
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::application::task::TaskAddParams;
 use orbit_engine::Recovery;
@@ -33,13 +34,15 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
             .expect("reload registry");
     assert!(
-        unconsented
-            .add_task(TaskAddParams {
+        task::add_task(
+            &unconsented,
+            TaskAddParams {
                 title: "Missing consent".into(),
                 required_tools: vec!["demo.propose".into()],
                 ..Default::default()
-            })
-            .is_err()
+            }
+        )
+        .is_err()
     );
     enable_plugin(
         &fixture.runtime,
@@ -53,11 +56,14 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
     let runtime = OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
         .expect("reload registry");
     let file = |name: &str| {
-        runtime.add_task(TaskAddParams {
-            title: format!("Require {name}"),
-            required_tools: vec![name.into()],
-            ..Default::default()
-        })
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: format!("Require {name}"),
+                required_tools: vec![name.into()],
+                ..Default::default()
+            },
+        )
     };
     let error = file("demo.operator").expect_err("operator-only plugin cannot be required");
     assert!(

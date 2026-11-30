@@ -13,6 +13,7 @@
 //! nothing measured, keeps the forecast from being idle without adding to it.
 
 use chrono::{Duration as ChronoDuration, DurationRound};
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
 use orbit_core::runtime::host_resource::forecast::{AdmissionReservationRequest, ForecastDecision};
@@ -316,17 +317,16 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
 
 /// Tag the owner's copy of `task` with `tags`.
 fn tag_owner_task(pair: &Pair, task: &str, tags: &[&str]) {
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::application::task::TaskUpdateParams {
+            tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
 }
 
 /// A recurring task whose template this host has never run is priced by

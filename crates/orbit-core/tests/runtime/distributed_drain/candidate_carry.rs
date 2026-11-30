@@ -357,17 +357,16 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
 /// On-call returns a task its claim's failure blocked to the backlog, as the
 /// documented procedure for a follower's review failure does.
 fn returned_to_backlog(pair: &Pair, task: &str) {
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:on-call".into(),
-        )
-        .expect("back to the backlog");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:on-call".into(),
+    )
+    .expect("back to the backlog");
 }
 
 fn owner_jobs(pair: &Pair) -> Arc<JobRuns> {
@@ -761,17 +760,16 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
 /// red-base hold so admission hands the task out again.
 fn hold_superseded(pair: &Pair, task: &str) {
     for status in [TaskStatus::Blocked, TaskStatus::Backlog] {
-        pair.wire
-            .owner
-            .update_task_as_human(
-                task,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "human:on-call".into(),
-            )
-            .expect("operator status change");
+        task::update_task_as_human(
+            &pair.wire.owner,
+            task,
+            orbit_core::application::task::TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "human:on-call".into(),
+        )
+        .expect("operator status change");
     }
 }
 

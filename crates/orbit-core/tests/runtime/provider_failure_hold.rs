@@ -16,6 +16,7 @@
 use chrono::{Duration, Utc};
 #[cfg(unix)]
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -159,8 +160,9 @@ impl Fixture {
     /// An admissible backlog task carrying `tags`, pinned to `crew` when one is given.
     pub(super) fn tagged_task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Provider failure fixture".to_string(),
                 description: "A task whose run fails on its provider.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -172,15 +174,17 @@ impl Fixture {
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// An admissible backlog task, pinned to `crew` when one is given.
     fn task_with_crew(&self, crew: Option<&str>) -> String {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Provider failure fixture".to_string(),
                 description: "A task whose run fails on its provider.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -191,9 +195,10 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// A running local pipeline that admitted `task` on `crew`.

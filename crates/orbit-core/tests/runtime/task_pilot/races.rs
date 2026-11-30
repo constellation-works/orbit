@@ -1,5 +1,6 @@
 //! Admission and operator interleavings through the composed runtime.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskComplexity;
@@ -57,17 +58,16 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     ]
     .map(|title| workspace.task(title));
     for task in &tasks[..2] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let ids = tasks
         .iter()
@@ -79,34 +79,32 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
             .admit_task_for_workflow(&task.id, "worktree_setup")
             .unwrap();
     }
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &tasks[1].id,
-            TaskUpdateParams {
-                plan: Some("The admitted implementer's concrete plan.".into()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &tasks[1].id,
+        TaskUpdateParams {
+            plan: Some("The admitted implementer's concrete plan.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     for (task, status) in tasks[2..].iter().zip([
         TaskStatus::Rejected,
         TaskStatus::Archived,
         TaskStatus::Someday,
     ]) {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let before = ids
         .iter()
@@ -137,17 +135,16 @@ fn human_material_edits_supersede_preparation_without_writes() {
     for admitted in [false, true] {
         for field in ["description", "plan", "context"] {
             let task = workspace.task(&format!("edit {field} admitted {admitted}"));
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "fixture".into(),
+            )
+            .unwrap();
             let prepared = workspace.prepare(&[&task.id]);
             if admitted {
                 orbit_core::test_support::EngineHost::new(&workspace.runtime)
@@ -168,10 +165,9 @@ fn human_material_edits_supersede_preparation_without_writes() {
                     ..Default::default()
                 },
             };
-            let edited = workspace
-                .runtime
-                .update_task_as_human(&task.id, params, "fixture".into())
-                .unwrap();
+            let edited =
+                task::update_task_as_human(&workspace.runtime, &task.id, params, "fixture".into())
+                    .unwrap();
             let mut input = apply_input(&workspace, &prepared);
             if field == "context" {
                 input["results"][0]["tasks"][0]["context_files_before"] =
@@ -194,17 +190,16 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
         ("omitted", None),
     ] {
         let task = workspace.task(case);
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    context_files: Some(vec!["file:README.md".into(), "dir:src".into()]),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                context_files: Some(vec!["file:README.md".into(), "dir:src".into()]),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
         let prepared = workspace.prepare(&[&task.id]);
         let mut input = apply_input(&workspace, &prepared);
         let assessment = &mut input["results"][0]["tasks"][0];
@@ -246,20 +241,19 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
 fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     let workspace = Workspace::new();
     let task = workspace.task("promoting CI-sweep replay");
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec![
-                    "ci-failure-sweep".into(),
-                    "ci-failure:fixture-key".into(),
-                ]),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec![
+                "ci-failure-sweep".into(),
+                "ci-failure:fixture-key".into(),
+            ]),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let mut input = apply_input(&workspace, &prepared);
     input["ci_sweep_filing"] = json!({
@@ -327,17 +321,16 @@ fn superseded_sibling_survives_targeted_repair_and_a_valid_sibling_applies() {
             .map(|task| task.id.as_str())
             .collect::<Vec<_>>(),
     );
-    workspace
-        .runtime
-        .update_task_as_human(
-            &tasks[0].id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Rejected),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &tasks[0].id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Rejected),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let mut input = apply_input(&workspace, &prepared);
     input["results"][0]["tasks"][1]["recommended_complexity"] = json!("invalid");
     let first = workspace.action("apply_task_pilot_results", input);
@@ -355,19 +348,18 @@ fn superseded_sibling_survives_targeted_repair_and_a_valid_sibling_applies() {
 fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     let workspace = Workspace::new();
     let task = workspace.task("ready to deliver");
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                context_files: Some(vec!["file:README.md".into()]),
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            context_files: Some(vec!["file:README.md".into()]),
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let holder = workspace.hold(&[&task.id]);
     if let Ok(binary) = std::env::var("ORBIT_TEST_CANDIDATE") {
         let output = std::process::Command::new(binary)
@@ -524,19 +516,18 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     let held = workspace.task("pilot held");
     let eligible = workspace.task("eligible sibling");
     for task in [&held, &eligible] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    context_files: Some(vec!["file:README.md".into()]),
-                    complexity: Some(TaskComplexity::Low),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                context_files: Some(vec!["file:README.md".into()]),
+                complexity: Some(TaskComplexity::Low),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let holder = workspace.hold(&[&held.id]);
     let resources = workspace.runtime.global_root().join("resources");

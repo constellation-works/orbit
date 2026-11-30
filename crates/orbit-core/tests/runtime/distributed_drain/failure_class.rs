@@ -2137,18 +2137,17 @@ fn a_discarded_candidate_is_not_resumed() {
     );
     assert_eq!(pair.owner_status(&task), "backlog");
 
-    pair.wire
-        .owner
-        .update_task_with_identity(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                discard_candidate: true,
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("discard the candidate");
+    task::update_task_with_identity(
+        &pair.wire.owner,
+        &task,
+        orbit_core::application::task::TaskUpdateParams {
+            discard_candidate: true,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("discard the candidate");
     let next = pair.running_leaf(&drain, 1);
     assert_eq!(pair.claimed_task(&next), task);
     assert_eq!(

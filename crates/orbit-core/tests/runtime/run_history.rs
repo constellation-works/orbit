@@ -2,6 +2,7 @@
 //! The store filters before hydration; task identity costs no task reads.
 use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -22,13 +23,15 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Run history fixture".into(),
             description: "Task identity and SQL predicates.".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task_id = task.id.to_string();
     let now = Utc::now();
     let store = runtime.sqlite_store().unwrap();

@@ -1,5 +1,6 @@
 //! Owner audit/cursor requirements are machine findings, not tool-name grants.
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::Dispatch;
 use orbit_types::task::TaskStatus;
@@ -19,34 +20,33 @@ fn finding() -> Value {
 
 fn scan() -> (Pair, String) {
     let mut pair = Pair::new(0);
-    let predecessor = pair
-        .wire
-        .owner
-        .add_task(TaskAddParams {
+    let predecessor = task::add_task(
+        &pair.wire.owner,
+        TaskAddParams {
             title: "Completed audit scan".into(),
             description: "Historical cursor fixture.".into(),
             status: Some(TaskStatus::Review),
             ..Default::default()
-        })
-        .unwrap();
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &predecessor.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Cursor: 2026-10-20T07:40:00Z".into()),
-                upsert_artifacts: vec![TaskArtifact {
-                    path: CURSOR_PATH.into(),
-                    content: CURSOR.to_vec(),
-                    media_type: "application/json".into(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &predecessor.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Cursor: 2026-10-20T07:40:00Z".into()),
+            upsert_artifacts: vec![TaskArtifact {
+                path: CURSOR_PATH.into(),
+                content: CURSOR.to_vec(),
+                media_type: "application/json".into(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let id = backlog_task_with_input(
         &pair.wire.owner,
         &pair.owner_repo,

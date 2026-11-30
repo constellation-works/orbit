@@ -5,6 +5,7 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
@@ -46,8 +47,9 @@ fn arms() -> serde_json::Value {
 }
 
 fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: bool) -> String {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("per-line {arm_name}"),
             complexity: TaskComplexity::Low,
             task_type: Some(TaskType::Chore),
@@ -57,8 +59,9 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
                 TaskStatus::Backlog
             }),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     store

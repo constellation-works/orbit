@@ -11,6 +11,7 @@ use tempfile::tempdir;
 
 use super::task::{assert_isolated_child, enter_isolated_child};
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Run one selector through the operator-surface guard and return the
 /// `InvalidInput` message it must produce.
@@ -103,15 +104,17 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
     let context_creation = runtime
         .authorize_missing_context(&declared)
         .expect("declare");
-    let task = runtime
-        .add_task(crate::application::task::TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        crate::application::task::TaskAddParams {
             title: "Declared target".to_string(),
             description: "Creates src/new.rs.".to_string(),
             context_files: declared.clone(),
             context_creation,
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
 
     let (_, screened) = runtime
         .ensure_context_selectors_exist_for_task_write(&task.id, None, &declared)
@@ -121,17 +124,18 @@ fn a_screened_write_is_refused_when_the_grant_it_relied_on_changes() {
         .ensure_context_selectors_exist_for_task_write(&task.id, None, &revoke)
         .expect("screen revocation")
         .1;
-    runtime
-        .update_task(
-            &task.id,
-            crate::application::task::TaskUpdateParams {
-                context_files: Some(revoke.clone()),
-                context_creation,
-                ..Default::default()
-            },
-        )
-        .expect("revoke");
-    let stale = runtime.update_task(
+    task::update_task(
+        &runtime,
+        &task.id,
+        crate::application::task::TaskUpdateParams {
+            context_files: Some(revoke.clone()),
+            context_creation,
+            ..Default::default()
+        },
+    )
+    .expect("revoke");
+    let stale = task::update_task(
+        &runtime,
         &task.id,
         crate::application::task::TaskUpdateParams {
             context_files: Some(declared),

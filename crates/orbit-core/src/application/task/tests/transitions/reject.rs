@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::task;
 
 #[test]
 fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force() {
@@ -14,7 +15,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
     // A local run starts owning the task after the operator archive's outer
     // ownership pre-check and before the archive write commits.
     runtime.set_transition_run_hook_task(Some(&task.id));
-    let result = runtime.archive_task_as_operator(&task.id, false);
+    let result = task::archive_task_as_operator(&runtime, &task.id, false);
     runtime.set_transition_run_hook_task(None);
 
     let refusal = result
@@ -40,8 +41,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "a refused archive writes nothing"
     );
 
-    runtime
-        .archive_task_as_operator(&task.id, true)
+    task::archive_task_as_operator(&runtime, &task.id, true)
         .expect("force archives despite the owning run");
     assert_eq!(
         runtime.get_task(&task.id).expect("archived task").status,
@@ -82,7 +82,7 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
         // Commit a competing transition after deletion's initial allowed
         // check, before it acquires the task write lock.
         runtime.set_transition_read_hook_status(Some(&task.id), Some(TaskStatus::InProgress));
-        let result = runtime.delete_task_guarded(&task.id, false);
+        let result = task::delete_task_guarded(&runtime, &task.id, false);
         runtime.set_transition_read_hook_status(None, None);
 
         assert!(
@@ -105,8 +105,7 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
             TaskStatus::InProgress
         );
 
-        runtime
-            .delete_task_guarded(&task.id, true)
+        task::delete_task_guarded(&runtime, &task.id, true)
             .expect("force permits deletion of the newer status");
         assert!(matches!(
             runtime.get_task(&task.id),
@@ -117,8 +116,7 @@ fn delete_rechecks_a_status_changed_after_its_guard_and_preserves_force() {
         if status != TaskStatus::Proposed {
             set_status(&runtime, &allowed.id, status);
         }
-        runtime
-            .delete_task_guarded(&allowed.id, false)
+        task::delete_task_guarded(&runtime, &allowed.id, false)
             .expect("unchanged proposed or rejected tasks remain deletable");
         assert!(matches!(
             runtime.get_task(&allowed.id),

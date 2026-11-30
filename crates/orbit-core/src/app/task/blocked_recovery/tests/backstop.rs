@@ -95,24 +95,26 @@ fn commit_on_main(repo: &Path) {
 }
 
 fn in_progress_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise the blocked-task recovery backstop.".to_string(),
             acceptance_criteria: vec!["One decision per block episode.".to_string()],
             plan: "1) implement 2) validate".to_string(),
             ..Default::default()
-        })
-        .expect("add task");
-    runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-        )
-        .expect("start task")
+        },
+    )
+    .expect("add task");
+    task::update_task(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .expect("start task")
 }
 
 /// Block `task` the way run finalization does: a coupled `task_pr_pipeline`
@@ -289,15 +291,15 @@ fn every_owned_block_source_gets_exactly_one_recovery_within_the_concurrency_bou
     );
     // A block a human set by hand is not the backstop's.
     let manual = in_progress_task(&runtime, "Blocked by hand");
-    runtime
-        .update_task(
-            &manual.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-        )
-        .expect("block by hand");
+    task::update_task(
+        &runtime,
+        &manual.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    )
+    .expect("block by hand");
 
     let (first, first_inputs) = tick(&runtime);
     assert_eq!(first.skipped, None);
@@ -366,15 +368,15 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
     let touched = in_progress_task(&runtime, "Operator commented after the block");
     let automated = in_progress_task(&runtime, "Only automation wrote after the block");
     for task in [&touched, &automated] {
-        runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some("before the block".to_string()),
-                    ..Default::default()
-                },
-            )
-            .expect("comment before the block");
+        task::update_task(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some("before the block".to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("comment before the block");
         block_with(&runtime, task, claim_failed_update());
     }
     block_with(
@@ -390,15 +392,15 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
             ..TaskAutomationUpdate::default()
         },
     );
-    runtime
-        .update_task(
-            &touched.id,
-            TaskUpdateParams {
-                comment: Some("I'll take this one".to_string()),
-                ..Default::default()
-            },
-        )
-        .expect("human comment after the block");
+    task::update_task(
+        &runtime,
+        &touched.id,
+        TaskUpdateParams {
+            comment: Some("I'll take this one".to_string()),
+            ..Default::default()
+        },
+    )
+    .expect("human comment after the block");
 
     let views = blocked_recovery_view(&runtime, Utc::now()).expect("view");
     let disposition = |task: &Task| {
@@ -441,16 +443,16 @@ fn a_human_field_edit_after_the_block_is_never_overridden() {
     field_edit_after_the_block_is_never_overridden(|runtime, task| {
         let history = runtime.get_task_history(&task.id).expect("history");
         let comments = runtime.get_task_comments(&task.id).expect("comments");
-        runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    plan: Some(EDITED_PLAN.to_string()),
-                    ..Default::default()
-                },
-                "human:recovery-operator".to_string(),
-            )
-            .expect("human edits the plan");
+        task::update_task_as_human(
+            runtime,
+            &task.id,
+            TaskUpdateParams {
+                plan: Some(EDITED_PLAN.to_string()),
+                ..Default::default()
+            },
+            "human:recovery-operator".to_string(),
+        )
+        .expect("human edits the plan");
         let updated_history = runtime.get_task_history(&task.id).expect("durable history");
         assert_eq!(updated_history.len(), history.len() + 1);
         assert_eq!(&updated_history[..history.len()], history.as_slice());
@@ -865,15 +867,15 @@ fn a_recovery_applies_one_decision_recorded_with_its_run_id() {
     block_with(&runtime, &moved, claim_failed_update());
     let (moved_tick, moved_inputs) = tick(&runtime);
     let input = BlockedRecoveryInput::from_json(&moved_inputs[0]).expect("run input");
-    runtime
-        .update_task(
-            &moved.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-        )
-        .expect("operator requeues");
+    task::update_task(
+        &runtime,
+        &moved.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+    )
+    .expect("operator requeues");
     assert!(matches!(
         prepare_blocked_task_recovery(&runtime, &input, &moved_tick.dispatched[0].1)
             .expect("prepare"),
@@ -950,15 +952,15 @@ fn requeues_share_the_final_recovery_bound_across_episodes() {
     let mut outcomes = Vec::new();
     for _ in 0..3 {
         if runtime.get_task(&task.id).expect("task").status != TaskStatus::InProgress {
-            runtime
-                .update_task(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::InProgress),
-                        ..Default::default()
-                    },
-                )
-                .expect("restart task");
+            task::update_task(
+                &runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::InProgress),
+                    ..Default::default()
+                },
+            )
+            .expect("restart task");
         }
         block_with(&runtime, &task, claim_failed_update());
         let (tick, inputs) = tick(&runtime);

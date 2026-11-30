@@ -15,9 +15,9 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use std::collections::HashSet;
 
-use super::params::TaskUpdateParams;
 use crate::OrbitRuntime;
-use crate::application::task::TaskJobPort;
+use crate::app::task;
+use crate::application::task::{TaskJobPort, TaskUpdateParams};
 use crate::runtime::context::ActorKind;
 use crate::runtime::run_input::recorded_task_ids;
 
@@ -83,7 +83,8 @@ pub(crate) fn run_ownership_recovery_for_caller(
     canonical_agent: Option<&str>,
     canonical_model: Option<&str>,
 ) -> RunOwnershipRecovery {
-    let surface = super::current_task_write_provenance().and_then(|provenance| provenance.surface);
+    let surface =
+        crate::app::task::current_task_write_provenance().and_then(|provenance| provenance.surface);
     if surface == Some(orbit_types::task::TaskWriteSurface::Mcp) {
         return RunOwnershipRecovery::WaitOrAskOperator;
     }
@@ -117,7 +118,7 @@ pub(crate) fn run_ownership_recovery_for_identity(
     let operator_authority = canonical_agent.is_none()
         && canonical_model.is_none()
         && actor_kind == ActorKind::Human
-        && !super::helpers::is_automation_actor(effective_label)
+        && !crate::application::task::is_automation_actor(effective_label)
         && !application_consent;
     run_ownership_recovery_for_caller(
         actor_kind,
@@ -346,7 +347,7 @@ pub(crate) fn ensure_claim_recovery_target(
     }
     ensure_status_change_allowed(runtime, task, &TaskUpdateParams::default(), target)?;
     if target == TaskStatus::Done {
-        runtime.ensure_mutation_proposals_applied(task)?;
+        task::ensure_mutation_proposals_applied(runtime, task)?;
     }
     Ok(())
 }
@@ -359,8 +360,8 @@ pub(crate) fn ensure_completion_gates(
     task: &Task,
 ) -> Result<(), OrbitError> {
     ensure_post_deploy_criteria_met(runtime, task)?;
-    runtime.ensure_mutation_proposals_applied(task)?;
-    runtime.ensure_resolves_are_workspace_local(task)
+    task::ensure_mutation_proposals_applied(runtime, task)?;
+    task::ensure_resolves_are_workspace_local(runtime, task)
 }
 
 /// Every ordinary completion writer checks the same persisted measurement

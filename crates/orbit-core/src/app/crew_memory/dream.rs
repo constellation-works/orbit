@@ -12,6 +12,7 @@
 //! artifact is the run's to read, the event is Orbit's record of it.
 
 use crate::app::experiment;
+use crate::app::task;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Datelike, SecondsFormat, Utc};
@@ -296,43 +297,46 @@ fn mint_dreaming_task(
     crew: &str,
     pack: &RenderedPack,
 ) -> Result<Task, OrbitError> {
-    let task = rt.add_task(TaskAddParams {
-        title: format!("Crew memory: reflect on {key}'s week"),
-        description: dreaming_description(key),
-        acceptance_criteria: vec![
-            concat!(
-                "Read the current memory space with orbit.memory.show and the task artifact ",
-                "crew-memory-evidence.json.",
-            )
-            .to_string(),
-            concat!(
-                "Either rewrite the space whole with one orbit.memory.write that cites, ",
-                "for each note, evidence task ids from the pack, or leave the space unchanged.",
-            )
-            .to_string(),
-            concat!(
-                "Open at most 2 orbit.memory.propose proposals for the global memory, ",
-                "each citing evidence task ids from the pack.",
-            )
-            .to_string(),
-        ],
-        tags: vec![CREW_MEMORY_DREAM_TAG.to_string(), NO_DIFF_TAG.to_string()],
-        // The grant keeps the task on the owner, whose store holds the
-        // memory; the tools themselves are admitted per call.
-        granted_tools: CREW_MEMORY_AGENT_TOOLS
-            .iter()
-            .map(|tool| (*tool).to_string())
-            .collect(),
-        priority: TaskPriority::Low,
-        complexity: TaskComplexity::Low,
-        task_type: Some(TaskType::Chore),
-        status: Some(TaskStatus::Backlog),
-        system_created: true,
-        external_refs: vec![key_reference(key)],
-        crew: Some(crew.to_string()),
-        origin: Some(TaskOrigin::Automation),
-        ..TaskAddParams::default()
-    })?;
+    let task = task::add_task(
+        rt,
+        TaskAddParams {
+            title: format!("Crew memory: reflect on {key}'s week"),
+            description: dreaming_description(key),
+            acceptance_criteria: vec![
+                concat!(
+                    "Read the current memory space with orbit.memory.show and the task artifact ",
+                    "crew-memory-evidence.json.",
+                )
+                .to_string(),
+                concat!(
+                    "Either rewrite the space whole with one orbit.memory.write that cites, ",
+                    "for each note, evidence task ids from the pack, or leave the space unchanged.",
+                )
+                .to_string(),
+                concat!(
+                    "Open at most 2 orbit.memory.propose proposals for the global memory, ",
+                    "each citing evidence task ids from the pack.",
+                )
+                .to_string(),
+            ],
+            tags: vec![CREW_MEMORY_DREAM_TAG.to_string(), NO_DIFF_TAG.to_string()],
+            // The grant keeps the task on the owner, whose store holds the
+            // memory; the tools themselves are admitted per call.
+            granted_tools: CREW_MEMORY_AGENT_TOOLS
+                .iter()
+                .map(|tool| (*tool).to_string())
+                .collect(),
+            priority: TaskPriority::Low,
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Chore),
+            status: Some(TaskStatus::Backlog),
+            system_created: true,
+            external_refs: vec![key_reference(key)],
+            crew: Some(crew.to_string()),
+            origin: Some(TaskOrigin::Automation),
+            ..TaskAddParams::default()
+        },
+    )?;
     let actor = rt.actor().resolve_write_label(None, None)?;
     rt.stores()
         .task_records()

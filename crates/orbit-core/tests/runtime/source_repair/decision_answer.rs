@@ -3,6 +3,7 @@
 //! candidate with the answer instead of being refused (observed on ORB-22287),
 //! an answer that leaves the specification alone keeps the candidate, and
 //! the refusal that remains names a route the answering surfaces carry.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::{
@@ -183,16 +184,16 @@ fn an_answer_that_keeps_the_specification_keeps_the_candidate() {
 fn a_remaining_refusal_names_a_route_the_answering_surface_has() {
     let (f, _) = escalated_handoff_fixture(None, None);
     let request = raise_block_triage(&f);
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                description: Some("Edited by hand after the publication".into()),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            description: Some("Edited by hand after the publication".into()),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let history = f.runtime.get_task_history(&f.task).unwrap().len();
 
     let error = answer(&f, &request, "2").unwrap_err().to_string();

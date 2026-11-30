@@ -1,4 +1,5 @@
 //! Abandoned CI repairs must stop reserving unrelated remediation paths.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::{Dispatch, RunLifecycle};
@@ -95,9 +96,9 @@ fn published_repair_drop(use_pull: bool) {
             &["logging.txt".into()],
         )
         .unwrap();
-    let repair = f
-        .runtime
-        .add_task(TaskAddParams {
+    let repair = task::add_task(
+        &f.runtime,
+        TaskAddParams {
             title: "Independent logging remediation".into(),
             description: "Repair shared logging".into(),
             acceptance_criteria: vec!["Logging fixed".into()],
@@ -106,8 +107,9 @@ fn published_repair_drop(use_pull: bool) {
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let selected = |output: &Value| {
         output["task_ids"]
             .as_array()
@@ -243,9 +245,9 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
                 &["logging.txt".into()],
             )
             .unwrap();
-        let repair = f
-            .runtime
-            .add_task(TaskAddParams {
+        let repair = task::add_task(
+            &f.runtime,
+            TaskAddParams {
                 title: "Independent logging remediation".into(),
                 description: "Repair shared logging".into(),
                 acceptance_criteria: vec!["Logging fixed".into()],
@@ -254,8 +256,9 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
                 complexity: orbit_types::task::TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let selected = |output: &Value| {
             output["task_ids"]
                 .as_array()
@@ -267,16 +270,16 @@ fn refused_unpublished_repair_releases_after_worktree_restoration() {
             "uncommitted recovery edits still protect their paths"
         );
         if discard {
-            f.runtime
-                .update_task_as_human(
-                    &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        discard_candidate: true,
-                        ..Default::default()
-                    },
-                    "operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &f.runtime,
+                &f.task,
+                orbit_core::application::task::TaskUpdateParams {
+                    discard_candidate: true,
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
         } else {
             std::fs::remove_file(candidate.join("logging.txt")).unwrap();
         }

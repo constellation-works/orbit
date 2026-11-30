@@ -23,7 +23,7 @@ use orbit_types::task::{
 use serde_json::json;
 
 use super::TaskUpdateParams;
-use super::update::TaskFieldWriter;
+use crate::app::task::TaskFieldWriter;
 
 /// History event an operator's readiness waiver records.
 const READINESS_WAIVED_EVENT: &str = "readiness_waived";
@@ -33,7 +33,7 @@ const READINESS_WAIVER_REMOVED_EVENT: &str = "readiness_waiver_removed";
 
 /// Refuse filing a task that already carries the waiver: the waiver is an
 /// operator act on an existing task, recorded in its history.
-pub(super) fn refuse_filed_readiness_waiver(tags: &[String]) -> Result<(), OrbitError> {
+pub(crate) fn refuse_filed_readiness_waiver(tags: &[String]) -> Result<(), OrbitError> {
     if !has_readiness_waiver_tag(tags) {
         return Ok(());
     }
@@ -46,7 +46,7 @@ pub(super) fn refuse_filed_readiness_waiver(tags: &[String]) -> Result<(), Orbit
 
 /// Refuse a writer other than an operator that adds the waiver (in the
 /// normalized `tags` it would store).
-pub(super) fn refuse_unauthorized_readiness_waiver(
+pub(crate) fn refuse_unauthorized_readiness_waiver(
     task: &Task,
     tags: &[String],
     writer: TaskFieldWriter,
@@ -68,7 +68,7 @@ pub(super) fn refuse_unauthorized_readiness_waiver(
 /// The history entry for a write that adds or removes the waiver: the actor,
 /// and the backlog gaps the written task has waived (or, on removal, that
 /// apply again). `None` when the write leaves the tag as it was.
-pub(super) fn readiness_waiver_history(
+pub(crate) fn readiness_waiver_history(
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,

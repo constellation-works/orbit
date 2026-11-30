@@ -243,7 +243,8 @@ fn approve_as_drain(
         Some(operation_id) => format!("{} (operation {operation_id})", approval_note(drain_run_id)),
         None => approval_note(drain_run_id),
     };
-    runtime.approve_task_with_decision(
+    task::approve_task_with_decision(
+        runtime,
         task_id,
         Some(note),
         Some(TaskDecision::DrainApproved {

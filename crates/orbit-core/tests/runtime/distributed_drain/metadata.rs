@@ -1,4 +1,5 @@
 //! Bodyless metadata across the public bound-worker/owner boundary.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 
@@ -27,10 +28,13 @@ impl OwnerCoordinator for MetadataWire {
             && input["_worker_read"] == "task_metadata"
             && !input["metadata_page"]["cursor"].is_null()
         {
-            self.owner.add_task(TaskAddParams {
-                title: "Deterministic scan mutation".into(),
-                ..Default::default()
-            })?;
+            task::add_task(
+                &self.owner,
+                TaskAddParams {
+                    title: "Deterministic scan mutation".into(),
+                    ..Default::default()
+                },
+            )?;
         }
         if input["_worker_read"] == "task_metadata" {
             let (rows, bytes) = *self.limits.lock().unwrap();
@@ -97,8 +101,9 @@ fn metadata_fixture() -> (
     let owner = &leaf.pair.wire.owner;
     let mut ids = BTreeSet::new();
     for n in 0..7 {
-        let task = owner
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            owner,
+            TaskAddParams {
                 title: format!("metadata {n}"),
                 description: "BODY_SECRET".repeat(100),
                 plan: "PLAN_SECRET".repeat(50),
@@ -106,8 +111,9 @@ fn metadata_fixture() -> (
                 context_files: vec!["file:src/hot.rs".into()],
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         ids.insert(task.id);
     }
     let wire = Arc::new(MetadataWire {
@@ -306,13 +312,15 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
     );
     *wire.fault.lock().unwrap() = None;
     let owner = &leaf.pair.wire.owner;
-    let oversized = owner
-        .add_task(TaskAddParams {
+    let oversized = task::add_task(
+        owner,
+        TaskAddParams {
             title: "oversized metadata row ".repeat(500),
             description: "small body".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let error = bound.list_task_metadata().unwrap_err().to_string();
     assert!(error.contains("one metadata row"), "{error}");
     assert!(
@@ -355,8 +363,9 @@ fn worker_metadata_carries_regression_classifications() {
     let (leaf, _wire, bound, ids) = metadata_fixture();
     let owner = &leaf.pair.wire.owner;
     for (index, target) in ids.iter().take(3).enumerate() {
-        owner
-            .add_task(TaskAddParams {
+        task::add_task(
+            owner,
+            TaskAddParams {
                 title: if index == 2 {
                     format!("{target}: Restore the bounded retry lesson")
                 } else {
@@ -375,8 +384,9 @@ fn worker_metadata_carries_regression_classifications() {
                     }),
                 }],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     assert_eq!(
         serde_json::to_value(bound.list_task_metadata().unwrap()).unwrap(),

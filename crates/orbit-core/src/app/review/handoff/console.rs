@@ -438,7 +438,11 @@ pub fn recover_claim_as_operator<'a>(
     // already revoked skips the check, so an identical request replays
     // its receipt even after the task moved on.
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
-        task::ensure_claim_recovery_target(rt, &rt.get_task(&claim.claim.task_id)?, status)?;
+        crate::app::task::ensure_claim_recovery_target(
+            rt,
+            &rt.get_task(&claim.claim.task_id)?,
+            status,
+        )?;
     }
     let observed = task::execution_claim_phase_label(claim.claim.phase);
     let Some(expected_phase) = phase_from_label(expected_phase) else {
@@ -505,7 +509,7 @@ fn claim_recover_targets_json(
     let Ok(task) = rt.get_task(&claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
-    let targets = task::claim_recovery_targets(rt, &task);
+    let targets = crate::app::task::claim_recovery_targets(rt, &task);
     Ok(serde_json::json!(
         targets.iter().map(ToString::to_string).collect::<Vec<_>>()
     ))

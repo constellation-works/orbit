@@ -343,7 +343,7 @@ pub(super) fn mint_task(
         params.description =
             crate::app::automation::condition::render_placeholders(&params.description, None);
     }
-    runtime.add_task(params)
+    task::add_task(runtime, params)
 }
 
 /// The template's task parameters plus the seeding plugin's provenance tag.

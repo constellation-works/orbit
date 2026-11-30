@@ -4,9 +4,7 @@ use super::write::{TaskWriteOutput, write_response_fields};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::json::{serialize_error, serialize_task_lint_report};
 use crate::app::task;
-use crate::application::task::{
-    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json,
-};
+use crate::app::task::{TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json};
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{TASK_SHOW_DELIVERY_FIELD, TaskStatus};
@@ -147,7 +145,8 @@ pub(super) fn reject(
     let id = input.required_string("id")?;
     let note = input.required_string("note")?;
     let response_fields = write_response_fields(input.as_value())?;
-    let task = runtime.reject_task_with_identity(
+    let task = task::reject_task_with_identity(
+        runtime,
         &id,
         note,
         input.optional_string("comment")?,
@@ -170,7 +169,7 @@ pub(super) fn reject(
 pub(super) fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
     let id = input.required_string("id")?;
     let force = input.optional_bool("force")?.unwrap_or(false);
-    runtime.delete_task_guarded(&id, force)?;
+    task::delete_task_guarded(runtime, &id, force)?;
     Ok(json!({ "id": id, "deleted": true }))
 }
 

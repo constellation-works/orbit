@@ -90,15 +90,12 @@ fn apply_task_automation_update_under_lock(
         ));
     }
     if update.status == Some(TaskStatus::InProgress)
-        && crate::application::task::in_progress_transition_requires_plan(existing_task.status)
+        && crate::app::task::in_progress_transition_requires_plan(existing_task.status)
     {
-        crate::application::task::ensure_task_has_execution_plan(
-            task_id,
-            existing_task.plan.as_str(),
-        )?;
+        crate::app::task::ensure_task_has_execution_plan(task_id, existing_task.plan.as_str())?;
     }
     if update.status == Some(TaskStatus::Done) && existing_task.status != TaskStatus::Done {
-        crate::application::task::ensure_completion_gates(runtime, &existing_task)?;
+        crate::app::task::ensure_completion_gates(runtime, &existing_task)?;
     }
     let (agent, model) = crate::runtime::context::trusted_write_identity(
         update.agent.as_deref(),

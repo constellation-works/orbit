@@ -258,16 +258,16 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     setup_fake_codex_implement_pipeline(&mut f, &captured_prompt);
 
     let inert_comment = "Inert comment only: should neither trigger nor rewrite repair";
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                comment: Some(inert_comment.into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            comment: Some(inert_comment.into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     let runs_before = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
         .unwrap()
         .len();
@@ -295,16 +295,16 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     f.wait(repair_run_id);
 
     // Posting another comment after submission must not alter the admitted repair.
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                comment: Some("Post-submit inert comment".into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            comment: Some("Post-submit inert comment".into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
 
     let history = f.runtime.get_task_history(&f.task).unwrap();
     let reservations = source_repair_reservations(&history).unwrap();
@@ -557,17 +557,17 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
 
     for missing in ["", "To be authored by executing agent at start time."] {
         let f = held_completion_fixture();
-        f.runtime
-            .update_task_with_identity(
-                &f.task,
-                TaskUpdateParams {
-                    plan: Some(missing.into()),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                plan: Some(missing.into()),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         let binding = f.inspect();
         let history_before = f.runtime.get_task_history(&f.task).unwrap();
         let runs_before = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
@@ -859,37 +859,38 @@ fn resident_recovery_cycle(
     use orbit_types::tool::McpCapability;
 
     let workspace = f.runtime.workspace_id().unwrap();
-    let mandate = f
-        .runtime
-        .add_task(TaskAddParams {
+    let mandate = task::add_task(
+        &f.runtime,
+        TaskAddParams {
             title: "[orchestration]: exercise preserved delivery recovery".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    f.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    json!({
-                        "schema": "resident.mandate/v1",
-                        "goal": "Recover the held delivery",
-                        "exit_criteria": ["The candidate passes review"],
-                        "workspaces": [workspace],
-                        "watch": {"tasks": [f.task]},
-                        "crew": "fixture",
-                        "cadence": {"heartbeat_minutes": 120}
-                    })
-                    .to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:operator".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::update_task_as_human(
+        &f.runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                json!({
+                    "schema": "resident.mandate/v1",
+                    "goal": "Recover the held delivery",
+                    "exit_criteria": ["The candidate passes review"],
+                    "workspaces": [workspace],
+                    "watch": {"tasks": [f.task]},
+                    "crew": "fixture",
+                    "cadence": {"heartbeat_minutes": 120}
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
     call(
         &f.runtime,
         "orbit.resident.grant",

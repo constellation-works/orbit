@@ -1,11 +1,11 @@
 //! Script-step environment separation [ORB-20661].
 
-use std::path::PathBuf;
-
 use orbit_engine::ScriptStepRequest;
 use orbit_types::workflow::activity_job::{ScriptGrant, ScriptGrantLimits};
+use std::path::PathBuf;
 
 use crate::app::run::script_step::{script_env, script_launcher_env_from};
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 
 fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -137,13 +137,15 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     std::fs::create_dir_all(&global).unwrap();
     let runtime = crate::OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
     let task = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 ..TaskAddParams::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let reviewed = task("Review the rendered report");
 

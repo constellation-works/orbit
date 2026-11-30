@@ -27,7 +27,7 @@
 //!
 //! Writes never carry the show-only `block`, `next_step`,
 //! `final_recovery` or `owed_criteria` guidance: those stay on
-//! [`super::task_show_json`].
+//! [`crate::application::task::task_show_json`].
 
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
@@ -41,13 +41,13 @@ use serde_json::{Map, Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
-use super::pull_request_links::PullRequestLinks;
-use super::record_json::{task_record_json, task_show_field_json_with_row};
 use super::screened::ScreenedTaskWrite;
-use super::{TaskOsReadout, TaskRow};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAutomationPort, TaskJobPort};
+use crate::app::task::{task_status_transition_allowed, task_status_transition_required_field};
+use crate::application::task::{
+    PullRequestLinks, TaskAutomationPort, TaskJobPort, TaskOsReadout, TaskRow, task_record_json,
+    task_show_field_json_with_row,
+};
 
 const STATUS_ORDER: [TaskStatus; 9] = [
     TaskStatus::InProgress,

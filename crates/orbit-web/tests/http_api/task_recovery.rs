@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::ExternalRef;
 use orbit_types::task::TaskStatus;
@@ -6,16 +7,17 @@ use serde_json::json;
 use super::support::{Fixture, error_code, isolated};
 
 fn blocked(fixture: &Fixture, title: &str) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "recovery fixture".into(),
             status: Some(TaskStatus::Blocked),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 #[test]
@@ -119,17 +121,18 @@ fn settle_merged_settles_only_when_pr_merged() {
         || {
             let fixture = Fixture::new();
             let mk = |title: &str, pr: u64| {
-                fixture
-                    .runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
                         title: title.into(),
                         description: "settle fixture".into(),
                         status: Some(TaskStatus::Blocked),
                         external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
                         ..Default::default()
-                    })
-                    .unwrap()
-                    .id
+                    },
+                )
+                .unwrap()
+                .id
             };
             let merged_id = mk("merged", 42);
             let open_id = mk("open", 43);

@@ -570,19 +570,19 @@ class RelativeImportTests(unittest.TestCase):
     def test_task_reaches_resident_only_through_its_port(self):
         # Task reaches resident policy through the task-owned port.
         self.check_rows([
-            ("task/update/fields.rs", "use crate::app::resident;\n"),
+            ("../app/task/update/field.rs", "use crate::app::resident;\n"),
             ("task/probe.rs", "use crate::{app::{resident::Probe}};\n"),
             ("task/mod.rs", "use super::super::app::resident::Probe;\n"),
-            ("task/update/probe.rs", "use super::super::super::super::{app::resident::Probe};\n"),
+            ("../app/task/update/probe.rs", "use super::super::super::super::{app::resident::Probe};\n"),
             ("../app/task/decision/answering.rs",
              "fn drive_task(rt: &OrbitRuntime) { crate::app::resident::apply_resident_grant_answer(rt); }\n"),
-            ("task/update/locked.rs",
+            ("../app/task/update/locked.rs",
              "use crate::app;\nfn drive_task(rt: &OrbitRuntime) { app::resident::validate_resident_comment_write(rt); }\n"),
         ], rejected=True)
         self.check_files({
             "task/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
                                      "    fn admit_locked_resident_comment(&self);\n}\n",
-            "task/update/locked.rs":
+            "../app/task/update/locked.rs":
                 "use crate::app::port::TaskResident;\n"
                 "use crate::application::task::TaskResidentPort;\n"
                 "fn drive_task(rt: &OrbitRuntime) {\n"

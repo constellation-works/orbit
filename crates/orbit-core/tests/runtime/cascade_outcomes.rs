@@ -165,8 +165,9 @@ impl Fixture {
     /// An admissible backlog task.
     fn task(&self) -> String {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Deliver the feature".to_string(),
                 description: "Make the feature work.".to_string(),
                 context_files: vec!["file:feature.txt".to_string()],
@@ -174,9 +175,10 @@ impl Fixture {
                 task_type: Some(TaskType::Bug),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// Move `task` in progress under `run_id`, as admission does.

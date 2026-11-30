@@ -247,17 +247,17 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
     );
     assert_eq!(held_snapshot(&f), before);
     // Discarding stays the operator's explicit selection.
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
 }

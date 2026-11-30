@@ -492,13 +492,14 @@ impl Fixture {
     }
 
     fn add_task(&self, params: TaskAddParams) -> String {
-        self.runtime.add_task(params).unwrap().id.to_string()
+        task::add_task(&self.runtime, params)
+            .unwrap()
+            .id
+            .to_string()
     }
 
     fn update_task(&self, id: &str, params: TaskUpdateParams) {
-        self.runtime
-            .update_task_as_human(id, params, "human:daniel".into())
-            .unwrap();
+        task::update_task_as_human(&self.runtime, id, params, "human:daniel".into()).unwrap();
     }
 
     #[cfg(unix)]

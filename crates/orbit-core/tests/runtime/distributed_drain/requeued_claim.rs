@@ -33,19 +33,16 @@ const SUMMARY: &str = "Outcome: success\nContinued the candidate the failed clai
 fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_worker() {
     let owner = OwnerLocal::requiring(KEPT_CHECK, IMPLEMENTER_CREW);
     let task = owner.pair.tasks[0].clone();
-    owner
-        .pair
-        .wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("implementer".into())),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the task runs on the scripted crew");
+    task::update_task_as_human(
+        &owner.pair.wire.owner,
+        &task,
+        orbit_core::application::task::TaskUpdateParams {
+            crew: Some(Some("implementer".into())),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the task runs on the scripted crew");
     let base = git(&owner.pair.owner_repo, &["rev-parse", "main"])
         .trim()
         .to_string();

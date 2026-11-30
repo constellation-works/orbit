@@ -1,4 +1,5 @@
 //! Admission crew redraws after a final-recovery requeue preserved a publication.
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -142,8 +143,7 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
         requeue(&mut f);
         redraw_crew(&f, "sol", Recorded::LegacyNote);
         let human = |params: TaskUpdateParams| {
-            f.runtime
-                .update_task_as_human(&f.task, params, "human".into())
+            task::update_task_as_human(&f.runtime, &f.task, params, "human".into())
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
         };
         match case {

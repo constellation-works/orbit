@@ -5,6 +5,7 @@
 mod support;
 mod task_artifacts;
 
+use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
 
@@ -273,21 +274,21 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
         .attach_claim_validation_log(COVERAGE_ARTIFACT, serde_json::to_vec(&replaced).unwrap())
         .expect_err("a landed claim refuses its worker's put");
     assert!(late.to_string().contains("stale_claim"), "{late}");
-    owner
-        .update_task_as_human(
-            &fixture.task,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: COVERAGE_ARTIFACT.into(),
-                    media_type: "application/json".into(),
-                    content: serde_json::to_vec(&replaced).unwrap(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        owner,
+        &fixture.task,
+        orbit_core::application::task::TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: COVERAGE_ARTIFACT.into(),
+                media_type: "application/json".into(),
+                content: serde_json::to_vec(&replaced).unwrap(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     assert_eq!(accepted_coverage().unwrap(), None, "tampered bytes");
 }
 

@@ -5,6 +5,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::agent::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::TaskComplexity;
@@ -564,18 +565,19 @@ fn pilots_grade_each_crew_against_landed_diffs() {
                 now,
             );
             // Left out: no-diff, bulk, unassessed; too old for 30 days.
-            let no_diff = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let no_diff = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "no diff".into(),
                     description: "pilot scorecard fixture".into(),
                     tags: vec!["no-diff-expected".into()],
                     status: Some(TaskStatus::Done),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
             pilot_receipt(&fixture, &no_diff, at, luna, &[], &["file:src/n.rs"]);
             land(&fixture, &repo, &no_diff, &["src/n.rs"], now);
             let bulk: Vec<String> = (0..13).map(|n| format!("bulk/{n}.rs")).collect();
@@ -703,18 +705,19 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
         cost,
         now,
     } = sample;
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "pilot scorecard fixture".into(),
             complexity,
             status: Some(TaskStatus::Done),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let selectors: Vec<String> = files.iter().map(|file| format!("file:{file}")).collect();
     let selectors: Vec<&str> = selectors.iter().map(String::as_str).collect();
     pilot_receipt(

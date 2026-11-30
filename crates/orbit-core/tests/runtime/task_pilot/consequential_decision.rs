@@ -9,6 +9,7 @@
 //! and a surface the stop rule reaches that the spec did not enumerate
 //! [ORB-21174].
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -380,9 +381,9 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
 }
 
 fn filed(workspace: &Workspace, description: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Consequential decision fixture".into(),
             description: description.into(),
             acceptance_criteria: vec!["The fixture repair is observable.".into()],
@@ -390,8 +391,9 @@ fn filed(workspace: &Workspace, description: &str) -> Task {
             status: Some(TaskStatus::Proposed),
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn assess(workspace: &Workspace, task: &Task, utility_warnings: Value) -> Value {

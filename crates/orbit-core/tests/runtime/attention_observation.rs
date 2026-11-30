@@ -6,6 +6,7 @@ mod stalled_review;
 
 use chrono::{Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
@@ -107,15 +108,17 @@ fn attention_does_not_recover_a_pending_task_commit() {
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Pending commit attention fixture".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
 
     // A committed-transition committer that died before applying leaves an
@@ -221,36 +224,40 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
 
     let (_root, runtime) = attention_runtime();
     let prerequisite = add_named_task(&runtime, "Warning prerequisite", TaskStatus::Backlog);
-    let direct = runtime
-        .add_task(TaskAddParams {
+    let direct = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Direct prerequisite".into(),
             status: Some(TaskStatus::Backlog),
             dependencies: vec![prerequisite.clone()],
             ..Default::default()
-        })
-        .unwrap();
-    let proposal = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let proposal = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Proposed warning subject".into(),
             status: Some(TaskStatus::Proposed),
             dependencies: vec![direct.id],
             ..Default::default()
-        })
-        .unwrap();
-    runtime
-        .update_task_as_human(
-            &proposal.id,
-            TaskUpdateParams {
-                comment: Some(format!(
-                    "operation_id={}\n{}",
-                    "a".repeat(64),
-                    json!({"assessment": {"blocked_by": ["Confirm the operator workflow"]}}),
-                )),
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &proposal.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"blocked_by": ["Confirm the operator workflow"]}}),
+            )),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
 
     use orbit_core::test_support::fixture_store::maintenance::task_registry::{
         TaskRegistryStore, task_registry_path,
@@ -328,15 +335,17 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Pending commit friction fixture".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
 
     use orbit_store::contract::FrictionAddParams;
@@ -445,15 +454,17 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         let operator = session(McpCapability::Operator);
         let workspace_id = runtime.workspace_id().unwrap();
 
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Delivery hold attention fixture".into(),
                 description: "Fixture task.".into(),
                 acceptance_criteria: vec!["Fixture task is observable.".into()],
                 status: Some(TaskStatus::Review),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         let jobs = runtime.stores().jobs();
         let now = Utc::now();
@@ -744,31 +755,33 @@ fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
 }
 
 fn add_named_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 fn settle_task(runtime: &OrbitRuntime, id: &str) {
-    runtime
-        .update_task_with_identity(
-            id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Landed through a later run.".into()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        runtime,
+        id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Landed through a later run.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
 }
 
 fn fail_run(runtime: &OrbitRuntime, task_id: Option<&str>) -> String {
@@ -935,17 +948,17 @@ fn watcher_supersession_requires_a_newer_verified_delivery() {
                 rusqlite::params![owner_time.to_rfc3339(), owner.run_id],
             )
             .unwrap();
-        runtime
-            .update_task_with_identity(
-                &task,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(owner.run_id)),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &runtime,
+            &task,
+            TaskUpdateParams {
+                job_run_id: Some(Some(owner.run_id)),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         let response = call(&runtime, json!({"kind": "run_failed"}), &operator);
         let item = run_item(&response, &watcher.run_id);
         if newer && delivery && matches_task {

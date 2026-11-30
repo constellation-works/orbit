@@ -119,8 +119,9 @@ impl Fixture {
     }
 
     fn task(&self) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Provider budget fixture".into(),
                 description: "A task whose crew's provider is near its budget.".into(),
                 acceptance_criteria: vec!["Delivered.".into()],
@@ -130,9 +131,10 @@ impl Fixture {
                 task_type: Some(orbit_types::task::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// `task`'s entry in `orbit run readiness --json`.

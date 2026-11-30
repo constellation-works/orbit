@@ -5,6 +5,7 @@
 
 mod admitted_scope;
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_store::contract::TaskDocumentUpdateParams;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -55,9 +56,9 @@ model = "fixture-hard"
 }
 
 fn task(workspace: &Workspace, explicit: bool) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Crew rerating fixture".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec!["The fixture repair is observable.".into()],
@@ -67,8 +68,9 @@ fn task(workspace: &Workspace, explicit: bool) -> Task {
             context_files: vec!["file:README.md".into()],
             crew: explicit.then(|| "low_lane".into()),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 // ORB-24687: pilots cannot read workspace config in the inspection checkout.
@@ -121,18 +123,17 @@ fn pilot_redraws_automatic_assignments_and_preserves_add_and_update_pins() {
         let mut task = task(&workspace, pin == "add");
         if pin == "update" {
             // Pinning the same name must replace the pool provenance too.
-            task = workspace
-                .runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        crew: Some(Some("low_lane".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task = task::update_task_with_identity(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    crew: Some(Some("low_lane".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
         }
         assert_eq!(task.crew.as_deref(), Some("low_lane"));
         assert_eq!(
@@ -213,35 +214,33 @@ fn complexity_update_redraws_automatic_assignments_and_clear_draws_current_tier(
     for (populated, explicit) in [(true, false), (false, false), (false, true)] {
         let workspace = workspace_with_low_pool(populated);
         let task = task(&workspace, explicit);
-        let updated = workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    complexity: Some(TaskComplexity::Hard),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        let updated = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                complexity: Some(TaskComplexity::Hard),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             updated.crew.as_deref(),
             Some(if explicit { "low_lane" } else { "hard_lane" })
         );
         assert_eq!(redraws(&workspace, &task), usize::from(!explicit));
-        let cleared = workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    crew: Some(None),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        let cleared = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                crew: Some(None),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(cleared.crew.as_deref(), Some("hard_lane"));
         assert_eq!(
             cleared
@@ -277,18 +276,17 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
         };
         let mut task = task(&workspace, pin == "add");
         if pin == "update" {
-            task = workspace
-                .runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        crew: Some(Some("low_lane".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task = task::update_task_with_identity(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    crew: Some(Some("low_lane".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
         }
         if pin == "default" {
             assert_eq!(

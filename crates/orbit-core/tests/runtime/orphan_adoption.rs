@@ -23,6 +23,7 @@ mod out_of_run_auto_fix;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -193,18 +194,19 @@ impl Fixture {
         stop: JobRunState,
         code: Option<&str>,
     ) -> (String, String, String) {
-        let task = self
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Orphaned delivery".into(),
                 description: "A delivery whose leaf died after opening its PR.".into(),
                 acceptance_criteria: vec!["Its PR lands.".into()],
                 plan: "Deliver it.".into(),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         let head = format!("orbit/{task}-leaf");
         let input = json!({"task_ids": [task], "completion": "done", "auto_fix": true});
         let run = self
@@ -571,7 +573,7 @@ fn store_and_task_errors_skip_one_run_and_never_fail_the_pass() {
     // A rejected task can be deleted while its dead leaf is still listed.
     let (deleted_task, deleted, deleted_head) = fx.dead_leaf(Some(41));
     fx.forge.open(41, &deleted_head);
-    fx.runtime.delete_task(&deleted_task).unwrap();
+    task::delete_task(&fx.runtime, &deleted_task).unwrap();
     // A run whose checkpoints no longer decode.
     let (_, unreadable, unreadable_head) = fx.dead_leaf(Some(42));
     fx.forge.open(42, &unreadable_head);

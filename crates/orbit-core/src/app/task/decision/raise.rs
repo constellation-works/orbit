@@ -672,14 +672,17 @@ fn plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Option<Task
 }
 
 fn create_plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Task, OrbitError> {
-    rt.add_task(TaskAddParams {
-        title: holder_title(plugin),
-        description: format!("Holds human decision requests raised by plugin {plugin}."),
-        tags: vec![format!("plugin-request:{plugin}")],
-        status: Some(TaskStatus::Someday),
-        system_created: true,
-        ..TaskAddParams::default()
-    })
+    crate::app::task::add_task(
+        rt,
+        TaskAddParams {
+            title: holder_title(plugin),
+            description: format!("Holds human decision requests raised by plugin {plugin}."),
+            tags: vec![format!("plugin-request:{plugin}")],
+            status: Some(TaskStatus::Someday),
+            system_created: true,
+            ..TaskAddParams::default()
+        },
+    )
 }
 
 fn write_plugin_decision_event(

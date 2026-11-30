@@ -70,6 +70,7 @@ mod reviewers;
 mod unresumable_requeue;
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -321,19 +322,19 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
         let input = f.submit(binding);
         match case {
             "scope" | "footprint" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: (case == "scope").then(|| "new work".into()),
-                            context_files: (case == "footprint")
-                                .then(|| vec!["file:source.txt".into()]),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        description: (case == "scope").then(|| "new work".into()),
+                        context_files: (case == "footprint")
+                            .then(|| vec!["file:source.txt".into()]),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "claimed_input" => {
                 f.source.input.as_mut().unwrap()["claimed"] = json!(true);
@@ -533,18 +534,18 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         let f = Fixture::with_policy(timing);
         // Explicitly revised canonical remaining work is admitted, rather than
         // replaying the original submitted task or implementation instructions.
-        f.runtime
-            .update_task_with_identity(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    description: Some("New authorized remaining repair specification".into()),
-                    context_files: Some(vec!["file:source.txt".into()]),
-                    ..Default::default()
-                },
-                None,
-                Some("codex".into()),
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            orbit_core::application::task::TaskUpdateParams {
+                description: Some("New authorized remaining repair specification".into()),
+                context_files: Some(vec!["file:source.txt".into()]),
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
         let inspection = f
             .runtime
             .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -883,17 +884,17 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         } else if case == "association" {
             f.replace_refs(Vec::new());
         } else {
-            f.runtime
-                .update_task_with_identity(
-                    &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        context_files: Some(vec!["file:base-advance.txt".into()]),
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &f.runtime,
+                &f.task,
+                orbit_core::application::task::TaskUpdateParams {
+                    context_files: Some(vec!["file:base-advance.txt".into()]),
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
         }
         let error = execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&f.runtime),

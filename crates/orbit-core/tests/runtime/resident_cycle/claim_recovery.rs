@@ -6,6 +6,7 @@
 //! resident is decided by core and covered in the distributed drain tests.
 
 use orbit_core::app::resident;
+use orbit_core::app::task;
 
 use super::*;
 
@@ -217,17 +218,17 @@ fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
     let watched = fx.task("Watched");
     let abandoned = fx.task("Abandoned");
     // A claimed attempt belongs to a task the owner has in progress.
-    fx.runtime
-        .update_task_as_human(
-            &abandoned,
-            TaskUpdateParams {
-                plan: Some("Run the attempt until it is abandoned.".into()),
-                status: Some(orbit_types::task::TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &abandoned,
+        TaskUpdateParams {
+            plan: Some("Run the attempt until it is abandoned.".into()),
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     record_abandoned_claim(&fx, &abandoned, "resident-abandoned-claim");
     let mandate = fx.mandate(&watched);
     fx.grant(&mandate, &["recover"]);

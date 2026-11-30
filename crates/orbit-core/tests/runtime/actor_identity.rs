@@ -1,6 +1,7 @@
 //! Process-envelope attribution through runtime bootstrap and a persisted task write.
 //! Each case runs in a child so environment and mutable Orbit state stay isolated.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
@@ -138,12 +139,14 @@ fn process_actor_is_used_for_task_attribution() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Process actor attribution fixture".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(task.created_by.as_deref(), Some(expected.as_str()));
     assert_eq!(
         runtime.get_task(&task.id).unwrap().created_by,

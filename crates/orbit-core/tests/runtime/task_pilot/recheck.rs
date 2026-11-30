@@ -7,6 +7,7 @@
 //! same revision proof as a full assessment. Each fallback to a full pilot
 //! is recorded with its reason.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 
@@ -30,16 +31,18 @@ fn assessment(task_id: &str) -> Value {
 
 impl Workspace {
     pub(super) fn recheck_task(&self, title: &str) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Update the fixture readme for {title}."),
                 acceptance_criteria: vec!["The readme names the fixture.".into()],
                 plan: "Inspect README.md.".into(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     pub(super) fn prepare_with(&self, task_id: &str, extra: Value) -> Value {
@@ -87,9 +90,7 @@ impl Workspace {
     }
 
     fn update(&self, task_id: &str, params: TaskUpdateParams) {
-        self.runtime
-            .update_task_as_human(task_id, params, "fixture".into())
-            .unwrap();
+        task::update_task_as_human(&self.runtime, task_id, params, "fixture".into()).unwrap();
     }
 }
 
@@ -503,9 +504,9 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
 
     let workspace = Workspace::new();
     workspace.commit_file("guide.md", "fixture guide\n", "add guide");
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "evidence drop recheck".into(),
             description: "Update the fixture readme.".into(),
             acceptance_criteria: vec!["The readme names the fixture.".into()],
@@ -514,8 +515,9 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
             tags: vec!["code-review".into()],
             context_files: vec!["file:README.md".into(), "file:guide.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // The first assessment keeps the edit target and drops verified
     // read-only evidence with an explicit inspection reason.

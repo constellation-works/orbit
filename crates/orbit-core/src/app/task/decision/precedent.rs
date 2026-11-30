@@ -21,6 +21,7 @@ use super::rules::{
     set_rule_auto_in_markdown,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::TaskRecords;
 use crate::application::task::TaskUpdateParams;
@@ -88,7 +89,8 @@ pub(crate) fn auto_answer_from_precedent(
         "Precedent answer: rule `{}` chose option `{}` because the operator approved auto on this current rule. Citations: {citation_text}. Reverse it with `orbit decision reverse {}`, which re-opens the request.",
         rule.id, rule.answer, request.id
     );
-    rt.update_task_as_precedent(
+    task::update_task_as_precedent(
+        rt,
         &request.task_id,
         TaskUpdateParams {
             comment: Some(comment),
@@ -243,7 +245,8 @@ pub(super) fn reopen_automation_answer(
     if task.status != previous {
         let comment =
             format!("{kind} reversed by {actor_label}: request {request_id} is open again.");
-        rt.update_task_as_decision_automation(
+        task::update_task_as_decision_automation(
+            rt,
             task_id,
             TaskUpdateParams {
                 comment: Some(comment),

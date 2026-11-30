@@ -8,6 +8,7 @@ mod source_repair;
 
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -60,18 +61,20 @@ impl Fixture {
         crate::fixture_template::seed_store(&global);
         let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
         let task = |title: &str| {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "Delivery lookup fixture.".into(),
                     acceptance_criteria: vec!["Observe the matching delivery run.".into()],
                     plan: "Read delivery history.".into(),
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
         };
         let selected = task("Selected task");
         let other_task = task("Other task");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::task;
 
 #[test]
 fn approve_does_not_overwrite_a_status_changed_after_its_read() {
@@ -13,8 +14,7 @@ fn approve_does_not_overwrite_a_status_changed_after_its_read() {
     set_status(&runtime, &task.id, TaskStatus::Review);
 
     with_changed_status(&runtime, &task.id, || {
-        let error = runtime
-            .approve_task(&task.id, None, None)
+        let error = task::approve_task(&runtime, &task.id, None, None)
             .expect_err("approve must lose to the direct store update");
         assert!(
             error.to_string().contains("status changed to 'rejected'"),

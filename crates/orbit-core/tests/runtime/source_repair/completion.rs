@@ -9,6 +9,7 @@ pub(super) mod prerequisite;
 #[path = "completion/quota.rs"]
 pub(super) mod quota;
 
+use orbit_core::app::task;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{FinalRecoveryAdmissionRequest, V2AuditWriter, execute_job_with_resume};
 use orbit_engine::{Recovery, ReviewGate, RunLifecycle};
@@ -767,17 +768,17 @@ pub(super) fn completion_reuse_refuses_drift() {
             .unwrap();
         match case {
             "meaning" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("changed mandate".into()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::application::task::TaskUpdateParams {
+                        description: Some("changed mandate".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "policy" => {
                 let path = f.repo.join(".orbit/config.toml");

@@ -1,6 +1,7 @@
 //! Operator status writes cannot interrupt a local run's task ownership.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -212,21 +213,21 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "progress"
     );
 
-    runtime
-        .update_task_from_activity(
-            &id,
-            TaskActivityUpdate {
-                status: TaskStatus::Review,
-                expected_status: TaskStatus::InProgress,
-                execution_summary: None,
-                comment: None,
-                note: None,
-                agent: None,
-                model: None,
-                calling_run_id: Some(run.run_id.clone()),
-            },
-        )
-        .unwrap();
+    task::update_task_from_activity(
+        &runtime,
+        &id,
+        TaskActivityUpdate {
+            status: TaskStatus::Review,
+            expected_status: TaskStatus::InProgress,
+            execution_summary: None,
+            comment: None,
+            note: None,
+            agent: None,
+            model: None,
+            calling_run_id: Some(run.run_id.clone()),
+        },
+    )
+    .unwrap();
     assert_eq!(
         fixture.json(&["task", "show", &id, "--json"])["status"],
         "review"
@@ -298,21 +299,21 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "Approve after the owner run ends.",
         "--json",
     ]);
-    runtime
-        .update_task_from_activity(
-            &id,
-            TaskActivityUpdate {
-                status: TaskStatus::Review,
-                expected_status: TaskStatus::InProgress,
-                execution_summary: Some("Ready for approval.".to_string()),
-                comment: None,
-                note: None,
-                agent: None,
-                model: None,
-                calling_run_id: None,
-            },
-        )
-        .unwrap();
+    task::update_task_from_activity(
+        &runtime,
+        &id,
+        TaskActivityUpdate {
+            status: TaskStatus::Review,
+            expected_status: TaskStatus::InProgress,
+            execution_summary: Some("Ready for approval.".to_string()),
+            comment: None,
+            note: None,
+            agent: None,
+            model: None,
+            calling_run_id: None,
+        },
+    )
+    .unwrap();
     assert_eq!(
         fixture.json(&["task", "update", &id, "--approve", "--json"])["status"],
         "done"
@@ -350,10 +351,14 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     assert_eq!(
-        runtime
-            .approve_task(trusted_id, Some("drain promotion".to_string()), None)
-            .unwrap()
-            .status,
+        task::approve_task(
+            &runtime,
+            trusted_id,
+            Some("drain promotion".to_string()),
+            None
+        )
+        .unwrap()
+        .status,
         TaskStatus::Backlog
     );
     assert_eq!(

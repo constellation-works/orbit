@@ -3,6 +3,7 @@
 use orbit_types::task::TaskStatus;
 use serde_json::json;
 
+use crate::app::task;
 use crate::app::task::final_recovery::apply::{apply_final_recovery, final_recovery_revision};
 use crate::app::task::{
     FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryRequest,
@@ -22,24 +23,26 @@ fn an_unreadable_requeue_count_refuses_the_requeue_and_records_nothing() {
         return;
     }
     let (root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Requeue under an unreadable count".to_string(),
             description: "Exercise the requeue bound.".to_string(),
             acceptance_criteria: vec!["The requeue fails closed.".to_string()],
             plan: "1) implement".to_string(),
             ..Default::default()
-        })
-        .expect("add task");
-    let task = runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-        )
-        .expect("start task");
+        },
+    )
+    .expect("add task");
+    let task = task::update_task(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .expect("start task");
     let request = FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: "jrun-20261021-0100-t1".to_string(),

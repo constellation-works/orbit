@@ -1,6 +1,7 @@
 //! A follower claim on a matching repair owner must not abort a CI sweep: the
 //! observation waits for settlement and independent failures still file.
 
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 
 use super::*;
@@ -52,16 +53,16 @@ fn claimed_compiler_owner(
     let log = compiler_log("E0433", LOG_MESSAGE, LOG_PATH, 277, 25);
     let first = file(runtime, vec![failure(&log, 0, commit)]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap().to_string();
-    runtime
-        .update_task_as_human(
-            &owner,
-            TaskUpdateParams {
-                plan: Some("Reproduce the compiler error and repair its source.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &owner,
+        TaskUpdateParams {
+            plan: Some("Reproduce the compiler error and repair its source.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let claim = protecting_branch_claim(runtime, &owner);
     (owner, claim)
 }
@@ -175,18 +176,18 @@ fn partly_retained_compiler_observation_completes_on_settlement() {
         comment_only["url"].as_str().unwrap(),
         commits[1]
     );
-    runtime
-        .update_task_as_human(
-            &owner,
-            TaskUpdateParams {
-                comment: Some(comment.clone()),
-                upsert_artifacts: vec![TaskArtifact::from_text(&receipt_path, &receipt)],
-                plan: Some("Reproduce the compiler error and repair its source.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &owner,
+        TaskUpdateParams {
+            comment: Some(comment.clone()),
+            upsert_artifacts: vec![TaskArtifact::from_text(&receipt_path, &receipt)],
+            plan: Some("Reproduce the compiler error and repair its source.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let claim = protecting_branch_claim(&runtime, &owner);
     let prefix = "ci-compiler-observations/";
     let receipts_before = receipts(&runtime, &owner, prefix).len();
@@ -304,23 +305,23 @@ fn record_verified_repair(
         "coverage_reason": "The landed repair removes the failing call.",
     })
     .to_string();
-    runtime
-        .update_task_as_human(
-            owner,
-            TaskUpdateParams {
-                // Only the verified evidence may cover it, not the brief's text.
-                description: Some("Operator replaced the completed repair brief.".into()),
-                plan: Some("Remove the failing call.".into()),
-                upsert_artifacts: vec![
-                    TaskArtifact::from_text("repair/before.json", before),
-                    TaskArtifact::from_text("repair/after.json", after),
-                    TaskArtifact::from_text("ci-repair-assessment.json", assessment),
-                ],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        owner,
+        TaskUpdateParams {
+            // Only the verified evidence may cover it, not the brief's text.
+            description: Some("Operator replaced the completed repair brief.".into()),
+            plan: Some("Remove the failing call.".into()),
+            upsert_artifacts: vec![
+                TaskArtifact::from_text("repair/before.json", before),
+                TaskArtifact::from_text("repair/after.json", after),
+                TaskArtifact::from_text("ci-repair-assessment.json", assessment),
+            ],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             owner,

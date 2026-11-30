@@ -24,12 +24,12 @@ use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::handoff_landing::land_handoff_decision;
+use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{get_decision_request, get_task_decision_requests};
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::TaskUpdateParams;
-use crate::application::task::is_application_consent_actor;
 use crate::application::task::{
     TaskJobPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort,
 };
@@ -316,7 +316,7 @@ pub(super) fn answer_decision_request_admitted(
     // A review approval's effects on other records run only once this
     // task's lock is released.
     if let Some(effects) = deferred {
-        rt.run_deferred_approval_effects(effects);
+        task::run_deferred_approval_effects(rt, effects);
     }
     if let Some(call) = plugin_apply {
         let task_id = call.task_id.clone();
@@ -394,7 +394,8 @@ fn apply_decision_answer(
                     note,
                     "The task stays blocked for this episode.",
                 );
-                rt.update_task_as_human(
+                task::update_task_as_human(
+                    rt,
                     task_id,
                     TaskUpdateParams {
                         comment: Some(comment),
@@ -440,7 +441,7 @@ fn apply_decision_answer(
                 note,
                 &consequence,
             ));
-            rt.update_task_as_human(task_id, params, actor_label.to_string())?;
+            task::update_task_as_human(rt, task_id, params, actor_label.to_string())?;
             Ok(DecisionAnswerEffects {
                 requirements_rewritten: true,
                 ..Default::default()
@@ -501,7 +502,8 @@ fn apply_decision_answer(
                 record.comment(),
                 request.id
             );
-            rt.update_task_as_human(
+            task::update_task_as_human(
+                rt,
                 task_id,
                 TaskUpdateParams {
                     comment: Some(comment),
@@ -526,7 +528,8 @@ fn apply_decision_answer(
                 .map(|answer| format!("Consequence: {}", answer.consequence))
                 .unwrap_or_default();
             let comment = decision_comment(request, answer_id, chosen, via, note, &consequence);
-            rt.update_task_as_human(
+            task::update_task_as_human(
+                rt,
                 task_id,
                 TaskUpdateParams {
                     comment: Some(comment),
@@ -544,7 +547,8 @@ fn apply_decision_answer(
                     if request.gate == DecisionGate::ProposedApproval {
                         super::option::ensure_proposal_admissible(rt, task_id)?;
                     }
-                    let (_, effects) = rt.approve_task_guarded_deferring_effects(
+                    let (_, effects) = task::approve_task_guarded_deferring_effects(
+                        rt,
                         task_id,
                         note.map(str::to_string),
                         Some(comment),
@@ -559,7 +563,7 @@ fn apply_decision_answer(
                     let reason = note
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    rt.reject_task(task_id, reason, Some(comment))?;
+                    task::reject_task(rt, task_id, reason, Some(comment))?;
                     Ok(DecisionAnswerEffects::default())
                 }
                 other => Err(OrbitError::decision_refused(

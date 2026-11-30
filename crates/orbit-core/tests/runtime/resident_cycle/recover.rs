@@ -431,13 +431,15 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
 
     // A second mandate covers the other workspace. Its recovery reaches the
     // exact target there and accounts for the attempt on the home mandate.
-    let foreign_task = other_runtime
-        .add_task(TaskAddParams {
+    let foreign_task = task::add_task(
+        &other_runtime,
+        TaskAddParams {
             title: "Foreign workspace's held task".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     orbit_core::test_support::EngineHost::new(&other_runtime)
         .apply_task_automation_update(
             &foreign_task,

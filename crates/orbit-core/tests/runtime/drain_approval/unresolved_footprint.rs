@@ -6,6 +6,8 @@
 //! crew. These scenarios drive the drain's own pilot child through prepare,
 //! apply and approval.
 
+use orbit_core::app::task;
+
 use super::*;
 
 const LEDGER_GAP: &str =
@@ -36,8 +38,9 @@ fn stored(ws: &Workspace, task: &Task) -> Task {
 
 /// A predecessor task that is already `done`, as a ledger task would be.
 fn done_predecessor(ws: &Workspace) -> Task {
-    ws.runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &ws.runtime,
+        TaskAddParams {
             title: "predecessor ledger".into(),
             description: "Already landed.".into(),
             acceptance_criteria: vec!["Done.".into()],
@@ -46,8 +49,9 @@ fn done_predecessor(ws: &Workspace) -> Task {
             context_files: vec!["file:README.md".into()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// `task`'s hold in a drain selection names `needle` in one of its findings,
@@ -233,9 +237,9 @@ fn an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds() {
     let (ws, drain) = harness();
     // Unfinished at apply: in `review`, so it can later move to `done`, and
     // not a dependency of the assessed task.
-    let predecessor = ws
-        .runtime
-        .add_task(TaskAddParams {
+    let predecessor = task::add_task(
+        &ws.runtime,
+        TaskAddParams {
             title: "predecessor ledger in review".into(),
             description: "Not yet landed.".into(),
             acceptance_criteria: vec!["Done.".into()],
@@ -244,8 +248,9 @@ fn an_unread_warning_whose_predecessor_finishes_after_assessment_still_holds() {
             context_files: vec!["file:README.md".into()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task = ws.readme_task("ledger of later-finishing predecessor unread");
     let gap = format!(
         "predecessor ledger {} artifact unreadable under the pilot's read authority",

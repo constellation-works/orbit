@@ -2,6 +2,7 @@
 //! race between the pilot write and the approval transition is honoured.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -57,8 +58,9 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
 }
 
 fn qualifying_task(runtime: &OrbitRuntime) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
             acceptance_criteria: vec!["The change is in place.".to_string()],
@@ -67,8 +69,9 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
             context_files: vec!["file:README.md".to_string()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {

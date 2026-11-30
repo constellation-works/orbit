@@ -6,6 +6,7 @@ use orbit_common::OrbitError;
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
@@ -35,15 +36,17 @@ fn disabled_and_stale_admissions_enroll_once_experiments_run() {
     // This runtime keeps the disabled settings snapshot after the config is
     // enabled below, just like a long-lived drain process.
     let stale_runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let disabled_task = stale_runtime
-        .add_task(TaskAddParams {
+    let disabled_task = task::add_task(
+        &stale_runtime,
+        TaskAddParams {
             title: "Task admitted while experiments are disabled".into(),
             complexity: TaskComplexity::Medium,
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let disabled_capture = submit_experiment_capture(&stale_runtime, &job_path, &disabled_task.id);
     assert!(
@@ -163,17 +166,19 @@ fn enabled_population_miss_stays_final_across_retries() {
     let first_crew = start("crew-first", "contested", crew_overlay.clone());
     let second_crew = start("crew-second", "contested", crew_overlay);
     let add = |title: &str, tags: &[&str]| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Medium,
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 tags: tags.iter().map(|tag| tag.to_string()).collect(),
                 ..TaskAddParams::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
 
     // A task carrying the tag enrolls, so the filter is the only difference.
@@ -184,17 +189,17 @@ fn enabled_population_miss_stays_final_across_retries() {
     let missed = add("Task outside every population", &[]);
     let missed_capture = submit_experiment_capture(&runtime, &job_path, &missed);
     assert!(missed_capture["assignments"].as_array().unwrap().is_empty());
-    runtime
-        .update_task_with_identity(
-            &missed,
-            TaskUpdateParams {
-                tags: Some(vec!["eligible".into()]),
-                ..TaskUpdateParams::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &missed,
+        TaskUpdateParams {
+            tags: Some(vec!["eligible".into()]),
+            ..TaskUpdateParams::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let retried = submit_experiment_capture(&runtime, &job_path, &missed);
     assert!(
         retried["assignments"].as_array().unwrap().is_empty(),
@@ -275,24 +280,28 @@ fn disabled_setting_stops_new_enrollment_but_keeps_sticky_rows() {
         actor,
     )
     .unwrap();
-    let sticky_task = enabled_runtime
-        .add_task(TaskAddParams {
+    let sticky_task = task::add_task(
+        &enabled_runtime,
+        TaskAddParams {
             title: "Task enrolled while the experiment runs".into(),
             complexity: TaskComplexity::Medium,
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..TaskAddParams::default()
-        })
-        .unwrap();
-    let fresh_task = enabled_runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let fresh_task = task::add_task(
+        &enabled_runtime,
+        TaskAddParams {
             title: "Task admitted after experiments were disabled".into(),
             complexity: TaskComplexity::Medium,
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let sticky_capture = submit_experiment_capture(&enabled_runtime, &job_path, &sticky_task.id);
     assert_eq!(sticky_capture["assignments"].as_array().unwrap().len(), 1);
@@ -465,15 +474,17 @@ fn start_refuses_legacy_step_local_primary() {
     );
 
     // The refused start enrolls nothing.
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Task admitted after a refused legacy start".into(),
             complexity: TaskComplexity::Medium,
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let capture = submit_experiment_capture(&runtime, &job_path, &task.id);
     assert!(
         capture["assignments"].as_array().unwrap().is_empty(),

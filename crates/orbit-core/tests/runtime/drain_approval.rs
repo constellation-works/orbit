@@ -18,7 +18,9 @@ mod unresolved_footprint;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -140,7 +142,7 @@ impl Workspace {
         sha
     }
     fn add(&self, params: TaskAddParams) -> Task {
-        self.runtime.add_task(params).unwrap()
+        task::add_task(&self.runtime, params).unwrap()
     }
     fn proposed_params(
         title: &str,
@@ -447,10 +449,15 @@ impl Workspace {
         let mut params = Self::proposed_params(title, &[], &[], TaskComplexity::Low);
         params.plan = "Edit README.md and add src/new.rs.".into();
         params.context_files = vec!["file:README.md".to_string(), NEW_FILE.to_string()];
-        self.runtime
-            .add_task_screened(params, &TaskWriteScreen::unbound(true), None, None)
-            .unwrap()
-            .task
+        task::add_task_screened(
+            &self.runtime,
+            params,
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap()
+        .task
     }
     fn foreign_runtime(&self) -> OrbitRuntime {
         let root = self.repo.parent().unwrap().join("foreign");
@@ -471,20 +478,30 @@ impl Workspace {
             execution_summary: Some("Foreign prerequisite completed.".into()),
             ..Default::default()
         };
-        self.foreign_runtime()
-            .update_task_with_identity(&task.id, params, Some("codex".into()), None)
-            .unwrap();
+        task::update_task_with_identity(
+            &self.foreign_runtime(),
+            &task.id,
+            params,
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
     }
     fn foreign_task(&self, title: &str, status: TaskStatus) -> Task {
         let runtime = self.foreign_runtime();
         let mut params = Self::proposed_params(title, &[], &[], TaskComplexity::Low);
         params.status = Some(status);
-        runtime.add_task(params).unwrap()
+        task::add_task(&runtime, params).unwrap()
     }
     fn edit(&self, task: &Task, params: TaskUpdateParams) {
-        self.runtime
-            .update_task_with_identity(&task.id, params, Some("codex".into()), None)
-            .unwrap();
+        task::update_task_with_identity(
+            &self.runtime,
+            &task.id,
+            params,
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
     }
     fn edit_with(&self, task: &Task, update: impl FnOnce(&mut TaskUpdateParams)) {
         let mut params = TaskUpdateParams::default();
@@ -954,7 +971,7 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
     let other = ws.readme_task("other");
     for (task, approver) in [(&legacy, drain.as_str()), (&other, "jrun-other-drain")] {
         let note = format!("approved by auto drain {approver} after task-pilot verification");
-        ws.runtime.approve_task(&task.id, Some(note), None).unwrap();
+        task::approve_task(&ws.runtime, &task.id, Some(note), None).unwrap();
         assert_eq!(ws.approval_entry(task).decision, None, "note-only shape");
     }
     let pilot = ws.pilot_child(&drain, &json!([legacy.id.clone(), other.id.clone()]));

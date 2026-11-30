@@ -428,17 +428,16 @@ fn record_pilot_receipt(
         "operation_id={op_id}\n{}",
         json!({"assessment": assessment})
     ));
-    fixture
-        .runtime
-        .update_task_as_human(
-            id,
-            TaskUpdateParams {
-                comment,
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        id,
+        TaskUpdateParams {
+            comment,
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
     let path = super::codebase::bundle_dir(&fixture.path(""), id)
         .unwrap()
         .join(TASK_EVENTS_FILE_NAME);
@@ -550,7 +549,7 @@ fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_
     )
 }
 fn add_task(fixture: &Fixture, params: TaskAddParams) -> orbit_types::task::Task {
-    fixture.runtime.add_task(params).unwrap()
+    task::add_task(&fixture.runtime, params).unwrap()
 }
 fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
     json_ok(server.send(method, path, body))

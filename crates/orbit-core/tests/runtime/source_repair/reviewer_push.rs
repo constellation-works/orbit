@@ -5,6 +5,7 @@
 //! afresh. A moved remote or local head, a receipt that does not attest the
 //! push, a changed specification or a live owner stays refused with nothing
 //! written, and a repeated requeue starts nothing new.
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use std::path::Path;
 
@@ -227,16 +228,16 @@ fn unattested_or_moved_reviewer_heads_stay_refused() {
 /// Criteria edited after the review are refused before anything moves.
 fn a_changed_specification_refuses_the_reviewer_head() {
     let (f, _, _) = held_reviewer_push_fixture();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec!["A different guarantee".into()]),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            acceptance_criteria: Some(vec!["A different guarantee".into()]),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = refused(&f, false, "changed specification");
     assert!(error.contains("specification changed"), "{error}");
 }

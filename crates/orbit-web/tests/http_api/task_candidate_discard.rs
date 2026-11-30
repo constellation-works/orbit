@@ -1,4 +1,5 @@
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -10,16 +11,17 @@ use serde_json::{Value, json};
 use super::support::{Fixture, error_code, isolated, run_step, save_record_step};
 
 fn task(fixture: &Fixture, status: TaskStatus, title: &str) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "candidate fixture".into(),
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 /// Gives a `Running` run a verified owner: this test process's pid and its start

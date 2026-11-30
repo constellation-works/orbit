@@ -30,6 +30,7 @@ use super::code_groups::{
 };
 use super::filing::{CODE_KEY_PREFIX, field};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::CODE_SCANNING_TAG;
 use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::bounded_u64;
@@ -118,7 +119,7 @@ pub(crate) fn consolidate_code_scanning_tasks(
 /// The status arm is exhaustive on purpose. Whether a status may be rewritten
 /// is the whole safety question here, so a new one has to be answered rather
 /// than defaulted. Proposed and backlog are the unstarted statuses, and both
-/// are statuses [`OrbitRuntime::reject_task`] retires under a compare-and-set.
+/// are statuses [`crate::app::task::reject_task`] retires under a compare-and-set.
 fn classify(task: &Task, history: &[TaskHistoryEntry]) -> Result<Option<SourceTask>, &'static str> {
     match task.status {
         TaskStatus::Proposed | TaskStatus::Backlog => {}
@@ -286,10 +287,11 @@ fn apply_one(
         }
     }
 
-    let replacement = runtime.add_task(params)?;
+    let replacement = task::add_task(runtime, params)?;
     let mut not_retired = Vec::new();
     for source_id in &consolidation.source_ids {
-        let outcome = runtime.reject_task(
+        let outcome = task::reject_task(
+            runtime,
             source_id,
             format!("Consolidated into covering task {}", replacement.id),
             Some(format!(

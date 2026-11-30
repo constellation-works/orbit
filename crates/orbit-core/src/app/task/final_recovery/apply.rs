@@ -25,10 +25,10 @@ use crate::app::task::requeue::{
     guard_uncommitted_requeue, handoff_receipt, held_candidate_requeue, kept_claim_requeue,
     run_published_through_pipeline,
 };
+use crate::app::task::{ensure_completion_gates, ensure_completion_run_stopped};
 use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::application::task::{SYSTEM_ACTOR_LABEL, authoritative_recovery_outcome};
 use crate::application::task::{TaskJobPort, TaskRecords};
-use crate::application::task::{ensure_completion_gates, ensure_completion_run_stopped};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 

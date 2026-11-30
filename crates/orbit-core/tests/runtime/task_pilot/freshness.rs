@@ -71,17 +71,16 @@ fn explicit_assessment_survives_selector_apply_promotion_and_administrative_edit
     let stored = workspace.runtime.get_task(&task.id).unwrap();
     assert_eq!(stored.context_files, ["file:README.md"]);
     assert_eq!(stored.status, TaskStatus::Proposed);
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let routine = pilot_routine();
     assert_pilot_routine_stays_fresh(&workspace, &routine, "fresh");
     workspace
@@ -209,19 +208,20 @@ fn newer_unready_explicit_evidence_is_fresh_without_releasing_active_pilot_holds
 fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
     let workspace = Workspace::new();
     for index in 0..50 {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: format!("opted out {index}"),
                 tags: vec!["no-diff-expected".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "newest pending member".into(),
             description: "Inspect README.md.".into(),
             plan: "Inspect README.md.".into(),
@@ -229,8 +229,9 @@ fn admission_reuses_an_explicit_assessment_off_the_scan_page() {
             context_files: vec!["file:README.md".into()],
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let routine = pilot_routine();
     let now = Utc::now();
     let observed = evaluate_routine(&workspace.runtime, &routine, false, now).unwrap();
@@ -667,7 +668,7 @@ fn decision_rewrite_repilots_before_dispatch() {
     let task = workspace.task("decision recovery");
     apply_explicit_pilot_assessment(&workspace, &task, false);
     let runtime = &workspace.runtime;
-    runtime.approve_task(&task.id, None, None).unwrap();
+    task::approve_task(runtime, &task.id, None, None).unwrap();
     RunLifecycle::admit_task_for_workflow(
         &orbit_core::test_support::EngineHost::new(runtime),
         &task.id,

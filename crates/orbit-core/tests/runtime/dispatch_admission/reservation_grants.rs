@@ -1,5 +1,6 @@
 //! A no-diff grant checks persistent holders while retaining no files.
 
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
@@ -390,8 +391,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             ..Seed::default()
         },
     );
-    let start_refusal = runtime
-        .start_task(&candidate.id, None, None)
+    let start_refusal = task::start_task(&runtime, &candidate.id, None, None)
         .expect_err("start_task must be refused when footprint overlaps an active claim");
     assert_names_claim(&start_refusal, "a drain-side start");
 
@@ -499,8 +499,7 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "the fixture checkout binding must exist to unbind it"
     );
 
-    let refusal = runtime
-        .start_task(&proposed.id, None, None)
+    let refusal = task::start_task(&runtime, &proposed.id, None, None)
         .expect_err("a start write without a checkout binding is a typed store error");
     assert!(
         matches!(refusal, OrbitError::Store(_)),

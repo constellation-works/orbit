@@ -8,6 +8,7 @@ use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
 use orbit_core::app::plugin;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::plugin::{MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES};
 use orbit_types::task::TaskArtifact;
@@ -248,32 +249,32 @@ fn forwarded_port(call: &Value) -> u16 {
 
 /// B's task with an HTML artifact, which the dashboard serves as a sandboxed download.
 fn seed_task(fixture: &Fixture) -> String {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Remote task".into(),
             description: "Lives on B.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: "reports/page.html".into(),
-                    media_type: "text/html; charset=utf-8".into(),
-                    content: b"<p>remote artifact</p>".to_vec(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some(TEST_CODEX_MODEL.into()),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: "reports/page.html".into(),
+                media_type: "text/html; charset=utf-8".into(),
+                content: b"<p>remote artifact</p>".to_vec(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some(TEST_CODEX_MODEL.into()),
+    )
+    .unwrap();
     task.id
 }
 
@@ -568,16 +569,16 @@ fn reads_through_the_forward_match_the_remote_dashboard() {
             assert!(events.headers().get("content-encoding").is_none());
             let mut events = BufReader::new(events);
             await_event(&mut events, r#""kind":"drain""#);
-            b.runtime
-                .update_task_as_human(
-                    &task,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::InProgress),
-                        ..Default::default()
-                    },
-                    "test operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &b.runtime,
+                &task,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::InProgress),
+                    ..Default::default()
+                },
+                "test operator".into(),
+            )
+            .unwrap();
             await_event(&mut events, &format!(r#""id":"{task}""#));
             drop(events);
 

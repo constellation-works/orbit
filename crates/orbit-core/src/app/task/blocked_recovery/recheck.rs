@@ -26,6 +26,7 @@ use orbit_types::task::{TaskComment, TaskHistoryEntry, TaskStatus};
 use serde::Serialize;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::final_recovery::mechanical_bound;
 use crate::app::task::final_recovery::{
     FINAL_RECOVERY_REQUEUED_EVENT, base_red_block_episode, base_red_owner, operator_only_requeue,
@@ -98,7 +99,7 @@ pub fn recheck_blocked_tasks(
     // Infrastructure blocks: the requeues write their own cleared note;
     // the recheck adds its uniform entry.
     let mut cleared = Vec::new();
-    match rt.requeue_cleared_infra_blocked_tasks() {
+    match task::requeue_cleared_infra_blocked_tasks(rt) {
         Ok(tasks) => cleared.extend(tasks.into_iter().map(|task| {
             let why = format!(
                 "the provider launcher `{}` for `{}` resolves again",

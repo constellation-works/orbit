@@ -4,6 +4,7 @@
 //! selectors an earlier recovery widened [ORB-15305].
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::{FinalRecoveryAdmission, FinalRecoveryApplied, TaskAutomationUpdate};
@@ -53,17 +54,16 @@ fn recovery_widens(fixture: &Fixture, task: &str, run: &str, path: &str) {
 }
 
 fn set_scope(fixture: &Fixture, task: &str, selectors: Vec<String>) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                context_files: Some(selectors),
-                ..Default::default()
-            },
-            "human:operator".to_string(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        task,
+        TaskUpdateParams {
+            context_files: Some(selectors),
+            ..Default::default()
+        },
+        "human:operator".to_string(),
+    )
+    .unwrap();
 }
 
 /// A fresh in-progress task an earlier run's recovery widened over
@@ -143,9 +143,7 @@ fn writes_the_recovery_may_cause_leave_its_requeue_standing() {
 fn a_lifecycle_change_after_the_failure_still_refuses_the_decision() {
     let fixture = fixture("[\"sol\"]");
     let human = |task: &str, params: TaskUpdateParams| {
-        fixture
-            .runtime
-            .update_task_as_human(task, params, "human:operator".to_string())
+        task::update_task_as_human(&fixture.runtime, task, params, "human:operator".to_string())
             .unwrap();
     };
     let changes: [(&str, &Change); 6] = [
@@ -191,22 +189,19 @@ fn a_lifecycle_change_after_the_failure_still_refuses_the_decision() {
                 orbit_types::task::TaskStatus::Backlog,
                 orbit_types::task::TaskStatus::InProgress,
             ] {
-                fixture
-                    .runtime
-                    .clone()
-                    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-                        "human:operator",
-                    ))
-                    .force_update_task_with_identity(
-                        task,
-                        TaskUpdateParams {
-                            status: Some(status),
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                task::force_update_task_with_identity(
+                    &fixture.runtime.clone().with_actor(
+                        orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+                    ),
+                    task,
+                    TaskUpdateParams {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
             }
         }),
         ("a human comment", &|task| {

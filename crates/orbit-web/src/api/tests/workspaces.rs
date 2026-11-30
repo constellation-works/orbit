@@ -1,5 +1,6 @@
 use chrono::Utc;
 use orbit_core::app::audit::ActorIdentity;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::{FixtureRuntime, fixture_runtime};
 use orbit_types::task::TaskStatus;
@@ -28,14 +29,16 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
     let runtime = FixtureRuntime::from_roots(global_root, &orbit_dir)
         .expect("build runtime")
         .with_actor(ActorIdentity::human("human"));
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &runtime,
+        TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     (orbit_dir, repo_root)
 }
 

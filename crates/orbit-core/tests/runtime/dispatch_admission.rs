@@ -59,6 +59,7 @@ mod unlocked_context;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::contracts::DrainEntryPoint;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
@@ -284,8 +285,9 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
             vec![format!("file:{name}")]
         }
     };
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: seed.title.to_string(),
             description: format!("Fixture task: {}", seed.title),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -298,8 +300,9 @@ fn seed(runtime: &OrbitRuntime, seed: Seed<'_>) -> Task {
             task_type: Some(seed.task_type),
             status: Some(seed.status),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn list_backlog_tasks(runtime: &OrbitRuntime, input: Value) -> Value {
@@ -436,16 +439,16 @@ fn doc_duties_mints_an_admissible_locking_context() {
     );
     // The shipped chore mints proposed and awaits approval. Approve it so the
     // drain admits it from backlog, as an approved chore does.
-    runtime
-        .update_task_as_human(
-            &minted.id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "fixture-operator".into(),
-        )
-        .expect("approve the minted documentation chore");
+    task::update_task_as_human(
+        &runtime,
+        &minted.id,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "fixture-operator".into(),
+    )
+    .expect("approve the minted documentation chore");
     assert_eq!(
         admitted(&list_backlog_tasks(&runtime, json!({}))),
         vec![minted.id.clone()]
@@ -604,17 +607,17 @@ fn write_files(repo: &Path, files: &[&str]) {
 /// Move an active holder out of the lock surface, as a finished delivery does.
 fn release(runtime: &OrbitRuntime, task_id: &str) {
     for status in [TaskStatus::Review, TaskStatus::Done] {
-        runtime
-            .update_task_as_human(
-                task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(status),
-                    execution_summary: Some("Fixture delivery finished.".into()),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            runtime,
+            task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                status: Some(status),
+                execution_summary: Some("Fixture delivery finished.".into()),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
     }
 }
 
@@ -1191,8 +1194,9 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         std::fs::write(repo.join("coupled.txt"), "before\n").unwrap();
         git(&["add", "."]);
         git(&["commit", "-m", "seed"]);
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Review provenance fixture".into(),
                 description: "Exercise the deterministic review gate.".into(),
                 acceptance_criteria: vec!["System evidence has system provenance.".into()],
@@ -1200,8 +1204,9 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 context_files: vec!["file:src.txt".into()],
                 status: Some(TaskStatus::InProgress),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         git(&["checkout", "-b", "candidate"]);
         std::fs::write(repo.join("src.txt"), "implemented\n").unwrap();
         git(&["add", "src.txt"]);
@@ -1233,17 +1238,17 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
                 None,
             )
             .unwrap();
-        runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run.run_id.clone())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run.run_id.clone())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         let history_before = runtime.get_task_history(&task.id).unwrap();
         let mut input = json!({
             "job_run_id": run.run_id,
@@ -2580,16 +2585,16 @@ fn no_drain_task_is_excluded_automatically_but_ships_explicitly() {
     assert_eq!(admitted(&explicit), vec![held.id.clone()], "{explicit}");
 
     // Removing the tag makes it admissible on the next pass.
-    runtime
-        .update_task_as_human(
-            &held.id,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(Vec::new()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &held.id,
+        orbit_core::application::task::TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     let after = list_backlog_tasks(&runtime, json!({}));
     assert!(
         admitted(&after).contains(&held.id),

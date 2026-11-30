@@ -135,26 +135,28 @@ fn fixture_git(path: &Path, args: &[&str]) -> String {
 
 /// An in-progress task, as a failed run leaves it.
 fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise the final-recovery applier.".to_string(),
             acceptance_criteria: vec!["The decision is applied exactly once.".to_string()],
             plan: "1) implement 2) validate".to_string(),
             ..Default::default()
-        })
-        .expect("add task");
-    runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("start task")
+        },
+    )
+    .expect("add task");
+    task::force_update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("start task")
 }
 
 fn request(
@@ -385,17 +387,17 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
         assert_eq!(outcome, FinalRecoveryOutcome::Requeued, "requeue {attempt}");
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
         // The next run takes the task again and fails again.
-        runtime
-            .force_update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::InProgress),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("restart task");
+        task::force_update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("restart task");
     }
 
     let current = runtime.get_task(&task.id).expect("read task");
@@ -414,17 +416,17 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
     let (root, runtime) = test_runtime();
     let task = failed_task(&runtime, "Operator stepped in");
     let observed = request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done);
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("Withdrawn: do not retry this.".to_string()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("operator comments after the failure");
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("Withdrawn: do not retry this.".to_string()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("operator comments after the failure");
 
     let outcome = apply(
         &runtime,
@@ -439,17 +441,17 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
     assert!(decision_comment(&runtime, &task.id).contains("outcome=refused"));
 
     let settled = failed_task(&runtime, "Already archived");
-    runtime
-        .force_update_task_with_identity(
-            &settled.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Archived),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("archive task");
+    task::force_update_task_with_identity(
+        &runtime,
+        &settled.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Archived),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("archive task");
     let archived = runtime.get_task(&settled.id).expect("read task");
     let outcome = apply(
         &runtime,

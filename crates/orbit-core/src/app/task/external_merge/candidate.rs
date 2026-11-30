@@ -759,7 +759,7 @@ pub(super) fn stopped_publication_mismatch(
 /// review, or `None` when it owes none. An unreadable history holds it.
 pub(super) fn owed_settlement_hold(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
     rt.get_task(task_id)
-        .and_then(|task| crate::application::task::ensure_post_deploy_criteria_met(rt, &task))
+        .and_then(|task| crate::app::task::ensure_post_deploy_criteria_met(rt, &task))
         .err()
         .map(|error| error.to_string())
 }

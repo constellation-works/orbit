@@ -5,6 +5,7 @@ use orbit_engine::TaskActivityUpdate;
 use orbit_types::task::{ContextWideningStep, Task, TaskStatus};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(super) fn admit_task_for_workflow(
     runtime: &OrbitRuntime,
@@ -28,7 +29,7 @@ pub(super) fn admit_task_for_workflow(
         }
         return Ok(task);
     }
-    OrbitRuntime::admit_task_for_workflow_as_system(runtime, task_id, workflow)
+    task::admit_task_for_workflow_as_system(runtime, task_id, workflow)
 }
 
 pub(super) fn update_task_from_activity(
@@ -39,8 +40,8 @@ pub(super) fn update_task_from_activity(
     if let Some(owner) = runtime.run().claim_owner() {
         if update.status == TaskStatus::Done {
             let task = runtime.get_task(task_id)?;
-            crate::application::task::ensure_post_deploy_criteria_met(runtime, &task)?;
-            crate::application::task::ensure_completion_run_stopped(
+            crate::app::task::ensure_post_deploy_criteria_met(runtime, &task)?;
+            crate::app::task::ensure_completion_run_stopped(
                 runtime,
                 &task,
                 None,
@@ -58,7 +59,7 @@ pub(super) fn update_task_from_activity(
         }))?;
         return runtime.get_task(task_id);
     }
-    OrbitRuntime::update_task_from_activity(runtime, task_id, update)
+    task::update_task_from_activity(runtime, task_id, update)
 }
 
 pub(super) fn claim_execution_context(

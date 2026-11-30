@@ -1,5 +1,6 @@
 use axum::http::{StatusCode, header};
 use orbit_core::app::auto_task::AutoTaskAddParams;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskType};
@@ -298,8 +299,9 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
             ] {
                 let runtime = Arc::new(fixture.runtime.clone());
                 let run = fixture.seed_run(run_id, "task_pr_pipeline", JobRunState::Pending);
-                let task = runtime
-                    .add_task(TaskAddParams {
+                let task = task::add_task(
+                    &runtime,
+                    TaskAddParams {
                         title: "dashboard cancelled task".into(),
                         description: "candidate should remain available".into(),
                         plan: "Resume the candidate after cancellation".into(),
@@ -309,19 +311,20 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                         complexity: TaskComplexity::Low,
                         task_type: Some(TaskType::Bug),
                         ..TaskAddParams::default()
-                    })
-                    .expect("create task");
-                runtime
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            status: Some(TaskStatus::InProgress),
-                            job_run_id: Some(Some(run.run_id.clone())),
-                            ..TaskUpdateParams::default()
-                        },
-                        "test operator".into(),
-                    )
-                    .expect("couple task to run");
+                    },
+                )
+                .expect("create task");
+                task::update_task_as_human(
+                    &runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        status: Some(TaskStatus::InProgress),
+                        job_run_id: Some(Some(run.run_id.clone())),
+                        ..TaskUpdateParams::default()
+                    },
+                    "test operator".into(),
+                )
+                .expect("couple task to run");
 
                 let body = if block {
                     json!({

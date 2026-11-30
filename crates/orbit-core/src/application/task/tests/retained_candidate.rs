@@ -33,15 +33,17 @@ fn truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound() {
         return;
     }
     let (root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Retained candidate".into(),
             description: "The failed run left a worktree.".into(),
             acceptance_criteria: vec!["The omitted count says the listing was cut.".into()],
             status: Some(TaskStatus::Blocked),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let run = runtime
         .stores()
         .jobs()
@@ -107,14 +109,16 @@ fn stopped_uncommitted_candidates_refuse_plain_requeue() {
     unsafe { std::env::set_var("ORBIT_WORKTREE_ROOT", root.path().join("worktrees")) };
     let runtime = crate::test_support::with_runtime_env(runtime, orbit_common::Env::capture());
     for (blocked_by_agent, clean) in [(true, false), (false, false), (false, true)] {
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Retained work".into(),
                 description: "A stopped delivery has uncommitted work.".into(),
                 acceptance_criteria: vec!["Do not lose it.".into()],
                 ..Default::default()
-            })
-            .expect("task");
+            },
+        )
+        .expect("task");
         let run = runtime
             .stores()
             .jobs()

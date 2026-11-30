@@ -151,8 +151,9 @@ impl Fixture {
         tags: &[&str],
     ) -> Task {
         std::fs::write(self.root.path().join("repo").join(name), "fixture\n").unwrap();
-        self.runtime()
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &self.runtime(),
+            TaskAddParams {
                 title: format!("Usage pressure fixture {name}"),
                 description: "A task whose crew draw weighs usage pressure.".into(),
                 acceptance_criteria: vec!["Delivered.".into()],
@@ -164,8 +165,9 @@ impl Fixture {
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// Record a weekly reading of `provider`: `used_percent` used, resetting

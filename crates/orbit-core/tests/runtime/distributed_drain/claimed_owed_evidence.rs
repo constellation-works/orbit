@@ -12,6 +12,7 @@
 //! on the landing gate: matching evidence admits `evidence_received` and
 //! settlement reuses the held certificate.
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
@@ -262,17 +263,16 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
             super::claimed_review::before_pr_owner(REVIEW_CREW)
         );
         let mut leaf = ReviewedLeaf::admit_launched(&owner, "", |pair, drain| {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &pair.tasks[0],
-                    orbit_core::application::task::TaskUpdateParams {
-                        tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
-                        ..Default::default()
-                    },
-                    "fixture operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &pair.wire.owner,
+                &pair.tasks[0],
+                orbit_core::application::task::TaskUpdateParams {
+                    tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                    ..Default::default()
+                },
+                "fixture operator".into(),
+            )
+            .unwrap();
             pair.launched_leaf(drain, 1, std::process::id())
         });
         leaf.bound = leaf.bound.clone().with_host_os(Some(os));
@@ -866,18 +866,18 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
             "prior_foreign_run": setup["prior_foreign_run"],
         }),
     );
-    owner
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::InProgress),
-                job_run_id: Some(Some(run.clone())),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        owner,
+        &leaf.task,
+        orbit_core::application::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            job_run_id: Some(Some(run.clone())),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let worktree = PathBuf::from(setup["workspace_path"].as_str().unwrap());
     git(&worktree, &["add", "-A"]);
     git(
@@ -1000,29 +1000,29 @@ fn attach_passed_command(
         content,
         created_by: None,
     };
-    owner
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![
-                    attach(
-                        log_artifact,
-                        json!({"tested_head": hold.candidate.commit, "outcome": "passed"})
-                            .to_string()
-                            .into_bytes(),
-                    ),
-                    attach(&required.artifact, serde_json::to_vec(&result).unwrap()),
-                ],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &owner
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &leaf.task,
+        orbit_core::application::task::TaskUpdateParams {
+            upsert_artifacts: vec![
+                attach(
+                    log_artifact,
+                    json!({"tested_head": hold.candidate.commit, "outcome": "passed"})
+                        .to_string()
+                        .into_bytes(),
+                ),
+                attach(&required.artifact, serde_json::to_vec(&result).unwrap()),
+            ],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 /// A Mac before-landing review holds for the Linux CodeQL run its owner's

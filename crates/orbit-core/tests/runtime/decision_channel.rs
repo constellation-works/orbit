@@ -294,8 +294,7 @@ impl Fixture {
             .unwrap();
         // The proposal comment that raised the request carries the option's
         // target and replacement, which an answer applies.
-        self.runtime
-            .force_update_task_with_identity(
+        task::force_update_task_with_identity(&self.runtime,
                 &task,
                 TaskUpdateParams {
                     comment: Some(
@@ -1021,8 +1020,7 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
             )],
             ..Default::default()
         };
-        fx.runtime
-            .update_task_with_identity(id, update, None, Some("codex".into()))
+        task::update_task_with_identity(&fx.runtime, id, update, None, Some("codex".into()))
             .unwrap();
         let file = fx.runtime.get_task_artifact_manifest(id).unwrap().remove(0);
         let bundle = registry
@@ -1329,9 +1327,7 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
 
     // The screened approval a CLI approve runs lands the same way.
-    fx.runtime
-        .approve_task_screened(&direct, None, None, None, None)
-        .unwrap();
+    task::approve_task_screened(&fx.runtime, &direct, None, None, None, None).unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     assert_eq!(fx.status(&decided), TaskStatus::Backlog);
 
@@ -1418,16 +1414,16 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
     let unprepared = fx.proposed_task("No footprint yet");
     // No footprint, with the supported no-diff disposition.
     let no_diff = fx.proposed_task("No diff expected");
-    fx.human()
-        .update_task_as_human(
-            &no_diff,
-            TaskUpdateParams {
-                tags: Some(vec!["no-diff-expected".to_string()]),
-                ..Default::default()
-            },
-            HUMAN.to_string(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.human(),
+        &no_diff,
+        TaskUpdateParams {
+            tags: Some(vec!["no-diff-expected".to_string()]),
+            ..Default::default()
+        },
+        HUMAN.to_string(),
+    )
+    .unwrap();
 
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
 

@@ -3,7 +3,9 @@
 //! findings still fire for swept proposals. Fixtures drive the real prepare
 //! and apply actions against a real store and repository in isolated children.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -33,8 +35,9 @@ impl Workspace {
     }
 
     fn filed_task(&self, title: &str, tags: &[&str], context_files: &[&str]) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Repair {title}."),
                 acceptance_criteria: vec!["The duplicate is suppressed once.".into()],
@@ -43,8 +46,9 @@ impl Workspace {
                 tags: owned(tags),
                 context_files: owned(context_files),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn assess(&self, prepared: &Value, after: &[&str], complexity: &str) -> Value {
@@ -275,18 +279,17 @@ fn review_evidence_survives_narrowing_reassessment_and_replay() {
     );
 
     // An operator can narrow it without a pilot drop record.
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                context_files: Some(owned(&NARROWED)),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("fixture-model".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            context_files: Some(owned(&NARROWED)),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("fixture-model".into()),
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let respected = workspace.assess(&prepared, &[ADMISSION], "medium");
     assert_eq!(outcome(&respected)["outcome"], "applied", "{respected}");
@@ -297,7 +300,7 @@ fn verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain() 
     let workspace = Workspace::new();
     workspace.commit_files(&FILED);
     let task = workspace.filed_task("duplicate alert", &["delivery-code-review"], &FILED);
-    let task = workspace.runtime.update_task_with_identity(
+    let task = task::update_task_with_identity(&workspace.runtime,
         &task.id,
         TaskUpdateParams {
             description: Some(format!(
@@ -609,25 +612,24 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
     for landed in [false, true] {
         let workspace = Workspace::new();
         let creation = "file:src/created.rs";
-        let task = workspace
-            .runtime
-            .add_task_screened(
-                TaskAddParams {
-                    title: "review requires creation".into(),
-                    description: "Create the missing module.".into(),
-                    acceptance_criteria: vec!["The module exists.".into()],
-                    plan: "Create the module.".into(),
-                    status: Some(TaskStatus::Proposed),
-                    tags: owned(&["delivery-code-review"]),
-                    context_files: owned(&[creation]),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(true),
-                None,
-                None,
-            )
-            .unwrap()
-            .task;
+        let task = task::add_task_screened(
+            &workspace.runtime,
+            TaskAddParams {
+                title: "review requires creation".into(),
+                description: "Create the missing module.".into(),
+                acceptance_criteria: vec!["The module exists.".into()],
+                plan: "Create the module.".into(),
+                status: Some(TaskStatus::Proposed),
+                tags: owned(&["delivery-code-review"]),
+                context_files: owned(&[creation]),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap()
+        .task;
         if landed {
             workspace.commit_files(&[creation]);
         }

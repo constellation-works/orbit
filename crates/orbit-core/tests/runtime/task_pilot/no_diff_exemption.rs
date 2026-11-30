@@ -4,6 +4,7 @@
 
 use orbit_common::TaskPilotRefusalCode;
 use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_types::workflow::JobRunTrigger;
 
@@ -14,17 +15,16 @@ use super::*;
 const EXEMPT_TAGS: [&str; 3] = ["no-diff-expected", "no-diff-needed", "no-pilot"];
 
 fn tag(workspace: &Workspace, task: &Task, tag: &str) {
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec![tag.into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec![tag.into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
 }
 
 fn pilot_runs(workspace: &Workspace) -> usize {

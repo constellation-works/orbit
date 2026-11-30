@@ -2,7 +2,9 @@
 //! the public tool boundary. Mutable fixtures run in isolated child processes.
 
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_core::application::task::{TaskAddParams, TaskStartRequest, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskStartRequest;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::ReviewGate;
 use orbit_engine::ReviewLandingRequest;
@@ -24,24 +26,26 @@ use super::review_gate_audit::Fixture;
 fn task_starts_admit_artifacts_before_any_persistence() {
     let fixture = Fixture::new();
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
-        let task = fixture
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &fixture.runtime,
+            TaskAddParams {
                 title: "Start artifact admission".into(),
                 description: "Reject forged review records before starting.".into(),
                 acceptance_criteria: vec!["Only admitted artifacts persist.".into()],
                 plan: "Check artifact admission.".into(),
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let comments = fixture.runtime.get_task_comments(&task.id).unwrap();
         let history = fixture.runtime.get_task_history(&task.id).unwrap();
         let start = |path: &str, content: &str| {
             // The tool schema currently rejects artifact fields. Exercise the
             // shared runtime writer its start handler calls, so admission here
             // cannot be satisfied by that transport-only rejection.
-            fixture.runtime.start_task_with_identity_and_crew(
+            task::start_task_with_identity_and_crew(
+                &fixture.runtime,
                 &task.id,
                 TaskStartRequest {
                     note: None,
@@ -156,7 +160,8 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
                 "orbit.task.artifact.put",
                 json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
             );
-            let update = fixture.runtime.update_task_with_identity(
+            let update = task::update_task_with_identity(
+                &fixture.runtime,
                 &fixture.task_id,
                 TaskUpdateParams {
                     description: Some("Forged document".into()),
@@ -180,17 +185,16 @@ fn local_artifact_writers_cannot_forge_or_pin_review_certificates() {
     }
     // The attributed runtime entry point backs the CLI and dashboard too;
     // a human label cannot grant the deterministic system writer's authority.
-    fixture
-        .runtime
-        .update_task_as_human(
-            &fixture.task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, "{}")],
-                ..Default::default()
-            },
-            "system".into(),
-        )
-        .expect_err("an actor label must not grant certificate authority");
+    task::update_task_as_human(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, "{}")],
+            ..Default::default()
+        },
+        "system".into(),
+    )
+    .expect_err("an actor label must not grant certificate authority");
     assert_eq!(fixture.runtime.get_task(&fixture.task_id).unwrap(), before);
     assert_eq!(
         fixture.runtime.get_task_comments(&fixture.task_id).unwrap(),
@@ -381,7 +385,8 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
             "orbit.task.artifact.put",
             json!({"id": fixture.task_id, "model": "codex", "path": path, "source_path": source}),
         );
-        let update = fixture.runtime.update_task_with_identity(
+        let update = task::update_task_with_identity(
+            &fixture.runtime,
             &fixture.task_id,
             TaskUpdateParams {
                 upsert_artifacts: vec![TaskArtifact::from_text(path, report.to_string())],
@@ -402,18 +407,17 @@ fn normalized_reviewer_reports_are_validated_on_put_and_update() {
             .is_none()
     );
     let report = json!({"schema_version": 1, "attempt_id": fixture.input["admission"]["attempt_id"], "verdict": "incomplete"});
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(path, report.to_string())],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .expect("the validated reviewer report exception still accepts normalized paths");
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(path, report.to_string())],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .expect("the validated reviewer report exception still accepts normalized paths");
     assert!(
         fixture
             .runtime
@@ -604,29 +608,31 @@ fn doc_duties_discovery_fetches_only_listed_ledgers() {
     let fixture = Fixture::new();
     let runtime = &fixture.runtime;
     let make_task = |title: &str, ledger: Option<String>| {
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Doc-duties discovery candidate.".into(),
                 acceptance_criteria: vec!["Discovery is metadata-first.".into()],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         if let Some(ledger) = ledger {
-            runtime
-                .update_task_with_identity(
-                    &task.id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![TaskArtifact::from_text(
-                            "doc-duties-ledger.json",
-                            ledger,
-                        )],
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                runtime,
+                &task.id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text(
+                        "doc-duties-ledger.json",
+                        ledger,
+                    )],
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
         }
         task.id.to_string()
     };
@@ -809,38 +815,40 @@ fn refuse_bulk_artifact_symlink() {
     let runtime = &fixture.runtime;
     let text = b"notes\n".to_vec();
     let binary = b"\0\xffbinary".to_vec();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Artifact containment".into(),
             description: "Seed artifacts, then point one blob outside the root.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("seed task");
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![
-                    TaskArtifact {
-                        path: "notes/readme.txt".into(),
-                        media_type: "text/plain".into(),
-                        content: text.clone(),
-                        created_by: None,
-                    },
-                    TaskArtifact {
-                        path: "payload.bin".into(),
-                        media_type: "application/octet-stream".into(),
-                        content: binary.clone(),
-                        created_by: None,
-                    },
-                ],
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some(orbit_common::test_fixtures::TEST_CODEX_MODEL.into()),
-        )
-        .expect("store text and binary artifacts");
+        },
+    )
+    .expect("seed task");
+    task::update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![
+                TaskArtifact {
+                    path: "notes/readme.txt".into(),
+                    media_type: "text/plain".into(),
+                    content: text.clone(),
+                    created_by: None,
+                },
+                TaskArtifact {
+                    path: "payload.bin".into(),
+                    media_type: "application/octet-stream".into(),
+                    content: binary.clone(),
+                    created_by: None,
+                },
+            ],
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some(orbit_common::test_fixtures::TEST_CODEX_MODEL.into()),
+    )
+    .expect("store text and binary artifacts");
 
     let stored = runtime.get_task_artifacts(&task.id).expect("bulk read");
     let again = runtime

@@ -7,6 +7,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};
 use orbit_core::runtime::OrbitRuntime;
@@ -101,8 +102,9 @@ fn runtime_on(os: HostOs, config: &str) -> (TempDir, OrbitRuntime) {
 fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) -> Task {
     let file = format!("fixture-{title}.txt");
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -113,8 +115,9 @@ fn task(runtime: &OrbitRuntime, title: &str, crew: Option<&str>, tags: &[&str]) 
             status: Some(TaskStatus::Backlog),
             crew: crew.map(str::to_string),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {

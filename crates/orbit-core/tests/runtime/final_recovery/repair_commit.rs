@@ -4,6 +4,7 @@ mod evidence;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
@@ -988,21 +989,20 @@ fn final_recovery_refuses_unattributed_repair_evidence_before_persisting() {
 /// Attaches the prior summary and artifact a refused resume must leave intact,
 /// and returns the prior summary.
 fn attach_prior_evidence(fixture: &Fixture) -> String {
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    "recovery/prior.log",
-                    "prior evidence\n",
-                )],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "recovery/prior.log",
+                "prior evidence\n",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     fixture
         .runtime
         .get_task(&fixture.task_id)
@@ -1606,18 +1606,17 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     }
     orbit_core::app::run::write_run_state(&fixture.runtime, &resumed, &receipt).unwrap();
     for rebound in [resumed.as_str(), "jrun-foreign"] {
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    job_run_id: Some(Some(rebound.into())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                job_run_id: Some(Some(rebound.into())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         // The batch no longer owns the task, so the commit refuses before
         // any receipt can be consulted.
         let error = commit_as(&fixture, Some(&resumed)).unwrap_err();
@@ -1626,18 +1625,17 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
             "a task rebound away from the owner gains no commit authority: {error}"
         );
     }
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                job_run_id: Some(Some(owner.clone())),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        orbit_core::application::task::TaskUpdateParams {
+            job_run_id: Some(Some(owner.clone())),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     commit_as(&fixture, Some(&resumed)).unwrap();
     git(
         &fixture,

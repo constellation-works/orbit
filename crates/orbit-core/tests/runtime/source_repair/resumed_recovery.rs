@@ -1,6 +1,7 @@
 //! A generic resume's final-recovery repair, refused at the commit boundary
 //! and then published by the failure hook, is recovered under its original
 //! checkpoint owner through the explicit operator path.
+use orbit_core::app::task;
 use orbit_engine::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied,
@@ -483,29 +484,29 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         .unwrap();
     provider_refusals(f, &source, &binding);
     let task = f.runtime.get_task(&f.task).unwrap();
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("changed mandate".into()),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some("changed mandate".into()),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     refused_without_writes(f, &source, &binding, "task meaning");
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(task.description.clone()),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        orbit_core::application::task::TaskUpdateParams {
+            description: Some(task.description.clone()),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
 
     // The owner's checkpoints are bound: a change after inspection is stale.
     let binding = f.inspect();

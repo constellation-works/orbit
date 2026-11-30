@@ -16,6 +16,7 @@ use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 
 /// One mandate to set up.
@@ -48,16 +49,19 @@ pub fn create_resident_mandate(
     params.complexity.require_assessed()?;
     let content = serde_json::to_vec_pretty(&mandate)
         .map_err(|error| OrbitError::Execution(format!("serialize mandate: {error}")))?;
-    let task = rt.add_task(TaskAddParams {
-        title: params.title,
-        description: params.description,
-        acceptance_criteria: mandate.exit_criteria.clone(),
-        tags: vec![RESIDENT_TAG.to_string()],
-        complexity: params.complexity,
-        crew: Some(mandate.crew.clone()),
-        origin: Some(TaskOrigin::OperatorRequest),
-        ..TaskAddParams::default()
-    })?;
+    let task = task::add_task(
+        rt,
+        TaskAddParams {
+            title: params.title,
+            description: params.description,
+            acceptance_criteria: mandate.exit_criteria.clone(),
+            tags: vec![RESIDENT_TAG.to_string()],
+            complexity: params.complexity,
+            crew: Some(mandate.crew.clone()),
+            origin: Some(TaskOrigin::OperatorRequest),
+            ..TaskAddParams::default()
+        },
+    )?;
     let actor = rt.actor().resolve_write_label(None, None)?;
     rt.stores()
             .task_records()

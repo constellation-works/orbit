@@ -94,7 +94,7 @@ pub(super) fn validate_source_repair_plan_correction(
     original: &SourceRepairAdmission,
     binding: &SourceRepairBinding,
 ) -> Result<(), OrbitError> {
-    crate::application::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+    crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
     let mut unchanged = binding.clone();
     unchanged.task_digest = original.binding.task_digest.clone();
     if unchanged != original.binding {

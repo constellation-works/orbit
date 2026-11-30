@@ -2,6 +2,7 @@
 //! it can be one: globs, placeholders and host paths are skipped, and a real
 //! missing path is still an error [ORB-14903].
 
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskLintFinding, TaskLintSeverity};
 use orbit_core::runtime::OrbitRuntime;
 
@@ -15,13 +16,15 @@ const NON_REPOSITORY_TOKENS: &[(&str, &str)] = &[
 ];
 
 fn lint_description(runtime: &OrbitRuntime, description: &str) -> Vec<TaskLintFinding> {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Mentions paths".into(),
             description: description.into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     runtime.lint_task(&task.id).unwrap().findings
 }
 
@@ -143,14 +146,16 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     }
 
     // Declaring the context file covers the absolute mention
-    let declared_task = runtime
-        .add_task(TaskAddParams {
+    let declared_task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Declared context".into(),
             description: format!("Edits {}.", abs_existing.display()),
             context_files: vec!["crates/orbit-core/src/application/task/lint.rs".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let declared_findings = runtime.lint_task(&declared_task.id).unwrap().findings;
     assert!(
         path_findings(&declared_findings).is_empty(),
@@ -166,14 +171,16 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::create_dir_all(root_lib.parent().unwrap()).unwrap();
     std::fs::write(&root_lib, "// root\n").unwrap();
 
-    let suffix_task = runtime
-        .add_task(TaskAddParams {
+    let suffix_task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Same suffix different path".into(),
             description: format!("Edits {}.", nested_source.display()),
             context_files: vec!["file:src/lib.rs".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let suffix_findings = runtime.lint_task(&suffix_task.id).unwrap().findings;
     assert!(
         suffix_findings.iter().any(|finding| {
@@ -191,14 +198,16 @@ fn lint_reads_only_repository_paths_as_path_mentions() {
     std::fs::create_dir_all(nested_docs.parent().unwrap()).unwrap();
     std::fs::write(&nested_docs, "# docs\n").unwrap();
 
-    let docs_task = runtime
-        .add_task(TaskAddParams {
+    let docs_task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Nested docs directory".into(),
             description: format!("Edits {}.", nested_docs.display()),
             context_files: vec!["dir:docs".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let docs_findings = runtime.lint_task(&docs_task.id).unwrap().findings;
     assert!(
         docs_findings.iter().any(|finding| {

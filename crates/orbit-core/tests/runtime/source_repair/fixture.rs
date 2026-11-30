@@ -2,6 +2,7 @@
 use chrono::Utc;
 use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -306,8 +307,9 @@ impl Fixture {
             machine_id: "hm_fixture".into(),
             machine_name: None,
         }));
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 external_refs: refs,
                 title: "Published repair".into(),
                 description: "Repair remaining compiler error".into(),
@@ -325,9 +327,10 @@ impl Fixture {
                     TaskAddParams::default().complexity
                 },
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         // Opening the runtime and adding the task read no Git state, so the
         // checkout can follow the task whose id names its branch.
         let branch = format!("orbit/{task}-source");

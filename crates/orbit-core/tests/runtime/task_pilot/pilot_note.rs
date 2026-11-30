@@ -5,6 +5,7 @@
 //! note is inert: it decides nothing and reaches no prompt.
 
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
@@ -408,17 +409,16 @@ fn decisions(notes: Option<Value>) -> Value {
             })
             .collect::<Vec<_>>(),
     });
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let attention = workspace
         .runtime
         .execute_tool_command_dispatch_with_session_context(
@@ -470,17 +470,16 @@ fn decisions(notes: Option<Value>) -> Value {
     );
     let after_edit = discover();
     // A real edit to the task still makes the pilot stale, noted or not.
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                description: Some("Changed requirements.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            description: Some("Changed requirements.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let stale = discover();
     json!({
         "proposed": proposed,

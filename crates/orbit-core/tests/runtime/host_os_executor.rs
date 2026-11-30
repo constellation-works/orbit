@@ -7,6 +7,7 @@ mod readiness;
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
@@ -103,18 +104,21 @@ fn add(
 ) -> Result<Task, OrbitError> {
     let file = format!("fixture-{title}.txt");
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime.add_task(TaskAddParams {
-        title: title.to_string(),
-        description: format!("Fixture task: {title}"),
-        acceptance_criteria: vec!["Fixture task is observable.".to_string()],
-        plan: "Fixture plan.".to_string(),
-        tags: tags.iter().map(ToString::to_string).collect(),
-        complexity: TaskComplexity::Medium,
-        context_files: vec![format!("file:{file}")],
-        status: Some(TaskStatus::Backlog),
-        crew: crew.map(str::to_string),
-        ..Default::default()
-    })
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.to_string(),
+            description: format!("Fixture task: {title}"),
+            acceptance_criteria: vec!["Fixture task is observable.".to_string()],
+            plan: "Fixture plan.".to_string(),
+            tags: tags.iter().map(ToString::to_string).collect(),
+            complexity: TaskComplexity::Medium,
+            context_files: vec![format!("file:{file}")],
+            status: Some(TaskStatus::Backlog),
+            crew: crew.map(str::to_string),
+            ..Default::default()
+        },
+    )
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
@@ -1021,8 +1025,9 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     // Readiness names the registered macOS hosts and whether each pulls
     // here, and shows the OS wait a dependency would otherwise hide.
     let blocker = add(&owner, "unfinished-blocker", Some("sol"), &[]).unwrap();
-    let dependent = owner
-        .add_task(TaskAddParams {
+    let dependent = task::add_task(
+        &owner,
+        TaskAddParams {
             title: "macos-dependent".to_string(),
             description: "Fixture task: macos-dependent".to_string(),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -1033,8 +1038,9 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
             crew: Some("sol".to_string()),
             dependencies: vec![blocker.id.clone()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let fleet_owner = linux.clone().with_registered_host_oses([
         (MAC.to_string(), HostOs::Macos),
         (STALE.to_string(), HostOs::Macos),

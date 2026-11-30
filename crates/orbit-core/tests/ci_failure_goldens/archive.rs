@@ -1,5 +1,6 @@
 //! Historical broad keys must not transfer an archive to a different cause.
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 
 use super::*;
@@ -153,8 +154,9 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                     format!("\n## Failed-step log excerpt\n\n```\n{CODE}\n```\n")
                 }
             };
-            let historical = runtime
-                .add_task(TaskAddParams {
+            let historical = task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: task.title,
                     description,
                     tags: vec!["ci-failure-sweep".into(), format!("ci-failure:{key}")],
@@ -186,27 +188,28 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                     }),
                     system_created: true,
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let cover = covered.then(|| add_titled(&runtime, "Registry repair"));
             if status == TaskStatus::Rejected {
                 // A rejected collision must not transfer ownership through
                 // the shared deduper's inbound supersedes relation either.
                 let superseding = add_titled(&runtime, "Download owner");
-                runtime
-                    .update_task_as_human(
-                        &superseding.id,
-                        TaskUpdateParams {
-                            relations: Some(vec![orbit_types::task::TaskRelation {
-                                relation_type: orbit_types::task::TaskRelationType::Supersedes,
-                                target: historical.id.clone(),
-                                regression: None,
-                            }]),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &runtime,
+                    &superseding.id,
+                    TaskUpdateParams {
+                        relations: Some(vec![orbit_types::task::TaskRelation {
+                            relation_type: orbit_types::task::TaskRelationType::Supersedes,
+                            target: historical.id.clone(),
+                            regression: None,
+                        }]),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
             archive_owner(
                 &runtime,

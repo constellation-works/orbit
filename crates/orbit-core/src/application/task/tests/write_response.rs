@@ -3,11 +3,13 @@
 use orbit_types::task::TaskStatus;
 
 use super::task::{enter_isolated_child, test_runtime};
-use crate::application::task::write_response::{
+use crate::app::task;
+use crate::app::task::TaskWriteMetadata;
+use crate::app::task::{
     DashboardPageReads, TaskWriteResponsePolicy, task_detail_with_dashboard_extras,
     task_write_response_json,
 };
-use crate::application::task::{TaskAddParams, TaskWriteMetadata};
+use crate::application::task::TaskAddParams;
 
 #[test]
 fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
@@ -18,15 +20,17 @@ fn unreadable_job_runs_leave_dashboard_task_detail_without_triage() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Dashboard task".into(),
             description: "Shown without triage badges.".into(),
             acceptance_criteria: vec!["The record still loads.".into()],
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let database = runtime.global_root().join("orbit.db");
     let connection = rusqlite::Connection::open(&database).expect("open store");
     connection

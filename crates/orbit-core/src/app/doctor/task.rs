@@ -144,7 +144,7 @@ pub(super) fn doctor_check_orphan_task_stores(
 /// longer reproduce and names the command that requeues them. Blocks caused
 /// by the task's own work are not listed.
 pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    let infra_blocked = match runtime.infra_blocked_tasks() {
+    let infra_blocked = match task::infra_blocked_tasks(runtime) {
         Ok(infra_blocked) => infra_blocked,
         Err(error) => {
             return check(

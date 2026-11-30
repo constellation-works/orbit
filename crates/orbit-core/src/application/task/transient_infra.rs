@@ -51,10 +51,10 @@ use orbit_types::workflow::{
 
 use super::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use super::helpers::{self, SYSTEM_ACTOR_LABEL, is_automation_actor};
-use super::transitions::INFRA_BLOCK_CLEARED_EVENT;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::CandidateRequeue;
+use crate::app::task::INFRA_BLOCK_CLEARED_EVENT;
 use crate::application::task::{TaskJobPort, TaskRecords};
 
 /// Transient authentication errors one block may take before it waits for an

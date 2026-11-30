@@ -1,5 +1,6 @@
 //! Failed standalone repilots hold unchanged requirements after the run ends.
 
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 
@@ -16,17 +17,16 @@ fn stale_task(workspace: &Workspace, status: TaskStatus) -> Task {
     let task = workspace.task("standalone failed repilot");
     apply_explicit_pilot_assessment(workspace, &task, false);
     if status == TaskStatus::Backlog {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
     }
     workspace
         .runtime

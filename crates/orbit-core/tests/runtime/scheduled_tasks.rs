@@ -10,6 +10,7 @@
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -37,8 +38,9 @@ fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
         runtime.list_task_metadata().unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -48,8 +50,9 @@ fn task(runtime: &OrbitRuntime, title: &str, not_before: Option<&str>) -> Task {
             status: Some(TaskStatus::Backlog),
             not_before: not_before.map(at),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {

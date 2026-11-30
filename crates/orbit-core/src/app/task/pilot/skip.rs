@@ -19,8 +19,9 @@ use orbit_types::task::{Task, TaskHistoryEntry};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task::TaskFieldWriter;
 use crate::application::task::TaskAutomationPort;
-use crate::application::task::{TaskFieldWriter, TaskUpdateParams};
+use crate::application::task::TaskUpdateParams;
 
 /// The tag an operator adds to dispatch a task without a new pilot.
 const NO_PILOT_TAG: &str = "no-pilot";

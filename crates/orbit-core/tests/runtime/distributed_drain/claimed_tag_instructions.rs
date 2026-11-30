@@ -3,6 +3,7 @@
 //! `.orbit/` configuration is untracked and drifts, so the replica's mapping
 //! could otherwise add or drop instructions the owner's runs would not.
 
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::{ShipMode, TagInstructionRole, TagInstructionSource};
@@ -30,17 +31,16 @@ fn implement_tags(host: &OrbitRuntime, task: &str) -> Vec<String> {
 fn a_claimed_leaf_applies_the_owners_captured_tag_instructions() {
     // A claimed task's tags are frozen, so tag it before the leaf claims it.
     let leaf = ReviewedLeaf::admit_launched(OWNER, REPLICA, |pair, drain| {
-        pair.wire
-            .owner
-            .update_task_as_human(
-                &pair.tasks[0],
-                orbit_core::application::task::TaskUpdateParams {
-                    tags: Some(vec!["no-diff-expected".into()]),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            &pair.tasks[0],
+            orbit_core::application::task::TaskUpdateParams {
+                tags: Some(vec!["no-diff-expected".into()]),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
         pair.launched_leaf(drain, 1, std::process::id())
     });
     let captured = leaf
@@ -167,21 +167,20 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         // HEAD is deliberately neither base, so it cannot mask a bad lookup.
         std::fs::write(repo.join("changed.md"), "Unrelated HEAD.\n").unwrap();
         git(repo, &["commit", "-q", "-am", "Unrelated HEAD"]);
-        pair.wire
-            .owner
-            .update_task_as_human(
-                &pair.tasks[0],
-                orbit_core::application::task::TaskUpdateParams {
-                    tags: Some(if mode == ShipMode::Local {
-                        vec!["changed".into()]
-                    } else {
-                        vec!["changed".into(), "added".into()]
-                    }),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            &pair.tasks[0],
+            orbit_core::application::task::TaskUpdateParams {
+                tags: Some(if mode == ShipMode::Local {
+                    vec!["changed".into()]
+                } else {
+                    vec!["changed".into(), "added".into()]
+                }),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
         let drain = pair.run_drain();
         let leaf = pair.launched_leaf(&drain, 1, std::process::id());
         let record = pair.admission(&leaf);

@@ -2,6 +2,7 @@
 
 use orbit_common::{Env, GithubCoreQuotaHold};
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_engine::PluginBrokerHandle;
 use orbit_store::contract::{JobRunStepParams, KeyedJobRunAdmission, TaskHistoryUpdateParams};
@@ -168,37 +169,38 @@ fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Res
     use orbit_types::task::TaskArtifact;
 
     let workspace = f.runtime.workspace_id().unwrap();
-    let mandate = f
-        .runtime
-        .add_task(TaskAddParams {
+    let mandate = task::add_task(
+        &f.runtime,
+        TaskAddParams {
             title: format!("Recover unchanged completion ({label})"),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    f.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    json!({
-                        "schema": "resident.mandate/v1",
-                        "goal": "Recover held completion",
-                        "exit_criteria": ["The preserved pull request completes"],
-                        "workspaces": [workspace],
-                        "watch": {"tasks": [f.task]},
-                        "crew": "fixture",
-                        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
-                    })
-                    .to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::update_task_as_human(
+        &f.runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                json!({
+                    "schema": "resident.mandate/v1",
+                    "goal": "Recover held completion",
+                    "exit_criteria": ["The preserved pull request completes"],
+                    "workspaces": [workspace],
+                    "watch": {"tasks": [f.task]},
+                    "crew": "fixture",
+                    "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     crate::resident_cycle::call(
         &f.runtime,
         "orbit.resident.grant",

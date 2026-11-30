@@ -40,7 +40,7 @@ The starting view asks for "run task T at base commit B with crew C, leave a bra
 |---|---|---|
 | Pin the base to a commit | The base is a branch name (`base` or `base_branch`, default `main`). The commit is resolved from it once and is an output, never an input | `setup_worktree`, `crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs:49-51`, `:105-118` |
 | Leave the lifecycle alone | Worktree setup admits every task to `in-progress` and stamps the run on it | `setup.rs:195-204` |
-| Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/application/task/transitions/admission.rs:100-111` |
+| Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/app/task/transition/admission.rs:100-111` |
 | Hide later task state | The implementer's task context is built from the live record: status, plan, external refs (the PR link), execution summary and every comment | `agent_task_context_json`, `crates/orbit-core/src/adapter/engine_host/actions/task_context.rs:360-427` |
 | Choose the crew per run | **Exists.** An explicit `crew` run input wins over the task's crew and the workspace default | `select_crew_name`, `crates/orbit-runtime/src/run/engine/crew/resolution.rs:206-227` |
 | Several runs of one task at once | Each run overwrites the task's single `job_run_id` (`setup.rs:195-204`); `orbit run ship` refuses a task with a run in flight (`crates/orbit-core/src/app/run/pipeline/submit/ship.rs::submit_ship_run`); opening a PR closes the task's other open delivery PRs (`close_earlier_task_pull_requests`, `crates/orbit-engine/src/executor/automation/vcs/pr/open/superseded.rs:84-99`) | as cited |

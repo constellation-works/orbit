@@ -8,6 +8,7 @@
 use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
+use orbit_core::app::task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskArtifact;
@@ -147,18 +148,17 @@ impl Drop for Convoy {
 
 fn ci_retry_journal_read_passes_a_queued_admission() {
     let fixture = Fixture::new();
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(JOURNAL, JOURNAL_CONTENT)],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(JOURNAL, JOURNAL_CONTENT)],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let mut convoy = Convoy::form(partition_lock_target(fixture._root.path()));
 
     // An ordinary read still yields to the queued admission: it cannot enter

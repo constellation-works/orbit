@@ -4,6 +4,7 @@
 use orbit_types::task::{TaskArtifact, TaskStatus};
 
 use super::task::{enter_isolated_child, test_runtime};
+use crate::app::task;
 use crate::application::task::TaskAddParams;
 use crate::application::task::params::TaskRecordUpdateParams;
 use crate::application::task::records::TaskRecords;
@@ -17,14 +18,16 @@ fn cas_failure_leaves_no_companion_edits_behind() {
         return;
     }
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status moved first.".into(),
             acceptance_criteria: vec!["No companion edit survives a CAS failure.".into()],
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let history_before = runtime.get_task_history(&task.id).expect("history").len();
 
     // Document, artifact and history changes in one write whose status CAS
@@ -91,15 +94,17 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
     use std::time::Duration;
 
     let (_root, runtime) = test_runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Original title".into(),
             description: "A task whose status a concurrent writer moves.".into(),
             acceptance_criteria: vec!["The CAS write applies whole or not at all.".into()],
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
 
     // The cfg(test) hook only orders the interleaving: it fires between the
     // guarded write's document commit and its history commit, starting a
@@ -126,7 +131,8 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
         let runtime = &runtime;
         let racer = scope.spawn(move || {
             go_rx.recv().expect("racer signal");
-            let moved = runtime.update_task_from_activity(
+            let moved = task::update_task_from_activity(
+                runtime,
                 task_id,
                 orbit_engine::TaskActivityUpdate {
                     status: TaskStatus::Blocked,
@@ -142,7 +148,8 @@ fn concurrent_status_change_cannot_split_a_cas_guarded_write() {
             let _ = done_tx.send(());
             moved
         });
-        let result = runtime.update_task_from_activity(
+        let result = task::update_task_from_activity(
+            runtime,
             &task.id,
             orbit_engine::TaskActivityUpdate {
                 status: TaskStatus::Review,
