@@ -763,9 +763,11 @@ fn missing_file_context_records_creation_intent() {
     add("file:absent/new.rs", true).expect("explicit override still accepts missing parents");
 }
 
-// The owner checkout lags `origin/<base>`: filing-time selector checks read
-// the fetched base tip first, the working tree remains the fallback for files
-// not pushed yet, and no check fetches or moves the checkout.
+// Filing-time selector checks screen the registered checkout first, then a
+// recognized caller worktree when needed. If local checks leave an anchor
+// missing or wrong-kind, the fetched `origin/<base>` tree resolves it when it
+// contains the expected kind. The owner checkout can lag that fetched base
+// tip, and the check never fetches or moves either checkout.
 fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
     use crate::admission_audit::tool_support::run_tool_as_operator;
     let (_root, runtime, repo_root) = test_runtime();
