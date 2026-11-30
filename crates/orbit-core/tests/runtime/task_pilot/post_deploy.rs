@@ -171,6 +171,52 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
     }
 }
 
+fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
+    let workspace = Workspace::new();
+    let task = workspace
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Dashboard routing".into(),
+            description: "Repair the README fixture.".into(),
+            acceptance_criteria: vec![
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with a second ",
+                    "registered host confirms routing."
+                )
+                .into(),
+                "Before delivery, manual dashboard QA with another host confirms routing.".into(),
+            ],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let typed = json!([{
+        "criterion": 1, "host": HOST, "command": COMMAND,
+        "evidence": "Only the deployed dashboard on the host can route to a second host.",
+    }]);
+    let applied = apply(&workspace, &task, typed);
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+    assert_eq!(
+        audit["post_deploy"]["requirements"],
+        json!([{"criterion": 1, "host": HOST, "command": COMMAND}]),
+        "{audit}"
+    );
+    let warnings = audit["assessment"]["utility_warnings"].to_string();
+    assert!(
+        !warnings.contains("Criterion 1 "),
+        "the typed post-deploy criterion must add no admission warning: {audit}"
+    );
+    assert!(
+        warnings.contains("Criterion 2 requires manual QA"),
+        "the pre-delivery multi-host criterion must still hold: {audit}"
+    );
+}
+
 fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it() {
     let workspace = Workspace::new();
     let task = backlog_task(&workspace);
@@ -787,6 +833,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     a_post_deploy_finding_is_recorded_without_holding_admission_scenarios,
     a_post_deploy_finding_is_recorded_without_holding_admission,
+    a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning,
     an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it,
     a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation,
     post_deploy_operator_measurements_do_not_hold_candidate_admission,

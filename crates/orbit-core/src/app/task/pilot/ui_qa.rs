@@ -3,6 +3,8 @@
 use orbit_types::task::Task;
 use serde_json::{Value, json};
 
+use super::post_deploy::PostDeployRequirement;
+
 /// Drop browser-tool availability warnings for manual UI QA on a UI task.
 ///
 /// Implementers use the host's verified browser kit, which is not a registered
@@ -26,8 +28,14 @@ pub(super) fn drop_false_manual_ui_qa_warnings(assessment: &mut Value, task: &Ta
 
 /// Hold explicit manual QA that needs another host or a real Fleet pull.
 /// The pilot prompt handles less literal formulations; this catches common
-/// wording even when the agent omitted the finding.
-pub(super) fn attach_multi_host_qa_warnings(assessment: &mut Value, task: &Task) {
+/// wording even when the agent omitted the finding. A criterion typed
+/// `post_deploy` is owed after deployment and holds no admission, so it is
+/// skipped.
+pub(super) fn attach_multi_host_qa_warnings(
+    assessment: &mut Value,
+    task: &Task,
+    post_deploy: &[PostDeployRequirement],
+) {
     let Some(warnings) = assessment
         .get_mut("utility_warnings")
         .and_then(Value::as_array_mut)
@@ -35,6 +43,12 @@ pub(super) fn attach_multi_host_qa_warnings(assessment: &mut Value, task: &Task)
         return;
     };
     for (index, criterion) in task.acceptance_criteria.iter().enumerate() {
+        if post_deploy
+            .iter()
+            .any(|requirement| requirement.criterion == index + 1)
+        {
+            continue;
+        }
         let text = criterion.to_ascii_lowercase();
         let manual =
             text.contains("manual") && (text.contains("qa") || text.contains("quality assurance"));
