@@ -133,7 +133,7 @@ source scan, enforces the runtime direction.
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/app/task/*_port.rs`, implemented in each module's `task_port.rs` | [ORB-17936] |
 | Task-owned notice closure on done | `crates/orbit-core/src/app/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
 | Task-owned checkpoint cost projection | `crates/orbit-core/src/app/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
-| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
+| Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/app/task/{base_revision,executor_host_os_limit}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `crates/orbit-core/src/unit/crew_pool/host_os_wait.rs`, reached for task execution through task-owned `TaskJobPort::host_os_wait_for_task` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
@@ -506,7 +506,9 @@ inherent call from the single-file module into `experiment`; the helper reads
 stay a legal `experiment -> tag_instructions` edge [ORB-23019]. Executor
 `host_os` limits (`task::executor_host_os_limit`) are a task module; the
 host-OS wait that resolves the draw's candidates is
-`job::crew_pools::host_os_wait`.
+`unit::crew_pool::task_host_os_wait`; task execution reaches it through the
+task-owned `TaskJobPort::host_os_wait_for_task` port implemented by the run
+adapter. Ship discovery calls the same function directly.
 
 Within `app::run`, `record` sits below `pipeline` [ORB-24781]. It owns the run
 record's lifecycle and the evidence about it: the job-run audit writer
