@@ -1,20 +1,18 @@
-use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockOptions, ReportScopedFileLockGuard, acquire_exclusive_file_lock_with_report_scope,
     create_private_dir_all, open_read_only_no_follow, sync_parent_dir, write_new_private_text,
 };
 use serde::{Deserialize, Serialize};
-
-use crate::OrbitRuntime;
-use crate::runtime::plugin::paths::decision_channel_store_dir;
-use crate::runtime::plugin::sandbox_mask::{decision_channel_store_masked, not_visible};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use super::registration::ChannelRegistration;
 use super::token;
+use crate::OrbitRuntime;
+use crate::runtime::plugin::paths::decision_channel_store_dir;
+use crate::runtime::plugin::sandbox_mask::{decision_channel_store_masked, not_visible};
 
 const STORE_FILE: &str = "channels.json";
 

@@ -10,9 +10,6 @@
 //! recorded digest, with an operator-edited copy preserved under
 //! `.retired-managed/`.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_config::{
     ConfigRoots, DEMOTED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_AUTO_TASKS, RETIRED_DEFAULT_ROUTINES,
@@ -20,6 +17,8 @@ use orbit_config::{
     load_workspace_seeding_policies,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES};

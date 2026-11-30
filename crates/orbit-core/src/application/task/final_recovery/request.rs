@@ -1,9 +1,8 @@
 //! Final-recovery completion authority, requeue bound, request and outcome.
 
-use std::path::PathBuf;
-
 use chrono::Duration;
 use orbit_types::task::{RecordedFinalRecovery, TaskStatus};
+use std::path::PathBuf;
 
 use super::revision::FinalRecoveryTaskRevision;
 

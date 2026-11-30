@@ -69,8 +69,9 @@ mod operator;
 
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 
-pub(crate) use authentication::current_run_requeue_stands;
 use operator::operator_discard_hint;
+
+pub(crate) use authentication::current_run_requeue_stands;
 
 /// Status event of an operator's requeue of a blocked task.
 pub(crate) const OPERATOR_REQUEUED_EVENT: &str = "operator_requeued";

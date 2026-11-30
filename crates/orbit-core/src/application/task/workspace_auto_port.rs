@@ -10,9 +10,8 @@
 //! `unit::workspace_auto` also drives, reads the same tasks through it
 //! [ORB-17939].
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
+use std::collections::BTreeSet;
 
 /// The drain read task and admission code call, implemented by
 /// `unit::workspace_auto`.

@@ -5,11 +5,10 @@
 //! URL. A reader fills the link from the workspace's own `origin` remote and
 //! the numeric id, never from anything an agent wrote into the task.
 
-use std::cell::OnceCell;
-use std::path::PathBuf;
-
 use orbit_common::fs::git::run_git;
 use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM};
+use std::cell::OnceCell;
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 

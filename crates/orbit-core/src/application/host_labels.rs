@@ -10,14 +10,13 @@
 //! run it is pulling). A non-empty `granted_tools` pins placement to the
 //! owner: a follower's labels cannot satisfy an owner's label gap.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
     HostOs, REQUIRES_LABELS_FIELD, Task, TaskOsRequirement, effective_host_labels,
     host_labels_wait, missing_host_labels, quoted_labels,
 };
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 

@@ -6,14 +6,13 @@ use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_types::task::Task;
 use orbit_types::tool::is_tool_family_operation;
 
-use crate::OrbitRuntime;
-use crate::app::auto_task::cursor_state_path;
-
 use super::auto_task_catalog::heal_auto_task_catalog;
 use super::plugin_manifest::{run_once, run_plugin_manifest_migration_once};
 use super::{
     TASK_ENVELOPE_BATCH, TOOL_NAME_MIGRATION_MARKER, TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
 };
+use crate::OrbitRuntime;
+use crate::app::auto_task::cursor_state_path;
 
 impl OrbitRuntime {
     /// Rewrite the pre-family tool names in this checkout's auto-task

@@ -6,10 +6,9 @@
 //! An unusable file switches off only its own label for that run and records
 //! the reason in audit rather than refusing the pilot.
 
-use std::path::Path;
-
 use orbit_config::PilotNoteSettings;
 use orbit_types::workflow::PilotNoteInstruction;
+use std::path::Path;
 
 use crate::application::task::base_revision::{commit_at, read_blob_at};
 

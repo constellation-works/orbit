@@ -1,12 +1,11 @@
 //! Prove an evidence commit is reachable from the base, refreshing its remote-tracking ref.
 
-use std::path::Path;
-use std::process::Command;
-
 use orbit_common::fs::git::{
     GIT_REMOTE_TIMEOUT, GitAncestry, git_ancestry, run_git, with_git_fetch_lock,
 };
 use orbit_common::process::run_bounded_capped;
+use std::path::Path;
+use std::process::Command;
 
 const REMOTE_REF_REFRESH_OUTPUT_LIMIT: usize = 16 * 1024;
 

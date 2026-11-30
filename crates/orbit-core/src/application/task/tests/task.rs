@@ -1,7 +1,7 @@
 use std::process::Command;
+use tempfile::tempdir;
 
 use crate::OrbitRuntime;
-use tempfile::tempdir;
 
 /// Names the one test a re-executed child of this test binary runs in-process.
 const ISOLATED_TEST_ENV: &str = "ORBIT_TEST_TASK_FIXTURE_CHILD";

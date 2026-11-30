@@ -8,10 +8,9 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde::Serialize;
 
+use super::readout::{blocking_run_id, current_block, is_escalation};
 use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
-
-use super::readout::{blocking_run_id, current_block, is_escalation};
 
 /// The status events a run failure records when it blocks a task.
 const RUN_BLOCK_EVENTS: [&str; 2] = ["workflow_run_failed", "workflow_run_interrupted"];

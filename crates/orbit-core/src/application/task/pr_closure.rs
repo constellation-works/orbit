@@ -50,9 +50,6 @@
 //! a logged warning, never a failure. Each successful close
 //! is recorded in the task's history with its comment. Branches are kept.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInspection, JobRunQuery};
 use orbit_types::task::{
@@ -61,6 +58,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::handoff::HandoffDelivery;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;

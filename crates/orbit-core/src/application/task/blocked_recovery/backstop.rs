@@ -1,7 +1,5 @@
 //! The backstop's runtime operations: the clock tick, preparation, application and recovery checkouts.
 
-use std::path::PathBuf;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GIT_CHECKOUT_TIMEOUT, run_git, run_git_within};
@@ -12,6 +10,7 @@ use orbit_types::workflow::{
     JobRunTrigger, MAX_DECISION_TEXT_CHARS, RecoveryFault, TASK_PR_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use super::super::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,

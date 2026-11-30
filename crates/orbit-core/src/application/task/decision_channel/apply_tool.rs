@@ -10,9 +10,6 @@
 //! allowlist, and an entry whose plugin's installed digest has changed is
 //! suspended until it is allowed again.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::{DecisionRefusalCode as Refusal, OrbitError};
 use orbit_store::Store;
@@ -20,6 +17,8 @@ use orbit_types::plugin::{
     InstalledPlugin, PluginExecutionKind, PluginMcpScope, namespace_collides_with_tool,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::store;
 

@@ -16,12 +16,11 @@
 //! outcome row is best effort, because the merge has already happened or not
 //! by then, and failing the caller would misreport it.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::runtime::audit::system::{

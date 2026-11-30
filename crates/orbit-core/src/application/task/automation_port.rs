@@ -10,13 +10,12 @@
 //! port is the way in: `app::automation` implements it on its `TaskPort`,
 //! bound in `app::port`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskPilotState};
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::application::contracts::{PilotFingerprints, PilotTaskReservation};
 

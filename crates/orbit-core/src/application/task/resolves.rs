@@ -11,8 +11,6 @@
 //! done task retry unfinished targets, with the transition's own landing
 //! evidence, until a recovered entry settles them.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
@@ -25,6 +23,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
 use crate::OrbitRuntime;

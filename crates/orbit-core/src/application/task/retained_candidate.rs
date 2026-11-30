@@ -3,12 +3,6 @@
 //! blocked-task backstop names it to its agent and in every escalation; it
 //! only ever reads it.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration as StdDuration;
-
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_common::process::run_bounded_capped;
 use orbit_common::process::supervisor::{
@@ -19,6 +13,11 @@ use orbit_engine::run_worktree_paths;
 use orbit_types::task::Task;
 use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration as StdDuration;
 
 use super::TaskJobPort;
 use crate::OrbitRuntime;

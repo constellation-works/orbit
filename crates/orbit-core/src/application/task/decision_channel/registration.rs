@@ -4,11 +4,10 @@ use orbit_types::identity::is_automation_actor;
 use orbit_types::plugin::is_valid_namespace;
 use serde::{Deserialize, Serialize};
 
-use crate::OrbitRuntime;
-use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
-
 use super::model::{DECISION_CHANNEL_KEY_SECRET, DecisionChannelInfo};
 use super::token;
+use crate::OrbitRuntime;
+use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
 /// One registration as stored. Deliberately not `Debug`: it holds keys.
 #[derive(Clone, Serialize, Deserialize)]

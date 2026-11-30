@@ -4,12 +4,11 @@ use orbit_engine::TaskActivityUpdate;
 use orbit_types::identity::{all_agent_families, infer_agent_family_from_model};
 use orbit_types::task::{CrewSource, Task, TaskHistoryEntry, TaskStatus};
 
-use crate::application::task::TaskRow;
-
 use super::super::helpers::SYSTEM_ACTOR_LABEL;
 use super::super::params::TaskUpdateParams;
 use crate::OrbitRuntime;
 use crate::application::contracts::CreationCrewAssignment;
+use crate::application::task::TaskRow;
 
 /// Which lifecycle rules a status change on this write must satisfy
 /// [ORB-12245].

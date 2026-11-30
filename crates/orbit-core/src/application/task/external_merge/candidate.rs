@@ -1,6 +1,3 @@
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, ClaimInspection, ExecutionClaimPhase,
@@ -13,14 +10,15 @@ use orbit_types::workflow::handoff::{
     HandoffDelivery, LandingAttemptState, LandingStartState, LandingStopEvidence,
 };
 use serde_json::Value;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
+use super::persistence::OwnerPublicationRevision;
 use crate::OrbitRuntime;
 use crate::application::task::pr_closure::unsettled_claim_reason;
 use crate::application::task::{TaskJobPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
-
-use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
-use super::persistence::OwnerPublicationRevision;
 
 /// A task that may settle, with the PRs that may have delivered it.
 pub(super) struct Candidate {

@@ -1,15 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
+use orbit_store::RegisteredTaskResolution;
 use orbit_types::task::{
     ArtifactManifestFileV2, ExternalRef, Task, TaskArtifact, TaskComment, TaskHistoryEntry,
     TaskStatus,
 };
-
-use orbit_store::RegisteredTaskResolution;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::listing::TaskListFilter;
-
 use crate::OrbitRuntime;
 use crate::application::task::TaskJobPort;
 

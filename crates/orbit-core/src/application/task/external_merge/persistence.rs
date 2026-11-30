@@ -3,6 +3,9 @@ use orbit_store::contract::{ClaimInvocation, ClaimMutation};
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{ExternalRef, Task, TaskStatus, push_external_ref_if_missing};
 
+use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
+use super::model::{BacklogDelivery, ExternalMergeSettlement};
+use super::{refusal, rescued};
 use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
@@ -10,10 +13,6 @@ use crate::application::task::{
     TaskJobPort, TaskRecordUpdateParams, TaskRecords, TaskWorkspaceAutoPort,
 };
 use crate::runtime::task_pr_forge::MergedPullRequest;
-
-use super::candidate::{Candidate, DeliveryLanding, RevokedHandoff};
-use super::model::{BacklogDelivery, ExternalMergeSettlement};
-use super::{refusal, rescued};
 
 /// What a settlement's landing note records besides the merge.
 pub(super) enum SettlementNote<'a> {

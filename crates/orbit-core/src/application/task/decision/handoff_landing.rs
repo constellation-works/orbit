@@ -8,14 +8,13 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::COMPLETION_HELD_EVENT;
 
+use super::answering::decision_comment;
 use crate::OrbitRuntime;
 use crate::application::task::{
     EXTERNAL_MERGE_SETTLED_EVENT, PullRequestMergeAttribution, TaskJobPort, TaskRecordUpdateParams,
     TaskRecords, TaskReviewPort, audited_forge_merge,
 };
 use crate::runtime::task_pr_forge::PullRequestMergeOutcome;
-
-use super::answering::decision_comment;
 
 /// The audit step an operator's handoff landing decision names; its row's run
 /// is the run that published the handoff.

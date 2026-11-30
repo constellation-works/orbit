@@ -48,12 +48,15 @@ mod recheck;
 pub(crate) mod steps;
 mod triage;
 
-pub(in crate::application::task) use readout::block_json;
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, TaskHistoryEntry};
+use std::path::{Path, PathBuf};
 
 pub(crate) use episode::BlockSource;
 pub use episode::{BlockEpisode, EpisodeDisposition, FinalRecoveryRecord};
 pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;
+pub(in crate::application::task) use readout::block_json;
 pub(crate) use recheck::BlockedRecheckSettlement;
 pub use recheck::RecheckKind;
 pub(crate) use triage::{
@@ -64,11 +67,6 @@ pub(crate) use triage::{
     LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord,
     decode_blocked_task_triaged, is_legacy_triage_requeue_binding,
 };
-
-use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
 
 /// The job the backstop dispatches, one run per block episode.
 pub const BLOCKED_TASK_RECOVERY_JOB: &str = "blocked_task_recovery_pipeline";

@@ -6,10 +6,6 @@
 //! [`orbit_store::migrate::task`]; this layer only resolves the registry path,
 //! the target workspace id, and the clock.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::maintenance::task_registry::{
@@ -19,6 +15,9 @@ use orbit_store::migrate::task::{
     audit_relation_targets, export_tasks, import_tasks, reindex_workspace,
 };
 use orbit_types::task::{TASK_ENVELOPE_FILE_NAME, is_valid_orb_task_id};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
 use crate::OrbitRuntime;
 

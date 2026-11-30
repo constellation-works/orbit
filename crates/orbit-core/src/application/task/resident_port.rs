@@ -8,11 +8,10 @@
 //! from here would close a cycle. This port is the way in: `resident`
 //! implements it on an adapter holding the runtime, bound in `app::port`.
 
-use std::fmt;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{DecisionRequest, Task};
 use serde_json::{Value, json};
+use std::fmt;
 
 /// Cycle-routine status after a resident mandate was written.
 #[derive(Debug, Clone)]
