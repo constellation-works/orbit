@@ -83,7 +83,7 @@ An operator adds the `readiness-waived` tag, from Readiness (**Waive readiness**
 
 ## A disabled task pilot waives backlog readiness for the workspace
 
-**Recorded:** 2026-11-28 · [ORB-30077] · proposal, not built
+**Recorded:** 2026-11-28 · [ORB-30077] · waiver, task warnings and admission history implemented by [ORB-30082]. Drain and routine notices and dashboard cards are the next slice.
 
 **Code anchors:** `crates/orbit-core/src/unit/admission/unknown_footprint.rs::footprint_waits`, `crates/orbit-types/src/task/readiness.rs::readiness_gaps`
 
@@ -93,7 +93,7 @@ A backlog task with no `context_files` waits for the task pilot and then runs on
 
 ### Decision
 
-When a checkout declares no enabled `preparation_eligible` routine, automatic admission treats every backlog task as readiness-waived, with no tag written, and every readiness surface says so ([spec](specs/unprepared-admission.md)). The pilot counts as off only through the routine's versioned `enabled: false`, which an operator sets. A pause, an open breaker, a failing pilot, an elapsed wait, a pilot that left the task empty and a pilot whose eligibility excludes the task are not off, and the run-alone rule stays for them.
+When a checkout declares no enabled `preparation_eligible` routine, automatic admission treats every backlog task as readiness-waived, with no tag written, and every readiness surface says so ([spec](specs/unprepared-admission.md)). The pilot counts as off when the operator disables or removes every enabled preparation routine. A pause, an open breaker, a failing pilot, an elapsed wait, a pilot that left the task empty and a pilot whose eligibility excludes the task are not off, and the run-alone rule stays for them.
 
 The rule for a later gate of this kind: a hold that waits for a preparation service is lifted, with a warning, when the operator has turned that service off. It is not lifted when the service is on and late, and no task-level tag that an agent can set lifts it.
 
@@ -102,7 +102,7 @@ Alternative considered: a workspace setting, `exclusive` or `warn`, for unprepar
 ### Consequences
 
 - The proposed stage is unchanged: an `--approve-proposed` drain pilots its own proposals with or without the routine.
-- Admission, forecast, the readiness readout and the task write warning read one waiver predicate with two sources, the operator's tag and the pilot being off.
+- Admission, forecast, the readiness readout and the task write warning read one waiver predicate with two sources, the operator's tag and the pilot being off. Removing the tag while the pilot is off leaves the gaps waived and records an empty `restored` list.
 - Cost: with the pilot off, a drain with several slots admits tasks that hold no file lock beside each other, as on 2026-10-10 when three such tasks edited one stylesheet and two runs were cancelled. The warning explains a conflict afterwards and does not prevent it.
 - Cost: disabling the pilot to save provider runs also removes the run-alone guard. A workspace that wants the pilot off and no unlocked parallel work has to run a single-slot drain or file tasks with selectors.
 

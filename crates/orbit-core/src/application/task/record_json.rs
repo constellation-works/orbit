@@ -12,6 +12,7 @@ use serde_json::{Map, Value};
 
 use super::{TaskOsReadout, TaskRow};
 use crate::OrbitRuntime;
+use crate::application::task::TaskAutomationPort;
 use crate::application::task::{TaskExperimentPort, TaskReviewPort};
 
 impl OrbitRuntime {
@@ -127,7 +128,11 @@ impl OrbitRuntime {
         observational: bool,
     ) -> Result<Map<String, Value>, OrbitError> {
         let task = &row.task;
-        let mut object = task_base_json(task, status_by_id);
+        let mut object = task_base_json(
+            task,
+            status_by_id,
+            crate::app::port::TaskAutomation(self).task_pilot_state(),
+        );
         if let Some(at) = orbit_types::task::task_started_at(&row.history) {
             object.insert("started_at".into(), serde_json::json!(at));
         }
@@ -288,6 +293,11 @@ pub(crate) fn task_show_field_json_with_row(
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
 ) -> Result<Value, OrbitError> {
     match field {
+        "readiness" => Ok(orbit_types::task::task_readiness_json(
+            task,
+            crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+        )
+        .unwrap_or(Value::Null)),
         "scheduled_hold" => {
             let held = if task.status == TaskStatus::Backlog
                 && let Some(at) = task.scheduled_after(chrono::Utc::now())

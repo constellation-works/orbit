@@ -11,13 +11,14 @@
 //! Adding the tag bypasses admission gates, so it is an operator act: any
 //! other writer is refused, never stripped, and filing a task with it is
 //! refused too. The operator's write records a `readiness_waived` history
-//! entry naming the actor and the gaps waived. Removing the tag is open to
-//! every writer, since it only restores the gates, and records
-//! `readiness_waiver_removed` with the gaps that apply again.
+//! entry naming the actor and the gaps waived. Any writer can remove the tag.
+//! The `readiness_waiver_removed` entry lists the gaps that apply again after
+//! accounting for the workspace's pilot setting.
 
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    READINESS_WAIVED_TAG, ReadinessStage, Task, TaskHistoryEntry, readiness_gaps, waives_readiness,
+    READINESS_WAIVED_TAG, ReadinessStage, Task, TaskHistoryEntry, TaskPilotState,
+    has_readiness_waiver_tag, readiness_gaps,
 };
 use serde_json::json;
 
@@ -33,7 +34,7 @@ const READINESS_WAIVER_REMOVED_EVENT: &str = "readiness_waiver_removed";
 /// Refuse filing a task that already carries the waiver: the waiver is an
 /// operator act on an existing task, recorded in its history.
 pub(super) fn refuse_filed_readiness_waiver(tags: &[String]) -> Result<(), OrbitError> {
-    if !waives_readiness(tags) {
+    if !has_readiness_waiver_tag(tags) {
         return Ok(());
     }
     Err(OrbitError::InvalidInput(format!(
@@ -51,8 +52,8 @@ pub(super) fn refuse_unauthorized_readiness_waiver(
     writer: TaskFieldWriter,
 ) -> Result<(), OrbitError> {
     if writer == TaskFieldWriter::Operator
-        || !waives_readiness(tags)
-        || waives_readiness(&task.tags)
+        || !has_readiness_waiver_tag(tags)
+        || has_readiness_waiver_tag(&task.tags)
     {
         return Ok(());
     }
@@ -71,12 +72,21 @@ pub(super) fn readiness_waiver_history(
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,
+    pilot_state: impl FnOnce() -> TaskPilotState,
 ) -> Option<TaskHistoryEntry> {
     let tags = params.tags.as_deref()?;
-    let (before, after) = (waives_readiness(&task.tags), waives_readiness(tags));
+    let (before, after) = (
+        has_readiness_waiver_tag(&task.tags),
+        has_readiness_waiver_tag(tags),
+    );
     if before == after {
         return None;
     }
+    let pilot = if after {
+        TaskPilotState::Enabled
+    } else {
+        pilot_state()
+    };
     let gaps = readiness_gaps(
         ReadinessStage::Backlog,
         tags,
@@ -85,8 +95,10 @@ pub(super) fn readiness_waiver_history(
             .as_deref()
             .unwrap_or(&task.context_files),
         params.complexity.or(task.complexity),
+        pilot,
     )
     .into_iter()
+    .filter(|gap| after || gap.waived_by.is_none())
     .map(|gap| gap.code.as_str())
     .collect::<Vec<_>>();
     let (event, note) = if after {

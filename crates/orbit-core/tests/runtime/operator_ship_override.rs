@@ -139,6 +139,12 @@ fn overrides(runtime: &OrbitRuntime, task: &str) -> Vec<String> {
 /// the gates still withhold it.
 fn an_operator_ship_overrides_the_drains_readiness_gates() {
     let (_root, runtime) = super::review_run_option::open(ShipMode::Local, CONFIG, true);
+    // Keep a pilot enabled so the automatic complexity gate applies.
+    super::dispatch_admission::task_pilot_warning::write_pilot(
+        &runtime.paths().repo_root,
+        "other-machine",
+        true,
+    );
     let bare = task(
         &runtime,
         "unready",

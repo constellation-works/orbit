@@ -10,25 +10,27 @@ use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
 use super::{
-    Seed, admitted, as_operator, list_backlog_tasks, readiness_task, running_run, runtime, seed,
-    write_files,
+    Seed, admitted, as_operator, configured_runtime, list_backlog_tasks, readiness_task,
+    reserve_locks, running_run, runtime, seed, write_files,
 };
 
 const MACHINE: &str = "fixture-machine";
 
+const PILOT: &str = "fixture-pilot";
+
 /// A state-triggered task pilot this host owns, as `orbit routine` declares it.
-fn install_pilot(repo: &std::path::Path) {
+fn write_pilot(repo: &std::path::Path, owner: &str, enabled: bool) {
     let routines = repo.join(".orbit/routines");
     std::fs::create_dir_all(&routines).unwrap();
     let routine = json!({
-        "schemaVersion": 1, "name": "fixture-pilot", "enabled": true,
+        "schemaVersion": 1, "name": PILOT, "enabled": enabled,
         "target": "job:task_pilot_pipeline",
         "trigger": {"state": {
-            "kind": "preparation_eligible", "owner_machine": MACHINE, "branch": "main",
+            "kind": "preparation_eligible", "owner_machine": owner, "branch": "main",
             "debounce_minutes": 2, "max_wait_minutes": 10, "max_items": 50,
             "retries": 1, "deadline_minutes": 90,
         }},
@@ -121,10 +123,30 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
 fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     let (_root, runtime, repo) = runtime();
     let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
-    install_pilot(&repo);
+    write_pilot(&repo, MACHINE, true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    assert!(
+        orbit_core::app::routine::pause_routine(
+            orbit_core::composition::store_opener(),
+            &runtime.global_root(),
+            PILOT,
+            "fixture",
+        )
+        .unwrap()
+    );
+    let paused = classify_with(&runtime, &drain, 2);
+    assert_eq!(deferred(&paused, &first)["reason"], "awaiting_footprint");
+    assert!(
+        orbit_core::app::routine::resume_routine(
+            orbit_core::composition::store_opener(),
+            &runtime.global_root(),
+            PILOT,
+        )
+        .unwrap()
+    );
 
     let wave = classify_with(&runtime, &drain, 2);
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave:#}");
@@ -210,15 +232,29 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
     let entry = deferred(&assessed, &declined);
     assert_eq!(entry["reason"], "awaiting_exclusive_slot", "{entry}");
     assert_eq!(entry["conflicts"], json!([]), "{entry}");
+
+    // Give the assessed task its own footprint so it cannot reserve the
+    // tree ahead of the ineligible one.
+    write_files(&repo, &["site/footer.css"]);
+    set_context(&runtime, &declined, &["file:site/footer.css"]);
+    let ineligible = empty(&runtime, "ineligible");
+    set_tags(&runtime, &ineligible, &["no-pilot"]);
+    let wave = classify_with(&runtime, &drain, 4);
+    assert_eq!(
+        deferred(&wave, &ineligible)["reason"],
+        "awaiting_exclusive_slot"
+    );
 }
 
-/// With no pilot, empty-context work is a whole-tree footprint: it is admitted
+/// With a pilot owned elsewhere, empty-context work applies the whole-tree rule: it is admitted
 /// only when nothing else editing is in flight or ahead of it in the wave,
 /// blocks other editing work while it runs, and, when it must wait, reserves
 /// the tree so lower-ranked editing work cannot keep it waiting. Work tagged
 /// `no-diff-expected` neither waits nor is held.
-fn without_a_pilot_empty_context_work_is_admitted_only_alone() {
+fn an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule() {
     let (_root, runtime, repo) = runtime();
+    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    write_pilot(&repo, "other-machine", true);
     let first = empty(&runtime, "restyle cards");
     let second = empty(&runtime, "restyle code");
     let editing = seed(&runtime, Seed::default()).id;
@@ -391,7 +427,8 @@ fn last_event(runtime: &OrbitRuntime, task: &str, event: &str) -> (String, Value
 /// editing work. Only an operator adds it, history names who and what was
 /// waived, a host-OS wait stays, and removing it restores the rule.
 fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
-    let (_root, runtime, _repo) = runtime();
+    let (_root, runtime, repo) = runtime();
+    write_pilot(&repo, "other-machine", true);
     let empty_task = empty(&runtime, "restyle cards");
     let editing = seed(&runtime, Seed::default()).id;
     let unassessed = runtime
@@ -492,6 +529,10 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     );
     let shown = as_operator(&runtime, "orbit.task.show", json!({"id": empty_task}));
     assert_eq!(shown["readiness"]["gaps"][0]["waived"], true, "{shown:#}");
+    assert_eq!(
+        shown["readiness"]["gaps"][0]["waived_by"], "operator",
+        "{shown:#}"
+    );
     assert!(shown["readiness"].get("waivable").is_none(), "{shown:#}");
 
     // A host-capability exclusion is not a readiness gap.
@@ -518,13 +559,159 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     let (by, note) = last_event(&runtime, &empty_task, "readiness_waiver_removed");
     assert_eq!(by, "fixture operator");
     assert_eq!(note["restored"], json!(["missing_context_files"]), "{note}");
+
+    write_pilot(&repo, "other-machine", false);
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": unassessed}));
+    assert_eq!(shown["readiness"]["gaps"][0]["waived_by"], "operator");
+    set_tags(&runtime, &unassessed, &[]);
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": unassessed}));
+    assert_eq!(shown["readiness"]["gaps"][0]["waived_by"], "pilot_off");
+    let (_, note) = last_event(&runtime, &unassessed, "readiness_waiver_removed");
+    assert_eq!(note["restored"], json!([]), "{note}");
+}
+
+/// Disabled preparation lets an unsized task ship with or without selectors,
+/// including through the named child list step. It records the waiver once,
+/// and enabling the routine again makes an unlocked running leaf hold the tree.
+fn disabling_the_pilot_waives_backlog_readiness() {
+    let (_root, runtime, _) = configured_runtime(
+        r#"
+[workflow]
+default_crew = "default-coders"
+[crews.default-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+[crews.configured-coders]
+model = "code-model"
+provider = "codex"
+backend = "cli"
+"#,
+        &["first.rs", "second.rs"],
+    );
+    let runtime = runtime.with_automation_machine_identity(Some(MACHINE.into()));
+    let repo = &runtime.paths().repo_root;
+    write_pilot(repo, MACHINE, false);
+    let add = |title: &str, context_files: Vec<String>, crew: Option<String>| {
+        runtime
+            .add_task(orbit_core::application::task::TaskAddParams {
+                title: title.into(),
+                description: "Fixture delivery.".into(),
+                acceptance_criteria: vec!["Fixture is observable.".into()],
+                plan: "Fixture plan.".into(),
+                context_files,
+                complexity: TaskComplexity::Unassessed,
+                status: Some(TaskStatus::Backlog),
+                crew,
+                ..Default::default()
+            })
+            .unwrap()
+            .id
+    };
+    let bare = add("selector-free", vec![], None);
+    let editing = add(
+        "declared edit",
+        vec!["file:first.rs".into()],
+        Some("configured-coders".into()),
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    let shown = as_operator(&runtime, "orbit.task.show", json!({"id": bare}));
+    assert_eq!(shown["resolved_crew"], "default-coders", "{shown:#}");
+    assert_eq!(
+        as_operator(&runtime, "orbit.task.show", json!({"id": editing}))["resolved_crew"],
+        "configured-coders",
+    );
+    let gaps = shown["readiness"]["gaps"].as_array().unwrap();
+    assert_eq!(gaps.len(), 2, "{shown:#}");
+    for gap in gaps {
+        assert_eq!(gap["severity"], "advisory", "{gap}");
+        assert_eq!(gap["waived"], true, "{gap}");
+        assert_eq!(gap["waived_by"], "pilot_off", "{gap}");
+    }
+    assert_eq!(gaps[0]["code"], "missing_context_files");
+    assert_eq!(gaps[1]["code"], "unassessed_complexity");
+    let written = as_operator(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": bare, "context_files": []}),
+    );
+    assert_eq!(
+        written["warnings"],
+        json!([format!(
+            "{} Fix: {}.",
+            gaps[0]["message"].as_str().unwrap(),
+            gaps[0]["fix"].as_str().unwrap()
+        )]),
+        "{written:#}"
+    );
+
+    let wave = classify_with(&runtime, &drain, 1);
+    assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
+    for slots in [2, 2] {
+        let wave = classify_with(&runtime, &drain, slots);
+        assert_eq!(wave["loose_task_ids"], json!([bare, editing]), "{wave:#}");
+    }
+    let discovery = list_backlog_tasks(&runtime, json!({"task_ids": [bare, editing]}));
+    assert_eq!(
+        admitted(&discovery),
+        [bare.clone(), editing.clone()],
+        "{discovery:#}"
+    );
+    let history = runtime.get_task_history(&bare).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|entry| entry.event == "admitted_unprepared")
+            .count(),
+        1
+    );
+    let (_, note) = last_event(&runtime, &bare, "admitted_unprepared");
+    assert_eq!(
+        note,
+        json!({
+            "drain_run_id": drain,
+            "waived": ["missing_context_files", "unassessed_complexity"],
+        })
+    );
+    let (_, note) = last_event(&runtime, &editing, "admitted_unprepared");
+    assert_eq!(note["waived"], json!(["unassessed_complexity"]));
+    assert!(runtime.get_task(&bare).unwrap().tags.is_empty());
+    assert_eq!(reserve_locks(&runtime, &bare)["reserved_files"], json!([]));
+
+    running_run(&runtime, "task_auto_pipeline", json!({"task_ids": [bare]}));
+    let same_file = seed(&runtime, Seed::named("overlap").files(&["file:first.rs"])).id;
+    let independent = seed(
+        &runtime,
+        Seed::named("independent").files(&["file:second.rs"]),
+    )
+    .id;
+    let wave = classify_with(&runtime, &drain, 4);
+    assert_eq!(
+        wave["loose_task_ids"],
+        json!([editing, independent]),
+        "{wave:#}"
+    );
+    assert_eq!(
+        deferred(&wave, &same_file)["blocking_task_ids"],
+        json!([editing])
+    );
+
+    write_pilot(repo, MACHINE, true);
+    let wave = classify_with(&runtime, &drain, 4);
+    assert_eq!(wave["loose_task_ids"], json!([]), "{wave:#}");
+    assert_eq!(
+        deferred(&wave, &independent)["blocking_task_ids"],
+        json!([bare])
+    );
 }
 
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work_scenarios,
     a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work,
-    without_a_pilot_empty_context_work_is_admitted_only_alone,
+    an_enabled_pilot_owned_elsewhere_keeps_the_whole_tree_rule,
+    disabling_the_pilot_waives_backlog_readiness,
     comment_hygiene_is_prepared_before_admission,
     an_operator_waiver_admits_unprepared_work_like_ready_work
 );

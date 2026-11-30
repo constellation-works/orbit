@@ -397,6 +397,7 @@ impl OrbitRuntime {
             &task.tags,
             &task.context_files,
             task.complexity,
+            orbit_types::task::TaskPilotState::Enabled,
         )
         .into_iter()
         .filter(ReadinessGap::is_blocking)

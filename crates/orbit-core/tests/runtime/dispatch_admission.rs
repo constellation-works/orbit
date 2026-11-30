@@ -52,7 +52,7 @@ mod reservation_grants;
 mod shared_base_repair;
 mod sqlite_busy_pass;
 mod submission_notices;
-mod task_pilot_warning;
+pub(super) mod task_pilot_warning;
 mod unknown_footprint;
 mod unlocked_context;
 
@@ -326,9 +326,7 @@ fn admitted(output: &Value) -> Vec<String> {
 
 /// Selector-free backlog work is admitted on the first auto/ship pass, even
 /// while another task holds the workspace, and reserves no context locks.
-/// With no pilot to prepare it and no other leaf in flight it goes alone, so
-/// only work that edits nothing shares its wave ([`unknown_footprint`]
-/// covers the waits).
+/// With no enabled pilot it holds no file lock or whole-tree reservation.
 fn empty_context_is_admitted_on_auto_ship_and_readiness_without_locks() {
     let (_root, runtime, _repo) = runtime();
     seed(

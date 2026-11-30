@@ -3,7 +3,7 @@
 //! [ORB-26836]. A verdict that says the work already landed, or a finding task
 //! with no selectors, keeps its hold.
 
-use orbit_types::task::{NO_DIFF_EXPECTED_TAG, ReadinessStage, readiness_gaps};
+use orbit_types::task::{NO_DIFF_EXPECTED_TAG, ReadinessStage, TaskPilotState, readiness_gaps};
 
 use super::*;
 
@@ -20,6 +20,7 @@ fn blocking_gaps(ws: &Workspace, task: &Task) -> Vec<String> {
         &task.tags,
         &task.context_files,
         task.complexity,
+        TaskPilotState::Off,
     )
     .into_iter()
     .filter(|gap| gap.is_blocking())

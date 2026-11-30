@@ -17,7 +17,7 @@ const MACHINE: &str = "fixture-machine";
 const ROUTINE: &str = "task-pilot-repo";
 
 /// The workspace's state-triggered task pilot, as `orbit init` seeds it.
-fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
+pub(crate) fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
     let routines = repo.join(".orbit/routines");
     std::fs::create_dir_all(&routines).unwrap();
     let routine = json!({

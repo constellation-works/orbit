@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskPilotState};
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
 
@@ -36,6 +36,10 @@ impl SourceGit for Source<'_> {
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskAutomationPort for TaskPort<'_> {
+    fn task_pilot_state(&self) -> TaskPilotState {
+        preparation::FootprintPilots::load(self.0).state()
+    }
+
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
         Box::new(Source::new(
             &self.0.paths().repo_root,

@@ -1,16 +1,14 @@
 use chrono::Duration;
 use resource_fit::{PassFit, ResourceFit};
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::model::{ForecastAdmission, ForecastPassScratch, ForecastWait};
 use super::task_set::ForecastTaskSet;
 use super::{ForecastHostEvidence, RESOURCE_RECHECK_HOURS, resource_fit};
 use crate::runtime::host_resource::profile::ProfileSource;
 use crate::unit::admission::surface_reservation::{MAX_SURFACE_RESERVATIONS, withhold_reserved_by};
-use crate::unit::admission::unknown_footprint::{
-    FootprintGuard, FootprintWait, FootprintWave, whole_tree_holder,
-};
+use crate::unit::admission::unknown_footprint::{FootprintGuard, FootprintWait, FootprintWave};
 
 /// The drain as one forecast pass sees it: the ready and running tasks, the
 /// running tasks' admission hours, the free and total slots, and the hour.
@@ -171,6 +169,7 @@ impl ForecastAdmission {
         let waits = waits.as_ref().unwrap_or(&self.exclusive_waits);
         let holder = self.whole_tree_holder(running);
         let mut footprint = FootprintWave::new(FootprintGuard {
+            pilot: self.pilot,
             enabled: slots > 1,
             leaves_in_flight: running.words.iter().any(|word| *word != 0),
             whole_tree_holder: holder,
@@ -270,10 +269,11 @@ impl ForecastAdmission {
         if !running.intersects(&self.no_footprint_set) {
             return None;
         }
-        let live: BTreeSet<String> = running
+        running
             .iter()
-            .map(|index| self.tasks[index].id.clone())
-            .collect();
-        whole_tree_holder(&live, &self.lookup)
+            .filter(|index| self.no_footprint[*index])
+            .map(|index| &self.tasks[index].id)
+            .min()
+            .cloned()
     }
 }

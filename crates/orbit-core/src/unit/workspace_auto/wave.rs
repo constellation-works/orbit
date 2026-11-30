@@ -66,6 +66,7 @@ pub(super) struct AdmissionWave<'a> {
     unlocked: &'a UnlockedContextPaths,
     published_resumes: &'a BTreeMap<String, PublishedResume>,
     footprint_enabled: bool,
+    pilot: orbit_types::task::TaskPilotState,
     leaves_in_flight: bool,
     whole_tree_holder: Option<String>,
     footprint_waits: &'a BTreeMap<String, FootprintWait>,
@@ -126,7 +127,9 @@ impl<'a> AdmissionWave<'a> {
         );
         // [ORB-15191] Work with no footprint waits for its pilot or goes
         // alone, unless this drain runs one leaf at a time.
-        let whole_tree_holder = whole_tree_holder(input.claimed, &input.snapshot.task_lookup);
+        let pilot = input.snapshot.footprint_pilots.state();
+        let whole_tree_holder =
+            whole_tree_holder(input.claimed, &input.snapshot.task_lookup, pilot);
         Self {
             light_budget,
             gate,
@@ -140,6 +143,7 @@ impl<'a> AdmissionWave<'a> {
             unlocked: input.unlocked,
             published_resumes: &input.snapshot.published_resumes,
             footprint_enabled: input.max_active_leaf_runs > 1,
+            pilot,
             leaves_in_flight: input.occupied > 0,
             whole_tree_holder,
             footprint_waits: &input.snapshot.footprint_waits,
@@ -162,6 +166,7 @@ impl<'a> AdmissionWave<'a> {
             self.published_resumes,
             self.free_slots,
             FootprintGuard {
+                pilot: self.pilot,
                 enabled: self.footprint_enabled,
                 leaves_in_flight: self.leaves_in_flight,
                 whole_tree_holder: self.whole_tree_holder.clone(),

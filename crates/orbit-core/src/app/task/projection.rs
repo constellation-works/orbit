@@ -10,10 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use orbit_types::identity::HumanCrew;
-use orbit_types::task::task_base_json;
+use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
 use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
+use crate::application::task::TaskAutomationPort;
 use crate::application::task::{
     self, DashboardPageReads, PullRequestLinks, TaskOsReadout, TaskRow,
     job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
@@ -60,6 +61,7 @@ pub(super) struct TaskListProjection {
     run_branches: BTreeMap<String, String>,
     /// Read once, on the page's first proposed or backlog row.
     preparing: OnceCell<BTreeSet<String>>,
+    pilot: OnceCell<TaskPilotState>,
     active_triage: OnceCell<Result<BTreeMap<String, Value>, String>>,
     /// Reads the origin remote once, on the page's first unlinked PR ref.
     pull_request_links: PullRequestLinks,
@@ -76,6 +78,7 @@ impl TaskListProjection {
             delivery_attention: BTreeMap::new(),
             run_branches: BTreeMap::new(),
             preparing: OnceCell::new(),
+            pilot: OnceCell::new(),
             active_triage: OnceCell::new(),
             pull_request_links: PullRequestLinks::new(runtime),
             riskiness: None,
@@ -121,7 +124,14 @@ impl TaskListProjection {
         status_by_id: &BTreeMap<String, TaskStatus>,
     ) -> Result<Value, OrbitError> {
         let task = &row.task;
-        let mut object = task_to_json(task, status_by_id, &self.pull_request_links);
+        let mut object = task_to_json(
+            task,
+            status_by_id,
+            &self.pull_request_links,
+            *self
+                .pilot
+                .get_or_init(|| crate::app::port::TaskAutomation(runtime).task_pilot_state()),
+        );
         object.insert(
             "not_before".into(),
             json!(task.not_before.map(orbit_types::task::format_not_before)),
@@ -239,8 +249,9 @@ pub(super) fn task_to_json(
     task: &Task,
     status_by_id: &BTreeMap<String, TaskStatus>,
     links: &PullRequestLinks,
+    pilot: TaskPilotState,
 ) -> Map<String, Value> {
-    let mut object = task_base_json(task, status_by_id);
+    let mut object = task_base_json(task, status_by_id, pilot);
     link_pull_requests(&mut object, task, links);
     object
 }

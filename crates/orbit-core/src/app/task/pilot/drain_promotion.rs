@@ -24,7 +24,7 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::DispatchError;
 use orbit_types::task::{
     NO_DIFF_EXPECTED_TAG, ReadinessGap, ReadinessStage, Task, TaskComplexity, TaskDecision,
-    TaskHistoryEntry, TaskStatus, readiness_gaps,
+    TaskHistoryEntry, TaskPilotState, TaskStatus, readiness_gaps,
 };
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use orbit_types::workflow::{JobRunTriggerKind, TASK_PILOT_PIPELINE_JOB};
@@ -212,10 +212,16 @@ fn approval_readiness_gap(
     context_files: &[String],
     complexity: Option<TaskComplexity>,
 ) -> Option<&'static str> {
-    readiness_gaps(ReadinessStage::Proposed, tags, context_files, complexity)
-        .into_iter()
-        .find(ReadinessGap::is_blocking)
-        .map(|gap| gap.code.as_str())
+    readiness_gaps(
+        ReadinessStage::Proposed,
+        tags,
+        context_files,
+        complexity,
+        TaskPilotState::Enabled,
+    )
+    .into_iter()
+    .find(ReadinessGap::is_blocking)
+    .map(|gap| gap.code.as_str())
 }
 
 /// The approve-transition note; task history names the approving drain.

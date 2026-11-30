@@ -145,8 +145,9 @@ pub use pilot_summary::PilotCommentView;
 pub use plan::{TaskPlan, TaskPlanCheckpoint, TaskPlanSuccessCriterion};
 pub use readiness::{
     READINESS_WAIVED_TAG, ReadinessGap, ReadinessGapCode, ReadinessSeverity, ReadinessStage,
-    TaskReadiness, backlog_footprint_warning, declares_no_footprint, footprint_rule_applies,
-    readiness_gaps, task_readiness, task_readiness_json, waives_readiness,
+    ReadinessWaiver, TaskPilotState, TaskReadiness, backlog_footprint_warning,
+    declares_no_footprint, footprint_rule_applies, has_readiness_waiver_tag, readiness_gaps,
+    readiness_waiver, task_readiness, task_readiness_json,
 };
 pub use receipt::CommentReceipt;
 pub use regression::{

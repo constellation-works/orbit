@@ -2,6 +2,7 @@ use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::{
     parse_optional_task_origin, parse_task_priority, parse_task_status, parse_task_type,
 };
+use crate::application::task::TaskAutomationPort;
 use crate::application::task::{
     TaskEligibilityQuery, TaskFieldProjection, TaskListFilter, TaskListHydration, TaskListQuery,
     TaskOsReadout, TaskRow, task_listing_field_json,
@@ -9,8 +10,9 @@ use crate::application::task::{
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{
-    ExternalRef, HostOs, TASK_SHOW_DELIVERY_FIELD, Task, TaskStatus, is_task_show_projection_field,
-    task_base_json, unknown_task_show_field_message,
+    ExternalRef, HostOs, TASK_SHOW_DELIVERY_FIELD, Task, TaskPilotState, TaskStatus,
+    is_task_show_projection_field, task_base_json, task_readiness_json,
+    unknown_task_show_field_message,
 };
 use serde_json::{Map, Value, json};
 
@@ -132,10 +134,13 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
     };
     let mut warnings = Vec::new();
     let mut tasks = Vec::with_capacity(page.items.len());
+    let pilot = std::cell::OnceCell::new();
+    let pilot_state =
+        || *pilot.get_or_init(|| crate::app::port::TaskAutomation(runtime).task_pilot_state());
     for row in page.items {
         let value = match &fields {
             None => {
-                let mut object = task_base_json(&row.task, &status_by_id);
+                let mut object = task_base_json(&row.task, &status_by_id, pilot_state());
                 object.insert(
                     "not_before".into(),
                     json!(
@@ -175,6 +180,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                     readout,
                     &status_by_id,
                     &mut warnings,
+                    pilot_state,
                 )?
             }
         };
@@ -210,6 +216,7 @@ fn project_listed_task(
     os_readout: &TaskOsReadout,
     status_by_id: &std::collections::BTreeMap<String, orbit_types::task::TaskStatus>,
     warnings: &mut Vec<String>,
+    pilot_state: impl Fn() -> TaskPilotState,
 ) -> Result<Value, OrbitError> {
     let task = &row.task;
     let mut projected = Map::new();
@@ -222,6 +229,8 @@ fn project_listed_task(
                 os_readout
                     .placement_wait(task)
                     .map_or(Value::Null, Value::String)
+            } else if field == "readiness" {
+                task_readiness_json(task, pilot_state()).unwrap_or(Value::Null)
             } else {
                 task_listing_field_json(runtime, row, field, status_by_id, warnings)?
             },

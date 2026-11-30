@@ -246,7 +246,11 @@ pub(crate) fn task_write_response_from_row(
         }
         TaskWriteResponsePolicy::Compact => {
             let status_by_id = task_reference_status_index(runtime, task)?;
-            let mut object = task_base_json(task, &status_by_id);
+            let mut object = task_base_json(
+                task,
+                &status_by_id,
+                crate::app::port::TaskAutomation(runtime).task_pilot_state(),
+            );
             TaskOsReadout::new(runtime)?.insert_into(task, &mut object);
             runtime.task_crew_read(task).insert_into(&mut object);
             Value::Object(object)

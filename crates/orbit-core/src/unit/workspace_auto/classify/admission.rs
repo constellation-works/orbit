@@ -353,7 +353,13 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // A pass that stops here admits nothing, so it gives them back: a pass
     // deferred on a busy lock is retried, and every retry would otherwise
     // stack another copy of the same reservations onto the host's forecast.
-    if let Err(error) = admit_through_section(runtime, action, &mut selection, &snapshot) {
+    if let Err(error) = admit_through_section(
+        runtime,
+        action,
+        drain_run_id(input),
+        &mut selection,
+        &snapshot,
+    ) {
         return Err(release_unadmitted_reservations(runtime, &reserved, error));
     }
     // A candidate the section then refused starts no run, and gap fit would
@@ -452,7 +458,10 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         waiting_by_reason: BTreeMap::new(),
         consecutive_idle_passes: 0,
         resource_throttle: resource.throttle.clone(),
-        task_pilot_warning: crate::app::automation::task_pilot_warning(runtime),
+        task_pilot_warning: crate::app::automation::task_pilot_warning(
+            runtime,
+            &snapshot.footprint_pilots,
+        ),
         admission_refusal: None,
         last_pass_error_code: None,
         last_pass_error: None,

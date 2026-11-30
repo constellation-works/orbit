@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
-use orbit_types::task::Task;
+use orbit_types::task::{Task, TaskPilotState};
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
 
@@ -37,6 +37,9 @@ pub(crate) trait SourceGit {
 /// The state-scheduler operations task steps call, implemented by
 /// `automation`.
 pub(crate) trait TaskAutomationPort {
+    /// The versioned preparation routine setting used in backlog readiness.
+    fn task_pilot_state(&self) -> TaskPilotState;
+
     /// Open one bounded Git reader on the workspace repository root whose
     /// commands share a single deadline.
     fn bounded_source(&self) -> Box<dyn SourceGit + '_>;

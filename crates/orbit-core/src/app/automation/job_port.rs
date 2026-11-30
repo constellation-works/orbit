@@ -5,7 +5,7 @@ use orbit_types::workflow::JobRun;
 use serde_json::Value;
 
 use super::pilot_presence::task_pilot_warning;
-use super::preparation::active_task_pilot_preparations;
+use super::preparation::{FootprintPilots, active_task_pilot_preparations};
 use crate::OrbitRuntime;
 use crate::app::automation::members::bundle_crews;
 use crate::app::automation::source::Source;
@@ -31,7 +31,8 @@ impl JobAutomationPort for JobPort<'_> {
     }
 
     fn pilot_routine_warning(&self) -> Option<String> {
-        task_pilot_warning(self.0)
+        self.0.automation_machine_identity()?;
+        task_pilot_warning(self.0, &FootprintPilots::load(self.0))
     }
 
     fn pilot_holder_run(&self, task_id: &str) -> Result<Option<String>, OrbitError> {

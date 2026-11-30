@@ -16,17 +16,15 @@
 //! - While it runs, it holds the tree: no other editing work is admitted.
 //!
 //! Work tagged `no-diff-expected` edits nothing, so it neither waits nor is
-//! held. An operator's `readiness-waived` tag [ORB-25084] waives the rule: the
-//! task waits for no pilot or exclusive slot, reserves nothing and holds no
-//! whole tree while it runs. It still holds no file lock, so it is admitted
-//! like ordinary editing work that locks nothing: it respects whatever holds
-//! the tree and counts as editing work in its wave, but other work may run
-//! beside it. A single-slot run cannot race itself and an explicitly selected
-//! ship names its own work, so neither applies the rule.
+//! held. The operator's `readiness-waived` tag or the absence of an enabled
+//! preparation routine waives the rule: the task skips the pilot and
+//! exclusive-slot waits, reserves nothing and holds no tree while it runs.
+//! The wave counts it as editing work and respects any tree holder. Other work
+//! may run beside it. Single-slot drains and explicit ships skip the rule.
 
 use chrono::{DateTime, Utc};
 use orbit_engine::DispatchError;
-use orbit_types::task::{Task, declares_no_footprint, footprint_rule_applies};
+use orbit_types::task::{Task, TaskPilotState, declares_no_footprint, footprint_rule_applies};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::auto_admission::{
@@ -71,6 +69,7 @@ impl FootprintWait {
 
 /// What one wave knows about unknown footprints before it selects anything.
 pub(crate) struct FootprintGuard<'a> {
+    pub(crate) pilot: TaskPilotState,
     /// Off for a single-slot run, which applies none of this.
     pub(crate) enabled: bool,
     /// Whether any leaf already occupies a slot.
@@ -118,13 +117,6 @@ impl<'a> FootprintWave<'a> {
         }
     }
 
-    fn wait(&self, task: &Task) -> Option<&FootprintWait> {
-        self.guard
-            .enabled
-            .then(|| self.guard.waits.get(&task.id))
-            .flatten()
-    }
-
     /// Whether a candidate is still waiting for its pilot: [`Self::awaiting`]
     /// without building its deferral, for the backlog forecast.
     pub(crate) fn is_awaiting(&self, task: &Task) -> bool {
@@ -145,6 +137,24 @@ impl<'a> FootprintWave<'a> {
             conflicts: Vec::new(),
             detail: Some(wait.detail()),
         })
+    }
+
+    /// Whether anything holds the whole tree in this wave.
+    pub(crate) fn holds_tree(&self) -> bool {
+        self.whole_tree.is_some()
+    }
+
+    /// A waived task locks nothing but still counts as editing work.
+    fn waived_without_footprint(&self, task: &Task) -> bool {
+        declares_no_footprint(&task.tags, &task.context_files)
+            && !footprint_rule_applies(&task.tags, &task.context_files, self.guard.pilot)
+    }
+
+    fn wait(&self, task: &Task) -> Option<&FootprintWait> {
+        self.guard
+            .enabled
+            .then(|| self.guard.waits.get(&task.id))
+            .flatten()
     }
 
     /// The deferral of a candidate a footprint rule keeps out of a free slot,
@@ -183,7 +193,7 @@ impl<'a> FootprintWave<'a> {
         if !self.guard.enabled {
             return None;
         }
-        let edits = edits || waived_without_footprint(task);
+        let edits = edits || self.waived_without_footprint(task);
         let wait = self.guard.waits.get(&task.id);
         if (edits || wait.is_some()) && self.whole_tree.is_some() {
             return Some(FootprintDeferral::WholeTree);
@@ -197,11 +207,6 @@ impl<'a> FootprintWave<'a> {
         None
     }
 
-    /// Whether anything holds the whole tree in this wave.
-    pub(crate) fn holds_tree(&self) -> bool {
-        self.whole_tree.is_some()
-    }
-
     /// Record that `task` took a slot.
     pub(crate) fn selected(&mut self, task: &Task, edits: bool) {
         if !self.guard.enabled {
@@ -210,7 +215,7 @@ impl<'a> FootprintWave<'a> {
         if self.guard.waits.contains_key(&task.id) {
             self.whole_tree = Some((task.id.clone(), ConflictProvenance::SameWave));
             self.busy = true;
-        } else if edits || waived_without_footprint(task) {
+        } else if edits || self.waived_without_footprint(task) {
             self.busy = true;
         }
     }
@@ -218,21 +223,21 @@ impl<'a> FootprintWave<'a> {
 
 /// Classify every task among `tasks` that declares no footprint.
 ///
-/// Pilots are read once, and only when such a task exists; a task's comments
-/// only when a pilot would still prepare it.
+/// Reuse the pass's pilot snapshot. Read a task's comments only when
+/// a pilot would still prepare it.
 pub(crate) fn footprint_waits<'a>(
     runtime: &OrbitRuntime,
     action: &str,
     tasks: impl IntoIterator<Item = &'a Task>,
     now: DateTime<Utc>,
+    pilots: &FootprintPilots,
 ) -> Result<BTreeMap<String, FootprintWait>, DispatchError> {
-    let mut pilots: Option<FootprintPilots> = None;
+    let pilot = pilots.state();
     let mut waits = BTreeMap::new();
     for task in tasks {
-        if !footprint_rule_applies(&task.tags, &task.context_files) {
+        if !footprint_rule_applies(&task.tags, &task.context_files, pilot) {
             continue;
         }
-        let pilots = pilots.get_or_insert_with(|| FootprintPilots::load(runtime));
         let wait = match pilots.prepares_until(task).filter(|until| *until > now) {
             Some(until) => {
                 let assessed = crate::app::task::pilot::task_pilot_assessed(runtime, &task.id)
@@ -255,21 +260,15 @@ pub(crate) fn footprint_waits<'a>(
     Ok(waits)
 }
 
-/// A task with no footprint whose rule an operator waived: it locks nothing,
-/// but it may edit anything, so the wave treats it as editing work.
-fn waived_without_footprint(task: &Task) -> bool {
-    declares_no_footprint(&task.tags, &task.context_files)
-        && !footprint_rule_applies(&task.tags, &task.context_files)
-}
-
 /// The first live-leaf task, in ID order, that declares no footprint.
 pub(crate) fn whole_tree_holder(
     live_task_ids: &BTreeSet<String>,
     task_lookup: &BTreeMap<String, Task>,
+    pilot: TaskPilotState,
 ) -> Option<String> {
     live_task_ids
         .iter()
         .filter_map(|task_id| task_lookup.get(task_id))
-        .find(|task| footprint_rule_applies(&task.tags, &task.context_files))
+        .find(|task| footprint_rule_applies(&task.tags, &task.context_files, pilot))
         .map(|task| task.id.clone())
 }
