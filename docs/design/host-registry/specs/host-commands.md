@@ -355,7 +355,10 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   network and SSH check and a Reload step; the probe diagnostic remains in the host dialog's failure disclosure. An add shows the new host as its identity probe found it.
   The dashboard's periodic refresh lists with `probe=false` and keeps each row's last probed
   fields, so identity discovery is not repeated in the background. A row marked not probed has not been
-  asked since the view opened.
+  asked since the view opened. A row probed while marked offline loses that reading once the mark clears,
+  because the reading is no answer for an unmarked host. Such a row shows reading unavailable for
+  Reachability and Unavailable for Protocol, with its membership unknown, until Reload or reopening the
+  view probes it again; it is never labelled not probed.
 - While the view is open, each refresh reads host resources and a single aggregate of every workspace's
   drain state through `/api/on/<host>/host/resources` and
   `/api/on/<host>/fleet/drains`. The selected host shares the topbar's in-flight

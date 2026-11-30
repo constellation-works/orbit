@@ -67,7 +67,7 @@ function hostState(row, reading) {
   if (row.checking) return ['Checking', 'unknown'];
   if (row.reachable === false) return ['Unreachable', 'down'];
   if (row.reachable) return [row.error ? 'Answered' : reading?.resourcesError ? 'Last reached' : 'Online', 'ok'];
-  return ['Unprobed', 'unknown'];
+  return [row.discarded ? 'No reading' : 'Unprobed', 'unknown'];
 }
 
 function healthLine(row, reading, payload, loading, verdict) {

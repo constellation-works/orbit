@@ -230,10 +230,14 @@ function withLiveFields(row) {
   // that never succeeded.
   const usable = seen?.ssh === row.ssh && (!seen.offline || !!row.offline);
   const fields = row.reachable == null && usable ? seen.fields : {};
+  // This view probed the host, but its reading was dropped, so the row says
+  // the reading is unavailable rather than that no probe ran.
+  const discarded = row.reachable == null && seen?.ssh === row.ssh && !usable;
   return {
     ...row, ...fields,
     task_prefix: row.task_prefix ?? fields.task_prefix,
     checking: pendingProbe?.targets.get(row.machine_id) === row.ssh,
+    discarded,
   };
 }
 
@@ -456,7 +460,7 @@ function renderDialog() {
       fleetFacts([
         ["Machine ID", row.machine_id], ["SSH", row.ssh || "Local"], ["Task prefix", row.task_prefix || "Unknown"],
         ["Orbit version", row.binary_version || "Unknown"], ["Reachability", reachableCell(row)],
-        ["Protocol", row.protocol_fingerprint || "Not probed"], ["Compatibility", skewCell(row)],
+        ["Protocol", row.protocol_fingerprint || (row.discarded ? "Unavailable" : "Not probed")], ["Compatibility", skewCell(row)],
         ["Workspaces", workspacesCell(row, names)],
       ]),
     ]));
@@ -606,6 +610,7 @@ async function loadHealth() {
 function reachableCell(row) {
   if (row.local) return el("span", { class: "host-reach ok", text: "this host" });
   if (row.checking) return el("span", { class: "host-reach unknown", text: "checking…" });
+  if (row.discarded) return el("span", { class: "host-reach unknown", text: "reading unavailable" });
   if (row.reachable == null) return el("span", { class: "host-reach unknown", text: "not probed" });
   if (row.reachable === false && row.error?.code === "unreachable_destination") return el("span", { class: "host-reach down", text: "could not be reached" });
   if (row.error) {
