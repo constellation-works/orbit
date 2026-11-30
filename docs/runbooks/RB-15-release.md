@@ -148,9 +148,13 @@ object, removing a root type constraint, and inserting a provably disjoint
    modes do not fetch the unpublished version or prove its install/signature
    chain; the default smoke still provides that proof after npm publication.
 
-6. **Commit and merge the release preparation to `agent-main`.** Keep the
-   Cargo, npm, and `server.json` version bumps, lockfile refresh, and any smoke
-   update together.
+6. **Land the release preparation on `agent-main` through a pull request.**
+   Keep the Cargo, npm, and `server.json` version bumps, lockfile refresh, and
+   any smoke update together. Four required PR checks gate that merge:
+   `Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
+   `Test shard 3/3`. The `agent-main` ruleset requires all four before merge
+   and blocks merge commits, so squash or rebase the PR once they pass. Step 7
+   tags the commit that lands.
 
 7. **Tag the release commit on `agent-main`.**
 
@@ -190,14 +194,13 @@ object, removing a root type constraint, and inserting a provably disjoint
      A failed Linux leg holds back the desktop assets until it's fixed and
      re-run. These jobs run beside the CLI release and never block it.
 
-   Review the result of every job, but treat CI as informational on
-   `agent-main`: no job is a merge gate. Failures are queued for asynchronous
-   remediation by the `qa-sweep` auto-task. Then
-   follow [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to
-   open a promotion PR for the tagged release commit (not the
-   moving `agent-main` tip) into `main`, and
-   [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to
-   confirm `main` holds that commit, in the same session.
+   Review the result of every job. These jobs run after the tag exists, so they
+   are not PR checks and cannot gate the release preparation PR; the four
+   required checks in step 6 are the merge gates on `agent-main`. Failures are
+   queued for asynchronous remediation by the `qa-sweep` auto-task. The desktop
+   jobs never block the CLI release, so a desktop failure does not hold steps 9
+   and 10 or the promotion. Continue with steps 9 and 10 once the CLI jobs above
+   (every bullet except the desktop one) are green.
 
 9. **Publish npm manually** from the merged commit:
 
@@ -224,6 +227,13 @@ object, removing a root type constraint, and inserting a provably disjoint
    with the release tag in its `tag` input. The tag-triggered run often starts
    before npm publish and is expected to fail its version assertion; the
    post-publish versioned run must be green.
+
+   Once this versioned run is green, follow
+   [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to open a
+   promotion PR for the tagged release commit (not the moving `agent-main`
+   tip) into `main`, and
+   [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to confirm
+   `main` holds that commit, in the same session.
 
 11. **Submit the Cursor marketplace listing manually.** See
     [Cursor marketplace listing](#cursor-marketplace-listing).
