@@ -60,10 +60,11 @@ template:
         return subprocess.check_output(["git", *args], cwd=self.root, env=self.env,
                                        text=True, timeout=30)
 
-    def run_generator(self, *args, root=None, code=0):
+    def run_generator(self, *args, root=None, code=0, env=None):
         result = subprocess.run(
             [sys.executable, "scripts/update-auto-task-body-history.py", *args],
-            cwd=root or self.root, env=self.env, text=True, capture_output=True, timeout=30,
+            cwd=root or self.root, env=env or self.env, text=True, capture_output=True,
+            timeout=30,
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
@@ -430,6 +431,79 @@ template:
         self.assertIn("substituted.json", failure.stderr)
         self.assertIn("make historical revision", failure.stderr)
         self.assertEqual(tuple(path.read_bytes() for path in paths), corrected)
+
+    def test_substituted_baseline_is_read_from_one_commit_when_ref_advances(self):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / "shallow-race"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+
+        def clone_git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(clone), *args], cwd=self.root, env=self.env,
+                text=True, timeout=30,
+            ).strip()
+
+        clone_git("config", "user.name", "Fixture")
+        clone_git("config", "user.email", "fixture@example.invalid")
+        history_path = clone / ASSETS / "body-history.json"
+        sources_path = clone / SOURCES
+        snapshot_a = clone_git("rev-parse", "HEAD")
+        record_a = history_path.read_bytes()
+        fixture_a = sources_path.read_bytes()
+        # Snapshot B carries a different record and fixture for the same revision.
+        history = json.loads(record_a)
+        history["example"][0]["digest"] = "1" * 64
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        sources = json.loads(fixture_a)
+        sources["example"][revision] += "# Snapshot B fixture\n"
+        fixture_b = (json.dumps(sources, indent=2, sort_keys=True) + "\n").encode()
+        sources_path.write_bytes(fixture_b)
+        clone_git("commit", "-qam", "Integration snapshot B")
+        snapshot_b = clone_git("rev-parse", "HEAD")
+        clone_git("reset", "-q", "--hard", snapshot_a)
+        # The candidate mixes A's record with B's fixture: neither complete
+        # committed snapshot contains this pair.
+        sources_path.write_bytes(fixture_b)
+        integration = "refs/remotes/origin/agent-main"
+
+        for tip in (snapshot_a, snapshot_b):
+            clone_git("update-ref", integration, tip)
+            failure = self.run_generator("--check", root=clone, code=1)
+            self.assertIn("no usable committed baseline confirms", failure.stderr)
+
+        # Advance the integration ref from A to B right after the baseline's
+        # first blob read, using a Git wrapper so the interleaving is exact.
+        clone_git("update-ref", integration, snapshot_a)
+        real_git = shutil.which("git", path=self.env["PATH"])
+        marker = self.root.parent / "advanced"
+        shim = self.root.parent / "shim" / "git"
+        shim.parent.mkdir()
+        shim.write_text(
+            "#!/bin/sh\n"
+            '"$REAL_GIT" "$@"\n'
+            "status=$?\n"
+            'if [ "$1" = show ] && [ ! -e "$ADVANCED" ]; then\n'
+            '  case "$*" in *body-history.json*)\n'
+            '    : > "$ADVANCED"\n'
+            '    "$REAL_GIT" update-ref "$INTEGRATION" "$SNAPSHOT_B";;\n'
+            "  esac\n"
+            "fi\n"
+            "exit $status\n"
+        )
+        shim.chmod(0o755)
+        env = dict(
+            self.env, REAL_GIT=real_git, ADVANCED=str(marker), INTEGRATION=integration,
+            SNAPSHOT_B=snapshot_b, PATH=f"{shim.parent}{os.pathsep}{self.env['PATH']}",
+        )
+        before = (history_path.read_bytes(), sources_path.read_bytes())
+        failure = self.run_generator("--check", root=clone, code=1, env=env)
+        self.assertTrue(marker.exists(), "the ref never advanced between blob reads")
+        self.assertEqual(clone_git("rev-parse", integration), snapshot_b)
+        self.assertIn("no usable committed baseline confirms", failure.stderr)
+        self.assertEqual((history_path.read_bytes(), sources_path.read_bytes()), before)
 
     def test_shallow_recomputes_literal_placeholder(self):
         legacy = self.root / ASSETS / "legacy.yaml"

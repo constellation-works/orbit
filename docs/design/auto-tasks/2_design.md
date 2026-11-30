@@ -658,8 +658,10 @@ are verified from intact saved source fixtures; available revisions are still
 recomputed from Git history. For substituted fixtures, the original digest cannot
 be reconstructed: shallow check accepts the record, fixture and substitution
 marker only when they match an available committed integration ref, or HEAD if
-no integration ref exists. This verifies candidate changes against that snapshot,
-not the snapshot's historical correctness. If they differ or no snapshot is
+no integration ref exists. Each baseline ref is resolved to one commit before its
+three files are read, so a ref that advances mid-check cannot mix snapshots. This
+verifies candidate changes against that snapshot, not the snapshot's historical
+correctness. If they differ or no snapshot is
 available, the diagnostic names the historical revision to fetch; full history
 is needed to independently verify substituted metadata, including changes already
 committed in the baseline. `make ci-guards` runs this check through

@@ -170,16 +170,31 @@ def same_body(left, right):
     return all(left[key] == right[key] for key in ("digest", "settings", "comments"))
 
 
+def resolve_commit(ref):
+    """Pin a moving ref name to one immutable commit id."""
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=ROOT,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    return resolved.stdout.strip() if not resolved.returncode else None
+
+
 def load_baselines(refs, name, revision):
     paths = (OUTPUT, SOURCES, SUBSTITUTED)
     baselines = []
     issues = []
     for ref in refs or ["HEAD"]:
+        # Resolve once: every blob of this baseline comes from the same commit
+        # even if the ref advances between reads.
+        pinned = resolve_commit(ref)
+        if pinned is None:
+            issues.append(f"{ref}: cannot resolve to a commit")
+            continue
         values = []
         for path in paths:
             relative_path = path.relative_to(ROOT)
             try:
-                raw = source(relative_path, ref)
+                raw = source(relative_path, pinned)
             except ValueError as exc:
                 issues.append(f"{ref} {relative_path}: {exc}")
                 break
