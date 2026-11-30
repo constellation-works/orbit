@@ -89,25 +89,18 @@ impl RuntimeKernel {
         self.decide(operation, &ToolSessionContext::default())
     }
 
-    fn decide(
-        &self,
-        operation: &'static GovernedOperation,
-        session_context: &ToolSessionContext,
-    ) -> Result<(), OrbitError> {
-        self.decide_with_envelope(
-            operation,
-            CallerEnvelope::from_process_env(self.env(), session_context),
-        )
-    }
-
-    pub(crate) fn decide_with_envelope(
+    /// Decide an operation. `record_success: false` still records a denial;
+    /// it leaves the success row to the decision that owns it.
+    pub(crate) fn decide_recording(
         &self,
         operation: &'static GovernedOperation,
         envelope: CallerEnvelope,
+        record_success: bool,
     ) -> Result<(), OrbitError> {
         let caller = CallerCapabilities::resolve_for_operation(&envelope, operation);
 
         match authorize(operation, &caller) {
+            Ok(()) if !record_success => Ok(()),
             Ok(()) => {
                 if caller.is_override() {
                     // The CLI already owns the terminal surface and the audit
@@ -176,6 +169,25 @@ impl RuntimeKernel {
                 Err(OrbitError::CapabilityDenied(message))
             }
         }
+    }
+
+    fn decide(
+        &self,
+        operation: &'static GovernedOperation,
+        session_context: &ToolSessionContext,
+    ) -> Result<(), OrbitError> {
+        self.decide_with_envelope(
+            operation,
+            CallerEnvelope::from_process_env(self.env(), session_context),
+        )
+    }
+
+    pub(crate) fn decide_with_envelope(
+        &self,
+        operation: &'static GovernedOperation,
+        envelope: CallerEnvelope,
+    ) -> Result<(), OrbitError> {
+        self.decide_recording(operation, envelope, true)
     }
 
     /// Persist the authorization decision.
