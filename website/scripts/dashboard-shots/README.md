@@ -60,25 +60,42 @@ node website/scripts/dashboard-shots/capture.mjs \
 dashboard's host file. If the live probe request fails, the image shows cached
 registry data and the terminal says so; see the Fleet paragraph below.
 
-Run the browser regressions with the same Playwright/browser setup:
+The existing run-detail regression remains available with `npm --prefix website
+run test:dashboard-capture`. It checks the header, timeline and unchanged API
+response and keeps evidence under `.orbit/tmp/dashboard-capture-*`. Task
+redaction covers all 2–5 uppercase ASCII-letter prefixes, including historical
+ORB IDs; dates, counts and other labels remain. Inspect rendered pixels even
+when the capture script sanitizes text.
+
+## Manual Fleet capture QA
+
+Use the prepared browser kit above. The local synthetic server serves the
+checkout's dashboard assets and one local host plus unreachable `.invalid`
+remotes; it does not contact those remotes. For each case start the server in
+one terminal, then copy its printed dashboard URL into the capture command in
+a second terminal with the browser kit sourced there too. Stop the server
+with Ctrl-C after the capture finishes.
+Use a separate output directory for each case.
 
 ```bash
-npm --prefix website run test:dashboard-capture
-npm --prefix website run test:dashboard-fleet-capture
+node website/scripts/dashboard-shots/fleet-manual-server.mjs 6
+# In another terminal, replace URL with the printed URL:
+node website/scripts/dashboard-shots/capture.mjs 'URL' .orbit/tmp/fleet-6 --hosts-only
 ```
 
-The second one runs `--hosts-only` against the dashboard assets and a loopback
-registry of 6, 7 and 24 hosts, and checks each crop ends at the last row and
-above the ticker. For 24 hosts the live probes return only after the capture
-has opened the page.
+Repeat with `7` and `.orbit/tmp/fleet-7`. For the late-probe case start
+`node website/scripts/dashboard-shots/fleet-manual-server.mjs 24 --hold`,
+then run the capture with `.orbit/tmp/fleet-24` as its output. Wait for the
+server to print `Live probe received; press Enter to release it.` before
+pressing Enter in that server terminal. An early Enter leaves the probe held;
+the printed request is the checkpoint that the live request arrived before
+release. Wait for `Probe released.` and the capture to finish.
 
-It runs the actual capture script against a local synthetic dashboard and
-checks the header and timeline at screenshot time, plus the unchanged API
-response. Task redaction covers all 2–5 uppercase ASCII-letter prefixes,
-including historical ORB IDs. It conservatively redacts any text token with
-that ID shape; dates, counts and other labels remain. The test keeps its PNG
-and text evidence under `.orbit/tmp/dashboard-capture-*` for inspection.
-This regression does not replace the rendered-pixel inspection below.
+Open each `dashboard-hosts.png` and inspect the pixels: six hosts should be
+settled cards, seven settled compact rows, and 24 settled compact rows after
+the held probe. Each should show its unreachable-host notice and the complete
+last host, with no log ticker. Save all three images as QA evidence and record
+the observed probe checkpoint and release for the 24-host case.
 
 The browser viewport is 1440 × 900 CSS pixels at device scale factor 2, and
 taller for Automation (1100), the task list and run detail (1600), and the
