@@ -72,8 +72,9 @@ export function initFleetView(context) {
   selectScope = context.selectScope;
   onWorkspaceChange(resetHostsView);
   window.addEventListener("scroll", () => {
-    const tab = document.querySelector('.fleet-tabs .subtab[data-reveal]:focus');
-    if (tab) placeTabReveal(tab);
+    for (const tab of document.querySelectorAll('.fleet-tabs .subtab[data-reveal]:is(:hover, :focus)')) {
+      placeTabReveal(tab);
+    }
   }, true);
   // The membership grid and the tab strip follow the content width, not the
   // window, so a narrow pane beside the rail gets the list too.
