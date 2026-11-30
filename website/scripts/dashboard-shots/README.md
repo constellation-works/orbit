@@ -59,11 +59,17 @@ node website/scripts/dashboard-shots/capture.mjs \
 `--hosts-only` captures only the Fleet host registry from the selected live
 dashboard's host file.
 
-Run the browser regression with the same Playwright/browser setup:
+Run the browser regressions with the same Playwright/browser setup:
 
 ```bash
 npm --prefix website run test:dashboard-capture
+npm --prefix website run test:dashboard-fleet-capture
 ```
+
+The second one runs `--hosts-only` against the dashboard assets and a loopback
+registry of 6, 7 and 24 hosts, and checks each crop ends at the last row and
+above the ticker. For 24 hosts the live probes return only after the capture
+has opened the page.
 
 It runs the actual capture script against a local synthetic dashboard and
 checks the header and timeline at screenshot time, plus the unchanged API
@@ -75,9 +81,10 @@ This regression does not replace the rendered-pixel inspection below.
 
 The browser viewport is 1440 × 900 CSS pixels at device scale factor 2, and
 taller for Automation (1100), the task list and run detail (1600), and the
-Tasks dock (1800) so their panels fit. The Fleet viewport grows as needed to
-fit every host card or compact row. Every crop stops above the log ticker
-along the bottom edge, which prints host paths. The Fleet crop includes the
+Tasks dock (1800) so their panels fit. The Fleet capture waits for the live
+host probes to finish, then grows the viewport to fit every host card or
+compact row. Every crop stops above the log ticker along the bottom edge, which
+prints host paths. The Fleet crop includes the
 page heading and the full Hosts list; per-host diagnostics stay in the details
 dialog.
 Before committing, look at
