@@ -274,34 +274,45 @@ function pullUnresolved(state) {
   return state?.phase === 'starting' || state?.phase === 'unknown' || state?.phase === 'started';
 }
 
-/// Retires a finished registration once the target is seen to have lost it.
+/// Drops a registration's receipt and readiness, so the cell offers a fresh
+/// registration. A pull start with an unresolved outcome or a live receipt is
+/// kept, so a re-registered cell does not offer Start until the run settles or
+/// its unknown outcome is acknowledged.
+function retireRegistration(key) {
+  registrations.delete(key);
+  readiness.delete(key);
+  if (!pullUnresolved(pulls.get(key))) pulls.delete(key);
+}
+
+/// Retires a registration once the target is seen to have lost it.
 /// `seen(machineId, workspaceId)` reports what the latest answering probe shows:
 /// `'replica'` when the target carries the workspace as a replica, `'absent'`
 /// when the target answered without it, anything else when it cannot tell.
 /// A registration is first observed as a replica, and only a later absence
 /// retires it, so a target that has yet to report its registration (delayed
-/// reporting, a conflict, a repeated Not here) keeps its receipt. Retiring
-/// drops the receipt and readiness, so the cell offers a fresh registration and
-/// the old readiness and Start are withdrawn. A pull start with an unresolved
-/// outcome or a live receipt is kept, so a re-registered cell does not offer
-/// Start until the run settles or its unknown outcome is acknowledged.
+/// reporting, a conflict, a repeated Not here) keeps its receipt. A finished
+/// registration retires at once. One still reading readiness has no receipt to
+/// drop yet, so it is marked lost and retires when the receipt settles, without
+/// another probe; a later replica report clears the mark. Retiring withdraws
+/// the old readiness and Start.
 export function reconcileRegistrations(seen) {
   for (const [key, state] of registrations) {
     if (state.phase !== 'registering' && state.phase !== 'done') continue;
     const answer = seen(state.machineId, state.workspaceId);
-    if (answer === 'replica') state.observed = true;
-    else if (answer === 'absent' && state.observed && state.phase === 'done') {
-      registrations.delete(key);
-      readiness.delete(key);
-      if (!pullUnresolved(pulls.get(key))) pulls.delete(key);
+    if (answer === 'replica') Object.assign(state, { observed: true, lost: false });
+    else if (answer === 'absent' && state.observed) {
+      if (state.phase === 'done') retireRegistration(key);
+      else state.lost = true;
     }
   }
 }
 
-export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false, onPhase = () => {}) {
+export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false, onPhase = () => {}, onRetired = () => {}) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle', machineId: target.machine_id, workspaceId };
   registrations.set(key, state);
+  // The latest render's callback is the one a settling registration calls.
+  state.onRetired = onRetired;
   const allowed = register?.authorized === true;
   const body = el('div', { class: 'fleet-register', 'aria-live': 'polite' });
   const forward = path => `/api/on-id/${encodeURIComponent(target.machine_id)}/${path}`;
@@ -320,14 +331,25 @@ export function registerForm(target, owner, source, workspaceId, register, activ
     Object.assign(state, { attempt, phase, error: null });
     state.show();
     work()
-      .then(result => { if (state.attempt === attempt) Object.assign(state, result); })
+      .then(result => {
+        if (state.attempt !== attempt) return;
+        Object.assign(state, result);
+        // The target was seen to lose this registration while its readiness was
+        // being read, so the settled receipt is already obsolete.
+        if (state.phase === 'done' && state.lost) { state.retired = true; retireRegistration(key); }
+      })
       .catch(error => { if (state.attempt === attempt) Object.assign(state, { phase: state.root === null ? 'idle' : 'edit', error: error.message || 'Request failed' }); })
-      .finally(() => { if (state.attempt === attempt) state.show(); });
+      .finally(() => {
+        if (state.attempt !== attempt) return;
+        if (state.retired) state.onRetired();
+        else state.show();
+      });
   };
   const check = () => run('checking', async () => ({ phase: 'review', plan: await request(true) }));
   const confirm = () => {
     // The receipt renders from what was submitted, whatever the row says later.
     state.sent = { owner, source };
+    Object.assign(state, { observed: false, lost: false });
     run('registering', submit);
   };
   const submit = async () => {
