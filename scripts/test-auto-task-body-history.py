@@ -81,6 +81,32 @@ template:
     def successor(self):
         self.asset.write_text(self.asset.read_text().replace("Original body", "Successor body"))
 
+    def create_substituted_history(self):
+        self.asset.write_text("""schemaVersion: 1
+name: example
+schedule:
+  every_minutes: 60
+template:
+  title: Substituted body
+  description: See docs/agents/corpus/retired-kind/example.md.
+""")
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Ship substituted body")
+        revision = self.git("rev-parse", "HEAD").strip()
+        self.asset.write_text("""schemaVersion: 1
+name: example
+schedule:
+  every_minutes: 60
+template:
+  title: Successor body
+""")
+        self.git("add", str(ASSETS / "example.yaml"))
+        self.git("commit", "-qm", "Supersede substituted body")
+        self.run_generator()
+        self.git("add", ".")
+        self.git("commit", "-qm", "Record substituted body history")
+        return revision
+
     def test_missing_superseded_body_fails_read_only_and_regeneration_repairs_it(self):
         # Current bodies may be absent; no landed history has been superseded.
         self.history.write_text('{"example": []}\n')
@@ -346,6 +372,64 @@ template:
         self.assertIn(revision, failure.stderr)
         self.assertIn("make historical revision", failure.stderr)
         self.assertEqual(tuple(path.read_bytes() for path in paths), changed)
+
+    def test_malformed_unused_integration_snapshot_is_ignored_with_full_history(self):
+        self.create_substituted_history()
+        branch = self.git("branch", "--show-current").strip()
+        good_snapshot = self.git("rev-parse", "HEAD").strip()
+        self.git("branch", "agent-main", good_snapshot)
+        self.git("checkout", "-qb", "malformed-snapshot")
+        self.substituted.write_text("{malformed committed metadata\n")
+        self.git("add", str(self.substituted.relative_to(self.root)))
+        self.git("commit", "-qm", "Corrupt unused integration metadata")
+        malformed_snapshot = self.git("rev-parse", "HEAD").strip()
+        self.git("update-ref", "refs/remotes/origin/agent-main", malformed_snapshot)
+        self.git("checkout", "-q", branch)
+
+        paths = (self.history, self.sources, self.substituted)
+        before = tuple(path.read_bytes() for path in paths)
+        self.run_generator("--check")
+        self.assertEqual(tuple(path.read_bytes() for path in paths), before)
+
+    def test_missing_substituted_revision_requires_usable_baseline(self):
+        revision = self.create_substituted_history()
+        clone = self.root.parent / "shallow-substituted"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        paths = (
+            clone / ASSETS / "body-history.json",
+            clone / SOURCES,
+            clone / SOURCES.with_name("substituted.json"),
+        )
+        before = tuple(path.read_bytes() for path in paths)
+        self.assertIn(revision, json.loads(paths[2].read_text())["example"])
+        self.run_generator("--check", root=clone)
+
+        def clone_git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(clone), *args], cwd=self.root, env=self.env,
+                text=True, timeout=30,
+            )
+
+        clone_git("config", "user.name", "Fixture")
+        clone_git("config", "user.email", "fixture@example.invalid")
+        paths[2].write_text("{malformed committed metadata\n")
+        clone_git("add", str(SOURCES.with_name("substituted.json")))
+        clone_git("commit", "-qm", "Corrupt committed substituted metadata")
+        malformed_snapshot = clone_git("rev-parse", "HEAD").strip()
+        clone_git("update-ref", "refs/heads/agent-main", malformed_snapshot)
+        clone_git("update-ref", "refs/remotes/origin/agent-main", malformed_snapshot)
+        paths[2].write_bytes(before[2])
+
+        corrected = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("agent-main", failure.stderr)
+        self.assertIn("substituted.json", failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), corrected)
 
     def test_shallow_recomputes_literal_placeholder(self):
         legacy = self.root / ASSETS / "legacy.yaml"
