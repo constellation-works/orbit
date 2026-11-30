@@ -1,13 +1,13 @@
 //! Publish staged bundles, bindings and index rows with restore rollback.
 
 use orbit_common::OrbitError;
-use orbit_types::task::{TaskEnvelopeV2, task_id_prefix};
+use orbit_types::task::TaskEnvelopeV2;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::log_rollback_failure;
+use super::{local_task_number, log_rollback_failure};
 use crate::driver::file::task_bundle::read_bundle_at;
-use crate::repository::task_index::{TaskRegistryStore, parse_orb_task_number};
+use crate::repository::task_index::TaskRegistryStore;
 
 struct RestoreGuard<'a> {
     registry: &'a TaskRegistryStore,
@@ -148,12 +148,4 @@ fn rebuild_workspace_index(
         .map(|binding| read_bundle_at(&binding.canonical_path).map(|bundle| bundle.envelope))
         .collect::<Result<Vec<_>, _>>()?;
     registry.replace_workspace_task_indexes(workspace_id, &envelopes)
-}
-
-/// Numeric suffix of `task_id`, but only for ids this host mints. A mirror
-/// carries its owner's numbering, which must not advance the local allocator.
-fn local_task_number(task_id: &str, local_prefix: &str) -> Option<u32> {
-    (task_id_prefix(task_id) == Some(local_prefix))
-        .then(|| parse_orb_task_number(task_id))
-        .flatten()
 }

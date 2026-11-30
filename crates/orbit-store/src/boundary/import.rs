@@ -6,7 +6,7 @@ use orbit_types::task::{ORB_TASK_ID_MAX, format_task_id, task_id_prefix};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::log_rollback_failure;
+use super::{local_task_number, log_rollback_failure};
 use crate::driver::file::task_bundle::{
     TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
     write_bundle_with_artifacts_at,
@@ -453,14 +453,6 @@ fn owner_wins_verdict(
         )));
     }
     Ok(MirrorVerdict::Replace(existing.canonical_path.clone()))
-}
-
-/// Numeric suffix of `task_id`, but only for ids this host mints. A mirror
-/// carries its owner's numbering, which must not advance the local allocator.
-fn local_task_number(task_id: &str, local_prefix: &str) -> Option<u32> {
-    (task_id_prefix(task_id) == Some(local_prefix))
-        .then(|| parse_orb_task_number(task_id))
-        .flatten()
 }
 
 /// Resolve where imported tasks should land, and whether a new logical workspace
